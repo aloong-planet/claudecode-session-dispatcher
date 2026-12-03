@@ -67,7 +67,7 @@ A session sees each tool as `mcp__plugin_cc-session-pool_pool__<tool>`, except `
 
 | Tool | Offered to | What it does |
 |---|---|---|
-| `compact_self` | every session | Compacts the session's own conversation when the current turn ends, then wakes the session. |
+| `compact_self` | every session | Requires at least 200,000 input tokens in the latest model request. On acceptance, compacts the session's conversation when the turn ends and wakes the session afterwards. |
 | `context_usage` | every session in which the plugin's mod runs, interactive or not, unless Claude Code refuses the mod's tool | Reports the size of the session's own context: the input tokens of its latest model request, the context window of its model, and the share of the window they fill. |
 | `init`, `open` | the dispatcher session | Open worker sessions in new Terminal windows, in the pool's directory, and add them to the roster. |
 | `adopt` | the dispatcher session | Adds a session you opened by hand to the roster. |
@@ -98,7 +98,7 @@ The plugin gives the dispatcher session its tools. Three things come from the in
 - what it decides for you;
 - where it stops.
 
-**Where to put the instructions.** Worker sessions start in the same directory as the dispatcher session, so they read the same `CLAUDE.md`. Keep the dispatcher's instructions in a file of their own, for example `docs/dispatcher.md`. Then add one line to `CLAUDE.md`, such as: `If you have the tool mcp__plugin_cc-session-pool_pool__status, you are the dispatcher session: follow docs/dispatcher.md.` Only a dispatcher session has that tool.
+**Where to put the instructions.** Worker sessions start in the same directory as the dispatcher session, so they read the same `CLAUDE.md`. Keep the dispatcher's instructions in a file of their own, for example `docs/dispatcher.md`. Then add one line to `CLAUDE.md`, such as: `If you have the tool mcp__plugin_cc-session-pool_pool__status, you are the dispatcher session: follow docs/dispatcher.md.` Only a dispatcher session has that tool. With the plugin's mod loaded, `claude-dispatcher --resume <session-id>` makes all ten pool tools directly callable alongside `compact_self`, including when the conversation began as an ordinary session.
 
 **How the work moves.**
 
@@ -122,7 +122,9 @@ back; the work itself is done in the worker sessions.
    - what to hand back: the pull request, or why it stopped.
 3. When a worker reports, check its result against the ticket. Then `clear` the worker and
    send it the next ticket whose blockers are done.
-4. Use `status` to find a worker that is waiting on a prompt or gone. `recycle` one that is stuck.
+4. To read pool status, call only `mcp__plugin_cc-session-pool_pool__status`. If that exact
+   function is missing from the callable tools, report that pool status is unavailable and stop
+   the lookup. If the lookup identifies a stuck worker, use `recycle` as needed.
 
 ## Decide yourself
 
@@ -157,7 +159,9 @@ Write each of these decisions, with its reason, into the pull request's descript
 
 ## When a session compacts
 
-The plugin does not decide when a session compacts. Two different things compact a conversation.
+Both handlers for `compact_self` check the latest model request's input tokens (uncached, cache-written and cache-read combined). Below 200,000, or when the count is unavailable, the tool refuses the request before scheduling compaction, typing `/compact` or arranging a wake. Exactly 200,000 passes the size check.
+
+Two different things compact a conversation.
 
 - **`compact_self`** runs only when the session's model calls it, and the model calls it when its instructions tell it to. The compaction runs when the current turn ends. Afterwards the session is woken: the model is handed `The compaction this session requested with compact_self has finished. This is not an error. Continue the work that was in progress.`, and it carries on from the summary.
 - **Claude Code's own automatic compaction**, when the context window fills up, happens as it always does. The plugin neither starts it nor wakes the session after it.
@@ -175,7 +179,7 @@ When you have the tool `compact_self`, compact your own context with it at these
 4. Before delivery: pushing the branch and opening the pull request.
 5. Before a merge.
 
-At points 4 and 5, first look at the size of your context: the input tokens of your latest
+At each of these points, first look at the size of your context: the input tokens of your latest
 model request, uncached, cache-written and cache-read together (Claude Code's status line
 gives this as `context_window.total_input_tokens`).
 - When you have the tool `context_usage`, call it: it returns this number.
@@ -185,8 +189,8 @@ gives this as `context_window.total_input_tokens`).
   `cache_read_input_tokens` of `message.usage`. A record from before the current turn does not
   count.
 
-Below 200,000 tokens, do not compact; go on. When you cannot find the size out, compact.
-At each of these two points, take the size and decide before anything else. Until you have
+Below 200,000 tokens, or when the size is unknown, skip compaction and continue.
+At each point, take the size and decide before anything else. Until you have
 decided, load no skill, read no reference document and do nothing else of that step: what you
 read afterwards makes the size out of date, and if you compact, you load it all again when you
 are woken.

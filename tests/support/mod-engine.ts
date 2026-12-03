@@ -86,7 +86,14 @@ export async function modSetup({ interactive = true, told = true, registerFails 
    */
   const variables = { dispatcherPid: undefined as string | undefined };
   const hooks = new Map<string, Hook>();
-  register((event: string, hook: unknown) => void hooks.set(event, hook as Hook));
+  /** The mod's `tool.describe` hooks, each with the tool its matcher names: Claude Code matches it to the exact name (measured on 2.1.327). */
+  const describers: { tool: unknown; hook: Hook }[] = [];
+  const on = (event: string, ...rest: unknown[]) => {
+    const hook = rest.at(-1) as Hook;
+    if (event === "tool.describe") describers.push({ tool: (rest[0] as { tool?: unknown } | undefined)?.tool, hook });
+    else hooks.set(event, hook);
+  };
+  register(on);
   /** `idFails`: Claude Code does not give the mod the session's ID. */
   const session = { id: SESSION, idFails: false };
   // The user's home directory, where the server keeps its wake requests; `wake` is how the server leaves one.
@@ -125,7 +132,7 @@ export async function modSetup({ interactive = true, told = true, registerFails 
   /** The tools the mod registered, as it described them. */
   const tools: unknown[] = [];
   /** What Claude Code answers the mod's request for the session's figures with. */
-  const usage = { answer: (): Promise<unknown> => Promise.resolve(MEASURED) };
+  const usage = { answer: (): Promise<unknown> => Promise.resolve({ context: { tokens: 200_000, window: 1_000_000, percent: 20 } }) };
   /** The lines the mod logged, with where it sent each. */
   const logs: { text: string; options?: unknown }[] = [];
   /** The time Claude Code tells the mod, in milliseconds since the epoch. */
@@ -349,12 +356,24 @@ export async function modSetup({ interactive = true, told = true, registerFails 
     /** Claude Code loads the mod again, as when a file of the plugin is saved: the earlier timers stop and the mod is started anew. */
     reload: async () => {
       intervals.length = 0;
-      register((event: string, hook: unknown) => void hooks.set(event, hook as Hook));
+      describers.length = 0;
+      register(on);
       await start();
     },
     tools,
     usage,
     logs,
+    /**
+     * Claude Code describes the tool `tool` for a model request, having placed it behind tool search or not (`isDeferred`);
+     * resolves to the description after the mod's hooks for that tool have answered.
+     */
+    describeTool: (tool: string, isDeferred: boolean) => {
+      const fromCore = { tool, description: `The tool ${tool}.`, isDeferred };
+      const chain = describers
+        .filter((describer) => describer.tool === tool)
+        .reduceRight<(e: unknown) => Promise<unknown>>((next, { hook }) => (e) => hook(engine, e, next), () => Promise.resolve(fromCore));
+      return chain(fromCore) as Promise<{ description: string; isDeferred?: boolean; breakPromptCache?: boolean }>;
+    },
     /** A call to a tool; resolves to what the model receives for it. */
     calls: (tool = TOOL, agentId?: string) => tell("tool.call", { tool, tool_use_id: "toolu_01", ...(agentId === undefined ? {} : { agentId }) }, FROM_SERVER),
     /**

@@ -1,4 +1,5 @@
-import type { Clock, Processes, SessionEntry, SessionLister, TabRef, Terminal, TranscriptMark, Transcripts } from "./ports.ts";
+import { compactionRefusal } from "../plugin/hooks/compaction-limit.ts";
+import type { Clock, Processes, SelfCompactionTranscripts, SessionEntry, SessionLister, TabRef, Terminal, TranscriptMark } from "./ports.ts";
 import { type Outcome, attempt, describeSession } from "./report.ts";
 import { Refusal } from "./validate.ts";
 import { PLUGIN_NAME, type WakeState } from "./wake.ts";
@@ -9,7 +10,7 @@ export type SelfCompactionDeps = {
   sessions: SessionLister;
   terminal: Terminal;
   processes: Processes;
-  transcripts: Transcripts;
+  transcripts: SelfCompactionTranscripts;
   clock: Clock;
   /** Where the plugin's hooks leave their records, and where the wake request for the hook is left. */
   wake: WakeState;
@@ -72,6 +73,8 @@ export class SelfCompaction {
         `This session's conversation has a wake request that an earlier compact_self call left less than ${SELF_LIMITS.wakeRequestMs / 60_000} minutes ago (at ${new Date(standing).toISOString()}); nothing was typed.`,
       );
     }
+    const refusal = compactionRefusal(this.deps.transcripts.latestInputTokens(mark));
+    if (refusal !== undefined) throw new Refusal(refusal);
     // From the check above to here nothing is awaited, so two calls that arrive together cannot both pass it.
     wake.leaveWakeRequest(sessionId, clock.now());
     try {

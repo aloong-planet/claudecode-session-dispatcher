@@ -295,10 +295,10 @@ export class FakeMac {
     appendFileSync(this.transcriptPath(sessionId), `${JSON.stringify(record)}\n`);
   }
 
-  /** Appends an ordinary record, as every turn does. */
-  appendTurnRecord(sessionId: string): void {
+  /** Appends transcript records for a turn, or just its ordinary tools-used record. */
+  appendTurnRecord(sessionId: string, records?: string): void {
     const record = { type: "tools-used", tools: ["SendMessage", "Read"], sessionId };
-    appendFileSync(this.transcriptPath(sessionId), `${JSON.stringify(record)}\n`);
+    appendFileSync(this.transcriptPath(sessionId), records ?? `${JSON.stringify(record)}\n`);
   }
 
   private transcriptPath(sessionId: string): string {

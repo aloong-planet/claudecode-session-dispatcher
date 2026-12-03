@@ -44,6 +44,7 @@ describe("the tool context_usage", () => {
     const explanation =
       "These are the input tokens of this session's latest model request, uncached, cache-written and cache-read together, as Claude Code's status line gives them (context_window.total_input_tokens).";
 
+    usage.answer = () => Promise.resolve(MEASURED);
     const first = await calls(USAGE_TOOL);
     usage.answer = () => Promise.resolve({ ...MEASURED, context: { tokens: 190000, window: 1000000, percent: 19 } });
     const second = await calls(USAGE_TOOL);

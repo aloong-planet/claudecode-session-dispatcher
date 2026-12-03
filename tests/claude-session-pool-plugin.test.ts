@@ -90,7 +90,11 @@ describe("the plugin", () => {
     const { register } = (await import(join(pluginDirectory, "hooks", hooksFile.modules[0]!))) as { register: (on: (event: string, hook: Hook) => void) => void };
     const hooks = new Map<string, Hook>();
     register((event, hook) => void hooks.set(event, hook));
-    const engine = { tool: { register: () => Promise.resolve({}) }, session: { id: () => Promise.resolve("s-1") }, clock: { every: () => () => {} } };
+    const engine = {
+      tool: { register: () => Promise.resolve({}) },
+      session: { id: () => Promise.resolve("s-1"), usage: () => Promise.resolve({ context: { tokens: 200_000 } }) },
+      clock: { every: () => () => {} },
+    };
     const fromServer = { result: "from the server" };
     const [server] = Object.keys(manifest.mcpServers);
     await hooks.get("session.start")!(engine, { isInteractive: true }, () => Promise.resolve({}));
