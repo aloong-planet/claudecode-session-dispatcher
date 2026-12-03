@@ -1,0 +1,73 @@
+// Every icon the window shows, as inline SVG.
+//
+// Icons are drawn here, never as emoji, Unicode symbols or single letters: a character's glyph comes from whichever
+// font has it, so its size, weight and baseline differ from font to font and from its neighbours, and it cannot follow
+// the surrounding text colour the way `currentColor` does. An icon is inline rather than an <img> so that it takes the
+// colour of the element it sits in. Lucide icons are copied in as their inner elements, without a runtime icon library;
+// the workspace mark is the app's own drawing.
+
+import type { ReactNode } from "react";
+
+type IconProps = { size: number };
+
+function Icon({
+  size,
+  viewBox = "0 0 24 24",
+  strokeWidth = 2,
+  children,
+}: IconProps & { viewBox?: string; strokeWidth?: number; children: ReactNode }) {
+  return (
+    <svg
+      viewBox={viewBox}
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {children}
+    </svg>
+  );
+}
+
+/** The session workspace: a terminal window with a prompt. */
+export function WorkspaceIcon({ size }: IconProps) {
+  return (
+    <Icon size={size} viewBox="0 0 20 20" strokeWidth={1.6}>
+      <rect x="2.5" y="3.5" width="15" height="13" rx="2.5" />
+      <path d="M6 8l2.5 2L6 12M10.5 12.5h3.5" />
+    </Icon>
+  );
+}
+
+/** Lucide `folder`. */
+export function FolderIcon({ size }: IconProps) {
+  return (
+    <Icon size={size}>
+      <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+    </Icon>
+  );
+}
+
+/** Lucide `search`. */
+export function SearchIcon({ size }: IconProps) {
+  return (
+    <Icon size={size}>
+      <path d="m21 21-4.34-4.34" />
+      <circle cx="11" cy="11" r="8" />
+    </Icon>
+  );
+}
+
+/** Lucide `settings`. */
+export function SettingsIcon({ size }: IconProps) {
+  return (
+    <Icon size={size}>
+      <path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" />
+      <circle cx="12" cy="12" r="3" />
+    </Icon>
+  );
+}

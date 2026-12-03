@@ -7,3 +7,5 @@ plugin/tsconfig.json
 desktop/dist/
 desktop/src-tauri/target/
 desktop/src-tauri/gen/
+# Screenshots vitest's browser mode takes of failing frontend tests.
+desktop/.vitest/

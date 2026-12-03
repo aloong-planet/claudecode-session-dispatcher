@@ -1,3 +1,285 @@
+import { Button, Card } from "@aloong-planet/ui";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import {
+  chooseFolder,
+  resolveFolder,
+  startDispatcher,
+  workspaceSnapshot,
+  type Project,
+  type Session,
+  type TerminalSize,
+} from "./backend.ts";
+import { FolderIcon, SearchIcon, SettingsIcon, WorkspaceIcon } from "./icons.tsx";
+import { rosterProjects, shownState, stateLabels, workspaceCounts } from "./roster.ts";
+import { TerminalView } from "./TerminalView.tsx";
+
+/** How often the window asks for the workspace's sessions and their states. */
+const REFRESH_MS = 2000;
+
+/** The name a project's first dispatcher is given (session-workspace::US-001/AC-01). */
+const FIRST_DISPATCHER = "dispatcher";
+
 export function App() {
-  return <div className="swdesk-app" />;
+  // Undefined until the first snapshot arrives, so that a workspace with sessions never flashes the creation card.
+  const [sessions, setSessions] = useState<Session[]>();
+  const [selected, setSelected] = useState<string | null>(null);
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const sizeRef = useRef<TerminalSize>({ cols: 80, rows: 24 });
+
+  const refresh = useCallback(
+    () =>
+      workspaceSnapshot().then(setSessions, (error: unknown) =>
+        console.error("Listing the workspace failed:", error),
+      ),
+    [],
+  );
+
+  useEffect(() => {
+    void refresh();
+    const timer = setInterval(() => void refresh(), REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [refresh]);
+
+  if (!sessions) return <Shell roster={null} detail={null} />;
+
+  const projects = rosterProjects(sessions);
+  // The selected session, or the first in the roster when none is selected or the selected one has gone.
+  const active =
+    sessions.find((session) => session.id === selected) ?? projects[0]?.dispatchers[0] ?? null;
+
+  const counts = workspaceCounts(sessions);
+  const roster = (
+    <>
+      <header className="swdesk-top">
+        <div className="swdesk-brandrow">
+          <h1>会话工作区</h1>
+          <span className="swdesk-meta">本机会话</span>
+        </div>
+        <span className="swdesk-summary">
+          <span data-alert="false">
+            <b>{counts.online}</b> 在线
+          </span>
+          <span data-alert={String(counts.waiting > 0)}>
+            <b>{counts.waiting}</b> 等待处理
+          </span>
+        </span>
+      </header>
+      <div className="swdesk-projects">
+        {projects.length === 0 ? (
+          <div className="swdesk-emptyroster">
+            <strong>还没有项目</strong>
+            <span>新建的主会话会按项目列在这里。</span>
+          </div>
+        ) : (
+          projects.map((project) => (
+            <details
+              key={project.key}
+              className="swdesk-project"
+              open={!collapsed.has(project.key)}
+              onToggle={(event) => {
+                const open = event.currentTarget.open;
+                setCollapsed((was) => {
+                  if (open !== was.has(project.key)) return was;
+                  const now = new Set(was);
+                  if (open) now.delete(project.key);
+                  else now.add(project.key);
+                  return now;
+                });
+              }}
+            >
+              <summary>
+                {project.name}
+                <small>{project.dispatchers.length} 个主会话</small>
+              </summary>
+              {project.dispatchers.map((session) => (
+                <div key={session.id} className="swdesk-branch">
+                  <SessionRow
+                    project={project.name}
+                    session={session}
+                    selected={session.id === active?.id}
+                    onSelect={() => setSelected(session.id)}
+                  />
+                </div>
+              ))}
+            </details>
+          ))
+        )}
+      </div>
+    </>
+  );
+
+  const detail = active ? (
+    <>
+      <SessionHeader session={active} />
+      <TerminalView sessionId={active.id} sizeRef={sizeRef} />
+    </>
+  ) : (
+    <CreateCard
+      sizeRef={sizeRef}
+      onStarted={async (id) => {
+        await refresh();
+        setSelected(id);
+      }}
+    />
+  );
+
+  return <Shell roster={roster} detail={detail} />;
+}
+
+function Shell({ roster, detail }: { roster: ReactNode; detail: ReactNode }) {
+  return (
+    <div className="swdesk-app">
+      <nav className="swdesk-rail" aria-label="主导航">
+        <span className="swdesk-mark" title="Session Dispatcher" aria-hidden="true" />
+        <button type="button" className="swdesk-railbtn" aria-current="page" aria-label="会话工作区" title="会话工作区">
+          <WorkspaceIcon size={20} />
+        </button>
+        <button type="button" className="swdesk-railbtn" aria-label="项目" title="项目（占位）">
+          <FolderIcon size={17} />
+        </button>
+        <button type="button" className="swdesk-railbtn" aria-label="搜索" title="搜索（占位）">
+          <SearchIcon size={17} />
+        </button>
+        <span className="swdesk-railgap" />
+        <button type="button" className="swdesk-railbtn" aria-label="设置" title="设置（占位）">
+          <SettingsIcon size={17} />
+        </button>
+      </nav>
+      <nav className="swdesk-nav" aria-label="会话">
+        {roster}
+      </nav>
+      <main className="swdesk-content">{detail}</main>
+    </div>
+  );
+}
+
+function StateDot({ state }: { state: Session["state"] }) {
+  return <span className="swdesk-dot" data-s={shownState(state)} />;
+}
+
+function SessionRow({
+  project,
+  session,
+  selected,
+  onSelect,
+}: {
+  project: string;
+  session: Session;
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  const state = shownState(session.state);
+  return (
+    <button
+      type="button"
+      className="swdesk-row"
+      data-s={state}
+      title={`${session.name} · ${session.title}`}
+      aria-pressed={selected}
+      aria-label={`${project} / ${session.name} · ${session.title} · ${stateLabels[state]}`}
+      onClick={onSelect}
+    >
+      <StateDot state={session.state} />
+      <span className="swdesk-rowtext">
+        <strong>{session.name}</strong>
+        <small>{session.title}</small>
+      </span>
+      <span className="swdesk-pill" data-s={state}>
+        {stateLabels[state]}
+      </span>
+    </button>
+  );
+}
+
+function SessionHeader({ session }: { session: Session }) {
+  const state = shownState(session.state);
+  return (
+    <header className="swdesk-head">
+      <div>
+        <div className="swdesk-kicker" aria-label="当前会话位置">
+          {session.project} /
+        </div>
+        <div className="swdesk-titleline">
+          <h2>{session.name}</h2>
+          <span className="swdesk-task">{session.title}</span>
+        </div>
+      </div>
+      <span className="swdesk-pill" data-s={state}>
+        <StateDot state={session.state} />
+        {stateLabels[state]}
+      </span>
+    </header>
+  );
+}
+
+const projectKinds: Record<Project["kind"], string> = { git: "Git 仓库", plain: "普通文件夹" };
+
+/**
+ * The creation card (session-workspace::US-001/AC-05, AC-06): the owner chooses a folder, sees the project it belongs
+ * to, and starts a dispatcher there. In an empty workspace it is the only way on, so it has no Cancel.
+ */
+function CreateCard({
+  sizeRef,
+  onStarted,
+}: {
+  sizeRef: RefObject<TerminalSize>;
+  onStarted: (id: string) => Promise<void>;
+}) {
+  const [folder, setFolder] = useState<{ path: string; project: Project } | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const name = FIRST_DISPATCHER;
+
+  async function choose() {
+    const path = await chooseFolder();
+    if (path === null) return;
+    setFailure(null);
+    setFolder({ path, project: await resolveFolder(path) });
+  }
+
+  async function start() {
+    if (!folder || starting) return;
+    setStarting(true);
+    setFailure(null);
+    try {
+      const id = await startDispatcher(folder.path, name, sizeRef.current);
+      await onStarted(id);
+    } catch (error) {
+      setFailure(String(error));
+      setStarting(false);
+    }
+  }
+
+  return (
+    <section className="swdesk-create" aria-label="新建主会话">
+      <Card className="swdesk-card">
+        <div>
+          <h2 className="swdesk-cardtitle">新建主会话</h2>
+          <p className="swdesk-cardhint">在所选文件夹启动一个 dispatcher，它会为任务开启自己的 worker。</p>
+        </div>
+        <div className="swdesk-field">
+          <span className="swdesk-label">文件夹</span>
+          <div className="swdesk-pick">
+            <span className="swdesk-path" data-empty={String(!folder)}>
+              {folder ? folder.path : "尚未选择文件夹"}
+            </span>
+            <Button size="sm" onClick={() => void choose()}>
+              {folder ? "更换…" : "选择…"}
+            </Button>
+          </div>
+          {folder && (
+            <p className="swdesk-help">
+              项目：<b>{folder.project.name}</b> · {projectKinds[folder.project.kind]}
+            </p>
+          )}
+        </div>
+        {failure && <p className="swdesk-error">{failure}</p>}
+        <div className="swdesk-actions">
+          <Button variant="primary" disabled={!folder || starting} onClick={() => void start()}>
+            启动
+          </Button>
+        </div>
+      </Card>
+    </section>
+  );
 }
