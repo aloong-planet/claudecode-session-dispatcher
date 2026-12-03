@@ -2,7 +2,7 @@
 
 use session_workspace::links::web_link;
 
-// session-workspace::US-002/AC-04
+// session-workspace::REQ-003/AC-01
 #[test]
 fn only_web_links_are_opened() {
     for url in [

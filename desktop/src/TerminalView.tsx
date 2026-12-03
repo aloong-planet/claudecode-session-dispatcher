@@ -16,7 +16,7 @@ function reportFailure(what: string) {
   return (error: unknown) => console.error(`${what} failed:`, error);
 }
 
-/** A link opens on ⌘-click only, so that a plain click still reaches the session (session-workspace::US-002/AC-04). */
+/** A link opens on ⌘-click only, so that a plain click still reaches the session (session-workspace::REQ-003/AC-01). */
 function openOnCommandClick(event: MouseEvent, url: string) {
   if (event.metaKey) openLink(url).catch(reportFailure("Opening the link"));
 }

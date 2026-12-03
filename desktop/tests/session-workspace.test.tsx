@@ -260,7 +260,7 @@ describe("the roster", () => {
 });
 
 describe("the terminal", () => {
-  // session-workspace::US-002/AC-04
+  // session-workspace::REQ-003/AC-01
   test("opens a web link on ⌘-click and leaves a plain click to the session", async () => {
     const rust = backend({ sessions: [atlasDispatcher] });
     const screen = await showApp();

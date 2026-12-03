@@ -2,7 +2,7 @@
 
 use std::process::{Command, Stdio};
 
-/// `url` when it is a web link, the only kind the app opens (session-workspace::US-002/AC-04); none for any other
+/// `url` when it is a web link, the only kind the app opens (session-workspace::REQ-003/AC-01); none for any other
 /// scheme, such as `file:` or `javascript:`, and for text that is not one link.
 pub fn web_link(url: &str) -> Option<&str> {
     let scheme = url.split_once("://")?.0;
