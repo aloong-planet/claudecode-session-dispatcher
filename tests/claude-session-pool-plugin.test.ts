@@ -124,7 +124,9 @@ describe("the plugin", () => {
   });
 });
 
-describe("the server, as the plugin declares it", () => {
+// Each test starts the real server; the ones that call a tool through it took more than vitest's default 5 seconds in
+// full runs of `pnpm test` (2026-12-03), and alone 1 to 2 seconds.
+describe("the server, as the plugin declares it", { timeout: 20_000 }, () => {
   it.each([
     { how: "by the start-up command", mark: startedByStartupCommand, tools: [...POOL_TOOLS, "compact_self"].sort() },
     { how: "by anything else", mark: {}, tools: ["compact_self"] },

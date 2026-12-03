@@ -944,7 +944,9 @@ describe("the option that sets the floor", () => {
   });
 });
 
-describe("the hooks and the server, as the plugin declares them", () => {
+// Each test starts the real server and stand-in programs; in full runs of `pnpm test` they took more than vitest's
+// default 5 seconds (2026-12-03), and alone 2 to 5 seconds.
+describe("the hooks and the server, as the plugin declares them", { timeout: 20_000 }, () => {
   /**
    * A home directory with the transcript of the session s-1, which this process stands for and which is in the
    * middle of a turn, and a stand-in for Terminal and Claude Code at once: what is typed is logged, and recorded in
