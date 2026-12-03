@@ -1,0 +1,201 @@
+//! Starting dispatchers in the app's tmux server and typing into the one that is selected.
+
+mod common;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use common::{wait_for, write_executable};
+use session_workspace::dispatcher::{Workspace, claude_args};
+use session_workspace::terminal::Terminal;
+use session_workspace::tmux::Tmux;
+
+const WAIT: Duration = Duration::from_secs(10);
+
+// session-workspace::US-001/AC-04, session-workspace::REQ-002/AC-03
+#[test]
+fn claude_is_given_the_session_name_and_nothing_else() {
+    assert_eq!(
+        claude_args("我的 proj", "dispatcher"),
+        ["-n", "我的 proj.dispatcher"]
+    );
+}
+
+/// A workspace on a tmux server of its own, which is shut down when the test ends.
+struct TestWorkspace {
+    workspace: Workspace,
+    tmux: Tmux,
+    tmux_bin: PathBuf,
+    socket: String,
+    dir: tempfile::TempDir,
+}
+
+impl TestWorkspace {
+    /// `claude` is the stand-in's script body; it runs in place of Claude Code.
+    fn new(claude: &str) -> TestWorkspace {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        fs::create_dir(&bin).unwrap();
+        write_executable(&bin.join("claude"), claude);
+        // Stands in for the owner's login shell: drops the login and interactive flags and runs the rest with sh.
+        write_executable(
+            &bin.join("login-shell"),
+            "#!/bin/sh\nshift 2\nexec /bin/sh \"$@\"\n",
+        );
+        let socket = format!(
+            "session-workspace-test-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        let path = std::env::var_os("PATH").unwrap();
+        let tmux_bin = std::env::split_paths(&path)
+            .map(|dir| dir.join("tmux"))
+            .find(|bin| bin.is_file())
+            .expect("tmux on PATH");
+        let tmux = Tmux::new(tmux_bin.clone(), socket.clone(), path);
+        let workspace = Workspace::new(
+            tmux.clone(),
+            bin.join("login-shell"),
+            bin.join("claude"),
+            PathBuf::from("git"),
+        );
+        TestWorkspace {
+            workspace,
+            tmux,
+            tmux_bin,
+            socket,
+            dir,
+        }
+    }
+
+    fn folder(&self, name: &str) -> PathBuf {
+        let folder = self.dir.path().join(name);
+        fs::create_dir(&folder).unwrap();
+        fs::canonicalize(folder).unwrap()
+    }
+}
+
+impl Drop for TestWorkspace {
+    fn drop(&mut self) {
+        let tmux = |args: &[&str]| {
+            Command::new(&self.tmux_bin)
+                .args(["-L", &self.socket])
+                .args(args)
+                .output()
+        };
+        let socket_path = tmux(&["display-message", "-p", "#{socket_path}"]).ok();
+        let _ = tmux(&["kill-server"]);
+        // tmux leaves the socket file behind.
+        if let Some(output) = socket_path {
+            let _ = fs::remove_file(String::from_utf8_lossy(&output.stdout).trim_end());
+        }
+    }
+}
+
+fn read(path: &Path) -> Option<String> {
+    fs::read_to_string(path).ok()
+}
+
+// session-workspace::US-001/AC-01, session-workspace::REQ-001/AC-02, session-workspace::REQ-002/AC-03
+#[test]
+fn a_started_dispatcher_runs_claude_in_its_folder_and_is_listed_under_its_project() {
+    let test = TestWorkspace::new(
+        "#!/bin/sh\n{ pwd -P; echo $$; for arg; do echo \"$arg\"; done; } > ../launch.tmp && mv ../launch.tmp ../launch\nexec cat\n",
+    );
+    let folder = test.folder("我的 notes");
+
+    test.workspace
+        .start_dispatcher(&folder, "dispatcher")
+        .unwrap();
+
+    let launch = wait_for(WAIT, "the stand-in to start", || {
+        read(&test.dir.path().join("launch"))
+    });
+    let launch: Vec<&str> = launch.lines().collect();
+    assert_eq!(launch[0], folder.to_str().unwrap());
+    assert_eq!(launch[2..], ["-n", "我的 notes.dispatcher"]);
+    let listed = test.workspace.dispatchers().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].project, "我的 notes");
+    assert_eq!(listed[0].project_key, folder);
+    assert_eq!(listed[0].name, "dispatcher");
+    assert_eq!(listed[0].folder, folder);
+    assert_eq!(
+        listed[0].pid.map(|pid| pid.to_string()).as_deref(),
+        Some(launch[1])
+    );
+    assert!(!folder.join(".git").exists());
+}
+
+// session-workspace::US-002/AC-03
+#[test]
+fn typing_reaches_only_the_selected_dispatcher_and_switching_submits_nothing() {
+    let test = TestWorkspace::new(
+        "#!/bin/sh\nwhile IFS= read -r line; do echo \"got:$line\" >> received; done\n",
+    );
+    let alpha = test.folder("alpha");
+    let bravo = test.folder("bravo");
+    let a = test
+        .workspace
+        .start_dispatcher(&alpha, "dispatcher")
+        .unwrap();
+    let b = test
+        .workspace
+        .start_dispatcher(&bravo, "dispatcher")
+        .unwrap();
+    let shown = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&shown);
+    let mut terminal = Terminal::attach(&test.tmux, &a, 80, 24, move |bytes| {
+        sink.lock().unwrap().extend_from_slice(bytes)
+    })
+    .unwrap();
+    let shows = |text: &str| {
+        let text = text.to_string();
+        let shown = Arc::clone(&shown);
+        wait_for(WAIT, &format!("the terminal to show {text:?}"), move || {
+            String::from_utf8_lossy(&shown.lock().unwrap())
+                .contains(&text)
+                .then_some(())
+        })
+    };
+    let received = |folder: &Path, line: &str| {
+        let path = folder.join("received");
+        wait_for(WAIT, &format!("{line:?} in {}", path.display()), || {
+            read(&path).filter(|log| log.contains(line))
+        })
+    };
+
+    terminal.input(b"alpha\r").unwrap();
+    received(&alpha, "got:alpha");
+    terminal.select(&b).unwrap();
+    terminal.input(b"bravo\r").unwrap();
+    received(&bravo, "got:bravo");
+    terminal.input(b"pend").unwrap();
+    shows("pend");
+    terminal.select(&a).unwrap();
+    terminal.input(b"after\r").unwrap();
+    received(&alpha, "got:after");
+
+    assert_eq!(
+        read(&alpha.join("received")).unwrap(),
+        "got:alpha\ngot:after\n"
+    );
+    assert_eq!(read(&bravo.join("received")).unwrap(), "got:bravo\n");
+
+    terminal.select(&b).unwrap();
+    terminal.input(b"\r").unwrap();
+    received(&bravo, "got:pend");
+    assert_eq!(
+        read(&bravo.join("received")).unwrap(),
+        "got:bravo\ngot:pend\n"
+    );
+    assert_eq!(
+        read(&alpha.join("received")).unwrap(),
+        "got:alpha\ngot:after\n"
+    );
+}
