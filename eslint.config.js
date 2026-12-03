@@ -1,10 +1,13 @@
 import { join } from "node:path";
 import js from "@eslint/js";
-import { defineConfig, includeIgnoreFile } from "eslint/config";
+import { defineConfig, globalIgnores, includeIgnoreFile } from "eslint/config";
 import tseslint from "typescript-eslint";
 
 export default defineConfig(
   includeIgnoreFile(join(import.meta.dirname, ".gitignore"), { gitignoreResolution: true }),
+  // The desktop app is a package of its own, linted by its own configuration with its own tsconfig. The prototypes
+  // are throwaway reference pages, and their shared scripts are copied unchanged from the prototype skill.
+  globalIgnores(["desktop/", "docs/prototypes/"]),
   js.configs.recommended,
   tseslint.configs.recommendedTypeChecked,
   { languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname } } },
