@@ -935,14 +935,20 @@ describe("the option that sets the floor", () => {
   });
 
   it.each([
-    { how: "as the plugin declares it, with 450000 stored as the option's value", options: { compact_self_min_input_tokens: 450_000 }, floor: "450,000" },
-    { how: "by something other than the plugin, without the option's value", args: [join(repository, "src", "server.ts")], floor: "300,000" },
-  ])("reaches the server started $how, whose compact_self states the floor it holds", async ({ options, args, floor }: { options?: Record<string, unknown>; args?: string[]; floor: string }) => {
+    { how: "as the plugin declares it, with 450000 stored as the option's value", options: { compact_self_min_input_tokens: 450_000 }, description: describedWithFloor("450,000") },
+    { how: "by something other than the plugin, without the option's value", args: [join(repository, "src", "server.ts")], description: describedWithFloor("300,000") },
+    {
+      how: "as the plugin declares it, with 250000.5 stored as the option's value",
+      options: { compact_self_min_input_tokens: 250_000.5 },
+      description:
+        "Compacts this session's own conversation, but every call is refused because the plugin option compact_self_min_input_tokens holds 250000.5, which is not a whole number from 200,000 to 1,000,000. Takes no arguments and reaches no other session.",
+    },
+  ])("reaches the server started $how, whose compact_self is described for the value it holds", async ({ options, args, description }: { options?: Record<string, unknown>; args?: string[]; description: string }) => {
     const { path } = standIns([]);
 
     const tools = await withServer({ cwd: repository, env: { PATH: path, HOME: temporaryDirectory() }, options, args }, async (client) => (await client.listTools()).tools);
 
-    expect(tools.map((tool) => [tool.name, tool.description])).toEqual([["compact_self", describedWithFloor(floor)]]);
+    expect(tools.map((tool) => [tool.name, tool.description])).toEqual([["compact_self", description]]);
   });
 });
 
