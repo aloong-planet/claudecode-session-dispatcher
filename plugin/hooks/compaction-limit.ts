@@ -14,14 +14,17 @@ export type Floor = { tokens: number } | { invalid: string };
 /** A whole number with its thousands grouped, as in 300,000. */
 const grouped = (tokens: number): string => String(tokens).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 
-/** The floor for a value of the option as the mod receives it; no value means the option's default. */
+/**
+ * The floor for a value of the option as the mod receives it. No value, or an empty text, which Claude Code counts as
+ * not set yet passes on in place of the default, means the option's default (claude-session-pool-compact-self::US-003/AC-04).
+ */
 export function floorOf(value: unknown): Floor {
-  if (value === undefined) return { tokens: DEFAULT_FLOOR };
+  if (value === undefined || value === "") return { tokens: DEFAULT_FLOOR };
   if (typeof value === "number" && Number.isInteger(value) && value >= LOWEST_FLOOR && value <= HIGHEST_FLOOR) return { tokens: value };
   return { invalid: typeof value === "number" ? String(value) : (JSON.stringify(value) ?? typeof value) };
 }
 
-/** The floor for the text the server is started with, a number as Claude Code writes one; no text means the option's default. */
+/** The floor for the text the server is started with, a number as Claude Code writes one; no text, or an empty one, means the option's default. */
 export function floorOfText(text: string | undefined): Floor {
   return floorOf(text !== undefined && /^-?\d+(\.\d+)?$/.test(text) ? Number(text) : text);
 }

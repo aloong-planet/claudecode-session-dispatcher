@@ -906,6 +906,7 @@ describe("the option that sets the floor", () => {
     { value: 199_999, floor: { invalid: "199999" } },
     { value: 1_000_001, floor: { invalid: "1000001" } },
     { value: "300000", floor: { invalid: '"300000"' } },
+    { value: "", floor: { tokens: 300_000 } },
   ])("as the mod receives it, $value gives the floor $floor", ({ value, floor }) => {
     expect(floorOf(value)).toEqual(floor);
   });
@@ -914,6 +915,7 @@ describe("the option that sets the floor", () => {
     { text: "450000", floor: { tokens: 450_000 } },
     { text: "450000.0", floor: { tokens: 450_000 } },
     { text: undefined, floor: { tokens: 300_000 } },
+    { text: "", floor: { tokens: 300_000 } },
     { text: "250000.5", floor: { invalid: "250000.5" } },
     { text: "-450000", floor: { invalid: "-450000" } },
     { text: "abc", floor: { invalid: '"abc"' } },

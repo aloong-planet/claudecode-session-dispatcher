@@ -172,7 +172,7 @@ The floor is the plugin's option `compact_self_min_input_tokens`: a whole number
 
 - **After a change.** Where the plugin's mod runs, the next call is checked against the new value. The description of `compact_self` states the floor the plugin's server was started with, and the server takes a new value only when it starts again, as it does when the session restarts. Restart the session after a change. A conversation the restarted session resumes keeps the description it was already sent until it compacts.
 - **A value that is not valid.** While the option holds a number that is not whole or lies outside the range, every call is refused with an error that names the option, the value and the valid range; the default is not used instead. `/config` and `--config` do not check that a number is whole. A value outside the range can only be written into the settings by hand, and it also keeps Claude Code from loading the plugin's mod, so `context_usage` and the rest of the mod's work are gone until the value is corrected.
-- **A server started by something other than the plugin** gets no value and holds the default.
+- **No value.** Settings that hold an empty text for the option hold no value, and a server started by something other than the plugin gets none; both hold the default.
 
 Two different things compact a conversation.
 
