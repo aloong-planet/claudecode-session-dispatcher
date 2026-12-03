@@ -74,7 +74,7 @@ Applies to: a `compact_self` call the server handles; the session runs in a wind
 - **The turn the mod starts after a compaction cannot be started**, because Claude Code or another plugin's hook drops the mod's prompt: the session stays idle, and nothing reports it but, for a worker session of a pool, the pool monitor's report of a stopped slot ([claude-session-pool-monitor::US-001/AC-07](claude-session-pool-monitor.md)).
 - **A `Stop` hook keeps the turn of the call from ending**: what the mod is told then has not been measured, so it is not known whether the compaction runs late, runs more than once or is dropped. The plugin declares no `Stop` hook.
 - **A subagent of the session calls `compact_self`** where the server handles the call: the server cannot tell the call from one made by the session itself, and it compacts the session.
-- **The settings hold a value of `compact_self_min_input_tokens` that is not a number or lies outside the range of claude-session-pool-compact-self::US-003/AC-02**, which only settings written other than through `/config` or `--config` hold: Claude Code loads the plugin's mod in no session, so none of what the mod does happens anywhere, and in an interactive session a `compact_self` call reaches the server (claude-session-pool-compact-self::US-001/AC-02), which refuses it (claude-session-pool-compact-self::US-003/AC-03), until the value is corrected.
+- **The settings hold a value of `compact_self_min_input_tokens` that is not a number or lies outside the range of claude-session-pool-compact-self::US-003/AC-02**, which only settings written other than through `/config` or `--config` hold: Claude Code loads the plugin's mod in no session, so none of what the mod does happens anywhere, and in an interactive session a `compact_self` call reaches the server (claude-session-pool-compact-self::US-001/AC-02) until the value is corrected. Text that the server reads as a valid value ("The floor option"), such as `"450000"`, is the server's floor; for any other such value the server refuses every call (claude-session-pool-compact-self::US-003/AC-03).
 - **The option is changed while a conversation runs**: the description that conversation was already sent keeps the floor it stated, while the mod checks calls against the new value (claude-session-pool-compact-self::US-003/AC-05). A raised floor refuses a call the description invited (claude-session-pool-compact-self::US-001/AC-11); a lowered floor accepts calls that the description still advises against.
 
 ## Implementation Decisions
@@ -105,6 +105,8 @@ The plugin's manifest declares the option of claude-session-pool-compact-self::U
 | highest value | 1,000,000 |
 
 The option is not required. Its stored value is `options.compact_self_min_input_tokens` of the plugin's entry in `pluginConfigs` in the user's settings, a JSON number.
+
+The server reads the text it receives ("Plugin options") as the number it spells when the text is made of decimal digits, with an optional leading minus sign and an optional fraction; it holds any other text as a value that is not a number.
 
 ### The hook and wake requests
 

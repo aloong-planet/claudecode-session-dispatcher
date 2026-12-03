@@ -892,8 +892,10 @@ describe("the option that sets the floor", () => {
 
   it.each([
     { text: "450000", floor: { tokens: 450_000 } },
+    { text: "450000.0", floor: { tokens: 450_000 } },
     { text: undefined, floor: { tokens: 300_000 } },
     { text: "250000.5", floor: { invalid: "250000.5" } },
+    { text: "-450000", floor: { invalid: "-450000" } },
     { text: "abc", floor: { invalid: '"abc"' } },
   ])("as the server is started with it, $text gives the floor $floor", ({ text, floor }) => {
     expect(floorOfText(text)).toEqual(floor);
