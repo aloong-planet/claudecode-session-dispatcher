@@ -92,7 +92,7 @@ describe("the plugin", () => {
     register((event, hook) => void hooks.set(event, hook));
     const engine = {
       tool: { register: () => Promise.resolve({}) },
-      session: { id: () => Promise.resolve("s-1"), usage: () => Promise.resolve({ context: { tokens: 200_000 } }) },
+      session: { id: () => Promise.resolve("s-1"), usage: () => Promise.resolve({ context: { tokens: 300_000 } }) },
       clock: { every: () => () => {} },
     };
     const fromServer = { result: "from the server" };

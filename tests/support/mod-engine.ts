@@ -132,7 +132,7 @@ export async function modSetup({ interactive = true, told = true, registerFails 
   /** The tools the mod registered, as it described them. */
   const tools: unknown[] = [];
   /** What Claude Code answers the mod's request for the session's figures with. */
-  const usage = { answer: (): Promise<unknown> => Promise.resolve({ context: { tokens: 200_000, window: 1_000_000, percent: 20 } }) };
+  const usage = { answer: (): Promise<unknown> => Promise.resolve({ context: { tokens: 300_000, window: 1_000_000, percent: 30 } }) };
   /** The lines the mod logged, with where it sent each. */
   const logs: { text: string; options?: unknown }[] = [];
   /** The time Claude Code tells the mod, in milliseconds since the epoch. */

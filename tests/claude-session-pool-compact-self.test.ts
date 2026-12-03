@@ -105,9 +105,9 @@ const TURN_IN_PROGRESS = "cc-session-pool: $.session.compact: a turn is in fligh
 const CANCELED = "cc-session-pool: $.session.compact: Compaction canceled.";
 
 describe("a call to compact_self in a session the mod runs in", () => {
-  it("is accepted at exactly 200,000 input tokens, with what happens next", async () => {
+  it("is accepted at exactly 300,000 input tokens, with what happens next", async () => {
     const { calls, compactions, prompts, usage } = await modSetup();
-    usage.answer = () => Promise.resolve({ context: { tokens: 200_000, window: 1_000_000, percent: 20 } });
+    usage.answer = () => Promise.resolve({ context: { tokens: 300_000, window: 1_000_000, percent: 30 } });
 
     const answered = (await calls()) as { result?: string; deny?: string };
 
@@ -120,14 +120,14 @@ describe("a call to compact_self in a session the mod runs in", () => {
   });
 
   it.each([
-    { reason: "one token below the floor", read: () => Promise.resolve({ context: { tokens: 199_999, window: 1_000_000, percent: 20 } }) },
+    { reason: "one token below the floor", read: () => Promise.resolve({ context: { tokens: 299_999, window: 1_000_000, percent: 30 } }) },
     { reason: "no token count", read: () => Promise.resolve({ context: { window: 1_000_000 } }) },
     { reason: "usage read failure", read: () => Promise.reject(new Error("usage unavailable")) },
   ])("refuses without compacting or waking for $reason", async ({ read }) => {
     const { calls, usage, turnEnds, compactions, prompts } = await modSetup();
     usage.answer = read;
     const answer = (await calls()) as { deny?: string };
-    expect(answer.deny).toContain("200,000");
+    expect(answer.deny).toContain("300,000");
     await turnEnds();
     expect(compactions).toHaveLength(0);
     expect(prompts).toEqual([]);
@@ -457,14 +457,14 @@ describe("a compaction that does not complete for another reason", () => {
 });
 
 describe("compact_self", () => {
-  const usage = { input_tokens: 6, cache_creation_input_tokens: 13, cache_read_input_tokens: 199_980, output_tokens: 500 };
+  const usage = { input_tokens: 6, cache_creation_input_tokens: 13, cache_read_input_tokens: 299_980, output_tokens: 500 };
   const assistant = { sessionId: SESSION, isSidechain: false, type: "assistant", timestamp: "2026-11-11T06:40:02.000Z" };
   const smallRequest = { ...assistant, message: { role: "assistant", usage } };
   const largeRequest = { ...assistant, message: { role: "assistant", usage: { ...usage, input_tokens: 7 } } };
   const line = (record: unknown) => `${JSON.stringify(record)}\n`;
 
   it.each([
-    { when: "the latest main request used 199999 inputs despite a larger sidechain", afterRequest: line(smallRequest) + line({ ...largeRequest, isSidechain: true }), reason: "199999" },
+    { when: "the latest main request used 299999 inputs despite a larger sidechain", afterRequest: line(smallRequest) + line({ ...largeRequest, isSidechain: true }), reason: "299999" },
     { when: "the next turn has begun", afterRequest: line({ ...assistant, type: "user", message: { role: "user", content: "Next turn" } }), reason: "unavailable" },
     { when: "the latest assistant predates the current prompt", afterRequest: line({ ...largeRequest, timestamp: "2026-11-11T06:39:59.000Z" }), reason: "unavailable" },
     { when: "the latest assistant has no usage", afterRequest: line({ ...assistant, message: { role: "assistant" } }), reason: "unavailable" },
@@ -479,7 +479,7 @@ describe("compact_self", () => {
     expect(wakeRequests()).toEqual([]);
   });
 
-  it("at exactly 200000 inputs types /compact into the session's own tab without an interrupt, reports it queued and leaves a wake request", async () => {
+  it("at exactly 300000 inputs types /compact into the session's own tab without an interrupt, reports it queued and leaves a wake request", async () => {
     const { mac, self, session, wakeRequests, wakeRequest } = setup({ session: { sessionId: SESSION }, afterRequest: line({ ...smallRequest, isSidechain: true }) });
 
     const outcome = await self.request();
