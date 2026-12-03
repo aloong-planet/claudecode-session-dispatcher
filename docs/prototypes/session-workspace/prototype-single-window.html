@@ -1,0 +1,281 @@
+<!doctype html>
+<!-- prototype-single-window.md -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>会话工作区</title><script src="../manifest.js"></script><script src="../app-identity.js"></script>
+<style>
+:root{
+  --paper:#fbfafc;--side:#f4f2f6;--card:#fff;--ink:#242228;--muted:#6f6a76;--faint:#9a95a2;
+  --line:#e6e3ea;--purple:#6b4f92;--purple-deep:#523c71;--wash:#ece5f4;--hover:#eae7ee;
+  --green:#2c8a57;--green-wash:#e2f2e8;--amber:#b06a0c;--amber-wash:#fbedd3;
+  --term:#1c1b21;--term-2:#25242b;--edge:#35333c;--output:#e9e7ee;--dim:#928e9c;
+  --t-amber:#ecc07f;--t-green:#9fd4b4;
+  --mono:ui-monospace,SFMono-Regular,Menlo,monospace;
+  --sans:-apple-system,BlinkMacSystemFont,'PingFang SC','Helvetica Neue',sans-serif;
+}
+*{box-sizing:border-box}
+body{margin:0}
+.swdesk-app{height:100dvh;min-height:420px;display:grid;grid-template-columns:52px 272px minmax(0,1fr);background:var(--paper);color:var(--ink);font:14px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+.swdesk-app button,.swdesk-app input{font:inherit}
+.swdesk-app button{cursor:pointer}
+.swdesk-app :focus-visible{outline:2px solid var(--purple);outline-offset:1px}
+.swdesk-app h1,.swdesk-app h2,.swdesk-app p{margin:0}
+
+/* ---------- 侧栏 ---------- */
+.swdesk-nav{min-height:0;display:flex;flex-direction:column;background:var(--side);border-right:1px solid var(--line)}
+.swdesk-top{flex:none;padding:16px 16px 14px;border-bottom:1px solid var(--line)}
+.swdesk-brandrow{display:flex;align-items:center;gap:9px;margin-bottom:5px}
+.swdesk-brandrow h1{font-size:15px;font-weight:650;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.swdesk-mark{flex:none;width:26px;height:26px;border-radius:7px;background:var(--purple);display:grid;place-items:center}
+.swdesk-mark::before{content:"";width:8px;height:8px;border-radius:50%;background:#fff;box-shadow:0 0 0 3px rgba(255,255,255,.28)}
+.swdesk-brand{font-size:14px;font-weight:650;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.swdesk-meta{margin-left:auto;flex:none;font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:1px 8px;background:var(--card)}
+.swdesk-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.swdesk-rail{display:flex;flex-direction:column;align-items:center;gap:4px;padding:12px 0;background:#e9e6ed;border-right:1px solid var(--line)}
+.swdesk-rail .swdesk-mark{margin-bottom:12px}
+.swdesk-railgap{flex:1}
+.swdesk-railbtn{position:relative;width:36px;height:36px;display:grid;place-items:center;border:0;border-radius:9px;background:transparent;color:var(--muted)}
+.swdesk-railbtn:hover{background:rgba(60,40,90,.08);color:var(--ink)}
+.swdesk-railbtn[aria-current=page]{background:var(--card);color:var(--purple);box-shadow:0 0 0 1px var(--line),0 1px 2px rgba(40,30,60,.08)}
+.swdesk-railbtn[aria-current=page]::before{content:"";position:absolute;left:-8px;top:9px;bottom:9px;width:3px;border-radius:0 3px 3px 0;background:var(--purple)}
+.swdesk-summary{display:flex;gap:10px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.swdesk-summary b{color:var(--ink);font-weight:650}
+.swdesk-summary [data-alert=true],.swdesk-summary [data-alert=true] b{color:var(--amber)}
+
+#projects{flex:1;min-height:0;overflow-y:auto;padding:6px 8px 16px}
+.swdesk-project{padding-top:8px}
+.swdesk-project summary{list-style:none;display:flex;align-items:center;gap:6px;padding:5px 8px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:650;color:var(--muted);letter-spacing:.03em;user-select:none}
+.swdesk-project summary::-webkit-details-marker{display:none}
+.swdesk-project summary::before{content:"";width:5px;height:5px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform .15s;margin:0 3px 0 1px}
+.swdesk-project[open] summary::before{transform:rotate(45deg) translate(-1px,-1px)}
+.swdesk-project summary:hover{background:var(--hover);color:var(--ink)}
+.swdesk-project summary small{margin-left:auto;font-size:11px;font-weight:400;letter-spacing:0;color:var(--faint)}
+.swdesk-branch{margin-top:4px}
+.swdesk-branch+.swdesk-branch{margin-top:10px}
+.swdesk-rows{display:grid;gap:1px}
+.swdesk-children{margin:1px 0 0 17px;padding-left:6px;border-left:1px solid var(--line)}
+
+.swdesk-row{width:100%;min-width:0;display:grid;grid-template-columns:8px minmax(0,1fr) auto;align-items:center;gap:0 9px;padding:6px 8px 6px 9px;border:0;border-radius:7px;background:transparent;color:var(--ink);text-align:left}
+.swdesk-row:hover{background:var(--hover)}
+.swdesk-row[aria-pressed=true]{background:var(--card);box-shadow:0 0 0 1px var(--line),0 1px 2px rgba(40,30,60,.06)}
+.swdesk-row[aria-pressed=true] strong{color:var(--purple-deep)}
+.swdesk-rowtext{min-width:0;display:grid}
+.swdesk-row strong{font:500 12.5px/1.45 var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.swdesk-branch>.swdesk-row strong{font-weight:700}
+.swdesk-row small{font-size:11.5px;line-height:1.4;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.swdesk-row[data-s=gone] strong{color:var(--muted)}
+.swdesk-row[data-s=gone] small{color:var(--faint)}
+
+.swdesk-dot{width:8px;height:8px;border-radius:50%;border:1.5px solid #b4b0bb;background:transparent}
+.swdesk-dot[data-s=busy]{border-color:var(--green);background:var(--green);animation:swdesk-pulse 1.8s ease-out infinite}
+.swdesk-dot[data-s=waiting]{border-color:#d98a1c;background:#d98a1c}
+.swdesk-dot[data-s=gone]{border-style:dotted;border-color:#aaa5b1}
+@keyframes swdesk-pulse{0%{box-shadow:0 0 0 0 rgba(44,138,87,.45)}100%{box-shadow:0 0 0 6px rgba(44,138,87,0)}}
+@media(prefers-reduced-motion:reduce){.swdesk-dot{animation:none!important}}
+
+.swdesk-pill{display:inline-flex;align-items:center;gap:6px;font:600 11px/1.6 var(--sans);border-radius:999px;padding:1px 8px;background:#e9e7ec;color:#5b5662;white-space:nowrap}
+.swdesk-pill[data-s=busy]{background:var(--green-wash);color:#236b45}
+.swdesk-pill[data-s=waiting]{background:var(--amber-wash);color:#7d4c0c}
+.swdesk-row .swdesk-pill{font-size:10.5px;padding:0 7px}
+.swdesk-row .swdesk-pill[data-s=idle]{display:none}
+.swdesk-row .swdesk-pill[data-s=busy]{background:transparent;padding:0;color:var(--green);font-weight:500}
+
+/* ---------- 主区域 ---------- */
+.swdesk-content{min-width:0;min-height:0;display:flex;flex-direction:column;gap:12px;padding:16px clamp(12px,2vw,26px) 18px}
+.swdesk-head{position:relative;flex:none;display:flex;align-items:center;justify-content:space-between;gap:14px}
+.swdesk-head>div:first-child{min-width:0;flex:0 0 auto;max-width:60%}
+.swdesk-kicker{font:11.5px/1.5 var(--mono);color:var(--faint);overflow-wrap:anywhere}
+.swdesk-titleline{display:flex;align-items:baseline;gap:4px 12px;flex-wrap:wrap;margin-top:1px}
+.swdesk-head h2{font:650 21px/1.3 var(--mono);letter-spacing:-.02em;overflow-wrap:anywhere}
+.swdesk-task{font-size:14px;color:var(--muted)}
+.swdesk-head .swdesk-pill{flex:none;font-size:12px;padding:3px 11px 3px 9px;}
+
+.swdesk-banner{flex:0 1 auto;min-width:0;margin-left:auto;display:flex;align-items:center;gap:10px;padding:4px 5px 4px 12px;border:1px solid #d9cde8;background:var(--wash);border-radius:9px;color:#4a3962;font-size:13px;animation:swdesk-drop .2s ease-out}
+.swdesk-banner[hidden]{display:none}
+.swdesk-banner #message{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.swdesk-x{flex:none;width:24px;height:24px;border:0;border-radius:6px;background:transparent;color:#7a6a90;font-size:17px;line-height:1;padding:0}
+.swdesk-x:hover{background:#dccfeb;color:#4a3962}
+@keyframes swdesk-drop{from{opacity:0;transform:translateY(-4px)}}
+@media(prefers-reduced-motion:reduce){.swdesk-banner{animation:none}}
+.swdesk-btn{flex:none;background:var(--purple);color:#fff;border:0;border-radius:6px;padding:4px 12px;font-weight:600;font-size:13px}
+.swdesk-btn:hover{background:var(--purple-deep)}
+
+.swdesk-terminal{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;background:var(--term);color:var(--output);border-radius:12px;overflow:hidden;box-shadow:0 0 0 1px var(--edge),0 10px 28px -14px rgba(30,20,50,.45)}
+.swdesk-strip{flex:none;display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 16px;background:var(--term-2);border-bottom:1px solid var(--edge);font:11px/1.6 var(--mono);color:var(--dim)}
+.swdesk-strip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.swdesk-log{flex:1;overflow:auto;padding:18px 20px 12px;font:13.5px/1.7 var(--mono);scrollbar-color:#4a4753 transparent}
+.swdesk-log:focus-visible{outline-offset:-3px}
+.swdesk-line{position:relative;margin:0 0 8px;padding-left:22px;white-space:pre-wrap;overflow-wrap:anywhere;max-width:92ch}
+.swdesk-line[data-kind=note]{color:var(--dim);font-size:12.5px}
+.swdesk-line[data-kind=input]{color:var(--t-green);margin-top:14px}
+.swdesk-line[data-kind=input]::before{content:"❯";position:absolute;left:2px;font-weight:700}
+.swdesk-line[data-kind=prompt]{color:var(--t-amber);background:rgba(236,192,127,.09);border:1px solid rgba(236,192,127,.28);border-radius:8px;padding:9px 14px 9px 36px;margin:14px 0 10px;width:fit-content;max-width:100%}
+.swdesk-line[data-kind=prompt]::before{content:"?";position:absolute;left:12px;top:11px;width:16px;height:16px;border-radius:50%;background:var(--t-amber);color:var(--term);font:700 11px/16px var(--sans);text-align:center}
+.swdesk-empty{height:100%;display:grid;place-content:center;justify-items:center;gap:10px;text-align:center;padding:20px;color:var(--dim);font:13px/1.6 var(--sans)}
+.swdesk-empty::before{content:"";width:34px;height:34px;border-radius:50%;border:1.5px dotted #6a6674}
+.swdesk-empty strong{color:var(--output);font-weight:600;font-size:14px}
+
+.swdesk-form{flex:none;display:flex;gap:10px;align-items:center;margin:0 12px 12px;padding:5px 5px 5px 14px;background:var(--term-2);border:1px solid var(--edge);border-radius:9px}
+.swdesk-form:focus-within{border-color:#7d6a9c}
+.swdesk-form::before{content:"❯";color:var(--t-green);font:700 13.5px var(--mono)}
+.swdesk-form input{flex:1;min-width:0;background:transparent;color:var(--output);border:0;padding:6px 0;font:13.5px/1.5 var(--mono);outline:none}
+.swdesk-app .swdesk-form input:focus-visible{outline:none}
+.swdesk-form input::placeholder{color:#7c7886}
+.swdesk-form button{flex:none;background:var(--purple);color:#fff;border:0;padding:6px 14px;border-radius:6px;font-size:13px;font-weight:600}
+.swdesk-form button:hover{background:#7a5ca5}
+.swdesk-form button:disabled{background:#3a3743;color:#85818f;cursor:default}
+.swdesk-form:has(input:disabled)::before{color:#5f5b69}
+
+/* ---------- 窄窗口 ---------- */
+@media(max-width:760px){
+  .swdesk-app{grid-template-columns:44px minmax(150px,34%) minmax(0,1fr)}
+  .swdesk-railbtn{width:32px;height:32px}
+  .swdesk-top{padding:10px 10px 8px}
+  .swdesk-meta{display:none}
+  #projects{padding:4px 4px 12px}
+  .swdesk-row{gap:0 7px;padding:6px 6px 6px 7px}
+  .swdesk-row .swdesk-pill[data-s=busy]{display:none}
+  .swdesk-children{margin-left:10px;padding-left:4px}
+  .swdesk-content{padding:12px 10px;gap:10px}
+  .swdesk-head h2{font-size:17px}
+  .swdesk-head>div:first-child{flex:1 1 auto;max-width:none}
+  .swdesk-banner{position:absolute;z-index:2;top:calc(100% + 18px);left:8px;right:8px;box-shadow:0 8px 24px -6px rgba(0,0,0,.55);background:#f6f1fb}
+  .swdesk-banner #message{white-space:normal}
+  .swdesk-log{padding:12px 12px 8px;font-size:12.5px}
+  .swdesk-form{margin:0 8px 8px}
+}
+@media(max-width:480px){
+  .swdesk-row small,.swdesk-project summary small,.swdesk-strip span+span{display:none}
+  .swdesk-row .swdesk-pill{display:none}
+  .swdesk-task{font-size:13px}
+}
+
+/* ---------- 新建主会话 ---------- */
+:root{--danger:#b3261e;--amber-dot:#d98a1c;--btn-off:#cfc8da}
+/* 22 px box: the rail's 36 px and the notice's 24 px buttons both make the title row taller */
+.swdesk-add{flex:none;width:22px;height:22px;display:grid;place-items:center;padding:0;border:0;border-radius:6px;background:transparent;color:var(--muted)}
+.swdesk-add:hover{background:var(--hover);color:var(--ink)}
+.swdesk-add[aria-expanded=true]{background:var(--card);color:var(--purple);box-shadow:0 0 0 1px var(--line)}
+.swdesk-head[hidden],.swdesk-terminal[hidden],.swdesk-create[hidden]{display:none}
+.swdesk-emptyroster{margin:28px 12px;display:grid;gap:4px;text-align:center;color:var(--muted);font-size:12.5px}
+.swdesk-emptyroster strong{color:var(--ink);font-size:13px;font-weight:600}
+.swdesk-create{flex:1;min-height:0;overflow:auto;display:grid;place-items:center;padding:24px 16px;border:1px dashed #d6d1dd;border-radius:12px;background:var(--side)}
+.swdesk-card{width:min(100%,460px);display:grid;gap:16px;padding:22px 24px;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 1px 2px rgba(40,30,60,.06),0 12px 32px -18px rgba(40,30,60,.35)}
+.swdesk-cardtitle{font:650 17px/1.35 var(--sans)}
+.swdesk-cardhint{margin-top:4px;font-size:13px;color:var(--muted)}
+.swdesk-field{display:grid;gap:6px;min-width:0}
+.swdesk-label{font-size:12px;font-weight:600;color:var(--muted)}
+.swdesk-pick{display:flex;align-items:center;gap:8px;min-width:0;padding:5px 5px 5px 12px;border:1px solid var(--line);border-radius:8px;background:var(--paper)}
+.swdesk-path{flex:1;min-width:0;font:12.5px/1.5 var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.swdesk-path[data-empty=true]{color:var(--faint);font-family:var(--sans)}
+.swdesk-ghost{flex:none;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:6px;padding:4px 12px;font-size:13px;font-weight:500}
+.swdesk-ghost:hover{background:var(--hover)}
+.swdesk-help{font-size:12px;color:var(--muted)}
+.swdesk-help b{color:var(--ink);font-weight:600}
+.swdesk-field input{width:100%;min-width:0;padding:7px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font:13.5px/1.5 var(--mono)}
+.swdesk-field input[aria-invalid=true]{border-color:var(--danger)}
+.swdesk-error{font-size:12px;color:var(--danger)}
+.swdesk-actions{display:flex;justify-content:flex-end;gap:8px}
+.swdesk-actions .swdesk-btn{padding:6px 16px}
+.swdesk-btn:disabled,.swdesk-btn:disabled:hover{background:var(--btn-off);cursor:default}
+.swdesk-tools{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.swdesk-tool{display:grid;grid-template-columns:8px auto 1fr;align-items:center;gap:6px 10px;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--paper)}
+.swdesk-tool b{font-weight:600}
+.swdesk-tooldot{width:8px;height:8px;border-radius:50%;background:var(--green)}
+.swdesk-tool[data-ok=false] .swdesk-tooldot{background:var(--amber-dot)}
+.swdesk-toolstate{justify-self:end;font-size:12px;color:var(--muted)}
+.swdesk-tool[data-ok=false] .swdesk-toolstate{color:var(--amber);font-weight:600}
+.swdesk-toolfix{grid-column:2/-1;display:flex;align-items:center;gap:8px;min-width:0}
+.swdesk-toolfix code{flex:1;min-width:0;padding:4px 8px;border-radius:6px;background:var(--term);color:var(--output);font:12px/1.6 var(--mono);overflow-x:auto;white-space:nowrap}
+.swdesk-recheck{font-size:12px;color:var(--amber)}
+@media(max-width:760px){.swdesk-add{margin-left:auto}.swdesk-create{padding:12px 8px}.swdesk-card{padding:16px}}
+</style></head><body><div class="swdesk-app"><nav class="swdesk-rail" aria-label="主导航"><span class="swdesk-mark" title="Session Dispatcher" aria-hidden="true"></span><b class="swdesk-brand swdesk-sr">Session Dispatcher</b><button type="button" class="swdesk-railbtn" aria-current="page" aria-label="会话工作区" title="会话工作区"><svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><path d="M6 8l2.5 2L6 12M10.5 12.5h3.5"/></svg></button><button type="button" class="swdesk-railbtn" aria-label="项目" title="项目（占位）"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /></svg></button><button type="button" class="swdesk-railbtn" aria-label="搜索" title="搜索（占位）"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34" /><circle cx="11" cy="11" r="8" /></svg></button><span class="swdesk-railgap"></span><button type="button" class="swdesk-railbtn" aria-label="设置" title="设置（占位）"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" /><circle cx="12" cy="12" r="3" /></svg></button></nav><nav class="swdesk-nav" aria-label="会话"><header class="swdesk-top"><div class="swdesk-brandrow"><h1>会话工作区</h1><span class="swdesk-meta">本机会话</span><button type="button" class="swdesk-add" id="create" aria-label="新建主会话" title="新建主会话" aria-expanded="false"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14" /><path d="M12 5v14" /></svg></button></div><span id="summary" class="swdesk-summary"></span></header><div id="projects"></div></nav><main class="swdesk-content"><header class="swdesk-head" id="head"><div><div id="crumb" class="swdesk-kicker" aria-label="当前会话位置"><span id="ancestors"></span> /</div><div class="swdesk-titleline"><h2 id="name"></h2><span id="task" class="swdesk-task"></span></div></div><div id="notice" class="swdesk-banner" aria-live="polite" hidden><span id="message"></span><button type="button" class="swdesk-btn" id="restore">恢复所有项目</button><button type="button" class="swdesk-x" id="dismiss" aria-label="关闭提示">×</button></div><span class="swdesk-pill" id="status"></span></header><section class="swdesk-terminal" id="terminal" aria-label="模拟终端"><div class="swdesk-log" id="output" tabindex="0"></div><form class="swdesk-form" id="form"><input id="input" aria-label="当前会话的模拟输入" autocomplete="off"><button id="send">发送</button></form></section><section class="swdesk-create" id="create-panel" aria-label="新建主会话" hidden><div class="swdesk-card" id="create-card"></div></section></main></div>
+<div data-demo-harness><span class="dh-tag">Demo ·</span><div class="dh-group"><span class="dh-title">工作区</span><div class="dh-opts" data-demo="workspace"><button type="button" class="dh-opt" data-v="full" aria-pressed="true">有会话</button><button type="button" class="dh-opt" data-v="empty" aria-pressed="false">空工作区</button></div></div><div class="dh-group"><span class="dh-title">本机工具</span><div class="dh-opts" data-demo="machine"><button type="button" class="dh-opt" data-v="ok" aria-pressed="true">齐全</button><button type="button" class="dh-opt" data-v="tmux" aria-pressed="false">缺 tmux</button><button type="button" class="dh-opt" data-v="claude" aria-pressed="false">缺 Claude Code</button><button type="button" class="dh-opt" data-v="both" aria-pressed="false">都缺</button></div></div><div class="dh-group"><span class="dh-title">选择的文件夹</span><div class="dh-opts" data-demo="pick"><button type="button" class="dh-opt" data-v="worktree" aria-pressed="true">atlas 的 worktree</button><button type="button" class="dh-opt" data-v="other" aria-pressed="false">另一个 atlas 仓库</button><button type="button" class="dh-opt" data-v="plain" aria-pressed="false">普通文件夹</button></div></div><div class="dh-group dh-actions"><span class="dh-title">模拟</span><div class="dh-acts"><button type="button" class="dh-act" id="reset">初始状态</button><button type="button" class="dh-act" id="reopen">重开 App</button><button type="button" class="dh-act" id="reboot">电脑重启</button></div></div><p class="dh-note">工作区、本机工具、选择的文件夹和三个模拟动作都是演示用：产品里分别由已保存的名册、本机实际安装情况、macOS 文件夹选择窗口和真实进程状态决定，App 内没有这些开关。本机工具只在打开 App（初始状态、重开 App）和点「重新检测」时检测。</p></div><script src="../demo-harness.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const labels={idle:'空闲',busy:'工作中',waiting:'等你处理',gone:'已离线'};
+const samples=[
+ ['dispatcher','调度与派工','idle','saved',[['note','09:40  工作区 atlas'],['input','把搜索回归和发布说明分给两个 worker。'],['text','已分派：worker-01 检查搜索回归，worker-02 整理发布说明。'],['note','09:46  worker-02 正在等待确认。']]],
+ ['worker-01','搜索回归','busy','saved',[['note','09:41  收到 dispatcher 的任务'],['input','检查筛选后结果列表的键盘导航。'],['text','正在检查焦点是否跟随选中行。'],['note','运行用例：筛选结果 / 键盘导航']]],
+ ['worker-02','发布说明','waiting','saved',[['note','09:42  收到 dispatcher 的任务'],['input','根据本轮变更整理发布说明。'],['text','已整理出两项用户可见变更，准备写入发布说明。'],['prompt','允许修改 CHANGELOG.md 吗？'],['note','输入「允许」或「拒绝」回复此模拟提示。']]],
+ ['worker-03','备用工位','idle','empty',[['note','尚未收到任务。']]],
+ ['worker-regression-archive','历史回归记录','gone','missing',[]]
+];
+const seed=[
+ {project:'atlas',repo:'~/work/atlas',title:'dispatcher',rows:samples},
+ {project:'atlas',repo:'~/work/atlas',title:'dispatcher-qa',rows:[['dispatcher-qa','验收调度','idle','saved',[['text','等待桌面端的验收报告。']]],['worker-01','键盘验收','busy','saved',[['text','逐项检查弹窗的焦点顺序。']]],['worker-02','导航验收','idle','saved',[['text','已完成侧栏导航验收。']]]]},
+ {project:'harbor',repo:'~/work/harbor',title:'dispatcher',rows:[['dispatcher','发布调度','busy','saved',[['text','正在汇总离线包的检查结果。']]],['worker-01','离线安装包','busy','saved',[['text','检查安装包中的字体与语言资源。']]],['worker-02','签名核验','idle','saved',[['text','已完成签名核验，等待下一项任务。']]]]}
+];
+// What the macOS folder picker returns; repo is the main checkout of a Git repository, or the folder itself
+const picks={worktree:{path:'~/worktrees/atlas/search-fix',repo:'~/work/atlas',git:true},other:{path:'~/oss/atlas',repo:'~/oss/atlas',git:true},plain:{path:'~/notes/release-research',repo:'~/notes/release-research',git:false}};
+const machines={ok:{tmux:true,claude:true},tmux:{tmux:false,claude:true},claude:{tmux:true,claude:false},both:{tmux:false,claude:false}};
+const tools=[['tmux','tmux'],['claude','Claude Code']];
+const demo={workspace:'full',machine:'ok',pick:'worktree'};
+let groups,sessions,selected,stage,notice,detected,creating,draft,recheckNote;const folded=new Set();
+function detect(){detected={...machines[demo.machine]}}
+function missingTools(){return tools.filter(([k])=>!detected[k]).map(([,label])=>label)}
+function resetWorkspace(){groups=demo.workspace==='full'?seed.map(g=>({...g})):[];sessions=groups.flatMap(g=>g.rows.map(([name,task,state,saved,log],i)=>({group:g,main:i===0,name,task,state,saved,log:[...log],draft:'',restored:false})));selected=sessions.length?2:-1;folded.clear();stage='live';notice='';creating=false;draft={folder:null,name:''};recheckNote='';detect();render()}
+function base(path){return path.split('/').pop()}
+function projectFor(pick){const same=groups.find(g=>g.repo===pick.repo);if(same)return{name:same.project,joined:true};const b=base(pick.repo),names=new Set(groups.map(g=>g.project));if(!names.has(b))return{name:b};let n=2;while(names.has(`${b}-${n}`))n++;return{name:`${b}-${n}`,clash:b}}
+function defaultName(project){const taken=new Set(groups.filter(g=>g.project===project).map(g=>g.title));if(!taken.has('dispatcher'))return'dispatcher';let n=2;while(taken.has(`dispatcher-${n}`))n++;return`dispatcher-${n}`}
+function nameError(){if(!draft.folder)return'';const v=draft.name.trim(),p=projectFor(draft.folder).name;if(!v)return'请输入名称。';return groups.some(g=>g.project===p&&g.title===v)?`${p} 已有名为 ${v} 的主会话。`:''}
+function reason(s){return s.saved==='empty'?'没有需要恢复的对话，工位保留。':s.saved==='missing'?'找不到原对话记录，无法恢复。':'进程已结束，可恢复上次对话。'}
+function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n}
+function button(cls,text,onclick){const b=el('button',cls,text);b.type='button';b.onclick=onclick;return b}
+function line(kind,text){const p=el('p','swdesk-line',text);p.dataset.kind=kind;$('output').append(p)}
+function stateLabel(s){return stage==='restored'&&s.state==='gone'?(s.saved==='empty'?'已跳过':'恢复失败'):labels[s.state]}
+function stat(n,text,alert){const s=el('span');s.dataset.alert=String(!!alert);s.append(el('b','',n),' '+text);return s}
+function render(){const empty=!sessions.length,showCreate=creating||empty,online=sessions.filter(s=>s.state!=='gone').length,waiting=sessions.filter(s=>s.state==='waiting').length;
+$('summary').replaceChildren(stat(online,'在线'),stat(waiting,'等待处理',waiting>0));$('create').setAttribute('aria-expanded',String(showCreate));
+const tree=$('projects');tree.replaceChildren();
+if(empty){const e=el('div','swdesk-emptyroster');e.append(el('strong','','还没有项目'),el('span','','新建的主会话会按项目列在这里。'));tree.append(e)}
+for(const project of new Set(groups.map(g=>g.project))){const section=el('details','swdesk-project');section.open=!folded.has(project);section.ontoggle=()=>{if(section.isConnected)section.open?folded.delete(project):folded.add(project)};
+ const branches=groups.filter(g=>g.project===project),head=el('summary','',project);head.append(el('small','',`${branches.length} 个主会话`));section.append(head);
+ for(const group of branches){const branch=el('div','swdesk-branch'),children=el('div','swdesk-rows swdesk-children');
+  for(const s of sessions.filter(s=>s.group===group)){const i=sessions.indexOf(s),b=el('button','swdesk-row');b.type='button';b.dataset.s=s.state;b.title=`${s.name} · ${s.task}`;
+   b.setAttribute('aria-pressed',String(i===selected&&!showCreate));b.setAttribute('aria-label',`${project} / ${group.title}${s.main?'':' / '+s.name} · ${s.task} · ${labels[s.state]}`);
+   const dot=el('span','swdesk-dot'),text=el('span','swdesk-rowtext'),pill=el('span','swdesk-pill',stateLabel(s));dot.dataset.s=pill.dataset.s=s.state;
+   text.append(el('strong','',s.name),el('small','',s.task));b.append(dot,text,pill);
+   b.onclick=()=>{selected=i;creating=false;render();tree.querySelector('[aria-pressed=true]').focus({preventScroll:true})};(s.main?branch:children).append(b)}
+  branch.append(children);section.append(branch)}
+ tree.append(section)}
+$('head').hidden=$('terminal').hidden=showCreate;$('create-panel').hidden=!showCreate;
+if(showCreate){renderCreate(empty);return}
+const active=sessions[selected];
+$('ancestors').textContent=active.main?active.group.project:`${active.group.project} / ${active.group.title}`;$('name').textContent=active.name;$('task').textContent=active.task;
+const dot=el('span','swdesk-dot');dot.dataset.s=active.state;$('status').replaceChildren(dot,stateLabel(active));$('status').dataset.s=active.state;
+$('notice').hidden=!notice&&stage!=='cold';$('message').textContent=$('message').title=notice;$('message').hidden=$('dismiss').hidden=!notice;$('restore').hidden=stage!=='cold';
+const live=active.state!=='gone';$('output').replaceChildren();
+if(live){active.log.forEach(([k,t])=>line(k,t))}else{const e=el('div','swdesk-empty');e.append(el('strong','',stateLabel(active)),el('span','',reason(active)));$('output').append(e)}
+$('input').disabled=$('send').disabled=!live;$('input').placeholder=live?`输入到 ${active.name}…`:'会话未连接';$('input').value=active.draft;}
+function renderCreate(empty){const card=$('create-card'),head=el('div'),actions=el('div','swdesk-actions'),missing=missingTools();card.replaceChildren();
+if(!empty)actions.append(button('swdesk-ghost','取消',()=>{creating=false;render()}));
+if(missing.length){head.append(el('h2','swdesk-cardtitle','启动前需要安装'),el('p','swdesk-cardhint','新建主会话需要本机装有 tmux 和 Claude Code。App 不会替你安装。'));
+ const list=el('ul','swdesk-tools');
+ for(const [k,label] of tools){const li=el('li','swdesk-tool');li.dataset.ok=String(detected[k]);li.append(el('span','swdesk-tooldot'),el('b','',label),el('span','swdesk-toolstate',detected[k]?'已安装':'未找到'));
+  if(!detected[k]){const fix=el('div','swdesk-toolfix');if(k==='tmux'){const copy=button('swdesk-ghost','复制',()=>{copy.textContent='已复制';setTimeout(()=>{copy.textContent='复制'},1500)});fix.append(el('code','','brew install tmux'),copy)}else fix.append(el('span','swdesk-help','按 Claude Code 官方安装说明安装，确认终端里能运行 claude。'));li.append(fix)}
+  list.append(li)}
+ const note=el('p','swdesk-recheck',recheckNote);note.setAttribute('aria-live','polite');note.hidden=!recheckNote;
+ actions.append(button('swdesk-btn','重新检测',()=>{detect();const still=missingTools();recheckNote=still.length?`已重新检测：仍未找到 ${still.join('、')}。`:'';render()}));
+ card.append(head,list,note,actions);return}
+head.append(el('h2','swdesk-cardtitle','新建主会话'),el('p','swdesk-cardhint','在所选文件夹启动一个 dispatcher，它会为任务开启自己的 worker。'));
+const folder=el('div','swdesk-field'),pick=el('div','swdesk-pick'),path=el('span','swdesk-path',draft.folder?draft.folder.path:'尚未选择文件夹'),start=button('swdesk-btn','启动',startDispatcher);path.dataset.empty=String(!draft.folder);
+pick.append(path,button('swdesk-ghost',draft.folder?'更换…':'选择…',()=>{draft.folder=picks[demo.pick];draft.name=defaultName(projectFor(draft.folder).name);render();const input=$('dname');input.focus();input.select()}));
+folder.append(el('span','swdesk-label','文件夹'),pick);card.append(head,folder);
+if(draft.folder){const p=projectFor(draft.folder),help=el('p','swdesk-help');help.append('项目：',el('b','',p.name),' · '+(p.joined?'加入已有项目（同一 Git 仓库）':p.clash?`已有另一个 ${p.clash}，自动编号`:draft.folder.git?'Git 仓库':'普通文件夹'));folder.append(help);
+ const field=el('label','swdesk-field'),input=el('input'),err=el('span','swdesk-error');input.id='dname';input.value=draft.name;input.autocomplete='off';input.spellcheck=false;err.id='dname-error';err.setAttribute('aria-live','polite');input.setAttribute('aria-describedby','dname-error');
+ input.oninput=()=>{draft.name=input.value;syncName(input,err,start)};input.onkeydown=e=>{if(e.key==='Enter'&&!start.disabled)startDispatcher()};
+ field.append(el('span','swdesk-label','名称'),input,err);card.append(field);syncName(input,err,start)}else start.disabled=true;
+actions.append(start);card.append(actions)}
+function syncName(input,err,start){const m=nameError();err.textContent=m;err.hidden=!m;input.setAttribute('aria-invalid',String(!!m));start.disabled=!!m}
+function startDispatcher(){if(!draft.folder||nameError())return;const p=projectFor(draft.folder),name=draft.name.trim(),g={project:p.name,repo:draft.folder.repo,title:name,rows:[]};groups.push(g);
+sessions.push({group:g,main:true,name,task:base(draft.folder.path),state:'idle',saved:'empty',log:[['note',`已在 ${draft.folder.path} 启动 ${name}`],['text','等待你的第一条指令。']],draft:'',restored:false});
+selected=sessions.length-1;creating=false;folded.delete(p.name);draft={folder:null,name:''};render();$('input').focus()}
+$('create').onclick=()=>{if(!creating&&sessions.length){creating=true;draft={folder:null,name:''};recheckNote='';render()}$('create-card').querySelector('button:not(:disabled)').focus()};
+$('input').oninput=e=>{sessions[selected].draft=e.target.value};$('form').onsubmit=e=>{e.preventDefault();const s=sessions[selected],v=s.draft.trim();if(!v||s.state==='gone')return;s.log.push(['input',v]);if(s.state==='waiting'&&['允许','拒绝'].includes(v)){s.state=v==='允许'?'busy':'idle';s.log.push(['note',v==='允许'?'已收到确认，继续整理发布说明。':'已取消本次修改。'])}else{s.log.push(['note','模拟输入已收到；未执行命令。'])}s.draft='';render();$('output').scrollTop=$('output').scrollHeight;$('input').focus()};
+$('reset').onclick=resetWorkspace;$('dismiss').onclick=()=>{notice='';render()};
+$('reopen').onclick=()=>{detect();recheckNote='';if(sessions.length){const count=sessions.filter(s=>s.state!=='gone').length;notice=count?`已接回 ${count} 个仍在运行的会话，没有新建进程。`:'没有仍在运行的进程，可从此前保存的对话恢复。'}render()};
+$('reboot').onclick=()=>{if(!sessions.length){render();return}stage='cold';sessions.forEach(s=>{s.state='gone';s.restored=false;s.draft=''});notice='电脑已重启，原进程已结束。可恢复主会话和有记录的 worker。';render()};
+$('restore').onclick=()=>{if(stage!=='cold')return;for(const s of sessions){if(s.saved!=='saved')continue;s.restored=true;s.state='idle';s.log.push(['note','已在新进程中恢复原对话；等待下一条输入，未重发上次任务。'])}stage='restored';const total=f=>sessions.filter(f).length;notice=`已恢复 ${total(s=>s.main&&s.restored)} 个主会话和 ${total(s=>!s.main&&s.restored)} 个 worker · ${total(s=>s.saved==='empty')} 个空工位跳过 · ${total(s=>s.saved==='missing')} 个缺少记录。`;render()};
+for(const group of document.querySelectorAll('[data-demo]'))group.addEventListener('click',e=>{const b=e.target.closest('.dh-opt');if(!b)return;demo[group.dataset.demo]=b.dataset.v;for(const o of group.children)o.setAttribute('aria-pressed',String(o===b));if(group.dataset.demo==='workspace')resetWorkspace()});
+resetWorkspace();
+</script>
+</body></html>

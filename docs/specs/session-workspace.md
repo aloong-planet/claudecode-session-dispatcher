@@ -1,0 +1,91 @@
+# Session workspace
+
+> Related: [ADR-0001 — Interactive worker sessions in Terminal windows](../adr/0001-interactive-terminal-worker-sessions.md) governs the separate Terminal.app pool.
+
+> Pending: the desktop app can start a dispatcher session, display and control its worker sessions, and recover its groups after a host restart.
+
+## Problem Statement
+
+The owner needs to see which of several projects' sessions needs attention, take over the right conversation, and recover unfinished work without manually reconstructing a collection of windows.
+
+## Solution
+
+One desktop window presents the owner's projects, dispatcher sessions and worker sessions beside an interactive terminal. A saved roster lets the owner return to running sessions or bring back unfinished conversations.
+
+## User Stories
+
+### session-workspace::US-001 Start a dispatcher from the app
+
+As the owner, I can start work from a folder even when my workspace has no sessions yet.
+
+- session-workspace::US-001/AC-01: With tmux and Claude Code available, the owner chooses a folder and confirms a dispatcher name, prefilled with `dispatcher` or, when the project already has a dispatcher of that name, `dispatcher-<n>` with the smallest unused `n` from 2. The dispatcher's interactive terminal then opens in that folder and the dispatcher is listed under its project. The owner need not open Terminal.app.
+- session-workspace::US-001/AC-02: The app looks for tmux and Claude Code when it opens and when the owner chooses **Recheck**. While either is missing, the creation card shows, in place of folder and name, both tools with their state and, for a missing one, how to install it: for tmux the command `brew install tmux` with a copy button, for Claude Code a pointer to its official installation instructions. The card then offers **Recheck** and no **Start**; a recheck that still finds a tool missing names the tools still missing. The app installs nothing.
+- session-workspace::US-001/AC-03: An empty name, or a name that another dispatcher of the same project already has, is refused before anything starts, with the reason shown below the name field and **Start** unavailable.
+- session-workspace::US-001/AC-05: Creating a dispatcher happens in the terminal area: the detail header and terminal give way to one creation card. In a workspace with no sessions the roster says there are no projects yet and the card is shown without **Cancel**. Otherwise the roster header's new-dispatcher button, with the Lucide `plus` icon, opens the card; while it is open no roster row is shown as selected. **Cancel** returns to the session that was selected; choosing a row shows that row's session.
+- session-workspace::US-001/AC-06: The card asks for a folder through the macOS folder picker. Once one is chosen, the card shows its path, the project it belongs to and whether that is an existing project it joins, a Git repository, a renamed project under session-workspace::REQ-001/AC-03 or a plain folder, and the name field of session-workspace::US-001/AC-01. **Start** is unavailable until a folder is chosen; Return in a valid name field starts the dispatcher, which is then selected.
+- session-workspace::US-001/AC-04: The app passes no model or permission mode to a dispatcher it starts, so Claude Code applies the owner's own defaults; creating a dispatcher offers no such options.
+
+### session-workspace::US-002 Observe and take over the right session
+
+As the owner, I can see the workers of multiple dispatchers and interact with one without disturbing the others.
+
+- session-workspace::US-002/AC-01: The workspace has a left navigation rail, a roster grouped by project and then dispatcher, and one terminal detail area. The roster header shows the counts of online sessions and sessions waiting for input across the workspace. Collapsing a project hides its rows without changing the selected session.
+- session-workspace::US-002/AC-02: At desktop width, a session row shows its name, its conversation title and its state. The conversation title is the one Claude Code generated for the session's current conversation, or the session's folder name until there is one. Idle has a hollow dot, busy a green dot and text, and waiting or unavailable sessions a labelled state. At widths of 760 px or less the busy text is omitted; at 480 px or less row subtitles and state labels are omitted. The selected session's state remains visible in the detail header.
+- session-workspace::US-002/AC-03: Selecting a dispatcher or worker shows its project and, for a worker, its owning dispatcher above the session name and conversation title. The terminal shows that session's output. Switching between identically named workers changes both the displayed conversation and the input destination; it neither interrupts the other session nor submits its pending input.
+- session-workspace::US-002/AC-04: A pending prompt is visible in its terminal. An offline selection shows its reason instead of a live prompt and accepts no input.
+
+### session-workspace::US-003 Reattach or recover the workspace
+
+As the owner, I can return to work without recreating projects and assigning each worker to its dispatcher by hand.
+
+- session-workspace::US-003/AC-01: Closing the app does not terminate its dispatcher or worker sessions. Reopening connects to surviving sessions without starting duplicates.
+- session-workspace::US-003/AC-02: After a host restart, the saved projects, dispatcher groups and worker slots are visible before any session is restarted. Opening the app alone does not relaunch ended sessions.
+- session-workspace::US-003/AC-03: One **Restore all projects** action handles the groups. It reuses live sessions; for an ended dispatcher it resumes that dispatcher's saved conversation and restores its role before bringing back its workers. A restored worker can report to its own dispatcher.
+- session-workspace::US-003/AC-04: A worker with recorded work resumes its own saved conversation in its working directory. An empty slot remains on the roster and is reported as skipped. A missing transcript is reported against its session; a fresh conversation does not count as a successful restore.
+- session-workspace::US-003/AC-05: If a dispatcher cannot be restored, the result identifies the failed dispatcher and defers that group's worker recoveries. Other groups remain eligible for restoration.
+- session-workspace::US-003/AC-06: Recovering a conversation sends no work to it and does not replay a task or command interrupted by shutdown.
+- session-workspace::US-003/AC-07: The workspace notice shares the detail header at desktop width and overlays the top of the terminal at widths of 760 px or less. Dismissing the explanation while recovery is pending leaves **Restore all projects** reachable. The result distinguishes recovered conversations, skipped slots and failures.
+
+## Functional Requirements
+
+### session-workspace::REQ-001 Project grouping
+
+- session-workspace::REQ-001/AC-01: Worktrees of the same local Git repository appear under one sidebar project, named after the folder of the repository's main checkout whichever worktree a dispatcher starts in. Each dispatcher's working directory remains the folder from which it was started.
+- session-workspace::REQ-001/AC-02: A selected folder outside a Git repository is itself a project, named after that folder. Launching a dispatcher there does not require Git initialization.
+- session-workspace::REQ-001/AC-03: When another project already has the name a new project would get, the new project is named `<name>-<n>` with the smallest unused `n` from 2. A project keeps its name for as long as it is on the roster.
+
+### session-workspace::REQ-002 Dispatcher ownership
+
+- session-workspace::REQ-002/AC-01: Each dispatcher manages its own worker roster, including when another dispatcher runs in the same directory. Slot names are unique within one roster; the same slot name may appear under different dispatchers. Addressing, resetting, closing or restoring one group's worker does not affect another group's.
+- session-workspace::REQ-002/AC-03: The Claude Code session name of an app-managed session is `<project>.<dispatcher>` for a dispatcher and `<project>.<dispatcher>.<slot>` for a worker, for example `atlas.dispatcher-qa.worker-01`, where `<project>` is its project's sidebar name. The sidebar and detail header show the dispatcher or slot name alone. A cross-session message addressed by one group's sessions reaches no session of another group.
+- session-workspace::REQ-002/AC-02: Workers are created by the dispatcher. A worker it opens appears under that dispatcher without the owner manually creating or assigning a worker in the sidebar.
+
+## Constraints
+
+### session-workspace::CON-001 Desktop stack
+
+- session-workspace::CON-001/AC-01: The desktop app runs on macOS, uses Tauri with a Rust backend, and hosts app-managed interactive sessions in local tmux.
+- session-workspace::CON-001/AC-02: The frontend uses the owner's React UIKit. Missing reusable UI components belong in that kit rather than a parallel app-specific component library.
+
+### session-workspace::CON-002 Separate from Terminal.app (direct acceptance)
+
+Opening, using or restoring the desktop workspace does not import, adopt, rewrite or close sessions or rosters of the Terminal.app pool.
+
+## Failure modes and boundaries
+
+| Situation | Governing condition |
+|---|---|
+| Two same-named workers have the same working directory and different dispatchers | session-workspace::REQ-002/AC-01; session-workspace::US-002/AC-03 |
+| The UI returns, but only some original processes still run | session-workspace::US-003/AC-01; session-workspace::US-003/AC-03 |
+| The saved group has an empty slot, missing worker transcript or missing dispatcher conversation | session-workspace::US-003/AC-04; session-workspace::US-003/AC-05 |
+| The owner dismisses the only visible recovery explanation before restoring | session-workspace::US-003/AC-07 |
+
+## Implementation Decisions
+
+- **Conversation title.** Claude Code writes records `{"type": "ai-title", "aiTitle": <title>, "sessionId": <id>}` into a conversation's transcript (the file of [claude-session-pool](claude-session-pool.md), "Facts about Claude Code and Terminal the behaviour rests on", item "Transcript"). The title of session-workspace::US-002/AC-02 is the `aiTitle` of the last such record. Observed in local transcripts of Claude Code 2.1.327; Claude Code does not document this record.
+
+## Out of Scope
+
+- Migrating running Terminal.app processes or importing their old roster: the desktop and Terminal.app pools have different ownership boundaries.
+- Implementing Projects, Search or Settings destinations from the navigation rail: those entries provide visual context for the workspace, not confirmed features of those destinations.
+- Relaunching editors, shell jobs or other machine processes after shutdown: the unit of recovery is the agent conversation.
