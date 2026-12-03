@@ -26,6 +26,11 @@
 // In an interactive session it also keeps the session's activity record, which it writes when Claude Code loads it and
 // at every look (activity.ts).
 //
+// In a dispatcher session it also has Claude Code send the definitions of the pool's tools among a model request's
+// top-level tools, so that the model can call them at once, also in a conversation that began without them; the server
+// declares those tools deferred, as Claude Code takes a mod's placement of a tool only where it differs from its own
+// (measured on 2.1.327).
+//
 // In a dispatcher session it also writes the pool's look record at every look, with what the look found of each slot of
 // the roster, and writes a slot's entry anew when the session's call to `clear`, `open`, `recycle` or `restore` that names
 // the slot has returned, and the whole record when its call to `restore` without names has (pool-look.ts). From what
@@ -37,6 +42,7 @@
 // clear order uses (the watch paths of classic.SessionStart, classic.FileChanged and $.command.run) was measured on 2.1.327.
 
 import { callReturned, callStarted, loadActivity, lookAtActivity, newActivity, turnEnded, turnStarted, writeActivity, type Activity } from "./activity.ts";
+import { compactionRefusal } from "./compaction-limit.ts";
 import { entriesWrittenAfter, lookAtPool, newPoolLook, recordPool, slotsActedOn, takePoolDirectory, type PoolEngine, type PoolLook } from "./pool-look.ts";
 import { actingEnds, actingNow, actingStarts, judgePool, monitorReport, newMonitor, type Monitor, type MonitorEngine } from "./pool-monitor.ts";
 import { lookAtSubagents, reportText, type Watch, type WatchEngine } from "./subagent-watch.ts";
@@ -74,6 +80,7 @@ type Hook<Input, Answer = unknown> = ($: Engine, e: Input, next: (e: Input) => P
 type TurnEnd = { agentId?: string; reason: "answer" | "aborted" | "refusal" | "error" };
 type On = {
   (event: "session.start", hook: Hook<{ isInteractive: boolean }>): void;
+  (event: "tool.describe", matcher: { tool: string }, hook: Hook<{ tool: string }, { isDeferred?: boolean; breakPromptCache?: boolean }>): void;
   /** `next` resolves when the tool has returned; Claude Code tells of calls made side by side before either returns (measured on 2.1.327). */
   (event: "tool.call", hook: Hook<ToolCall>): void;
   (event: "turn.start", hook: Hook<{ agentId?: string }>): void;
@@ -324,6 +331,14 @@ async function answerCall($: Engine, state: State, e: ToolCall, next: (e: ToolCa
     // Without the conversation's ID the mod could not tell a cleared conversation later: the server handles the call.
     return next(e);
   }
+  let tokens: number | undefined;
+  try {
+    tokens = (await $.session.usage()).context.tokens;
+  } catch {
+    // A failed usage read leaves the count unknown.
+  }
+  const refusal = compactionRefusal(tokens);
+  if (refusal !== undefined) return { deny: refusal };
   // A request that stands is for this conversation again, or for one that was cleared since; either way this one takes its place.
   state.request = { sessionId };
   return { result: ANSWER };
@@ -356,6 +371,17 @@ export const register = (on: On): void => {
     pool: newPoolLook(),
     monitor: newMonitor(),
   };
+
+  // claude-session-pool::US-005/AC-06. One hook to a tool: Claude Code matches the tool a matcher names to the exact name,
+  // and one ending in "*" matched none of them; without breakPromptCache a resumed conversation's request left them out
+  // (both measured on 2.1.327).
+  for (const name of ["init", "open", "adopt", "status", "clear", "compact", "close", "recycle", "restore", "release"]) {
+    on("tool.describe", { tool: `mcp__plugin_cc-session-pool_pool__${name}` }, async ($, e, next) => ({
+      ...(await next(e)),
+      isDeferred: false,
+      breakPromptCache: true,
+    }));
+  }
 
   on("classic.SessionStart", async ($, e, next) => {
     const answered = await next(e);

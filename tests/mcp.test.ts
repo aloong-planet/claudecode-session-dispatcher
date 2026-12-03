@@ -16,7 +16,9 @@ import { Pool } from "../src/pool.ts";
 import { SelfCompaction } from "../src/self-compaction.ts";
 import { WakeState } from "../src/wake.ts";
 import { FakeMac } from "./support/fake-mac.ts";
+import { modSetup } from "./support/mod-engine.ts";
 import { writeLookRecord } from "./support/look-record.ts";
+import { modelTurn } from "./support/sessions.ts";
 import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
 
 const fakes: FakeMac[] = [];
@@ -41,7 +43,7 @@ async function connect({ dispatcher } = { dispatcher: true }) {
   mac.hooks = (input, sessionPid) => runHook(input, { state: wake, sessionPid, isAlive: (pid) => mac.processes.isAlive(pid), now: Date.now });
   mac.modWatches = join(home, "state", "clear-orders");
   const attached = mac.addSession({ name: "attached", cwd: directory, pid: ATTACHED_PID, status: "busy" });
-  mac.appendTurnRecord(attached.sessionId!);
+  mac.appendTurnRecord(attached.sessionId!, modelTurn(attached.sessionId!));
   const adapters = {
     sessions: mac.lister,
     terminal: mac.terminal,
@@ -61,14 +63,41 @@ async function connect({ dispatcher } = { dispatcher: true }) {
     return { isError: result.isError === true, text: content.map((part) => part.text).join("\n") };
   };
   const toolNames = async () => (await client.listTools()).tools.map((tool) => tool.name).sort();
-  return { mac, call, directory, home, attached, toolNames };
+  const tools = async () => (await client.listTools()).tools;
+  return { mac, call, directory, home, attached, toolNames, tools, instructions: client.getInstructions() };
 }
 
 describe("the MCP server", () => {
   it("offers a dispatcher session the ten pool tools and compact_self", async () => {
-    const { toolNames } = await connect({ dispatcher: true });
+    const { toolNames, instructions } = await connect({ dispatcher: true });
+    expect(instructions).toContain("mcp__plugin_cc-session-pool_pool__status");
+    expect(instructions).toMatch(/report that pool status is unavailable/i);
 
     expect(await toolNames()).toEqual(["adopt", "clear", "close", "compact", "compact_self", "init", "open", "recycle", "release", "restore", "status"]);
+  });
+
+  // claude-session-pool::US-005/AC-06. Claude Code takes the mod's placement of a tool only where it differs from the one
+  // it gives the tool from the server's declaration (2.1.327); the live check of the requests is in claude-session-pool.live.test.ts.
+  it("has the mod bring every pool tool it offers a dispatcher session into the model's requests, and leaves compact_self as Claude Code places it", async () => {
+    const { tools } = await connect({ dispatcher: true });
+    const { describeTool } = await modSetup();
+
+    const placements = [];
+    for (const tool of await tools()) {
+      // The plugin's entry for the server sets alwaysLoad, so Claude Code defers a tool only where the tool itself says so.
+      const declaredDeferred = tool._meta?.["anthropic/alwaysLoad"] === false;
+      const answer = await describeTool(`mcp__plugin_cc-session-pool_pool__${tool.name}`, declaredDeferred);
+      placements.push({ name: tool.name, declaredDeferred, isDeferred: answer.isDeferred, breakPromptCache: answer.breakPromptCache === true });
+    }
+
+    expect(placements.length).toBe(11);
+    expect(placements).toEqual(
+      placements.map(({ name }) =>
+        name === "compact_self"
+          ? { name, declaredDeferred: false, isDeferred: false, breakPromptCache: false }
+          : { name, declaredDeferred: true, isDeferred: false, breakPromptCache: true },
+      ),
+    );
   });
 
   it("offers any other session compact_self alone, and answers a call to a pool tool with an error", async () => {
@@ -76,11 +105,14 @@ describe("the MCP server", () => {
     mac.addSession({ name: "w1", cwd: directory });
 
     const names = await toolNames();
+    const status = await call("status");
     const cleared = await call("clear", { name: "w1" });
     const closed = await call("close", { name: "w1", force: true });
     const restored = await call("restore", { names: ["w1"] });
 
     expect(names).toEqual(["compact_self"]);
+    expect(status.isError).toBe(true);
+    expect(status.text).toContain("Tool status not found");
     expect(cleared.isError).toBe(true);
     expect(cleared.text).toContain("Tool clear not found");
     expect(closed.isError).toBe(true);

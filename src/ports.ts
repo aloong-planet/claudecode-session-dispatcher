@@ -82,6 +82,11 @@ export interface Transcripts {
   queuedSince(mark: TranscriptMark): string[];
 }
 
+export interface SelfCompactionTranscripts extends Pick<Transcripts, "mark" | "queuedSince"> {
+  /** Input tokens of the latest main assistant request in the current turn, if its usage can be verified. */
+  latestInputTokens(mark: TranscriptMark): number | undefined;
+}
+
 export interface Clock {
   now(): number;
   sleep(ms: number): Promise<void>;

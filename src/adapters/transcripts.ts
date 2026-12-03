@@ -1,5 +1,5 @@
 import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { TranscriptMark, Transcripts } from "../ports.ts";
 
 /** Whether a session's transcript shows a name that was given to it; "unknown" when the transcript cannot be found or read. */
@@ -23,6 +23,40 @@ export class FileTranscripts implements Transcripts {
     } catch {
       return undefined;
     }
+  }
+
+  latestInputTokens(mark: TranscriptMark): number | undefined {
+    let contents: Buffer;
+    try {
+      contents = readFileSync(mark.path);
+    } catch {
+      return undefined;
+    }
+    const sessionId = basename(mark.path, ".jsonl");
+    let request: { at: number; tokens: number } | undefined;
+    // Walk backwards only as far as the input preceding the latest request. An unreadable tail might hide a newer request.
+    for (let end = contents.length; end > 0;) {
+      const start = contents.lastIndexOf("\n", end - 1) + 1;
+      const line = contents.toString("utf8", start, end);
+      end = start - 1;
+      if (!line) continue;
+      const record = parse(line);
+      if (!record || typeof record.type !== "string") return undefined;
+      if (record.isSidechain === true || record.agentId != null) continue;
+      if (record.type === "system" && (record.subtype === "compact_boundary" || record.subtype === "turn_duration")) return undefined;
+      if (record.type !== "assistant" && record.type !== "user") continue;
+      if (record.sessionId !== sessionId || (record.isSidechain !== undefined && record.isSidechain !== false)) return undefined;
+      if (!isRecord(record.message) || record.message.role !== record.type) return undefined;
+      const at = typeof record.timestamp === "string" ? Date.parse(record.timestamp) : NaN;
+      if (!Number.isFinite(at)) return undefined;
+      if (record.type === "user") return request && request.at >= at ? request.tokens : undefined;
+      if (!request) {
+        const tokens = inputTokens(record.message.usage);
+        if (tokens === undefined) return undefined;
+        request = { at, tokens };
+      }
+    }
+    return undefined;
   }
 
   compactedSince(mark: TranscriptMark): boolean {
@@ -91,10 +125,25 @@ function recordsSince(mark: TranscriptMark, word: string): TranscriptRecord[] {
   });
 }
 
+function inputTokens(usage: unknown): number | undefined {
+  if (!isRecord(usage)) return undefined;
+  let total = 0;
+  for (const key of ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]) {
+    const count = usage[key];
+    if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) return undefined;
+    total += count;
+  }
+  return Number.isSafeInteger(total) ? total : undefined;
+}
+
+function isRecord(value: unknown): value is TranscriptRecord {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function parse(line: string): TranscriptRecord | undefined {
   try {
     const record: unknown = JSON.parse(line);
-    return typeof record === "object" && record !== null ? (record as TranscriptRecord) : undefined;
+    return isRecord(record) ? record : undefined;
   } catch {
     return undefined;
   }

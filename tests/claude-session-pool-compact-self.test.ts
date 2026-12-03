@@ -35,7 +35,7 @@ import { FakeMac, type FakeSession } from "./support/fake-mac.ts";
 import { QUIET, hookSetup } from "./support/hook-state.ts";
 import { FROM_SERVER, TOOL, modSetup, type Compaction } from "./support/mod-engine.ts";
 import { callText, readJson, runHookProcess, standIns, withServer } from "./support/plugin-processes.ts";
-import { OTHER_SESSION, SESSION } from "./support/sessions.ts";
+import { OTHER_SESSION, SESSION, modelTurn } from "./support/sessions.ts";
 import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
 
 afterEach(cleanUpTemporaryDirectories);
@@ -56,6 +56,7 @@ const at = (ms: number) => new Date(ms).toISOString();
 type Options = {
   session?: Partial<FakeSession>;
   transcript?: boolean;
+  afterRequest?: string;
   attachedTo?: number;
   /** Whether the plugin's hooks run in the sessions of this Mac. */
   hooksRun?: boolean;
@@ -74,7 +75,7 @@ function setup(options: Options = {}) {
   const wake = new WakeState(stateRoot);
   if (options.hooksRun !== false) mac.hooks = (input, sessionPid) => runHook(input, { state: wake, sessionPid, isAlive: (pid) => mac.processes.isAlive(pid), now: Date.now });
   const session = mac.addSession({ name: "worker", cwd: directory, status: "busy", ...options.session });
-  if (options.transcript !== false) mac.appendTurnRecord(session.sessionId!);
+  if (options.transcript !== false) mac.appendTurnRecord(session.sessionId!, modelTurn(session.sessionId!) + (options.afterRequest ?? ""));
   mac.addSession({ name: "bystander", cwd: directory });
   const self = new SelfCompaction({
     sessionPid: options.attachedTo ?? session.pid!,
@@ -104,8 +105,9 @@ const TURN_IN_PROGRESS = "cc-session-pool: $.session.compact: a turn is in fligh
 const CANCELED = "cc-session-pool: $.session.compact: Compaction canceled.";
 
 describe("a call to compact_self in a session the mod runs in", () => {
-  it("is answered by the mod in the server's place, with what happens next", async () => {
-    const { calls, compactions, prompts } = await modSetup();
+  it("is accepted at exactly 200,000 input tokens, with what happens next", async () => {
+    const { calls, compactions, prompts, usage } = await modSetup();
+    usage.answer = () => Promise.resolve({ context: { tokens: 200_000, window: 1_000_000, percent: 20 } });
 
     const answered = (await calls()) as { result?: string; deny?: string };
 
@@ -113,6 +115,20 @@ describe("a call to compact_self in a session the mod runs in", () => {
     expect(answered.deny).toBeUndefined();
     expect(answered.result).toMatch(/compacted when this turn ends/);
     expect(answered.result).toMatch(/woken/);
+    expect(compactions).toHaveLength(0);
+    expect(prompts).toEqual([]);
+  });
+
+  it.each([
+    { reason: "one token below the floor", read: () => Promise.resolve({ context: { tokens: 199_999, window: 1_000_000, percent: 20 } }) },
+    { reason: "no token count", read: () => Promise.resolve({ context: { window: 1_000_000 } }) },
+    { reason: "usage read failure", read: () => Promise.reject(new Error("usage unavailable")) },
+  ])("refuses without compacting or waking for $reason", async ({ read }) => {
+    const { calls, usage, turnEnds, compactions, prompts } = await modSetup();
+    usage.answer = read;
+    const answer = (await calls()) as { deny?: string };
+    expect(answer.deny).toContain("200,000");
+    await turnEnds();
     expect(compactions).toHaveLength(0);
     expect(prompts).toEqual([]);
   });
@@ -441,8 +457,30 @@ describe("a compaction that does not complete for another reason", () => {
 });
 
 describe("compact_self", () => {
-  it("types /compact into the session's own tab without an interrupt, reports it queued and leaves a wake request for the conversation", async () => {
-    const { mac, self, session, wakeRequests, wakeRequest } = setup();
+  const usage = { input_tokens: 6, cache_creation_input_tokens: 13, cache_read_input_tokens: 199_980, output_tokens: 500 };
+  const assistant = { sessionId: SESSION, isSidechain: false, type: "assistant", timestamp: "2026-11-11T06:40:02.000Z" };
+  const smallRequest = { ...assistant, message: { role: "assistant", usage } };
+  const largeRequest = { ...assistant, message: { role: "assistant", usage: { ...usage, input_tokens: 7 } } };
+  const line = (record: unknown) => `${JSON.stringify(record)}\n`;
+
+  it.each([
+    { when: "the latest main request used 199999 inputs despite a larger sidechain", afterRequest: line(smallRequest) + line({ ...largeRequest, isSidechain: true }), reason: "199999" },
+    { when: "the next turn has begun", afterRequest: line({ ...assistant, type: "user", message: { role: "user", content: "Next turn" } }), reason: "unavailable" },
+    { when: "the latest assistant predates the current prompt", afterRequest: line({ ...largeRequest, timestamp: "2026-11-11T06:39:59.000Z" }), reason: "unavailable" },
+    { when: "the latest assistant has no usage", afterRequest: line({ ...assistant, message: { role: "assistant" } }), reason: "unavailable" },
+    { when: "a token count is malformed", afterRequest: line({ ...assistant, message: { role: "assistant", usage: { ...usage, cache_read_input_tokens: "300000" } } }), reason: "unavailable" },
+    { when: "a negative count would still sum above the floor", afterRequest: line({ ...assistant, message: { role: "assistant", usage: { ...usage, input_tokens: -1, cache_read_input_tokens: 300_000 } } }), reason: "unavailable" },
+    { when: "a compaction superseded the last request", afterRequest: line({ type: "system", subtype: "compact_boundary" }), reason: "unavailable" },
+    { when: "the latest transcript line is incomplete", afterRequest: '{"type":"assistant",', reason: "unavailable" },
+  ])("refuses before typing or leaving a wake request when $when", async ({ afterRequest, reason }) => {
+    const { mac, self, wakeRequests } = setup({ session: { sessionId: SESSION }, afterRequest });
+    expect(await self.request()).toEqual({ ok: false, text: expect.stringContaining(reason) as unknown });
+    expect(mac.typed).toEqual([]);
+    expect(wakeRequests()).toEqual([]);
+  });
+
+  it("at exactly 200000 inputs types /compact into the session's own tab without an interrupt, reports it queued and leaves a wake request", async () => {
+    const { mac, self, session, wakeRequests, wakeRequest } = setup({ session: { sessionId: SESSION }, afterRequest: line({ ...smallRequest, isSidechain: true }) });
 
     const outcome = await self.request();
 
@@ -762,7 +800,7 @@ describe("the hooks and the server, as the plugin declares them", () => {
     const project = join(home, ".claude", "projects", "-Users-someone-project");
     mkdirSync(project, { recursive: true });
     const transcript = join(project, "s-1.jsonl");
-    writeFileSync(transcript, `${JSON.stringify({ type: "tools-used", tools: ["Read"], sessionId: "s-1" })}\n`);
+    writeFileSync(transcript, modelTurn("s-1"));
     const typed = join(home, "typed.log");
     const queued = JSON.stringify({ type: "queue-operation", operation: "enqueue", timestamp: "2026-11-11T06:41:11.708Z", sessionId: "s-1", content: "/compact" });
     const osascript = [
