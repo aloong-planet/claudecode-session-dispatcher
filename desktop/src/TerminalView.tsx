@@ -1,9 +1,11 @@
 import { FitAddon } from "@xterm/addon-fit";
+import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { useEffect, useRef, type RefObject } from "react";
 import {
   onTerminalOutput,
+  openLink,
   selectSession,
   terminalInput,
   terminalResize,
@@ -12,6 +14,11 @@ import {
 
 function reportFailure(what: string) {
   return (error: unknown) => console.error(`${what} failed:`, error);
+}
+
+/** A link opens on ⌘-click only, so that a plain click still reaches the session (session-workspace::US-002/AC-04). */
+function openOnCommandClick(event: MouseEvent, url: string) {
+  if (event.metaKey) openLink(url).catch(reportFailure("Opening the link"));
 }
 
 /**
@@ -32,9 +39,12 @@ export function TerminalView({ sessionId, sizeRef }: { sessionId: string; sizeRe
       fontFamily: colour("--mono"),
       fontSize: 13,
       theme: { background: colour("--term"), foreground: colour("--output"), cursor: colour("--output") },
+      // Links a program marks in its output take the same way as the web links found in the text.
+      linkHandler: { activate: openOnCommandClick },
     });
     const fit = new FitAddon();
     xterm.loadAddon(fit);
+    xterm.loadAddon(new WebLinksAddon(openOnCommandClick));
     xterm.open(element);
     terminal.current = { xterm, fit };
 

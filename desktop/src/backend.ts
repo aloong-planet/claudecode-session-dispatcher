@@ -65,6 +65,11 @@ export function terminalResize(size: TerminalSize): Promise<void> {
   return invoke<void>("terminal_resize", { cols: size.cols, rows: size.rows });
 }
 
+/** Opens a web link in the default browser; the Rust side refuses any other kind of link. */
+export function openLink(url: string): Promise<void> {
+  return invoke<void>("open_link", { url });
+}
+
 /** Calls `handler` with each chunk the terminal prints, until the returned function is called. */
 export function onTerminalOutput(handler: (bytes: Uint8Array) => void): Promise<UnlistenFn> {
   return listen<number[]>("terminal-output", (event) => handler(Uint8Array.from(event.payload)));

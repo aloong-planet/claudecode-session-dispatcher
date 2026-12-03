@@ -5,7 +5,7 @@
 import { ThemeProvider } from "@aloong-planet/ui";
 import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { page, userEvent, type Locator } from "vitest/browser";
 import { cleanup, render } from "vitest-browser-react";
 import { App } from "../src/App.tsx";
@@ -105,11 +105,15 @@ const harborDispatcher: Session = {
 };
 const workspace = [harborDispatcher, atlasQa, atlasDispatcher];
 
+beforeEach(async () => {
+  // The window's size when it opens; a test of narrow windows sets its own.
+  await page.viewport(1200, 780);
+});
+
 afterEach(async () => {
   // The window stops listening to the terminal as it closes, which needs the stand-in still in place.
   await cleanup();
   clearMocks();
-  await page.viewport(1200, 780);
 });
 
 describe("an empty workspace", () => {
@@ -167,6 +171,32 @@ describe("an empty workspace", () => {
     expect(start).toMatchObject({ path: "/wt/atlas/search-fix", name: "dispatcher" });
     expect(start?.cols).toBeGreaterThan(0);
     expect(start?.rows).toBeGreaterThan(0);
+  });
+});
+
+describe("a failed start", () => {
+  // session-workspace::US-001/AC-07
+  test("keeps the card with the reason and lets the owner start again", async () => {
+    mockIPC(
+      (command) => {
+        if (command === "workspace_snapshot") return [];
+        if (command === "plugin:dialog|open") return "/notes";
+        if (command === "resolve_folder") return { name: "notes", key: "/notes", kind: "plain" } satisfies Project;
+        // A command whose Rust side returns an error rejects with that error's text, not with an Error.
+        // eslint-disable-next-line @typescript-eslint/only-throw-error
+        if (command === "start_dispatcher") throw "tmux: server exited unexpectedly";
+        return null;
+      },
+      { shouldMockEvents: true },
+    );
+    const screen = await showApp();
+    await screen.getByRole("button", { name: "选择…" }).click();
+
+    await screen.getByRole("button", { name: "启动" }).click();
+
+    await expect.element(screen.getByText("tmux: server exited unexpectedly")).toBeVisible();
+    await expect.element(screen.getByRole("region", { name: "新建主会话" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "启动" })).toBeEnabled();
   });
 });
 
@@ -230,6 +260,36 @@ describe("the roster", () => {
 });
 
 describe("the terminal", () => {
+  // session-workspace::US-002/AC-04
+  test("opens a web link on ⌘-click and leaves a plain click to the session", async () => {
+    const rust = backend({ sessions: [atlasDispatcher] });
+    const screen = await showApp();
+    const terminal = screen.getByRole("region", { name: "终端" });
+    await expect.poll(() => rust.calls("select_session").length).toBeGreaterThan(0);
+    // The app's tmux server asks its terminal for mouse reports, as here.
+    const output = "\x1b[?1000h\x1b[?1002h\x1b[?1006hhttps://example.com/pr/12\r\n";
+    await emit("terminal-output", [...new TextEncoder().encode(output)]);
+    await expect.element(terminal.getByText("https://example.com/pr/12")).toBeVisible();
+    // The text takes no pointer events: the mouse acts on the terminal at the link's place, the start of the row
+    // xterm draws it in.
+    const rows = terminal.element().querySelector(".xterm-rows")?.children ?? [];
+    const row = [...rows].find((line) => line.textContent?.includes("https://example.com/pr/12"));
+    const frame = terminal.element().getBoundingClientRect();
+    const line = row?.getBoundingClientRect();
+    if (!line) throw new Error("the terminal drew no row with the link");
+    const onLink = { x: line.left - frame.left + 12, y: line.top - frame.top + line.height / 2 };
+
+    await terminal.click({ position: onLink });
+    await expect.poll(() => rust.calls("terminal_input").map((call) => call.data).join("")).toContain("\x1b[<0;");
+    expect(rust.calls("open_link")).toEqual([]);
+
+    await terminal.hover({ position: onLink });
+    // xterm finds the link under the mouse after the move, and shows it with a pointer.
+    await expect.poll(() => terminal.element().querySelector(".xterm-cursor-pointer")).not.toBeNull();
+    await terminal.click({ position: onLink, modifiers: ["Meta"] });
+    await expect.poll(() => rust.calls("open_link")).toEqual([{ url: "https://example.com/pr/12" }]);
+  });
+
   // session-workspace::US-002/AC-03: a terminal larger than its frame would hide its last rows and columns.
   test.each([
     { width: 1200, height: 780 },

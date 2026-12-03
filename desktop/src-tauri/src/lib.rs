@@ -1,10 +1,12 @@
 mod app;
 pub mod dispatcher;
+pub mod links;
 pub mod project;
 pub mod status;
 pub mod terminal;
 pub mod tmux;
 pub mod tools;
+pub mod transcript;
 
 pub fn run() {
     tauri::Builder::default()
@@ -17,6 +19,7 @@ pub fn run() {
             app::select_session,
             app::terminal_input,
             app::terminal_resize,
+            app::open_link,
         ])
         .run(tauri::generate_context!())
         .expect("the workspace window could not start");

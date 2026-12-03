@@ -14,6 +14,7 @@ use crate::status::{Agents, SessionState};
 use crate::terminal::Terminal;
 use crate::tmux::Tmux;
 use crate::tools::SearchPath;
+use crate::transcript::Transcripts;
 
 /// The app's tmux server; `tmux -L session-dispatcher attach` reaches it from a Terminal window.
 const SOCKET: &str = "session-dispatcher";
@@ -23,6 +24,7 @@ struct Tools {
     tmux: Tmux,
     claude: PathBuf,
     git: PathBuf,
+    transcripts: Transcripts,
 }
 
 #[derive(Default)]
@@ -54,11 +56,13 @@ fn find_tools() -> Result<Tools, String> {
     };
     let tmux = Tmux::new(tmux, SOCKET.to_string(), path.as_os_str().to_os_string());
     let workspace = Workspace::new(tmux.clone(), login_shell(), claude.clone(), git.clone());
+    let home = std::env::home_dir().ok_or("the home folder is unknown")?;
     Ok(Tools {
         workspace,
         tmux,
         claude,
         git,
+        transcripts: Transcripts::new(home.join(".claude").join("projects")),
     })
 }
 
@@ -104,8 +108,13 @@ pub fn workspace_snapshot(state: State<'_, AppState>) -> Result<Vec<SessionView>
         .into_iter()
         .map(|dispatcher| {
             let listed = dispatcher.pid.and_then(|pid| agents.by_pid(pid));
+            // A dispatcher is titled by its latest prompt, and by its folder until it has one.
+            let title = listed
+                .as_ref()
+                .and_then(|listed| tools.transcripts.latest_prompt(&listed.session_id))
+                .unwrap_or_else(|| folder_name(&dispatcher.folder));
             SessionView {
-                title: folder_name(&dispatcher.folder),
+                title,
                 state: listed.map(|listed| listed.state),
                 id: dispatcher.id,
                 project: dispatcher.project,
@@ -200,4 +209,9 @@ pub fn terminal_resize(state: State<'_, AppState>, cols: u16, rows: u16) -> Resu
         Some(terminal) => terminal.resize(cols, rows),
         None => Ok(()),
     }
+}
+
+#[tauri::command(async)]
+pub fn open_link(url: String) -> Result<(), String> {
+    crate::links::open(&url)
 }
