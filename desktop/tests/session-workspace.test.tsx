@@ -230,6 +230,26 @@ describe("the roster", () => {
 });
 
 describe("the terminal", () => {
+  // session-workspace::US-002/AC-03: a terminal larger than its frame would hide its last rows and columns.
+  test.each([
+    { width: 1200, height: 780 },
+    { width: 720, height: 600 },
+  ])("fits its rows and columns inside its frame at $width×$height", async ({ width, height }) => {
+    await page.viewport(width, height);
+    const rust = backend({ sessions: [atlasDispatcher] });
+    const screen = await showApp();
+    const frame = screen.getByRole("region", { name: "终端" });
+    await expect.poll(() => rust.calls("select_session").length).toBeGreaterThan(0);
+
+    const outer = frame.element().getBoundingClientRect();
+    // xterm draws its character grid in this element, sized to the rows and columns it was given.
+    const grid = frame.element().querySelector(".xterm-screen")?.getBoundingClientRect();
+
+    expect(grid?.height).toBeGreaterThan(0);
+    expect(grid?.bottom).toBeLessThanOrEqual(outer.bottom);
+    expect(grid?.right).toBeLessThanOrEqual(outer.right);
+  });
+
   // session-workspace::US-002/AC-03
   test("shows what the session prints and sends what is typed", async () => {
     const rust = backend({ sessions: [atlasDispatcher] });

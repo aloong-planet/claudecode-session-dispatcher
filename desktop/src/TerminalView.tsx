@@ -75,7 +75,9 @@ export function TerminalView({ sessionId, sizeRef }: { sessionId: string; sizeRe
 
   return (
     <section className="swdesk-terminal" aria-label="终端">
-      <div className="swdesk-screen" ref={host} />
+      <div className="swdesk-screen">
+        <div className="swdesk-xterm" ref={host} />
+      </div>
     </section>
   );
 }
