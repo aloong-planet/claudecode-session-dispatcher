@@ -5,7 +5,7 @@ export const OTHER_SESSION = "78744021-cd3b-490e-b601-5575fbb91cd6";
 /** A synthetic prompt and the assistant request it produced, exactly at the compaction floor. */
 export function modelTurn(sessionId: string): string {
   const main = { sessionId, isSidechain: false };
-  const usage = { input_tokens: 7, cache_creation_input_tokens: 13, cache_read_input_tokens: 199_980 };
+  const usage = { input_tokens: 7, cache_creation_input_tokens: 13, cache_read_input_tokens: 299_980 };
   const records = [
     { ...main, type: "user", timestamp: "2026-11-11T06:40:00.000Z", message: { role: "user", content: "Continue." } },
     { ...main, type: "assistant", timestamp: "2026-11-11T06:40:01.000Z", message: { role: "assistant", usage } },

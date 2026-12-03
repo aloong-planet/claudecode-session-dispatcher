@@ -60,7 +60,7 @@ export function createServer({ selfCompaction, pool }: Offer): McpServer {
     "compact_self",
     {
       description:
-        "Request compaction only when you intend to compact this session and its latest request used at least 200,000 input tokens. For an accepted call, end the turn so compaction can run. When the compaction has finished, this session is woken and carries on from its summary. The result says how the compaction was arranged. Takes no arguments and reaches no other session.",
+        "Request compaction only when you intend to compact this session and its latest request used at least 300,000 input tokens. For an accepted call, end the turn so compaction can run. When the compaction has finished, this session is woken and carries on from its summary. The result says how the compaction was arranged. Takes no arguments and reaches no other session.",
       inputSchema: {},
     },
     async () => reply(await selfCompaction.request()),
