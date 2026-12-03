@@ -92,9 +92,16 @@ Only `clear` has the first way. `compact`, `init`, `open`, `adopt`, `close`, `re
 
 ## Running the dispatcher
 
-The plugin gives the dispatcher session its tools. Three things come from the instructions you give it, not from the plugin:
+The plugin gives the dispatcher session its tools, and its instructions to the dispatcher session begin with the dispatcher session's part in a run:
 
-- how it dispatches;
+1. **Define the goal.** It makes your goal, scope and acceptance criteria clear, and takes them as they stand where a ticket or spec states them. An ambiguity that would change what is delivered, it decides under your authorization or confirms with you.
+2. **Dispatch the implementation.** It hands each implementation task that can be accepted on its own, whole, to one worker session, even when there is only one ticket. That worker session implements, tests, fixes what review finds and delivers.
+3. **Handle exceptions.** When a worker session reports a problem, or finds that a premise no longer holds, that the scope must change or that other tickets are affected, it checks the grounds and decides how to continue within its authorization. What needs new authorization is yours to decide.
+4. **Accept the result.** It checks the delivered evidence against the acceptance criteria, back to the original sources. A defect within the ticket goes back to the same worker session as the exact failing condition, and when that session delivers again it checks the change and the criteria it affects. It merges under the authorization rules already in place.
+
+Three things still come from the instructions you give it:
+
+- how it dispatches: how many worker sessions run, and what a ticket's message carries;
 - what it decides for you;
 - where it stops.
 
@@ -120,8 +127,9 @@ back; the work itself is done in the worker sessions.
    - the ticket's path;
    - your session name, to report to;
    - what to hand back: the pull request, or why it stopped.
-3. When a worker reports, check its result against the ticket. Then `clear` the worker and
-   send it the next ticket whose blockers are done.
+3. When a worker reports, check its result against the ticket's acceptance criteria. When one
+   fails, send the failing condition back to the same worker, without clearing it. When the
+   result passes, `clear` the worker and send it the next ticket whose blockers are done.
 4. To read pool status, call only `mcp__plugin_cc-session-pool_pool__status`. If that exact
    function is missing from the callable tools, report that pool status is unavailable and stop
    the lookup. If the lookup identifies a stuck worker, use `recycle` as needed.
@@ -131,8 +139,7 @@ back; the work itself is done in the worker sessions.
 Write each of these decisions, with its reason, into the pull request's description:
 
 - which worker takes which ticket, and when to clear or recycle a worker;
-- a choice between ways of doing a ticket that both meet it;
-- what to do with a review finding.
+- what to do with a review finding that a worker leaves for a decision.
 
 ## Ask the owner, and wait
 
