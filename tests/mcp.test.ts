@@ -76,6 +76,18 @@ describe("the MCP server", () => {
     expect(await toolNames()).toEqual(["adopt", "clear", "close", "compact", "compact_self", "init", "open", "recycle", "release", "restore", "status"]);
   });
 
+  // claude-session-pool::REQ-008/AC-01 to AC-04.
+  it("tells a dispatcher session its part in a run, step by step, before anything else", async () => {
+    const { instructions } = await connect({ dispatcher: true });
+
+    expect(instructions).toMatch(/^You are the dispatcher session\. .*1\. Define the goal\. .*2\. Dispatch the implementation\. .*3\. Handle exceptions\. .*4\. Accept the result\. .*For pool status, call only/s);
+    const step = (n: number) => instructions!.split(/ (?=\d\. [A-Z])/)[n]!;
+    expect(step(1)).toMatch(/goal, scope and acceptance criteria.*use them as they are.*would change what is delivered.*authorization.*confirm with the user/s);
+    expect(step(2)).toMatch(/to one worker session, even when there is only one ticket.*scope and the acceptance criteria.*implements, tests, fixes what review finds and delivers/s);
+    expect(step(3)).toMatch(/premise no longer holds.*scope must change.*other tickets are affected.*check the grounds.*within your authorization.*new authorization, the user decides/s);
+    expect(step(4)).toMatch(/evidence against the acceptance criteria.*original source.*failing condition back to the same worker session.*delivers again.*acceptance criteria it affects.*authorization rules/s);
+  });
+
   // claude-session-pool::US-005/AC-06. Claude Code takes the mod's placement of a tool only where it differs from the one
   // it gives the tool from the server's declaration (2.1.327); the live check of the requests is in claude-session-pool.live.test.ts.
   it("has the mod bring every pool tool it offers a dispatcher session into the model's requests, and leaves compact_self as Claude Code places it", async () => {
@@ -101,7 +113,7 @@ describe("the MCP server", () => {
   });
 
   it("offers any other session compact_self alone, and answers a call to a pool tool with an error", async () => {
-    const { mac, call, directory, toolNames } = await connect({ dispatcher: false });
+    const { mac, call, directory, toolNames, instructions } = await connect({ dispatcher: false });
     mac.addSession({ name: "w1", cwd: directory });
 
     const names = await toolNames();
@@ -111,6 +123,9 @@ describe("the MCP server", () => {
     const restored = await call("restore", { names: ["w1"] });
 
     expect(names).toEqual(["compact_self"]);
+    // claude-session-pool::REQ-008/AC-05
+    expect(instructions).toMatch(/^Offers one tool, compact_self/);
+    expect(instructions).not.toMatch(/Define the goal|Dispatch the implementation|Handle exceptions|Accept the result/);
     expect(status.isError).toBe(true);
     expect(status.text).toContain("Tool status not found");
     expect(cleared.isError).toBe(true);

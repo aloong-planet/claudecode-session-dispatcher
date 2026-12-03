@@ -16,7 +16,25 @@ const force = z.boolean().optional().describe("Close the session even when it is
 
 const REPORTING = "A refusal or an unconfirmed step is returned as an error whose text gives the reason.";
 
+// claude-session-pool::REQ-008
+const RESPONSIBILITIES =
+  "You are the dispatcher session. Your part in a run: " +
+  "1. Define the goal. Make clear the user's goal, scope and acceptance criteria. Where a ticket or spec already states " +
+  "them, use them as they are. An ambiguity that would change what is delivered, decide under the user's authorization " +
+  "or confirm with the user. " +
+  "2. Dispatch the implementation. Hand each implementation task that can be accepted on its own, whole, to one worker " +
+  "session, even when there is only one ticket. Give it the scope and the acceptance criteria; that worker session " +
+  "implements, tests, fixes what review finds and delivers. " +
+  "3. Handle exceptions. Worker sessions carry the routine work forward. When a worker session reports a problem, or " +
+  "finds that a premise no longer holds, that the scope must change or that other tickets are affected, check the " +
+  "grounds and decide how to continue within your authorization. What needs new authorization, the user decides. " +
+  "4. Accept the result. Check the delivered evidence against the acceptance criteria, and trace each key judgment to " +
+  "its original source. For a defect within the ticket, send the exact failing condition back to the same worker " +
+  "session to fix; when it delivers again, check the change and the acceptance criteria it affects. Merge under the " +
+  "authorization rules already in place. ";
+
 const POOL_INSTRUCTIONS =
+  RESPONSIBILITIES +
   "For pool status, call only the exact function mcp__plugin_cc-session-pool_pool__status. If that exact function is missing from your callable tools, report that pool status is unavailable and stop the lookup. Never substitute compact_self or another tool. " +
   "Manages the pool of worker sessions of the dispatcher session this server is attached to: interactive Claude Code " +
   "sessions in Terminal windows, started in the dispatcher session's directory. A pool tool acts only on slots in the " +
