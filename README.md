@@ -67,7 +67,7 @@ A session sees each tool as `mcp__plugin_cc-session-pool_pool__<tool>`, except `
 
 | Tool | Offered to | What it does |
 |---|---|---|
-| `compact_self` | every session | Requires at least 200,000 input tokens in the latest model request. On acceptance, compacts the session's conversation when the turn ends and wakes the session afterwards. |
+| `compact_self` | every session | Requires at least 300,000 input tokens in the latest model request. On acceptance, compacts the session's conversation when the turn ends and wakes the session afterwards. |
 | `context_usage` | every session in which the plugin's mod runs, interactive or not, unless Claude Code refuses the mod's tool | Reports the size of the session's own context: the input tokens of its latest model request, the context window of its model, and the share of the window they fill. |
 | `init`, `open` | the dispatcher session | Open worker sessions in new Terminal windows, in the pool's directory, and add them to the roster. |
 | `adopt` | the dispatcher session | Adds a session you opened by hand to the roster. |
@@ -166,7 +166,7 @@ Write each of these decisions, with its reason, into the pull request's descript
 
 ## When a session compacts
 
-Both handlers for `compact_self` check the latest model request's input tokens (uncached, cache-written and cache-read combined). Below 200,000, or when the count is unavailable, the tool refuses the request before scheduling compaction, typing `/compact` or arranging a wake. Exactly 200,000 passes the size check.
+Both handlers for `compact_self` check the latest model request's input tokens (uncached, cache-written and cache-read combined). Below 300,000, or when the count is unavailable, the tool refuses the request before scheduling compaction, typing `/compact` or arranging a wake. Exactly 300,000 passes the size check.
 
 Two different things compact a conversation.
 
@@ -196,7 +196,7 @@ gives this as `context_window.total_input_tokens`).
   `cache_read_input_tokens` of `message.usage`. A record from before the current turn does not
   count.
 
-Below 200,000 tokens, or when the size is unknown, skip compaction and continue.
+Below 300,000 tokens, or when the size is unknown, skip compaction and continue.
 At each point, take the size and decide before anything else. Until you have
 decided, load no skill, read no reference document and do nothing else of that step: what you
 read afterwards makes the size out of date, and if you compact, you load it all again when you
@@ -214,7 +214,7 @@ A subagent never calls `compact_self`: where the call is not refused, it compact
 not the subagent.
 ```
 
-The 200,000-token threshold comes from one user's measurements over 30 days. There, a compaction below that size with 20 to 50 requests still to go cost more than it saved.
+One user's measurements over 30 days found that a compaction below 200,000 tokens, with 20 to 50 requests still to go, cost more than it saved. The plugin's floor and this example's threshold sit higher, at 300,000.
 
 ## Development
 
