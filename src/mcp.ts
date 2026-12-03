@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { Pool } from "./pool.ts";
+import { compactSelfDescription } from "../plugin/hooks/compaction-limit.ts";
+import { LIMITS, type Pool } from "./pool.ts";
 import type { Outcome } from "./report.ts";
 import type { SelfCompaction } from "./self-compaction.ts";
 
@@ -59,8 +60,7 @@ export function createServer({ selfCompaction, pool }: Offer): McpServer {
   server.registerTool(
     "compact_self",
     {
-      description:
-        "Request compaction only when you intend to compact this session and its latest request used at least 300,000 input tokens. For an accepted call, end the turn so compaction can run. When the compaction has finished, this session is woken and carries on from its summary. The result says how the compaction was arranged. Takes no arguments and reaches no other session.",
+      description: compactSelfDescription(selfCompaction.floor),
       inputSchema: {},
     },
     async () => reply(await selfCompaction.request()),
@@ -125,15 +125,14 @@ function registerPoolTools(server: McpServer, pool: Pool): void {
     {
       description: "Compact a slot's conversation by typing /compact into its Terminal tab. Returns once its transcript records the compaction, or 'unconfirmed' with the reason.",
       _meta: placement,
-      inputSchema: { name, timeoutMinutes: z.number().optional().describe("How long to wait for the compaction. Default: 30.") },
+      inputSchema: { name, timeoutMinutes: z.number().optional().describe(`How long to wait for the compaction. Default: ${LIMITS.compactDefaultMinutes}.`) },
     },
     async (args) => reply(await pool.compact(args)),
   );
   server.registerTool(
     "close",
     {
-      description:
-        "End a slot's session and remove the slot from the roster. Closes the Terminal window only when this server opened it for the session being ended, it has no other tab, and no process is left in its tab within 10 seconds of the session ending; otherwise leaves it open and says so, naming any processes left.",
+      description: `End a slot's session and remove the slot from the roster. Closes the Terminal window only when this server opened it for the session being ended, it has no other tab, and no process is left in its tab within ${LIMITS.windowEmptyMs / 1000} seconds of the session ending; otherwise leaves it open and says so, naming any processes left.`,
       _meta: placement,
       inputSchema: { name, force },
     },

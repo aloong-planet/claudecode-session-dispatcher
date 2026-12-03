@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
+import { floorOfText } from "../plugin/hooks/compaction-limit.ts";
 import { FileTranscripts } from "../src/adapters/transcripts.ts";
 import { runHook } from "../src/hooks.ts";
 import { createServer } from "../src/mcp.ts";
@@ -51,7 +52,7 @@ async function connect({ dispatcher } = { dispatcher: true }) {
     transcripts: new FileTranscripts(transcriptRoot),
     clock: mac.clock,
   };
-  const selfCompaction = new SelfCompaction({ sessionPid: ATTACHED_PID, wake, ...adapters });
+  const selfCompaction = new SelfCompaction({ sessionPid: ATTACHED_PID, wake, floor: floorOfText(undefined), ...adapters });
   const pool = dispatcher ? new Pool({ directory, dispatcherPid: ATTACHED_PID, rosterRoot: join(home, "rosters"), wake, ...adapters }) : undefined;
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   await createServer({ selfCompaction, pool }).connect(serverSide);

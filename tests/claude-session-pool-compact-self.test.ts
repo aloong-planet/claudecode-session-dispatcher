@@ -22,11 +22,16 @@
  * Code changes how it runs hooks. Nor is that Claude Code loads the mod from the plugin's hooks file, tells it of
  * these events with these inputs, lets its answer stand in for the server's tool, and starts a turn when it submits a
  * prompt (measured by hand on Claude Code 2.1.322); that is to be measured again when Claude Code changes its interface
- * for mods.
+ * for mods. Nor is the part of the floor's option that Claude Code plays: that `/config` and `claude plugin install
+ * --config` refuse a value outside the declared range, that Claude Code loads the mod with the option's value or its
+ * default, and writes that value into the server's arguments. The tests here start the server and load the mod as
+ * Claude Code 2.1.327 was read to do it; those parts are checked by hand with a real installation in a throwaway
+ * configuration directory, again when Claude Code changes how it handles a plugin's options.
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { compactSelfDescription, floorOf, floorOfText } from "../plugin/hooks/compaction-limit.ts";
 import { FileTranscripts } from "../src/adapters/transcripts.ts";
 import { runHook } from "../src/hooks.ts";
 import { SelfCompaction } from "../src/self-compaction.ts";
@@ -34,7 +39,7 @@ import { WakeState } from "../src/wake.ts";
 import { FakeMac, type FakeSession } from "./support/fake-mac.ts";
 import { QUIET, hookSetup } from "./support/hook-state.ts";
 import { FROM_SERVER, TOOL, modSetup, type Compaction } from "./support/mod-engine.ts";
-import { callText, readJson, runHookProcess, standIns, withServer } from "./support/plugin-processes.ts";
+import { callText, manifest, readJson, repository, runHookProcess, standIns, withServer } from "./support/plugin-processes.ts";
 import { OTHER_SESSION, SESSION, modelTurn } from "./support/sessions.ts";
 import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
 
@@ -60,6 +65,8 @@ type Options = {
   attachedTo?: number;
   /** Whether the plugin's hooks run in the sessions of this Mac. */
   hooksRun?: boolean;
+  /** The text the server is started with as the value of the option compact_self_min_input_tokens; absent, it is started without it. */
+  floor?: string;
 };
 
 /** A session in the middle of a turn, in its own Terminal window, with a transcript, next to a session it must not touch. */
@@ -85,6 +92,7 @@ function setup(options: Options = {}) {
     transcripts: new FileTranscripts(transcriptRoot),
     clock: mac.clock,
     wake,
+    floor: floorOfText(options.floor),
   });
   const typedCommands = () => mac.typed.map((entry) => entry.command);
   const requestsDirectory = join(stateRoot, "wake-requests");
@@ -129,6 +137,37 @@ describe("a call to compact_self in a session the mod runs in", () => {
     const answer = (await calls()) as { deny?: string };
     expect(answer.deny).toContain("300,000");
     await turnEnds();
+    expect(compactions).toHaveLength(0);
+    expect(prompts).toEqual([]);
+  });
+
+  it("is checked against the value of the option the mod was loaded with, and once it is loaded again with a new value, against that one", async () => {
+    const { calls, usage, reload } = await modSetup({ options: { compact_self_min_input_tokens: 450_000 } });
+    const callAt = async (tokens: number) => {
+      usage.answer = () => Promise.resolve({ context: { tokens, window: 1_000_000, percent: Math.round(tokens / 10_000) } });
+      return (await calls()) as { result?: string; deny?: string };
+    };
+
+    const belowTheFloor = await callAt(449_999);
+    await reload({ compact_self_min_input_tokens: 600_000 });
+    const atTheEarlierFloor = await callAt(450_000);
+    const atTheNewFloor = await callAt(600_000);
+
+    expect(belowTheFloor.deny).toContain("at least 450,000 input tokens");
+    expect(atTheEarlierFloor.deny).toContain("at least 600,000 input tokens");
+    expect(atTheNewFloor.result).toMatch(/compacted when this turn ends/);
+  });
+
+  it("is refused, however large the latest request, while the option holds a number that is not whole, and nothing is compacted", async () => {
+    const { calls, usage, turnEnds, compactions, prompts } = await modSetup({ options: { compact_self_min_input_tokens: 250_000.5 } });
+    usage.answer = () => Promise.resolve({ context: { tokens: 1_000_000, window: 1_000_000, percent: 100 } });
+
+    const answer = await calls();
+    await turnEnds();
+
+    expect(answer).toEqual({
+      deny: "compact_self refuses every call because the plugin option compact_self_min_input_tokens holds 250000.5, which is not a whole number from 200,000 to 1,000,000.",
+    });
     expect(compactions).toHaveLength(0);
     expect(prompts).toEqual([]);
   });
@@ -472,8 +511,20 @@ describe("compact_self", () => {
     { when: "a negative count would still sum above the floor", afterRequest: line({ ...assistant, message: { role: "assistant", usage: { ...usage, input_tokens: -1, cache_read_input_tokens: 300_000 } } }), reason: "unavailable" },
     { when: "a compaction superseded the last request", afterRequest: line({ type: "system", subtype: "compact_boundary" }), reason: "unavailable" },
     { when: "the latest transcript line is incomplete", afterRequest: '{"type":"assistant",', reason: "unavailable" },
-  ])("refuses before typing or leaving a wake request when $when", async ({ afterRequest, reason }) => {
-    const { mac, self, wakeRequests } = setup({ session: { sessionId: SESSION }, afterRequest });
+    {
+      when: "the latest request used 449999 inputs and the server was started with 450000 as the option's value",
+      floor: "450000",
+      afterRequest: line({ ...assistant, message: { role: "assistant", usage: { ...usage, cache_read_input_tokens: 449_980 } } }),
+      reason: "compact_self requires at least 450,000 input tokens. The latest request used 449999.",
+    },
+    {
+      when: "the server was started with 150000 as the option's value, though the latest request used 1000000 inputs",
+      floor: "150000",
+      afterRequest: line({ ...assistant, message: { role: "assistant", usage: { ...usage, cache_read_input_tokens: 999_981 } } }),
+      reason: "compact_self refuses every call because the plugin option compact_self_min_input_tokens holds 150000, which is not a whole number from 200,000 to 1,000,000.",
+    },
+  ])("refuses before typing or leaving a wake request when $when", async ({ afterRequest, reason, floor }: { afterRequest: string; reason: string; floor?: string }) => {
+    const { mac, self, wakeRequests } = setup({ session: { sessionId: SESSION }, afterRequest, floor });
     expect(await self.request()).toEqual({ ok: false, text: expect.stringContaining(reason) as unknown });
     expect(mac.typed).toEqual([]);
     expect(wakeRequests()).toEqual([]);
@@ -786,6 +837,68 @@ describe("the hook on PostCompact", () => {
     expect(compacted("../decoy")).toEqual(QUIET);
     expect(existsSync(join(root, "decoy.json"))).toBe(true);
     expect(files("wake-requests")).toEqual([`${SESSION}.json`]);
+  });
+});
+
+/** The description of compact_self that a server holding a valid floor offers. */
+const describedWithFloor = (floor: string) =>
+  `Request compaction only when you intend to compact this session and its latest request used at least ${floor} input tokens. For an accepted call, end the turn so compaction can run. When the compaction has finished, this session is woken and carries on from its summary. The result says how the compaction was arranged. Takes no arguments and reaches no other session.`;
+
+describe("the option that sets the floor", () => {
+  it("is declared by the plugin as compact_self_min_input_tokens, with its title, help text, default and range", () => {
+    expect(manifest.userConfig).toEqual({
+      compact_self_min_input_tokens: {
+        type: "number",
+        title: "compact_self minimum input tokens",
+        description:
+          "compact_self refuses to compact a session whose latest model request used fewer input tokens than this. A whole number from 200,000 to 1,000,000; default 300,000. Restart the session after a change so the tool's description shows the new value.",
+        required: false,
+        default: 300_000,
+        min: 200_000,
+        max: 1_000_000,
+      },
+    });
+  });
+
+  it.each([
+    { value: 200_000 as unknown, floor: { tokens: 200_000 } },
+    { value: 1_000_000, floor: { tokens: 1_000_000 } },
+    { value: 199_999, floor: { invalid: "199999" } },
+    { value: 1_000_001, floor: { invalid: "1000001" } },
+    { value: "300000", floor: { invalid: '"300000"' } },
+  ])("as the mod receives it, $value gives the floor $floor", ({ value, floor }) => {
+    expect(floorOf(value)).toEqual(floor);
+  });
+
+  it.each([
+    { text: "450000", floor: { tokens: 450_000 } },
+    { text: undefined, floor: { tokens: 300_000 } },
+    { text: "250000.5", floor: { invalid: "250000.5" } },
+    { text: "abc", floor: { invalid: '"abc"' } },
+  ])("as the server is started with it, $text gives the floor $floor", ({ text, floor }) => {
+    expect(floorOfText(text)).toEqual(floor);
+  });
+
+  it.each([
+    { floor: { tokens: 450_000 } as const, description: describedWithFloor("450,000") },
+    {
+      floor: { invalid: "150000" } as const,
+      description:
+        "Compacts this session's own conversation, but every call is refused because the plugin option compact_self_min_input_tokens holds 150000, which is not a whole number from 200,000 to 1,000,000. Takes no arguments and reaches no other session.",
+    },
+  ])("is stated in the description of compact_self for the floor $floor", ({ floor, description }) => {
+    expect(compactSelfDescription(floor)).toBe(description);
+  });
+
+  it.each([
+    { how: "as the plugin declares it, with 450000 stored as the option's value", options: { compact_self_min_input_tokens: 450_000 }, floor: "450,000" },
+    { how: "by something other than the plugin, without the option's value", args: [join(repository, "src", "server.ts")], floor: "300,000" },
+  ])("reaches the server started $how, whose compact_self states the floor it holds", async ({ options, args, floor }: { options?: Record<string, unknown>; args?: string[]; floor: string }) => {
+    const { path } = standIns([]);
+
+    const tools = await withServer({ cwd: repository, env: { PATH: path, HOME: temporaryDirectory() }, options, args }, async (client) => (await client.listTools()).tools);
+
+    expect(tools.map((tool) => [tool.name, tool.description])).toEqual([["compact_self", describedWithFloor(floor)]]);
   });
 });
 

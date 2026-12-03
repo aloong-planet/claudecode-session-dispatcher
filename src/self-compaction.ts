@@ -1,4 +1,4 @@
-import { compactionRefusal } from "../plugin/hooks/compaction-limit.ts";
+import { type Floor, compactionRefusal } from "../plugin/hooks/compaction-limit.ts";
 import type { Clock, Processes, SelfCompactionTranscripts, SessionEntry, SessionLister, TabRef, Terminal, TranscriptMark } from "./ports.ts";
 import { type Outcome, attempt, describeSession } from "./report.ts";
 import { Refusal } from "./validate.ts";
@@ -14,6 +14,8 @@ export type SelfCompactionDeps = {
   clock: Clock;
   /** Where the plugin's hooks leave their records, and where the wake request for the hook is left. */
   wake: WakeState;
+  /** The floor of the size check: the value of the plugin's option that the server was started with (claude-session-pool-compact-self::US-003/AC-05). */
+  floor: Floor;
 };
 
 export const SELF_LIMITS = {
@@ -33,9 +35,12 @@ type Attached = SessionEntry & { pid: number };
  */
 export class SelfCompaction {
   private readonly deps: SelfCompactionDeps;
+  /** The floor of the size check, which the tool's description states. */
+  readonly floor: Floor;
 
   constructor(deps: SelfCompactionDeps) {
     this.deps = deps;
+    this.floor = deps.floor;
   }
 
   request(): Promise<Outcome> {
@@ -73,7 +78,7 @@ export class SelfCompaction {
         `This session's conversation has a wake request that an earlier compact_self call left less than ${SELF_LIMITS.wakeRequestMs / 60_000} minutes ago (at ${new Date(standing).toISOString()}); nothing was typed.`,
       );
     }
-    const refusal = compactionRefusal(this.deps.transcripts.latestInputTokens(mark));
+    const refusal = compactionRefusal(this.deps.transcripts.latestInputTokens(mark), this.floor);
     if (refusal !== undefined) throw new Refusal(refusal);
     // From the check above to here nothing is awaited, so two calls that arrive together cannot both pass it.
     wake.leaveWakeRequest(sessionId, clock.now());
