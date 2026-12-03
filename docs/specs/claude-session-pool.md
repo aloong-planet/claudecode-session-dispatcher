@@ -8,7 +8,7 @@ A dispatcher session hands tickets to worker sessions and receives their reports
 
 ## Solution
 
-A Claude Code plugin whose MCP server offers the dispatcher session ten tools that manage a pool. Through them the dispatcher session opens worker sessions in Terminal windows, registers ones the owner opened, resets a worker session's conversation, compacts one, reads the real state of every slot, closes or replaces a worker session, takes a slot off the roster, and brings back the conversations of slots whose sessions have ended. Apart from starting the dispatcher session and installing the plugin, nothing described here needs the owner.
+A Claude Code plugin whose MCP server offers the dispatcher session ten tools that manage a pool. Through them the dispatcher session opens worker sessions in Terminal windows, registers ones the owner opened, resets a worker session's conversation, compacts one, reads the real state of every slot, closes or replaces a worker session, takes a slot off the roster, and brings back the conversations of slots whose sessions have ended. Its instructions also tell the dispatcher session what it does in a run and what it leaves to worker sessions. Apart from starting the dispatcher session and installing the plugin, nothing described here needs the owner.
 
 ## User Stories
 
@@ -126,6 +126,16 @@ A slot added by one server process is a slot for the next server process started
 
 - claude-session-pool::REQ-007/AC-01: When the plugin's hooks run in the slot's session ([claude-session-pool-plugin::REQ-001/AC-02](claude-session-pool-plugin.md)), `clear` writes a clear order for the session's present session ID once the session is idle (claude-session-pool::REQ-002/AC-01), and types nothing. When they do not, `clear` delivers `/clear` as a typed command under claude-session-pool::REQ-002. When the slot is `gone` or `ambiguous`, `clear` refuses and writes nothing.
 - claude-session-pool::REQ-007/AC-02: In a session in which the plugin's mod runs, the mod acts on a clear order only while it stands, both its file name and its content name the session's present session ID, and it was written less than 60 seconds ago. It then runs `/clear` once no turn is running in the session, which gives the session a new session ID, to which the order no longer applies. When Claude Code refuses the command, the mod asks again ([claude-session-pool-plugin::REQ-002](claude-session-pool-plugin.md)) as long as the order counts. It acts on no other order.
+
+### claude-session-pool::REQ-008 The dispatcher session's part in a run
+
+The server's instructions to a dispatcher session begin with the four responsibilities below, in this order, ahead of the instruction of claude-session-pool::US-005/AC-05. They tell the dispatcher session:
+
+- claude-session-pool::REQ-008/AC-01: To define the goal: to make the owner's goal, scope and acceptance criteria clear, to take them as they stand where a ticket or spec states them, and to decide an ambiguity that would change what is delivered under the owner's authorization or confirm it with the owner.
+- claude-session-pool::REQ-008/AC-02: To dispatch the implementation: to hand each implementation task that can be accepted on its own, whole, to one worker session, even when there is only one ticket, with its scope and acceptance criteria. That worker session implements, tests, fixes what review finds and delivers.
+- claude-session-pool::REQ-008/AC-03: To handle exceptions: worker sessions carry the routine work forward. When a worker session reports a problem, or finds that a premise no longer holds, that the scope must change or that other tickets are affected, the dispatcher session checks the grounds and decides how to continue within its authorization. What needs new authorization, the owner decides.
+- claude-session-pool::REQ-008/AC-04: To accept the result: to check the delivered evidence against the acceptance criteria, tracing each key judgment to its original source; to send a defect within the ticket back to the same worker session as the exact failing condition, and to check the change and the acceptance criteria it affects when that session delivers again; and to merge under the authorization rules already in place.
+- claude-session-pool::REQ-008/AC-05: The server's instructions to any other attached session state none of these responsibilities.
 
 ## Constraints
 
