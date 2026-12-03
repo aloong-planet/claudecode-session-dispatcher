@@ -1,4 +1,4 @@
-import { type Floor, compactionRefusal } from "../plugin/hooks/compaction-limit.ts";
+import { type Floor, compactionRefusal, optionRefusal } from "../plugin/hooks/compaction-limit.ts";
 import type { Clock, Processes, SelfCompactionTranscripts, SessionEntry, SessionLister, TabRef, Terminal, TranscriptMark } from "./ports.ts";
 import { type Outcome, attempt, describeSession } from "./report.ts";
 import { Refusal } from "./validate.ts";
@@ -49,6 +49,8 @@ export class SelfCompaction {
 
   private async start(): Promise<string> {
     const { sessionPid: pid, wake, clock } = this.deps;
+    const option = optionRefusal(this.floor);
+    if (option !== undefined) throw new Refusal(option);
     // The tab is found first, so that reading the session's state is the last program run before the typing: a
     // prompt that came up between the two would receive the typed characters.
     const tab = await this.findTab();

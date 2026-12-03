@@ -189,6 +189,19 @@ describe("a call to compact_self in a session the mod runs in", () => {
     expect(compactions).toHaveLength(0);
   });
 
+  it("is refused with the option's error, not the subagent's, when a subagent makes it while the option holds a number that is not whole", async () => {
+    const { calls, turnEnds, compactions, prompts } = await modSetup({ options: { compact_self_min_input_tokens: 250_000.5 } });
+
+    const answered = await calls(TOOL, "agent-7");
+    await turnEnds();
+
+    expect(answered).toEqual({
+      deny: "compact_self refuses every call because the plugin option compact_self_min_input_tokens holds 250000.5, which is not a whole number from 200,000 to 1,000,000.",
+    });
+    expect(compactions).toHaveLength(0);
+    expect(prompts).toEqual([]);
+  });
+
   it("is answered the same a second time while the request stands, and the conversation is compacted once", async () => {
     const { calls, turnEnds, compactions } = await modSetup();
 
@@ -529,12 +542,6 @@ describe("compact_self", () => {
       afterRequest: line({ ...assistant, message: { role: "assistant" } }),
       reason: "compact_self requires at least 450,000 input tokens. The latest request's input token count is unavailable.",
     },
-    {
-      when: "the server was started with 150000 as the option's value, though the latest request used 1000000 inputs",
-      floor: "150000",
-      afterRequest: line({ ...assistant, message: { role: "assistant", usage: { ...usage, cache_read_input_tokens: 999_981 } } }),
-      reason: "compact_self refuses every call because the plugin option compact_self_min_input_tokens holds 150000, which is not a whole number from 200,000 to 1,000,000.",
-    },
   ])("refuses before typing or leaving a wake request when $when", async ({ afterRequest, reason, floor }: { afterRequest: string; reason: string; floor?: string }) => {
     const { mac, self, wakeRequests } = setup({ session: { sessionId: SESSION }, afterRequest, floor });
     expect(await self.request()).toEqual({ ok: false, text: expect.stringContaining(reason) as unknown });
@@ -684,6 +691,19 @@ describe("compact_self", () => {
     expect(outcome.ok).toBe(false);
     expect(outcome.text).toContain(reason);
     expect(outcome.text).toMatch(/nothing was typed\.$/);
+    expect(mac.typed).toEqual([]);
+    expect(wakeRequests()).toEqual([]);
+  });
+
+  it("refuses with the option's error alone when started with a value that is not valid, though the session is not listed, has no Terminal tab, no transcript and no hooks running", async () => {
+    const { mac, self, wakeRequests } = setup({ attachedTo: 99_999, transcript: false, hooksRun: false, floor: "150000" });
+
+    const outcome = await self.request();
+
+    expect(outcome).toEqual({
+      ok: false,
+      text: "compact_self refuses every call because the plugin option compact_self_min_input_tokens holds 150000, which is not a whole number from 200,000 to 1,000,000.",
+    });
     expect(mac.typed).toEqual([]);
     expect(wakeRequests()).toEqual([]);
   });

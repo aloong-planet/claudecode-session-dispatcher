@@ -42,7 +42,7 @@
 // clear order uses (the watch paths of classic.SessionStart, classic.FileChanged and $.command.run) was measured on 2.1.327.
 
 import { callReturned, callStarted, loadActivity, lookAtActivity, newActivity, turnEnded, turnStarted, writeActivity, type Activity } from "./activity.ts";
-import { FLOOR_OPTION, compactionRefusal, floorOf, type Floor } from "./compaction-limit.ts";
+import { FLOOR_OPTION, compactionRefusal, floorOf, optionRefusal, type Floor } from "./compaction-limit.ts";
 import { entriesWrittenAfter, lookAtPool, newPoolLook, recordPool, slotsActedOn, takePoolDirectory, type PoolEngine, type PoolLook } from "./pool-look.ts";
 import { actingEnds, actingNow, actingStarts, judgePool, monitorReport, newMonitor, type Monitor, type MonitorEngine } from "./pool-monitor.ts";
 import { lookAtSubagents, reportText, type Watch, type WatchEngine } from "./subagent-watch.ts";
@@ -325,7 +325,7 @@ async function trackCall($: Engine, state: State, e: ToolCall, next: (e: ToolCal
 async function answerCall($: Engine, state: State, e: ToolCall, next: (e: ToolCall) => Promise<unknown>): Promise<unknown> {
   if (e.tool === USAGE_TOOL) return e.agentId === undefined ? contextUsage($) : { deny: USAGE_SUBAGENT_REFUSAL };
   if (e.tool !== TOOL || !state.isInteractive) return next(e);
-  if (e.agentId !== undefined) return { deny: SUBAGENT_REFUSAL };
+  if (e.agentId !== undefined) return { deny: optionRefusal(state.floor) ?? SUBAGENT_REFUSAL };
   let sessionId: string;
   try {
     sessionId = await $.session.id();

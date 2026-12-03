@@ -30,9 +30,14 @@ export function floorOfText(text: string | undefined): Floor {
 const invalidOption = (held: string): string =>
   `the plugin option ${FLOOR_OPTION} holds ${held}, which is not a whole number from ${grouped(LOWEST_FLOOR)} to ${grouped(HIGHEST_FLOOR)}`;
 
+/** The refusal of every call by a handler that holds a value of the option that is not valid, which comes before any other refusal (claude-session-pool-compact-self::US-003/AC-03). */
+export function optionRefusal(floor: Floor): string | undefined {
+  return "invalid" in floor ? `compact_self refuses every call because ${invalidOption(floor.invalid)}.` : undefined;
+}
+
 /** Both compact_self handlers check the latest request before arranging a compaction. */
 export function compactionRefusal(tokens: number | undefined, floor: Floor): string | undefined {
-  if ("invalid" in floor) return `compact_self refuses every call because ${invalidOption(floor.invalid)}.`;
+  if ("invalid" in floor) return optionRefusal(floor);
   const requirement = `compact_self requires at least ${grouped(floor.tokens)} input tokens.`;
   if (tokens === undefined || !Number.isSafeInteger(tokens) || tokens < 0) {
     return `${requirement} The latest request's input token count is unavailable.`;
