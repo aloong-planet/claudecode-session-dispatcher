@@ -1,0 +1,2 @@
+window.PROTOTYPE_APP = { name: 'Session Dispatcher', icon: null };
+window.PROTOTYPES = [{ module: 'session-workspace', type: 'ui', id: 'single-window', name: 'Session workspace', path: 'session-workspace/prototype-single-window.html' }];
