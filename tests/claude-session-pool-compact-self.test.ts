@@ -131,11 +131,17 @@ describe("a call to compact_self in a session the mod runs in", () => {
     { reason: "one token below the floor", read: () => Promise.resolve({ context: { tokens: 299_999, window: 1_000_000, percent: 30 } }) },
     { reason: "no token count", read: () => Promise.resolve({ context: { window: 1_000_000 } }) },
     { reason: "usage read failure", read: () => Promise.reject(new Error("usage unavailable")) },
-  ])("refuses without compacting or waking for $reason", async ({ read }) => {
-    const { calls, usage, turnEnds, compactions, prompts } = await modSetup();
+    {
+      reason: "no token count while the option holds 450,000",
+      options: { compact_self_min_input_tokens: 450_000 },
+      floor: "450,000",
+      read: () => Promise.resolve({ context: { window: 1_000_000 } }),
+    },
+  ])("refuses without compacting or waking for $reason", async ({ read, options, floor = "300,000" }: { read: () => Promise<unknown>; options?: Record<string, unknown>; floor?: string }) => {
+    const { calls, usage, turnEnds, compactions, prompts } = await modSetup({ options });
     usage.answer = read;
     const answer = (await calls()) as { deny?: string };
-    expect(answer.deny).toContain("300,000");
+    expect(answer.deny).toContain(`at least ${floor} input tokens`);
     await turnEnds();
     expect(compactions).toHaveLength(0);
     expect(prompts).toEqual([]);
@@ -149,12 +155,12 @@ describe("a call to compact_self in a session the mod runs in", () => {
     };
 
     const belowTheFloor = await callAt(449_999);
-    await reload({ compact_self_min_input_tokens: 600_000 });
-    const atTheEarlierFloor = await callAt(450_000);
-    const atTheNewFloor = await callAt(600_000);
+    await reload({ compact_self_min_input_tokens: 250_000 });
+    const belowTheNewFloor = await callAt(249_999);
+    const atTheNewFloor = await callAt(250_000);
 
     expect(belowTheFloor.deny).toContain("at least 450,000 input tokens");
-    expect(atTheEarlierFloor.deny).toContain("at least 600,000 input tokens");
+    expect(belowTheNewFloor.deny).toContain("at least 250,000 input tokens");
     expect(atTheNewFloor.result).toMatch(/compacted when this turn ends/);
   });
 
@@ -518,6 +524,12 @@ describe("compact_self", () => {
       reason: "compact_self requires at least 450,000 input tokens. The latest request used 449999.",
     },
     {
+      when: "the latest assistant has no usage and the server was started with 450000 as the option's value",
+      floor: "450000",
+      afterRequest: line({ ...assistant, message: { role: "assistant" } }),
+      reason: "compact_self requires at least 450,000 input tokens. The latest request's input token count is unavailable.",
+    },
+    {
       when: "the server was started with 150000 as the option's value, though the latest request used 1000000 inputs",
       floor: "150000",
       afterRequest: line({ ...assistant, message: { role: "assistant", usage: { ...usage, cache_read_input_tokens: 999_981 } } }),
@@ -530,8 +542,16 @@ describe("compact_self", () => {
     expect(wakeRequests()).toEqual([]);
   });
 
-  it("at exactly 300000 inputs types /compact into the session's own tab without an interrupt, reports it queued and leaves a wake request", async () => {
-    const { mac, self, session, wakeRequests, wakeRequest } = setup({ session: { sessionId: SESSION }, afterRequest: line({ ...smallRequest, isSidechain: true }) });
+  it.each([
+    { inputs: "300000", started: "without the option's value", afterRequest: line({ ...smallRequest, isSidechain: true }) },
+    {
+      inputs: "250000",
+      started: "with 250000 as the option's value",
+      floor: "250000",
+      afterRequest: line({ ...assistant, message: { role: "assistant", usage: { ...usage, cache_read_input_tokens: 249_981 } } }),
+    },
+  ])("at exactly $inputs inputs, in a server started $started, types /compact into the session's own tab without an interrupt, reports it queued and leaves a wake request", async ({ afterRequest, floor }: { afterRequest: string; floor?: string }) => {
+    const { mac, self, session, wakeRequests, wakeRequest } = setup({ session: { sessionId: SESSION }, afterRequest, floor });
 
     const outcome = await self.request();
 
