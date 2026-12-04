@@ -16,7 +16,6 @@
 
 import { isRecordOf, type ActivityRecord } from "./activity.ts";
 import {
-  APP_VARIABLES,
   LOOK_STATES,
   SESSION_ID_FORM,
   SLOT_NAME,
@@ -235,7 +234,12 @@ async function dispatcherPool($: PoolEngine, poolLook: PoolLook): Promise<Pool |
   const mark = await $.env.get("CLAUDE_SESSION_POOL_DISPATCHER_PID");
   const home = await $.env.get("HOME");
   if (mark === undefined || !PROCESS_ID.test(mark) || home === undefined || home === "") return undefined;
-  const app = appVariables(await Promise.all(APP_VARIABLES.map((name) => $.env.get(name))));
+  // Claude Code loads a mod only when each $.env.get names its variable literally, in the order of APP_VARIABLES.
+  const app = appVariables([
+    await $.env.get("CLAUDE_SESSION_POOL_DISPATCHER_NAME"),
+    await $.env.get("CLAUDE_SESSION_POOL_TMUX"),
+    await $.env.get("CLAUDE_SESSION_POOL_TMUX_SOCKET"),
+  ]);
   if (app === "some") return undefined;
   let hookRecord: unknown;
   try {
