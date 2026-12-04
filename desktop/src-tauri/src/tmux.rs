@@ -168,6 +168,9 @@ impl Tmux {
             command.env_remove(name);
         }
         command.env("PATH", &self.path);
+        // A server keeps the folder it was started in, and outlives the app. Once that folder is gone, tmux starts every
+        // new session in it, whichever folder the session is given, so the server starts in one that stays.
+        command.current_dir("/");
         let output = command
             .stdin(Stdio::null())
             .output()
