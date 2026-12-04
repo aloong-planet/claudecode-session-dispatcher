@@ -5,23 +5,23 @@ A Claude Code plugin whose MCP server lets one Claude Code session open, reset, 
 ## Language
 
 **Dispatcher session**:
-The Claude Code session that the start-up command started, and the only one the server offers a pool's tools to. It is never a slot of its own pool.
+The Claude Code session that the start-up command started, or that the desktop app started as a dispatcher, and the only one the server offers a pool's tools to. It is never a slot of its own pool.
 _Avoid_: main session, lead, master (in Claude Code "lead" names an agent-team role, which this is not)
 
 **Attached session**:
-The Claude Code session that started a given server process. Every session that loads the server has a process of its own, so an attached session is a dispatcher session only when the start-up command started it.
+The Claude Code session that started a given server process. Every session that loads the server has a process of its own, so an attached session is a dispatcher session only when the start-up command or the desktop app started it as one.
 _Avoid_: caller, own session, current session
 
 **Worker session**:
-An interactive Claude Code session running in a Terminal window that occupies a slot. It is not a background session started with `claude --bg`, a subagent or an agent-team teammate.
+An interactive Claude Code session that occupies a slot, running in a Terminal window or, in the pool of a dispatcher session the desktop app started, in the app's tmux server. It is not a background session started with `claude --bg`, a subagent or an agent-team teammate.
 _Avoid_: agent, teammate, pool session
 
 **Slot**:
-A name in a pool that successive worker sessions answer to. A slot is the name, not the process or the conversation: after a clear the same slot holds a new conversation, and after a recycle a new process.
+A name in a pool that successive worker sessions answer to, in the pool of a dispatcher session the desktop app started through a session name that the project's and the dispatcher's names qualify. A slot is the name, not the process or the conversation: after a clear the same slot holds a new conversation, and after a recycle a new process.
 _Avoid_: member, seat
 
 **Pool**:
-The slots registered for one directory. A session started in that directory is not in the pool until the server opens it or adopts it.
+The slots registered for one directory, or for one dispatcher session the desktop app started. A session started in that directory is not in the pool until the server opens it or adopts it.
 _Avoid_: fleet, team
 
 **Roster**:
@@ -29,8 +29,16 @@ The persisted list of a pool's slots.
 _Avoid_: registry, session table
 
 **Typed command**:
-A slash command the server delivers to a worker session by typing it into the session's Terminal tab, after an interrupt that discards the input box. It is not a cross-session message: a slash command inside a message arrives as plain text and never runs. The `/compact` that `compact_self` types into the attached session's tab, without the interrupt, is not a typed command.
+A slash command the server delivers to a worker session by typing it into the session's Terminal tab or tmux pane, after an interrupt that discards the input box. It is not a cross-session message: a slash command inside a message arrives as plain text and never runs. The `/compact` that `compact_self` types into the attached session's tab, without the interrupt, is not a typed command.
 _Avoid_: sent command, injected command
+
+**Task name**:
+The name that a dispatcher session the desktop app started gives, with `assign`, to the work it hands a slot's session. It is neither the title Claude Code generates for a conversation nor the conversation's latest prompt.
+_Avoid_: title, ticket (the work need not be a ticket)
+
+**Worker settings**:
+The model, effort and permission mode with which the server starts a worker session when its dispatcher session passes none. They are not Claude Code's settings, which the owner's settings files hold.
+_Avoid_: worker defaults, worker config
 
 **Clear order**:
 What the server leaves for a worker session so that the plugin's mod, running in that session, runs `/clear` itself instead of the server typing it. It names the conversation to clear by its session ID, so it does not apply to the conversation that the clear starts; it is neither a typed command nor a wake request.

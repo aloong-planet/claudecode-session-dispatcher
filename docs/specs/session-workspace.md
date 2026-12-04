@@ -1,8 +1,8 @@
 # Session workspace
 
-> Related: [ADR-0001 — Interactive worker sessions in Terminal windows](../adr/0001-interactive-terminal-worker-sessions.md) governs the separate Terminal.app pool; [ADR-0005 — App-managed sessions run in a tmux server of the desktop app's own](../adr/0005-app-managed-sessions-in-the-apps-own-tmux-server.md); [ADR-0004 — The server, the hooks and the mod are one plugin](../adr/0004-one-plugin-installed-once.md).
+> Related: [ADR-0001 — Interactive worker sessions in Terminal windows](../adr/0001-interactive-terminal-worker-sessions.md) governs the separate Terminal.app pool; [ADR-0005 — App-managed sessions run in a tmux server of the desktop app's own](../adr/0005-app-managed-sessions-in-the-apps-own-tmux-server.md); [ADR-0004 — The server, the hooks and the mod are one plugin](../adr/0004-one-plugin-installed-once.md); [ADR-0007 — The desktop app ships the plugin](../adr/0007-the-app-ships-the-plugin.md); [ADR-0006 — A dispatcher the app started has a pool of its own](../adr/0006-a-pool-per-app-dispatcher.md).
 
-> Pending: the desktop app can detect missing tools, give its dispatchers the plugin it ships, display and control their worker sessions, show an offline session with its reason, and recover its groups after a host restart.
+> Pending: the desktop app can detect missing tools, show an offline session with its reason, and recover its groups after a host restart.
 
 ## Problem Statement
 
@@ -31,7 +31,7 @@ As the owner, I can start work from a folder even when my workspace has no sessi
 As the owner, I can see the workers of multiple dispatchers and interact with one without disturbing the others.
 
 - session-workspace::US-002/AC-01: The workspace has a left navigation rail, a roster grouped by project and then dispatcher, and one terminal detail area. The roster header shows the counts of online sessions and sessions waiting for input across the workspace. Collapsing a project hides its rows without changing the selected session.
-- session-workspace::US-002/AC-02: At desktop width, a session row shows its name, its subtitle and its state. A worker's subtitle is the task name its dispatcher gave when it assigned the worker its work; a dispatcher's subtitle, and that of a worker without a task name, is the latest prompt of the session's current conversation, or the session's folder name until there is one. Idle has a hollow dot, busy a green dot and text, and waiting or unavailable sessions a labelled state; a session that runs but that Claude Code does not list yet, while it starts or asks whether to trust its folder, is shown as waiting. At widths of 760 px or less the busy text is omitted; at 480 px or less row subtitles and state labels are omitted. The selected session's state remains visible in the detail header.
+- session-workspace::US-002/AC-02: At desktop width, a session row shows its name, its subtitle and its state. A worker's subtitle is its task name (session-workspace::REQ-002/AC-04); a dispatcher's subtitle, and that of a worker without a task name, is the latest prompt of the session's current conversation, or the session's folder name until there is one. Idle has a hollow dot, busy a green dot and text, and waiting or unavailable sessions a labelled state; a session that runs but that Claude Code does not list yet, while it starts or asks whether to trust its folder, is shown as waiting. At widths of 760 px or less the busy text is omitted; at 480 px or less row subtitles and state labels are omitted. The selected session's state remains visible in the detail header.
 - session-workspace::US-002/AC-03: Selecting a dispatcher or worker shows its project and, for a worker, its owning dispatcher above the session name and subtitle. The terminal shows that session's output, and what the owner types into the terminal goes to that session; there is no separate input field. Switching between identically named workers changes both the displayed conversation and the input destination; it neither interrupts the other session nor submits its pending input.
 - session-workspace::US-002/AC-04: A pending prompt is visible in its terminal. An offline selection shows its reason instead of a live prompt and accepts no input.
 
@@ -58,8 +58,10 @@ As the owner, I can return to work without recreating projects and assigning eac
 ### session-workspace::REQ-002 Dispatcher ownership
 
 - session-workspace::REQ-002/AC-01: Each dispatcher manages its own worker roster, including when another dispatcher runs in the same directory. Slot names are unique within one roster; the same slot name may appear under different dispatchers. Addressing, resetting, closing or restoring one group's worker does not affect another group's.
-- session-workspace::REQ-002/AC-03: The Claude Code session name of an app-managed session is `<project>.<dispatcher>` for a dispatcher and `<project>.<dispatcher>.<slot>` for a worker, for example `atlas.dispatcher-qa.worker-01`, where `<project>` is its project's sidebar name. The sidebar and detail header show the dispatcher or slot name alone. A cross-session message addressed by one group's sessions reaches no session of another group.
-- session-workspace::REQ-002/AC-02: Workers are created by the dispatcher. A worker it opens appears under that dispatcher without the owner manually creating or assigning a worker in the sidebar.
+- session-workspace::REQ-002/AC-03: The Claude Code session name of an app-managed session is `<project>.<dispatcher>` for a dispatcher and `<project>.<dispatcher>.<slot>` for a worker, for example `atlas.dispatcher-qa.worker-01`, where `<project>` is its project's sidebar name. The sidebar and detail header show the dispatcher or slot name alone. A cross-session message that one group's session sends to a live session of its own group reaches no session of another group.
+- session-workspace::REQ-002/AC-02: Workers are created by the dispatcher. A worker it opens appears under that dispatcher without the owner manually creating or assigning a worker in the sidebar. A dispatcher the app started is not offered `adopt`.
+- session-workspace::REQ-002/AC-04: A dispatcher the app started names the work it gives a worker with the pool's tool `assign`, which takes the slot's name and a task name, records the task name for that slot in the dispatcher's roster and sends the worker nothing. `clear`, `recycle` and `close` drop the slot's task name. Only a dispatcher the app started is offered `assign`.
+- session-workspace::REQ-002/AC-05: The app does not start a dispatcher under a session name (session-workspace::REQ-002/AC-03) that a live session already answers to: the start fails as session-workspace::US-001/AC-07 states, with a reason that names that session. A dispatcher's pool does not open a worker under such a name either ([claude-session-pool::US-001/AC-05](claude-session-pool.md)).
 
 ### session-workspace::REQ-003 Terminal content
 
@@ -85,6 +87,10 @@ Opening, using or restoring the desktop workspace does not import, adopt, rewrit
 
 App-managed sessions load the cc-session-pool plugin that the app ships, so the Mac needs no installation of the plugin; Node must be installed to run it. A session on a Mac where the plugin is also installed loads one copy of it.
 
+### session-workspace::CON-004 Plugin options (direct acceptance)
+
+The option values that the owner stored for the installed cc-session-pool plugin hold in the app-managed sessions as well.
+
 ## Failure modes and boundaries
 
 | Situation | Governing condition |
@@ -96,13 +102,16 @@ App-managed sessions load the cc-session-pool plugin that the app ships, so the 
 | A session runs but Claude Code does not list it yet | session-workspace::US-002/AC-02 |
 | Starting a dispatcher fails | session-workspace::US-001/AC-07 |
 | The owner clicks a link in the terminal or drops a file onto the window | session-workspace::REQ-003 |
+| A group's session sends a cross-session message to a session that has ended, and a live session of another group now answers to that name, which only dotted project, dispatcher or slot names make possible | The message reaches that session; session-workspace::REQ-002/AC-05 keeps two live sessions from sharing a name, not a later session from taking an ended one's name |
 
 ## Implementation Decisions
 
 - **Latest prompt.** Claude Code writes records `{"type": "last-prompt", "lastPrompt": <text>, "leafUuid": <id>, "sessionId": <id>}` into a conversation's transcript (the file of [claude-session-pool](claude-session-pool.md), "Facts about Claude Code and Terminal the behaviour rests on", item "Transcript"); records written before the conversation's first prompt have no `lastPrompt`, and neither do records marked `"explicit": true`, which also follow records that have it. The latest prompt of session-workspace::US-002/AC-02 is the `lastPrompt` of the last record that has one. Claude Code writes no generated title (`ai-title` record) for a session started with a name, which every app-managed session is (session-workspace::REQ-002/AC-03). Observed in local transcripts of Claude Code 2.1.327; Claude Code does not document these records.
 - **Session state.** The state of session-workspace::US-002/AC-02 is the `status` of the `claude agents --json` entry whose `pid` is the session's Claude Code process ([claude-session-pool](claude-session-pool.md), "Session listing").
 - **Git on macOS.** `/usr/bin/git` comes with macOS and is the same file as `/usr/bin/make` and `/usr/bin/clang`, a stand-in for the Command Line Tools; while those tools are not installed it runs no Git, and Git is missing under session-workspace::US-001/AC-02. Not measured on a Mac without the Command Line Tools.
-- **Session environment.** The app starts each app-managed session in the owner's login shell, run as a login and interactive shell, so the session has the environment a Terminal window would give it, also when the app was opened from Finder.
+- **Session environment.** The app starts each dispatcher, and the plugin's server each worker of a dispatcher the app started, in the owner's login shell, run as a login and interactive shell, so the session has the environment a Terminal window would give it, also when the app was opened from Finder.
+- **A dispatcher's roster.** The roster of a dispatcher the app started is the file `~/.claude-session-pool/groups/<key>.json`, where `<key>` is the first 16 hexadecimal digits of the SHA-256 hash of the dispatcher's folder, its symbolic links resolved, followed by a line feed and its session name. Its content is that of a pool's roster file ([claude-session-pool](claude-session-pool.md), "Roster file") with `dispatcher`, the session name, beside `directory`; a slot may also have `task`, its task name. A file whose `dispatcher` or `directory` differs from the dispatcher's is handled as a roster file that cannot be parsed. Its look record is `~/.claude-session-pool/group-states/<key>.json`, a pool's look record ("Look records") with `dispatcher` beside `directory`.
+- **Plugin options.** Claude Code gives a plugin loaded with `--plugin-dir` the options stored under `cc-session-pool@inline` in `pluginConfigs`, not those of the installed plugin's entry `cc-session-pool@cc-session-pool` (measured, Claude Code 2.1.327). For session-workspace::CON-004 an app-managed session starts with `--settings` holding the options of the installed plugin's entry in the owner's user settings under `cc-session-pool@inline`, when that entry holds any.
 
 ## Out of Scope
 

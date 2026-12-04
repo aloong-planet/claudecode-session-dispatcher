@@ -8,7 +8,7 @@ The server that offers the pool's tools, the hooks that wake a session and the m
 
 ## Solution
 
-One Claude Code plugin carries the server, two command hooks and the mod. The owner installs it once at user scope, from a marketplace in this repository, and every session of the owner's then loads it. The start-up command gives the dispatcher session the plugin where that installation does not reach it ([claude-session-pool-startup](claude-session-pool-startup.md)).
+One Claude Code plugin carries the server, two command hooks and the mod. The owner installs it once at user scope, from a marketplace in this repository, and every session of the owner's then loads it. The start-up command gives the dispatcher session the plugin where that installation does not reach it ([claude-session-pool-startup](claude-session-pool-startup.md)), and the desktop app gives the sessions it starts the copy it ships ([session-workspace](session-workspace.md)).
 
 ## Functional Requirements
 
@@ -60,7 +60,7 @@ Each condition that a feature reports is reported once, for as long as it lasts.
 Applies to: how a session gets the pool's tools, the hooks and the mod (ADR-0004).
 
 - claude-session-pool-plugin::CON-001/AC-01: The server, the hooks and the mod are one Claude Code plugin, named `cc-session-pool`, in which the server is named `pool`. A session sees each of the server's tools as `mcp__plugin_cc-session-pool_pool__<tool>`, and the tool definitions are loaded up front, so the session calls a tool without first searching for it.
-- claude-session-pool-plugin::CON-001/AC-02: A session the start-up command did not start has the server, the hooks and the mod only when the plugin is installed at user scope. With that installation every Claude Code session of this user on this Mac loads the plugin, in any directory, unless a setting disables it there. The owner installs it once; neither the server nor the start-up command installs, changes or removes it.
+- claude-session-pool-plugin::CON-001/AC-02: A session that neither the start-up command nor the desktop app ([session-workspace::CON-003](session-workspace.md)) started has the server, the hooks and the mod only when the plugin is installed at user scope. With that installation every Claude Code session of this user on this Mac loads the plugin, in any directory, unless a setting disables it there. The owner installs it once; neither the server, the start-up command nor the desktop app installs, changes or removes it.
 
 ### claude-session-pool-plugin::CON-002 Runtime (direct acceptance)
 

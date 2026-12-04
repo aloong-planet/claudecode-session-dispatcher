@@ -1,6 +1,6 @@
 # claude-session-pool
 
-> Related: [ADR-0001](../adr/0001-interactive-terminal-worker-sessions.md)
+> Related: [ADR-0001](../adr/0001-interactive-terminal-worker-sessions.md), [ADR-0006](../adr/0006-a-pool-per-app-dispatcher.md)
 
 ## Problem Statement
 
@@ -8,7 +8,7 @@ A dispatcher session hands tickets to worker sessions and receives their reports
 
 ## Solution
 
-A Claude Code plugin whose MCP server offers the dispatcher session ten tools that manage a pool. Through them the dispatcher session opens worker sessions in Terminal windows, registers ones the owner opened, resets a worker session's conversation, compacts one, reads the real state of every slot, closes or replaces a worker session, takes a slot off the roster, and brings back the conversations of slots whose sessions have ended. Its instructions also tell the dispatcher session what it does in a run and what it leaves to worker sessions. Apart from starting the dispatcher session and installing the plugin, nothing described here needs the owner.
+A Claude Code plugin whose MCP server offers the dispatcher session ten tools that manage a pool. Through them the dispatcher session opens worker sessions in Terminal windows, or in the desktop app's tmux server when the app started it, registers ones the owner opened, resets a worker session's conversation, compacts one, reads the real state of every slot, closes or replaces a worker session, takes a slot off the roster, and brings back the conversations of slots whose sessions have ended. Its instructions also tell the dispatcher session what it does in a run and what it leaves to worker sessions. Apart from starting the dispatcher session and installing the plugin, nothing described here needs the owner.
 
 ## User Stories
 
@@ -17,7 +17,7 @@ A Claude Code plugin whose MCP server offers the dispatcher session ten tools th
 As a dispatcher session, I open the worker sessions I need myself, so that a run can start and grow without the owner opening windows.
 
 - claude-session-pool::US-001/AC-01: When no live session on this Mac answers to the given name, `open` opens a new Terminal window, starts an interactive Claude Code session in it in the pool directory under that name, waits until that session is idle, adds the name to the roster as a slot, and returns the slot's name and session ID.
-- claude-session-pool::US-001/AC-02: A session opened without a `model` argument runs the model alias `opus`, and one opened without a `permissionMode` argument starts in `auto` mode. When either argument is given, the session starts with the given value instead.
+- claude-session-pool::US-001/AC-02: A session opened without a `model`, `effort` or `permissionMode` argument starts with that value of the worker settings (claude-session-pool::REQ-009). An argument that is given starts the session with its value instead.
 - claude-session-pool::US-001/AC-03: The Terminal window that was frontmost before `open` was called is the frontmost Terminal window when `open` returns.
 - claude-session-pool::US-001/AC-04: `init` takes a list of names and opens each one in order as `open` does. A name that fails does not stop the names after it, and the result states the outcome for every name.
 - claude-session-pool::US-001/AC-05: When a live session on this Mac already answers to the name, in any directory, `open` refuses, opens no window and leaves the roster unchanged.
@@ -68,7 +68,7 @@ As a dispatcher session, I close a worker session I no longer need and replace o
 - claude-session-pool::US-006/AC-03: `close` on a slot that is `busy` or `waiting` refuses and states the slot's state, unless the `force` argument is true; with `force` true it proceeds as for an idle slot.
 - claude-session-pool::US-006/AC-04: `close` on a `gone` slot removes it from the roster and succeeds.
 - claude-session-pool::US-006/AC-05: When the session's process has not exited 15 seconds after `close` asked it to end, `close` returns an error, keeps the slot in the roster, and closes no window. This holds with `force` true as well.
-- claude-session-pool::US-006/AC-06: `recycle` closes the slot as `close` does, with the same `force` rule, and then opens a new worker session under the same name as `open` does; it takes the `model` and `permissionMode` arguments of `open`, with the same defaults. The slot then holds a new process and a new conversation.
+- claude-session-pool::US-006/AC-06: `recycle` closes the slot as `close` does, with the same `force` rule, and then opens a new worker session under the same name as `open` does; it takes the `model`, `effort` and `permissionMode` arguments of `open`, with the same defaults. The slot then holds a new process and a new conversation.
 - claude-session-pool::US-006/AC-07: When the close step of `recycle` refuses or fails, nothing is opened. When the close step succeeds and the open step fails, the slot stays in the roster and the error states the slot's state at that moment: `gone` when no new session exists, `busy` or `waiting` when one started and was not idle within 60 seconds. In the second case the new session's window counts as opened by the server.
 
 ### claude-session-pool::US-007 Undo a registration
@@ -82,7 +82,7 @@ As a dispatcher session, I take a slot off the roster and leave its session as i
 As a dispatcher session, I reopen the slots whose sessions are gone and whose conversations had work in them, with those conversations, so that after a restart of the Mac the unfinished work carries on where it stood and nobody rebuilds the pool by hand.
 
 - claude-session-pool::US-008/AC-01: `restore` on a slot that is `gone` and whose entry in the pool's look record ("Look records") says that its conversation had work in it opens a new Terminal window and starts in it, in the pool directory and under the slot's name, an interactive Claude Code session that resumes the conversation whose session ID the entry names. It waits until that session is idle, and returns the slot's name, the session ID, and the state and the time of the entry. claude-session-pool::US-001/AC-03 holds for `restore` as for `open`.
-- claude-session-pool::US-008/AC-02: The session starts with the `model` and `permissionMode` arguments where they are given, and otherwise with those the roster records for the slot. Where neither gives one, as for an adopted slot, `restore` passes none, and Claude Code starts the session with its own. The result names what `restore` passed. A recorded value that claude-session-pool::CON-003/AC-02 or claude-session-pool::CON-003/AC-03 does not allow is not passed: `restore` refuses the name, opens no window for it and leaves the roster unchanged, and the error says that arguments start it with other values.
+- claude-session-pool::US-008/AC-02: The session starts with the `model`, `effort` and `permissionMode` arguments where they are given, and otherwise with those the roster records for the slot. Where neither gives one, as for an adopted slot, `restore` passes none, and Claude Code starts the session with its own. The result names what `restore` passed. A recorded value that claude-session-pool::CON-003/AC-02, claude-session-pool::CON-003/AC-03 or claude-session-pool::CON-003/AC-07 does not allow is not passed: `restore` refuses the name, opens no window for it and leaves the roster unchanged, and the error says that arguments start it with other values.
 - claude-session-pool::US-008/AC-03: Without a `names` argument `restore` acts on every `gone` slot of the roster whose entry says that its conversation had work in it and does not name the conversation that `recycle` ended for the slot ("Roster file"), in the roster's order, and its result names the other `gone` slots as not restored; with one, it acts on the names it lists. claude-session-pool::US-001/AC-04 holds for the names `restore` acts on, a refused name counting as one that fails.
 - claude-session-pool::US-008/AC-04: `restore` refuses a name, opens no window for it and leaves the roster unchanged in each of these cases: the name is one that claude-session-pool::REQ-001/AC-01 refuses; the slot is not `gone`, in which case the error states its state; a live session answers to the name, as claude-session-pool::US-001/AC-05 states for `open`; the look record has no entry for the slot; the entry says that the conversation had no work in it, as after a clear, in which case the error says that `open` starts a new session under the name; the entry names the conversation that `recycle` ended for the slot, in which case the error says so and that `open` starts a new session under the name; a live session on this Mac has the session ID the entry names, in which case the error states that session's process ID, name and directory; the transcript of the session the entry names cannot be found.
 - claude-session-pool::US-008/AC-05: claude-session-pool::US-001/AC-06 holds for `restore` as for `open`, except that the slot stays in the roster.
@@ -103,7 +103,7 @@ As a dispatcher session, I reopen the slots whose sessions are gone and whose co
 
 ### claude-session-pool::REQ-003 One pool per directory (direct acceptance)
 
-The pool directory is the directory the dispatcher session was started in; every session the server opens starts in that directory, and two dispatcher sessions started in different directories have separate rosters.
+The pool directory is the directory the dispatcher session was started in; every session the server opens starts in that directory, and two dispatcher sessions started in different directories have separate rosters. A dispatcher session the desktop app started has a roster of its own, also beside another dispatcher session in its directory (session-workspace::REQ-002/AC-01).
 
 ### claude-session-pool::REQ-004 The roster outlives the server process (direct acceptance)
 
@@ -118,9 +118,9 @@ A slot added by one server process is a slot for the next server process started
 
 ### claude-session-pool::REQ-006 What the server offers depends on how the session was started
 
-- claude-session-pool::REQ-006/AC-01: To a dispatcher session the server offers `init`, `open`, `adopt`, `status`, `clear`, `compact`, `close`, `recycle`, `release` and `restore`.
+- claude-session-pool::REQ-006/AC-01: To a dispatcher session the server offers `init`, `open`, `adopt`, `status`, `clear`, `compact`, `close`, `recycle`, `release` and `restore`, except as [session-workspace::REQ-002/AC-02](session-workspace.md) and session-workspace::REQ-002/AC-04 state for one the desktop app started.
 - claude-session-pool::REQ-006/AC-02: To any other attached session the server offers none of these tools. A call to one of them is answered with an error and does nothing.
-- claude-session-pool::REQ-006/AC-03: A session is a dispatcher session only when the start-up command started it ([claude-session-pool-startup::REQ-001](claude-session-pool-startup.md)). A worker session the server opened, a session started with `claude` directly, and a session started from inside a dispatcher session are not dispatcher sessions.
+- claude-session-pool::REQ-006/AC-03: A session is a dispatcher session only when the start-up command started it ([claude-session-pool-startup::REQ-001](claude-session-pool-startup.md)) or the desktop app started it as a dispatcher (session-workspace::US-001/AC-01). A worker session the server opened, a session started with `claude` directly, and a session started from inside a dispatcher session are not dispatcher sessions.
 
 ### claude-session-pool::REQ-007 Delivering `clear` as a clear order or as a typed command
 
@@ -137,20 +137,32 @@ The server's instructions to a dispatcher session begin with the four responsibi
 - claude-session-pool::REQ-008/AC-04: To accept the result: to check the delivered evidence against the acceptance criteria, tracing each key judgment to its original source; to send a defect within the ticket back to the same worker session as the exact failing condition, and to check the change and the acceptance criteria it affects when that session delivers again; and to merge under the authorization rules already in place.
 - claude-session-pool::REQ-008/AC-05: The server's instructions to any other attached session state none of these responsibilities.
 
+### claude-session-pool::REQ-009 Worker settings
+
+- claude-session-pool::REQ-009/AC-01: The worker settings name a model, an effort and a permission mode, which hold for the sessions that the server opens for a dispatcher session of either kind. Without a worker settings file ("Worker settings file") they are `opus`, `auto` and `auto`. A session started with the effort `auto` has the effort the owner chose for Claude Code.
+
+### claude-session-pool::REQ-010 Pools of dispatcher sessions the desktop app started
+
+- claude-session-pool::REQ-010/AC-01: The worker sessions of such a pool run in the desktop app's tmux server ([ADR-0005](../adr/0005-app-managed-sessions-in-the-apps-own-tmux-server.md)), each in a tmux session of its own, which stands where this spec has a Terminal window and its tab. claude-session-pool::US-001/AC-03 does not apply to them.
+- claude-session-pool::REQ-010/AC-02: A slot's session in such a pool answers to the slot's session name ([session-workspace::REQ-002/AC-03](session-workspace.md)), which stands wherever this spec has a session start under, or answer to, a slot's name. The tools name a slot by its slot name, and `init`, `open`, `recycle` and `restore` give the session name of each session they open.
+- claude-session-pool::REQ-010/AC-03: A session that the server opens or restores for such a pool loads the plugin the app ships ([session-workspace::CON-003](session-workspace.md)), with the option values of session-workspace::CON-004.
+- claude-session-pool::REQ-010/AC-04: The server's instructions to such a dispatcher session also tell it that a worker session answers to its session name for cross-session messages, and to name a worker's work with `assign` before it sends the worker that work.
+
 ## Constraints
 
 ### claude-session-pool::CON-001 Terminal on macOS only (direct acceptance)
 
-Applies to: the pool's tools; worker sessions run in windows of the macOS Terminal application (ADR-0001), and a session in any other terminal, or a background session, cannot be opened, adopted or typed into. A `clear` delivered as a clear order (claude-session-pool::REQ-007/AC-01) types nothing and does not script Terminal.
+Applies to: the pools of dispatcher sessions the start-up command started; their worker sessions run in windows of the macOS Terminal application (ADR-0001), and a session in any other terminal, or a background session, cannot be opened, adopted or typed into. A `clear` delivered as a clear order (claude-session-pool::REQ-007/AC-01) types nothing and does not script Terminal.
 
 ### claude-session-pool::CON-003 Arguments that reach a command line are validated
 
-Applies to: `init`, `open`, `adopt`, `clear`, `compact`, `close`, `recycle`, `release`, `restore`.
+Applies to: `init`, `open`, `adopt`, `assign`, `clear`, `compact`, `close`, `recycle`, `release`, `restore`.
 
 - claude-session-pool::CON-003/AC-01: A slot name must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`; any other name is refused before anything is run.
 - claude-session-pool::CON-003/AC-02: A `model` argument must match `^[A-Za-z0-9._\[\]-]{1,64}$`; any other value is refused before anything is run.
 - claude-session-pool::CON-003/AC-03: A `permissionMode` argument must be one of `auto`, `acceptEdits`, `default`, `plan` and `dontAsk`. Any other value, `bypassPermissions` included, is refused before anything is run.
 - claude-session-pool::CON-003/AC-04: A pool directory whose path contains spaces or quote characters is handled as that exact path.
+- claude-session-pool::CON-003/AC-07: An `effort` argument must be one of `auto`, `low`, `medium`, `high`, `xhigh` and `max`. Any other value is refused before anything is run.
 
 ## Failure modes and boundaries
 
@@ -176,7 +188,7 @@ Boundaries and failures:
 - **Terminal cannot be scripted** (macOS refuses the automation request, or Terminal reports an error): the tool returns that error text, and `open` adds no slot.
 - **The roster file cannot be parsed, or carries a version this server does not know**: every tool refuses and names the file; the file is not rewritten.
 - **Two calls arrive at the same time**: typing into Terminal, writing a clear order and updating the roster happen one call at a time, so two calls never interleave keystrokes or lose a roster update. Of two `open` or `restore` calls for one name, one proceeds and the other is refused without opening a window. Two `adopt` calls for one name register the slot once.
-- **Two dispatcher sessions are started in the same directory**: they share that directory's roster. Every call reads the roster file afresh, so each sees the other's changes.
+- **Two dispatcher sessions are started in the same directory by the start-up command**: they share that directory's roster. Every call reads the roster file afresh, so each sees the other's changes.
 - **Text read from a Terminal window** (claude-session-pool::US-001/AC-06) is returned inside the error as quoted text; the server takes no action based on it.
 - **The dispatcher session ends while a `compact` call is waiting**: the wait is lost and no result is delivered; the compaction itself continues in the worker session, and a later `status` shows the slot's state.
 - **A session that is asked to end holds unsaved work**: `close` does not check for it; what a worker session must have finished before it is closed is decided by the dispatcher session.
@@ -200,33 +212,34 @@ The server offers these tools to the sessions that claude-session-pool::REQ-006 
 
 | Tool | Arguments |
 |---|---|
-| `init` | `names`: list of slot names, at least one; `model`, `permissionMode`: optional |
-| `open` | `name`; `model`, `permissionMode`: optional |
+| `init` | `names`: list of slot names, at least one; `model`, `effort`, `permissionMode`: optional |
+| `open` | `name`; `model`, `effort`, `permissionMode`: optional |
 | `adopt` | `name` |
+| `assign` | `name`; `task`: the task name |
 | `status` | none |
 | `clear` | `name` |
 | `compact` | `name`; `timeoutMinutes`: optional, a positive number |
 | `close` | `name`; `force`: optional boolean, default false |
-| `recycle` | `name`; `force`, `model`, `permissionMode`: optional |
+| `recycle` | `name`; `force`, `model`, `effort`, `permissionMode`: optional |
 | `release` | `name` |
-| `restore` | `names`: optional list of slot names, at least one; `model`, `permissionMode`: optional |
+| `restore` | `names`: optional list of slot names, at least one; `model`, `effort`, `permissionMode`: optional |
 
 ### Facts about Claude Code and Terminal the behaviour rests on
 
 The processes of the server and the hooks, and the attached session, are described in [claude-session-pool-plugin](claude-session-pool-plugin.md).
 
 - **Session listing.** `claude agents --json` prints one entry per session. The server uses `kind` (`interactive` or `background`), `pid`, `cwd`, `name`, `sessionId`, `status` (`idle`, `busy` or `waiting`) and `waitingFor`. A live session is an entry that has a `pid`.
-- **Which session a slot is.** A slot's session is the live `interactive` entry whose `name` equals the slot name and whose `cwd` is the pool directory. Directories are compared after resolving symbolic links.
-- **Which session is the dispatcher session.** A server process treats its attached session as a dispatcher session only when the environment variable `CLAUDE_SESSION_POOL_DISPATCHER_PID` equals the process ID of its parent process. A session started from inside a dispatcher session inherits the variable and has another process ID.
-- **Which window hosts a session.** The session's process has a controlling terminal device; the hosting tab is the Terminal tab whose `tty` is that device and in which Terminal lists at least one process. A tab whose processes have all ended keeps the `tty` it had, and the system gives that device to a window opened later, so a dead tab and a live one can have the same `tty`. Measured on Terminal 2.15, macOS 26.0.1.
-- **Opening.** Terminal's `do script` with no target opens a new window and runs a shell command in it. The command changes to the pool directory and replaces the shell with `claude -n <name> --model <model> --permission-mode <mode>`; no shell is left in the tab when the session ends.
+- **Which session a slot is.** A slot's session is the live `interactive` entry whose `name` equals the slot name, or for a pool of claude-session-pool::REQ-010 the slot's session name, and whose `cwd` is the pool directory. Directories are compared after resolving symbolic links.
+- **Which session is the dispatcher session.** A server process treats its attached session as a dispatcher session only when the environment variable `CLAUDE_SESSION_POOL_DISPATCHER_PID` equals the process ID of its parent process. A session started from inside a dispatcher session inherits the variable and has another process ID. The desktop app sets the variable for a dispatcher it starts, and gives that session its session name and the app's tmux server in further variables.
+- **Which window hosts a session.** The session's process has a controlling terminal device; the hosting tab is the Terminal tab whose `tty` is that device and in which Terminal lists at least one process. A tab whose processes have all ended keeps the `tty` it had, and the system gives that device to a window opened later, so a dead tab and a live one can have the same `tty`. Measured on Terminal 2.15, macOS 26.0.1. In the app's tmux server the hosting pane is the pane whose `pane_tty` is that device.
+- **Opening.** Terminal's `do script` with no target opens a new window and runs a shell command in it. The command changes to the pool directory and replaces the shell with `claude -n <name> --model <model> --permission-mode <mode>`, and `--effort <effort>` unless the effort is `auto`; no shell is left in the tab when the session ends. For a pool of claude-session-pool::REQ-010 the server creates a detached tmux session in the app's tmux server and the pool directory, whose shell, the owner's login shell run as a login and interactive shell, replaces itself with `claude -n <session name>` and the same options.
 - **Resuming.** `claude --resume <sessionId>` starts a session that continues the conversation with that session ID and keeps the ID; a name given with `-n` at the resume is the session's name ([claude-session-pool-startup](claude-session-pool-startup.md), "Session names"). `restore` runs it as `open` runs its command, with `--resume <sessionId>` added. Measured on Claude Code 2.1.327 for an interactive session in a Terminal window whose process was ended with the termination signal; a restart of the Mac has not been measured.
-- **Typing.** Terminal's `do script <text> in <tab>` delivers the text followed by Return to the program in that tab. A typed command is the character U+0003 (Ctrl+C) followed by the command; an idle Claude Code session clears its input box on that character and stays running. Claude Code takes a long text that arrives in one piece as pasted text: it leaves the text in the input box without submitting it, and a U+0003 in front of it does not empty the box. The two texts the server types, `/clear` and `/compact`, are short enough to be taken as keystrokes.
+- **Typing.** Terminal's `do script <text> in <tab>` delivers the text followed by Return to the program in that tab. A typed command is the character U+0003 (Ctrl+C) followed by the command; an idle Claude Code session clears its input box on that character and stays running. Claude Code takes a long text that arrives in one piece as pasted text: it leaves the text in the input box without submitting it, and a U+0003 in front of it does not empty the box. The two texts the server types, `/clear` and `/compact`, are short enough to be taken as keystrokes. In a tmux pane the server sends U+0003, the command as literal keys and Return with `tmux send-keys`, with the same effect (measured, Claude Code 2.1.327, tmux 3.8).
 - **Transcript.** A session's transcript is the file `<sessionId>.jsonl` in a subdirectory of `~/.claude/projects/`, with one JSON object per line. A line that is still being written is not valid JSON and is not counted. Claude Code does not document this file as a stable interface.
 - **Confirming a clear.** `/clear` gives the session a new `sessionId` and leaves its `pid` and `name` unchanged.
 - **Confirming a compaction.** A finished compaction appends a record with `"type": "system"`, `"subtype": "compact_boundary"` and a `timestamp` to the transcript; the server looks only at what was appended after the command was typed. A session reports `busy` while it compacts.
 - **Ending a session.** The server sends the session's process the termination signal; Claude Code exits on it. The server sends no other signal.
-- **Closing a window.** Terminal's `close` applies to a window; a tab does not accept it. On a window whose tab runs no process it closes the window without a confirmation. On one in which a process still runs, it shows a sheet that asks whether to terminate the running processes, and the window stays open until someone answers it. Processes that the session started, such as tool servers, can still run in its tab after the session's own process has exited. Which processes still run in the session's tab is read from `ps -A -o tty=,pid=,pgid=,comm=`: those on its device that are in the process group the session was in, or all of those on its device when that group cannot be found. In a window the server opened, the login process, the session and the processes the session starts share one process group, and a window opened later on the same device has another. `ps -t <device>` fails once the device is released, and the list of processes Terminal gives for a tab becomes empty before they have ended. Measured on Terminal 2.15, macOS 26.0.1. A closed window can still be listed for a short time with no tabs; the server treats a window with no tabs, or one that is not visible, as closed.
+- **Closing a window.** Terminal's `close` applies to a window; a tab does not accept it. On a window whose tab runs no process it closes the window without a confirmation. On one in which a process still runs, it shows a sheet that asks whether to terminate the running processes, and the window stays open until someone answers it. Processes that the session started, such as tool servers, can still run in its tab after the session's own process has exited. Which processes still run in the session's tab is read from `ps -A -o tty=,pid=,pgid=,comm=`: those on its device that are in the process group the session was in, or all of those on its device when that group cannot be found. In a window the server opened, the login process, the session and the processes the session starts share one process group, and a window opened later on the same device has another. `ps -t <device>` fails once the device is released, and the list of processes Terminal gives for a tab becomes empty before they have ended. Measured on Terminal 2.15, macOS 26.0.1. A closed window can still be listed for a short time with no tabs; the server treats a window with no tabs, or one that is not visible, as closed. In the app's tmux server a pane, and its tmux session, close when Claude Code's process exits, and no process of the session is left on the pane's device (measured, tmux 3.8).
 - **A mod's file watch and `/clear`.** The result that a mod's `SessionStart` hook returns can name paths, which need not exist yet. Claude Code then tells the mod when a file under them is added, changed or removed, and keeps doing so after a `/clear`, which runs the mod's `SessionStart` hook again with the source `clear`; it does so for every plugin whose hook names paths, whatever the order of the plugins, and tells each plugin's mod of every change. A mod that Claude Code loaded again is told of no change until the session starts again. The mod can ask Claude Code to run `/clear`, which Claude Code runs once the session is idle and rejects while the file-change event that told the mod is still being handled, by the mod's hook or by that of another plugin. Measured on Claude Code 2.1.327.
 
 ### Roster file
@@ -234,10 +247,16 @@ The processes of the server and the hooks, and the attached session, are describ
 - One file per pool: `~/.claude-session-pool/pools/<key>.json`, where `<key>` is the first 16 hexadecimal digits of the SHA-256 hash of the pool directory's absolute path after resolving symbolic links.
 - Content: a JSON object with `version` (the number `1`), `directory` (that absolute path) and `slots`, a list of objects with `name` and `origin`, where `origin` is `"opened"` or `"adopted"`. An opened slot also has `pid`, the process ID of the session the server opened for it; `pid` is left out when, 60 seconds after its window opened, no session alone answers to the slot's name, or, after `restore`, the one that does has not the entry's session ID (claude-session-pool::US-008/AC-01). `open` and `recycle` set `origin` to `"opened"`, and `pid` to the new session's process ID when it is listed.
 - The server treats a slot's window as one it opened only when the slot is `"opened"` and the live session's process ID equals `pid`. A slot without `pid` is treated as not opened by the server. That includes a window whose session was not listed within 60 seconds of its opening: when the session appears later, `close` ends it and leaves its window open.
-- An opened slot may also have `model` and `permissionMode`, the values its session was last started with by `open`, `recycle` or `restore`; a value that `restore` did not pass is not recorded. A slot without them, as in a roster written before these fields existed, has none recorded (claude-session-pool::US-008/AC-02). `restore` sets `origin` and `pid` as `open` does, with the exception stated in the "Content" item.
+- An opened slot may also have `model`, `effort` and `permissionMode`, the values its session was last started with by `open`, `recycle` or `restore`; a value that `restore` did not pass is not recorded. A slot without them, as in a roster written before these fields existed, has none recorded (claude-session-pool::US-008/AC-02). `restore` sets `origin` and `pid` as `open` does, with the exception stated in the "Content" item.
 - A slot may also have `endedSessionId`, the session ID of the session that the close step of `recycle` ended for it. It is written once that session has exited and before the open step runs, and only when the session listing gave that session a session ID. It is removed when `open`, `recycle` or `restore` records a new session for the slot, whether or not that session becomes idle in time. It stays when they leave `pid` out.
 - A missing file means an empty roster. A file whose `version` is not `1`, whose `directory` differs from the pool directory, or that is not valid JSON, is handled as the "cannot be parsed" failure above.
 - The file is replaced atomically on every change.
+
+### Worker settings file
+
+- The file `~/.claude-session-pool/worker-settings.json`: a JSON object with `version` (the number `1`), `model`, `effort` and `permissionMode`, each a text that claude-session-pool::CON-003/AC-02, claude-session-pool::CON-003/AC-07 and claude-session-pool::CON-003/AC-03 allow. The server only reads it, when it opens a session.
+
+> Pending: the desktop app writes the worker settings file.
 
 ### Look records
 
