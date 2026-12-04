@@ -1,0 +1,10 @@
+{
+  "build": {
+    "beforeBuildCommand": "pnpm build && node ../scripts/stage-plugin.ts"
+  },
+  "bundle": {
+    "resources": {
+      "target/cc-session-pool/": "cc-session-pool/"
+    }
+  }
+}
