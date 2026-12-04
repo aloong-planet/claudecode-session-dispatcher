@@ -5,13 +5,13 @@
 - **Every session gets the tool `compact_self`.** A session uses it to compact its own conversation, and is woken afterwards so that it carries on, without anyone typing `/compact` or telling it to go on.
 - **Every session in which the plugin's mod runs gets the tool `context_usage`.** A session uses it to learn the size of its own context, as Claude Code's status line has it. Where Claude Code refuses the mod's tool, as it does in a session started with `--tools ""`, the session goes without it, and the reason is in Claude Code's debug log (`claude --debug`).
 - **Every interactive session in which the plugin's mod runs is told of a stuck subagent.** Once a minute the mod looks at the session's subagents, without a model request. When neither the transcript nor the token count of one has changed for 11 minutes, the mod starts a turn in the session with a report that names it. It ends no subagent, and a report waits while a turn of the session is running.
-- **A dispatcher session gets ten more tools.** With them it manages a pool of worker sessions that run in Terminal windows. It can open them, reset or compact their conversations, read their state, close or replace them, and bring back the unfinished conversations of those whose sessions have ended. Once a minute the plugin's mod in the dispatcher session also looks at every slot, without a model request, and starts a turn there with a report when one stops, stalls, waits on a prompt or disappears. It acts on no worker session, and a report waits while a turn of the dispatcher session is running.
+- **A dispatcher session gets ten more tools.** With them it manages a pool of worker sessions that run in Terminal windows, or, for a dispatcher session the desktop app started, in the app's tmux server. It can open them, reset or compact their conversations, read their state, close or replace them, and bring back the unfinished conversations of those whose sessions have ended. Once a minute the plugin's mod in the dispatcher session also looks at every slot, without a model request, and starts a turn there with a report when one stops, stalls, waits on a prompt or disappears. It acts on no worker session, and a report waits while a turn of the dispatcher session is running.
 
 What the plugin does, in full, is in the specs, listed in [docs/specs/README.md](docs/specs/README.md).
 
 ## Requirements
 
-- **macOS with the Terminal app.** Worker sessions run in Terminal windows. When a session's call to `compact_self` is handled by the plugin's server rather than its mod, or the dispatcher session's `clear` is typed instead of left as an order (see [Tools](#tools)), the session must run in a Terminal window too. The plugin opens and types into Terminal windows through Terminal's scripting interface; when macOS refuses that automation request, the tool returns the error.
+- **macOS with the Terminal app.** Worker sessions run in Terminal windows, except those of a dispatcher session the desktop app started (see [Tools](#tools)). When a session's call to `compact_self` is handled by the plugin's server rather than its mod, or the dispatcher session's `clear` is typed instead of left as an order (see [Tools](#tools)), the session must run in a Terminal window too. The plugin opens and types into Terminal windows through Terminal's scripting interface; when macOS refuses that automation request, the tool returns the error.
 - **Claude Code 2.1.287 or later**, the version from which plugin mods are on by default. Tested on Claude Code 2.1.322; the live checks of `context_usage` also ran on 2.1.325. `clear` through the mod was measured on 2.1.327 only, with the screen unlocked and with it locked for up to five minutes; it has not been measured on earlier versions or with a longer lock. What the subagent watch, the look record and the pool monitor's reports rest on was measured on 2.1.327 only, and so was what `restore` rests on, for a session ended by the termination signal; a restart of the Mac has not been measured.
 - **Node.js 22.18 or later**, found on the `PATH` of the sessions that load the plugin. The server and the hooks run on it directly, with no build step.
 - **pnpm**, to install the packages the server needs.
@@ -59,18 +59,21 @@ In the directory the pool should work in, run the clone's start-up command, for 
 
 - **Name.** A new session that is given no name gets `<directory name>-dispatcher`. The same name is kept when you resume it, so worker sessions keep reporting to a name that still answers. Pass `-n <name>` to choose another.
 - **The plugin.** When the plugin is installed and enabled in that directory from this clone, the session gets it from the installation. Otherwise the command loads it for that session alone with `--plugin-dir`, so a dispatcher session works without the installation too.
-- **What makes a dispatcher session.** Only a session started through this command is a dispatcher session. Any other session, a worker session included, gets only `compact_self`, and `context_usage` where the plugin's mod runs and Claude Code accepts its tool.
+- **What makes a dispatcher session.** Only a session started through this command, or one the desktop app starts as a dispatcher, is a dispatcher session. Any other session, a worker session included, gets only `compact_self`, and `context_usage` where the plugin's mod runs and Claude Code accepts its tool.
 
 ## Tools
 
 A session sees each tool as `mcp__plugin_cc-session-pool_pool__<tool>`, except `context_usage`: the plugin's mod offers that one itself, and a session sees it as `mcp__cc-session-pool__context_usage`.
 
+A dispatcher session the desktop app started opens its worker sessions in the app's tmux server, each in a tmux session of its own, which stands wherever this section says Terminal window or tab. Its worker sessions answer to `<project>.<dispatcher>.<slot>` for messages, while the tools name them by slot.
+
 | Tool | Offered to | What it does |
 |---|---|---|
 | `compact_self` | every session | Requires at least the floor in input tokens in the latest model request: 300,000 unless you set it otherwise (see [When a session compacts](#when-a-session-compacts)). On acceptance, compacts the session's conversation when the turn ends and wakes the session afterwards. |
 | `context_usage` | every session in which the plugin's mod runs, interactive or not, unless Claude Code refuses the mod's tool | Reports the size of the session's own context: the input tokens of its latest model request, the context window of its model, and the share of the window they fill. |
-| `init`, `open` | the dispatcher session | Open worker sessions in new Terminal windows, in the pool's directory, and add them to the roster. |
-| `adopt` | the dispatcher session | Adds a session you opened by hand to the roster. |
+| `init`, `open` | the dispatcher session | Open worker sessions in new Terminal windows, in the pool's directory, and add them to the roster. They start with the [worker settings](#worker-settings), except for the `model`, `effort` or `permissionMode` the call gives. |
+| `adopt` | a dispatcher session the start-up command started | Adds a session you opened by hand to the roster. |
+| `assign` | a dispatcher session the desktop app started | Records a task name for a slot, which the app shows with the worker. Sends the worker session nothing. |
 | `status` | the dispatcher session | Lists each slot's state: `idle`, `busy`, `waiting` (and for what), `gone` or `ambiguous`. For a `gone` slot that the plugin's mod saw live at a look, it also gives that look's session ID, state and time, and whether the conversation had work in it. |
 | `clear` | the dispatcher session | Resets a worker session's conversation and confirms that its session ID changed. Where the plugin's hooks run in the worker session, the plugin's mod runs `/clear` there; otherwise the server types it into the session's Terminal tab. |
 | `compact` | the dispatcher session | Types `/compact` into a worker session's Terminal tab and confirms that it took effect. |
@@ -89,6 +92,16 @@ A session sees each tool as `mcp__plugin_cc-session-pool_pool__<tool>`, except `
 - **By typing.** With no such hook record, the server types `/clear` into the session's Terminal tab, as `compact` does, and the result says so.
 
 Only `clear` has the first way. `compact`, `init`, `open`, `adopt`, `close`, `recycle` and `restore` still use Terminal's scripting interface.
+
+## Worker settings
+
+The worker sessions that `init`, `open` and `recycle` open start with a model, an effort and a permission mode: by default `opus`, `auto` and `auto`, where the effort `auto` leaves the effort to Claude Code's own setting. To start them with others, write `~/.claude-session-pool/worker-settings.json`, for example:
+
+```json
+{ "version": 1, "model": "sonnet", "effort": "high", "permissionMode": "acceptEdits" }
+```
+
+Each value must be one the tools' `model`, `effort` and `permissionMode` arguments accept; the effort is one of `auto`, `low`, `medium`, `high`, `xhigh` and `max`. While the file cannot be read or holds a value that is not allowed, those three tools refuse with an error that names the file and what is wrong, and open nothing; a call that gives all three values does not read the file. `restore` starts a session with the values the call gives, or else those the roster recorded for its slot.
 
 ## Running the dispatcher
 
