@@ -136,7 +136,7 @@ describe("the server, as the plugin declares it", { timeout: 20_000 }, () => {
     {
       how: "by the desktop app",
       mark: { ...startedByStartupCommand, ...appVariables("/usr/bin/false") },
-      tools: [...POOL_TOOLS.filter((tool) => tool !== "adopt"), "compact_self"].sort(),
+      tools: [...POOL_TOOLS.filter((tool) => tool !== "adopt"), "assign", "compact_self"].sort(),
     },
   ])("runs under node without a build step and offers a session started $how the tools $tools", async ({ mark, tools }) => {
     const { path } = standIns([]);

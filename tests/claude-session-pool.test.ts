@@ -2439,6 +2439,97 @@ describe("the pool of a dispatcher session the desktop app started", () => {
     expect((await pool.status()).text).toBe(NO_SLOTS);
   });
 
+  /** The slots of the pool's roster file, which the desktop app reads for the task names. */
+  const groupSlots = (rosterRoot: string, directory: string, dispatcher: string) =>
+    (JSON.parse(readFileSync(new RosterStore(rosterRoot, directory, dispatcher).path, "utf8")) as { slots: Record<string, unknown>[] }).slots;
+
+  // session-workspace::REQ-002/AC-04
+  it("records a slot's task name with assign and sends its session nothing", async () => {
+    const { mac, poolIn, directory, rosterRoot } = setup();
+    const pool = poolIn(directory, app("atlas.d1"));
+    await pool.open({ name: "worker-01" });
+    const before = { launches: mac.launches.length, typed: mac.typed.length };
+
+    const outcome = await pool.assign({ name: "worker-01", task: "修复登录" });
+
+    expect(outcome).toEqual({ ok: true, text: 'Recorded the task name "修复登录" for "worker-01"; nothing was sent to its session.' });
+    expect(groupSlots(rosterRoot, directory, "atlas.d1")).toEqual([expect.objectContaining({ name: "worker-01", task: "修复登录" })]);
+    expect([mac.launches.length, mac.typed.length, mac.terminated]).toEqual([before.launches, before.typed, []]);
+  });
+
+  // session-workspace::REQ-002/AC-04
+  it.each([
+    ["a name that is not a slot of its roster", { name: "worker-02", task: "修复登录" }, '"worker-02" is not a slot in this pool\'s roster; nothing was done.'],
+    ["an empty task name", { name: "worker-01", task: "" }, 'The task name is empty; nothing was recorded for "worker-01".'],
+  ])("refuses %s and leaves the roster as it was", async (_, args, text) => {
+    const { poolIn, directory, rosterRoot } = setup();
+    const pool = poolIn(directory, app("atlas.d1"));
+    await pool.open({ name: "worker-01" });
+    const path = new RosterStore(rosterRoot, directory, "atlas.d1").path;
+    const before = readFileSync(path, "utf8");
+
+    const outcome = await pool.assign(args);
+
+    expect(outcome).toEqual({ ok: false, text });
+    expect(readFileSync(path, "utf8")).toBe(before);
+  });
+
+  // session-workspace::REQ-002/AC-04
+  it("is the only kind of pool that records a task name", async () => {
+    const { pool, rosterRoot, directory } = setup();
+    await pool.open({ name: "w1" });
+    const before = readFileSync(new RosterStore(rosterRoot, directory).path, "utf8");
+
+    const outcome = await pool.assign({ name: "w1", task: "修复登录" });
+
+    expect(outcome).toEqual({ ok: false, text: "assign names the work of a dispatcher session the desktop app started; nothing was recorded." });
+    expect(readFileSync(new RosterStore(rosterRoot, directory).path, "utf8")).toBe(before);
+  });
+
+  // session-workspace::REQ-002/AC-04
+  it.each([
+    ["a confirmed clear", async (pool: Pool) => pool.clear({ name: "worker-01" })],
+    ["recycle", async (pool: Pool) => pool.recycle({ name: "worker-01" })],
+    [
+      "a recycle whose open step fails after its session ended",
+      async (pool: Pool, mac: FakeMac, elsewhere: string) => {
+        mac.addSession({ name: "atlas.d1.worker-01", cwd: elsewhere });
+        return pool.recycle({ name: "worker-01" });
+      },
+    ],
+    [
+      "an open of the slot after its session ended",
+      async (pool: Pool, mac: FakeMac) => {
+        mac.endSession(mac.session("atlas.d1.worker-01").pid!);
+        return pool.open({ name: "worker-01" });
+      },
+    ],
+  ])("drops the slot's task name on %s", async (_, act) => {
+    const { mac, poolIn, directory, elsewhere, rosterRoot } = setup();
+    const pool = poolIn(directory, app("atlas.d1"));
+    await pool.open({ name: "worker-01" });
+    await pool.assign({ name: "worker-01", task: "修复登录" });
+
+    await act(pool, mac, elsewhere);
+
+    const [slot] = groupSlots(rosterRoot, directory, "atlas.d1");
+    expect(slot).toMatchObject({ name: "worker-01" });
+    expect(slot).not.toHaveProperty("task");
+  });
+
+  it("keeps the slot's task name when a clear is not confirmed", async () => {
+    const { mac, poolIn, directory, rosterRoot } = setup();
+    const pool = poolIn(directory, app("atlas.d1"));
+    await pool.open({ name: "worker-01" });
+    await pool.assign({ name: "worker-01", task: "修复登录" });
+    mac.clearEffect = "nothing";
+
+    const outcome = await pool.clear({ name: "worker-01" });
+
+    expect(outcome.ok).toBe(false);
+    expect(groupSlots(rosterRoot, directory, "atlas.d1")).toEqual([expect.objectContaining({ task: "修复登录" })]);
+  });
+
   // session-workspace::CON-002
   it("leaves the roster file of the Terminal.app pool of its directory as it was, and writes no look record of that pool", async () => {
     const { mac, pool: terminalPool, poolIn, directory, rosterRoot } = setup();
@@ -2448,6 +2539,7 @@ describe("the pool of a dispatcher session the desktop app started", () => {
     const pool = poolIn(directory, app("atlas.d1"));
 
     await pool.open({ name: "worker-01" });
+    await pool.assign({ name: "worker-01", task: "修复登录" });
     await pool.clear({ name: "worker-01" });
     await pool.recycle({ name: "worker-01" });
     await pool.close({ name: "worker-01" });

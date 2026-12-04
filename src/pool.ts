@@ -81,6 +81,11 @@ export class Pool {
     return this.deps.app !== undefined;
   }
 
+  /** The session name of the dispatcher session, where the desktop app started it. */
+  get appSessionName(): string | undefined {
+    return this.deps.app?.sessionName;
+  }
+
   open(args: OpenArgs): Promise<Outcome> {
     return attempt(() => this.openSlot(args));
   }
@@ -118,7 +123,24 @@ export class Pool {
   }
 
   clear(args: { name: string }): Promise<Outcome> {
-    return attempt(() => this.clearSlot(args.name));
+    return attempt(async () => this.afterNewConversation(args.name, await this.clearSlot(args.name)));
+  }
+
+  /**
+   * Records the task name `task` for the slot `name` of a dispatcher session the desktop app started, and sends its
+   * session nothing (session-workspace::REQ-002/AC-04).
+   */
+  assign(args: { name: string; task: string }): Promise<Outcome> {
+    return attempt(async () => {
+      if (!this.startedByApp) throw new Refusal("assign names the work of a dispatcher session the desktop app started; nothing was recorded.");
+      checkSlotName(args.name);
+      if (args.task === "") throw new Refusal(`The task name is empty; nothing was recorded for "${args.name}".`);
+      await this.updateRoster((slots) => {
+        if (!slots.some((slot) => slot.name === args.name)) throw new Refusal(`"${args.name}" is not a slot in this pool's roster; nothing was done.`);
+        return slots.map((slot) => (slot.name === args.name ? { ...slot, task: args.task } : slot));
+      });
+      return `Recorded the task name "${args.task}" for "${args.name}"; nothing was sent to its session.`;
+    });
   }
 
   compact(args: { name: string; timeoutMinutes?: number }): Promise<Outcome> {
@@ -133,7 +155,7 @@ export class Pool {
     return attempt(async () => {
       checkSlotName(args.name);
       const startWith = this.startValues(args);
-      const closed = await this.closeSlot(args.name, args.force ?? false, true);
+      const closed = await this.afterNewConversation(args.name, await this.closeSlot(args.name, args.force ?? false, true));
       try {
         return `${closed}\n${await this.openSlot({ name: args.name, ...startWith }, true)}`;
       } catch (error) {
@@ -639,6 +661,24 @@ export class Pool {
     });
   }
 
+  /**
+   * `done`, once the slot `name` has a new conversation or none, with its task name dropped
+   * (session-workspace::REQ-002/AC-04). A slot without one is left as it is, so that a roster without task names is not
+   * written.
+   */
+  private async afterNewConversation(name: string, done: string): Promise<string> {
+    try {
+      await this.exclusive(() => {
+        const slots = this.roster.read();
+        if (!slots.some((slot) => slot.name === name && slot.task !== undefined)) return;
+        this.roster.write(slots.map((slot) => (slot.name === name ? withoutTask(slot) : slot)));
+      });
+    } catch (error) {
+      throw new Refusal(`${done} The task name of "${name}" could not be dropped: ${messageOf(error)}`);
+    }
+    return done;
+  }
+
   private removeSlot(name: string): Promise<void> {
     return this.updateRoster((slots) => slots.filter((slot) => slot.name !== name));
   }
@@ -724,6 +764,12 @@ export class Pool {
     this.queue = result.catch(() => undefined);
     return result;
   }
+}
+
+function withoutTask(slot: Slot): Slot {
+  const rest = { ...slot };
+  delete rest.task;
+  return rest;
 }
 
 /** Refuses a model, an effort or a permission mode that is given and may not be passed (claude-session-pool::CON-003). */

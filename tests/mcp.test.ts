@@ -4,7 +4,7 @@
  * reach the operation and that its outcome comes back; the rules themselves are covered in
  * `claude-session-pool.test.ts` and `claude-session-pool-compact-self.test.ts`.
  */
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -14,6 +14,7 @@ import { FileTranscripts } from "../src/adapters/transcripts.ts";
 import { runHook } from "../src/hooks.ts";
 import { createServer } from "../src/mcp.ts";
 import { Pool } from "../src/pool.ts";
+import { RosterStore } from "../src/roster.ts";
 import { SelfCompaction } from "../src/self-compaction.ts";
 import { WakeState } from "../src/wake.ts";
 import { FakeMac } from "./support/fake-mac.ts";
@@ -31,7 +32,7 @@ afterEach(cleanUpTemporaryDirectories);
 const ATTACHED_PID = 4242;
 
 /** A server attached to a session in the middle of a turn: as a dispatcher session, with a pool, or as any other session. */
-async function connect({ dispatcher } = { dispatcher: true }) {
+async function connect({ dispatcher, app }: { dispatcher: boolean; app?: string } = { dispatcher: true }) {
   const home = temporaryDirectory();
   const directory = join(home, "project");
   const transcriptRoot = join(home, "transcripts");
@@ -53,7 +54,8 @@ async function connect({ dispatcher } = { dispatcher: true }) {
     clock: mac.clock,
   };
   const selfCompaction = new SelfCompaction({ sessionPid: ATTACHED_PID, wake, floor: floorOfText(undefined), ...adapters });
-  const pool = dispatcher ? new Pool({ directory, dispatcherPid: ATTACHED_PID, rosterRoot: join(home, "rosters"), wake, ...adapters }) : undefined;
+  const appPool = app === undefined ? undefined : { sessionName: app, workerArguments: () => [] };
+  const pool = dispatcher ? new Pool({ directory, dispatcherPid: ATTACHED_PID, rosterRoot: join(home, "rosters"), wake, ...adapters, app: appPool }) : undefined;
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   await createServer({ selfCompaction, pool }).connect(serverSide);
   const client = new Client({ name: "test", version: "0" });
@@ -89,10 +91,42 @@ describe("the MCP server", () => {
     expect(step(4)).toMatch(/evidence against the acceptance criteria.*original source.*failing condition back to the same worker session.*delivers again.*acceptance criteria it affects.*authorization rules/s);
   });
 
+  // session-workspace::REQ-002/AC-02, session-workspace::REQ-002/AC-04, claude-session-pool::REQ-006/AC-01
+  it("offers a dispatcher session the desktop app started assign in place of adopt", async () => {
+    const { toolNames } = await connect({ dispatcher: true, app: "atlas.d1" });
+
+    expect(await toolNames()).toEqual(["assign", "clear", "close", "compact", "compact_self", "init", "open", "recycle", "release", "restore", "status"]);
+  });
+
+  // claude-session-pool::REQ-010/AC-04
+  it("tells a dispatcher session the desktop app started its workers' session names and to name their work with assign", async () => {
+    const app = (await connect({ dispatcher: true, app: "atlas.d1" })).instructions!;
+    const terminal = (await connect({ dispatcher: true })).instructions!;
+
+    expect(app).toContain('the worker of slot <slot> answers to the session name "atlas.d1.<slot>"');
+    expect(app).toMatch(/Name the work you give a worker with assign before you send the worker that work\./);
+    expect(terminal).not.toMatch(/assign|session name/);
+  });
+
+  // session-workspace::REQ-002/AC-04
+  it("assign passes the slot's name and the task name", async () => {
+    const { call, home, directory } = await connect({ dispatcher: true, app: "atlas.d1" });
+    await call("open", { name: "w1" });
+
+    const result = await call("assign", { name: "w1", task: "修复登录" });
+
+    expect(result.isError).toBe(false);
+    const roster = JSON.parse(readFileSync(new RosterStore(join(home, "rosters"), directory, "atlas.d1").path, "utf8")) as { slots: { task?: string }[] };
+    expect(roster.slots.map((slot) => slot.task)).toEqual(["修复登录"]);
+  });
+
   // claude-session-pool::US-005/AC-06. Claude Code takes the mod's placement of a tool only where it differs from the one
   // it gives the tool from the server's declaration (2.1.327); the live check of the requests is in claude-session-pool.live.test.ts.
-  it("has the mod bring every pool tool it offers a dispatcher session into the model's requests, and leaves compact_self as Claude Code places it", async () => {
-    const { tools } = await connect({ dispatcher: true });
+  it.each([
+    { kind: "the start-up command", app: undefined },
+    { kind: "the desktop app", app: "atlas.d1" },
+  ])("has the mod bring every pool tool it offers a dispatcher session $kind started into the model's requests, and leaves compact_self as Claude Code places it", async ({ app }) => {
+    const { tools } = await connect({ dispatcher: true, app });
     const { describeTool } = await modSetup();
 
     const placements = [];
