@@ -54,8 +54,11 @@ export function runsLogged(log: string): string[] {
   return existsSync(log) ? readFileSync(log, "utf8").trimEnd().split("\n") : [];
 }
 
-/** A directory of stand-ins for the programs the server runs, to put first on PATH. The stand-in `claude` logs its runs. */
-export function standIns(sessions: unknown[], scripts: { osascript?: string } = {}) {
+/**
+ * A directory of stand-ins for the programs the server runs, to put first on PATH. The stand-in `claude` logs its runs,
+ * unless `scripts` gives it another body, as it can for each program.
+ */
+export function standIns(sessions: unknown[], scripts: { claude?: string; osascript?: string; tmux?: string } = {}) {
   const directory = temporaryDirectory();
   const listing = join(directory, "sessions.json");
   const log = join(directory, "claude-runs.log");

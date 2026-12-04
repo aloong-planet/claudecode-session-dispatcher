@@ -26,7 +26,7 @@ export type PoolDeps = {
    * For a dispatcher session the desktop app started (claude-session-pool::REQ-010): its session name, which keys its
    * roster and qualifies its slots' session names, and the arguments that end the command of every session it opens.
    */
-  app?: { sessionName: string; workerArguments: string[] };
+  app?: { sessionName: string; workerArguments: () => string[] };
 };
 
 /** What the server calls the window that hosts a worker session and the tab in it, for each kind of pool. */
@@ -709,7 +709,7 @@ export class Pool {
 
   /** claude-session-pool::REQ-010/AC-03. */
   private workerArguments(): string[] {
-    return this.deps.app?.workerArguments ?? [];
+    return this.deps.app?.workerArguments() ?? [];
   }
 
   private describeResolved(resolved: Resolved): string {

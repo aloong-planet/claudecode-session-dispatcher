@@ -48,6 +48,8 @@ import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/tempo
 afterEach(cleanUpTemporaryDirectories);
 
 const POOL_TOOLS = ["adopt", "clear", "close", "compact", "init", "open", "recycle", "release", "restore", "status"];
+/** The variables the desktop app gives a dispatcher session it starts, beside the mark. */
+const appVariables = (tmux: string) => ({ CLAUDE_SESSION_POOL_DISPATCHER_NAME: "atlas.d1", CLAUDE_SESSION_POOL_TMUX: tmux, CLAUDE_SESSION_POOL_TMUX_SOCKET: "pool-test" });
 
 describe("the plugin", () => {
   it("is named cc-session-pool and declares the server pool, run by node, with its tools loaded up front and a 24-hour limit on one call", () => {
@@ -131,6 +133,11 @@ describe("the server, as the plugin declares it", { timeout: 20_000 }, () => {
     { how: "by the start-up command", mark: startedByStartupCommand, tools: [...POOL_TOOLS, "compact_self"].sort() },
     { how: "by anything else", mark: {}, tools: ["compact_self"] },
     { how: "from inside a session that the start-up command started", mark: { [MARK]: String(process.ppid) }, tools: ["compact_self"] },
+    {
+      how: "by the desktop app",
+      mark: { ...startedByStartupCommand, ...appVariables("/usr/bin/false") },
+      tools: [...POOL_TOOLS.filter((tool) => tool !== "adopt"), "compact_self"].sort(),
+    },
   ])("runs under node without a build step and offers a session started $how the tools $tools", async ({ mark, tools }) => {
     const { path } = standIns([]);
 
@@ -182,6 +189,48 @@ describe("the server, as the plugin declares it", { timeout: 20_000 }, () => {
     expect(readdirSync(home).sort()).toEqual([".claude-session-pool", ".claude.json", "project"]);
     expect(readdirSync(project)).toEqual([".mcp.json"]);
     expect(new Set(claudeRuns())).toEqual(new Set(["agents --json"]));
+  });
+
+  // claude-session-pool::REQ-010/AC-01, claude-session-pool::REQ-010/AC-02, claude-session-pool::REQ-010/AC-03, session-workspace::CON-003, session-workspace::CON-004
+  it("opens a worker of a dispatcher the desktop app started in the app's tmux server, under its session name, with the app's plugin and the stored option values", async () => {
+    const home = temporaryDirectory();
+    const project = join(home, "project");
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    mkdirSync(project);
+    writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ pluginConfigs: { "cc-session-pool@cc-session-pool": { options: { compact_self_min_input_tokens: 400000 } } } }));
+    // The stand-in tmux logs its arguments one to a line and, once it has opened a session, the stand-in claude lists it.
+    const tmuxLog = join(home, "tmux-args.log");
+    const opened = join(home, "opened");
+    const worker = { kind: "interactive", pid: 99_999, cwd: project, name: "atlas.d1.w1", sessionId: "s-1", status: "idle" };
+    const listing = join(home, "worker.json");
+    writeFileSync(listing, JSON.stringify([worker]));
+    const { path, directory } = standIns([], {
+      tmux: `printf '%s\\n' "$@" > '${tmuxLog}'\ntouch '${opened}'\necho '$7 /dev/ttys001'`,
+      claude: `if [ -f '${opened}' ]; then cat '${listing}'; else echo '[]'; fi`,
+    });
+
+    const result = await withServer({ cwd: project, env: { PATH: path, HOME: home, ...startedByStartupCommand, ...appVariables(join(directory, "tmux")) } }, (client) =>
+      callText(client, "open", { name: "w1" }),
+    );
+
+    expect(result).toEqual({ isError: false, text: 'Opened "w1" as "atlas.d1.w1": idle, session s-1.' });
+    const args = readFileSync(tmuxLog, "utf8").trimEnd().split("\n");
+    expect(args.slice(0, 5)).toEqual(["-u", "-L", "pool-test", "-f", "/dev/null"]);
+    expect(args.slice(args.indexOf("--") + 6)).toEqual([
+      project,
+      "claude",
+      "-n",
+      "atlas.d1.w1",
+      "--model",
+      "opus",
+      "--permission-mode",
+      "auto",
+      "--plugin-dir",
+      pluginDirectory,
+      "--settings",
+      '{"pluginConfigs":{"cc-session-pool@inline":{"options":{"compact_self_min_input_tokens":400000}}}}',
+    ]);
+    expect(readdirSync(join(home, ".claude-session-pool"))).toEqual(["groups"]);
   });
 
   it("takes the process that started it for the dispatcher session", async () => {

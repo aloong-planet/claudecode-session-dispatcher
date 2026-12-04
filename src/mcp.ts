@@ -98,15 +98,18 @@ function registerPoolTools(server: McpServer, pool: Pool): void {
     },
     async (args) => reply(await pool.open(args)),
   );
-  server.registerTool(
-    "adopt",
-    {
-      description: "Add a session the owner opened by hand, in this directory and in a Terminal window, to the roster.",
-      _meta: placement,
-      inputSchema: { name },
-    },
-    async (args) => reply(await pool.adopt(args)),
-  );
+  // session-workspace::REQ-002/AC-02
+  if (!pool.startedByApp) {
+    server.registerTool(
+      "adopt",
+      {
+        description: "Add a session the owner opened by hand, in this directory and in a Terminal window, to the roster.",
+        _meta: placement,
+        inputSchema: { name },
+      },
+      async (args) => reply(await pool.adopt(args)),
+    );
+  }
   server.registerTool(
     "status",
     {

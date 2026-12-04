@@ -340,6 +340,17 @@ describe.skipIf(TMUX === undefined)("the app's tmux server", () => {
     await terminal.close(opened.windowId);
   }, 20_000);
 
+  it("hands the program each of its arguments as it is: braces, format-like text and a trailing ; included", async () => {
+    const out = join(home, `arguments-${Date.now()}.txt`);
+    const given = ['{"pluginConfigs":{"cc-session-pool@inline":{"options":{"x":1}}}}', "#{session_id}", "ends;", "two words"];
+
+    const opened = await terminal.open({ directory: home, argv: ["/bin/sh", "-c", 'printf "%s\\n" "$@" > "$0.part" && mv "$0.part" "$0"; sleep 5', out, ...given] });
+
+    const written = await eventually(() => (existsSync(out) ? readFileSync(out, "utf8") : undefined), "the arguments to be written");
+    expect(written.split("\n").slice(0, -1)).toEqual(given);
+    await terminal.close(opened.windowId);
+  }, 20_000);
+
   it("types a command after Ctrl+C, and a text without it, each followed by Return, into that session only", async () => {
     const first = await keyloggerSession();
     const second = await keyloggerSession();

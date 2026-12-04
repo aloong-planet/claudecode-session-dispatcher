@@ -25,7 +25,9 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSy
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { FileTranscripts } from "../src/adapters/transcripts.ts";
+import { dispatcherKind } from "../src/dispatcher-kind.ts";
 import { runHook } from "../src/hooks.ts";
+import { inlineOptionSettings } from "../src/plugin-options.ts";
 import { type LookEntry, type RosterSlot, type SessionEntry, judgeRestore } from "../plugin/hooks/pool-rule.ts";
 import { Pool, type PoolDeps } from "../src/pool.ts";
 import { RosterStore } from "../src/roster.ts";
@@ -2277,7 +2279,7 @@ describe("the roster", () => {
 // The mod's part of `clear`: the real mod, handed the fake engine of `support/mod-engine.ts`. The cases above stand the mod in with `FakeMac`.
 describe("the pool of a dispatcher session the desktop app started", () => {
   const WORKER_ARGUMENTS = ["--plugin-dir", "/Applications/Session Workspace.app/Contents/Resources/plugin", "--settings", '{"pluginConfigs":{}}'];
-  const app = (sessionName: string) => ({ sessionName, workerArguments: WORKER_ARGUMENTS });
+  const app = (sessionName: string) => ({ sessionName, workerArguments: () => WORKER_ARGUMENTS });
 
   /** Writes the look record of the pool of the dispatcher session `dispatcher`, as the mod would have; its key is computed here with node:crypto. */
   function writeGroupLookRecord(rosterRoot: string, key: string, record: object): void {
@@ -2453,6 +2455,52 @@ describe("the pool of a dispatcher session the desktop app started", () => {
     expect(readFileSync(rosterPath).equals(before)).toBe(true);
     expect(existsSync(join(rosterRoot, "pool-states"))).toBe(false);
     expect((await terminalPool.status()).text).toBe(`w1: idle, session ${mac.session("w1").sessionId}`);
+  });
+});
+
+// docs/specs/claude-session-pool.md, "Which session is the dispatcher session"; claude-session-pool::REQ-006/AC-03
+describe("which kind of dispatcher session the attached session is", () => {
+  const APP = {
+    CLAUDE_SESSION_POOL_DISPATCHER_NAME: "atlas.dispatcher-qa",
+    CLAUDE_SESSION_POOL_TMUX: "/opt/homebrew/bin/tmux",
+    CLAUDE_SESSION_POOL_TMUX_SOCKET: "session-dispatcher",
+  };
+  const MARKED = { CLAUDE_SESSION_POOL_DISPATCHER_PID: "4242" };
+
+  it.each([
+    ["one the start-up command started, by the mark alone", MARKED, { kind: "start-up command" }],
+    [
+      "one the desktop app started, by the mark and the app's variables",
+      { ...MARKED, ...APP },
+      { kind: "desktop app", sessionName: "atlas.dispatcher-qa", tmux: "/opt/homebrew/bin/tmux", socket: "session-dispatcher" },
+    ],
+    ["none, when the mark names another process", { CLAUDE_SESSION_POOL_DISPATCHER_PID: "4243", ...APP }, undefined],
+    ["none, without the mark", APP, undefined],
+    ["none, when the app's variables do not name its tmux server", { ...MARKED, CLAUDE_SESSION_POOL_DISPATCHER_NAME: "atlas.dispatcher-qa" }, undefined],
+    ["none, when a variable of the app is empty", { ...MARKED, ...APP, CLAUDE_SESSION_POOL_TMUX_SOCKET: "" }, undefined],
+  ])("is %s", (_, env, expected) => {
+    expect(dispatcherKind(env, 4242)).toEqual(expected);
+  });
+});
+
+// session-workspace::CON-004. No user settings on this Mac hold option values of the plugin (2026-12-04), so the
+// fixtures take the form the README documents: `options` of the entry `cc-session-pool@cc-session-pool` in `pluginConfigs`.
+describe("the option values that a session loading the app's copy of the plugin is given", () => {
+  const installed = (entry: unknown) => JSON.stringify({ model: "opus", pluginConfigs: { "cc-session-pool@cc-session-pool": entry, "other@market": { options: { x: 1 } } } });
+
+  it.each([
+    [
+      "those stored for the installed plugin, under the entry of a plugin loaded from a directory",
+      installed({ options: { compact_self_min_input_tokens: 400000 } }),
+      '{"pluginConfigs":{"cc-session-pool@inline":{"options":{"compact_self_min_input_tokens":400000}}}}',
+    ],
+    ["none, without user settings", undefined, undefined],
+    ["none, for user settings that are not JSON", "{ not json", undefined],
+    ["none, for user settings without the plugin's entry", JSON.stringify({ pluginConfigs: { "other@market": { options: { x: 1 } } } }), undefined],
+    ["none, for an entry without options", installed({}), undefined],
+    ["none, for an entry that holds no option value", installed({ options: {} }), undefined],
+  ])("are %s", (_, userSettings, expected) => {
+    expect(inlineOptionSettings(userSettings)).toBe(expected);
   });
 });
 
