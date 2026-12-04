@@ -20,19 +20,23 @@ export const DISPATCHER_PID = 4242;
 
 /**
  * A dispatcher session with the mod loaded, its pool directory reached through a symbolic link, and a roster of `names`.
- * The mod is loaded once the session's directory is set, as Claude Code loads it in a session started there.
+ * The mod is loaded once the session's directory is set, as Claude Code loads it in a session started there. With `app`,
+ * the desktop app started it under that session name.
  */
-export async function dispatcher(names: string[]) {
+export async function dispatcher(names: string[], { app }: { app?: string } = {}) {
   const mod = await modSetup({ told: false });
   const real = join(mod.home, "pools-real");
   mkdirSync(real);
   symlinkSync(real, join(mod.home, "pool-link"));
   mod.root.path = join(mod.home, "pool-link");
   mod.variables.dispatcherPid = String(DISPATCHER_PID);
+  if (app !== undefined) {
+    mod.variables.app = { CLAUDE_SESSION_POOL_DISPATCHER_NAME: app, CLAUDE_SESSION_POOL_TMUX: "/opt/homebrew/bin/tmux", CLAUDE_SESSION_POOL_TMUX_SOCKET: "session-dispatcher" };
+  }
   mod.wake.writeHookRecord(DISPATCHER_PID, SESSION);
   const stateDirectory = join(mod.home, ".claude-session-pool");
   // The server's own roster store, so that the key and the directory are the server's.
-  const roster = new RosterStore(stateDirectory, real);
+  const roster = new RosterStore(stateDirectory, real, app);
   roster.write(names.map((name): Slot => ({ name, origin: "adopted" })));
   await mod.start();
   /** Entries of the listing for the pool directory, shaped as Claude Code 2.1.327 prints them. */
@@ -46,7 +50,7 @@ export async function dispatcher(names: string[]) {
     status,
     ...extra,
   });
-  const lookRecordPath = join(stateDirectory, "pool-states", roster.path.replace(/^.*\/pools\//, ""));
+  const lookRecordPath = join(stateDirectory, app === undefined ? "pool-states" : "group-states", roster.path.replace(/^.*\/(pools|groups)\//, ""));
   /** The look record's text, at the path of the roster's key; it throws where there is no file. */
   const lookRecordText = (): string => readFileSync(lookRecordPath, "utf8");
   const lookRecord = (): unknown => JSON.parse(lookRecordText());
@@ -64,6 +68,7 @@ export async function dispatcher(names: string[]) {
         transcripts: { mark: () => undefined, compactedSince: () => false, queuedSince: () => [] },
         clock: mac.clock,
         wake: mod.wake,
+        app: app === undefined ? undefined : { sessionName: app, workerArguments: () => [] },
       });
       return (await pool.status()).text;
     } finally {

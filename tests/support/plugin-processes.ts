@@ -44,6 +44,8 @@ const argumentsOf = (program: Program, stored: Record<string, unknown> = {}) =>
 export const MARK = "CLAUDE_SESSION_POOL_DISPATCHER_PID";
 /** These tests start the server and the hooks themselves, so this process stands where the attached session would. */
 export const startedByStartupCommand = { [MARK]: String(process.pid) };
+/** The variables the desktop app gives a dispatcher session it starts, beside the mark. */
+export const appVariables = (tmux: string) => ({ CLAUDE_SESSION_POOL_DISPATCHER_NAME: "atlas.d1", CLAUDE_SESSION_POOL_TMUX: tmux, CLAUDE_SESSION_POOL_TMUX_SOCKET: "pool-test" });
 
 /** A user-level MCP registration and a project's MCP configuration, as files that nothing here may touch. */
 export const USER_CONFIGURATION = `${JSON.stringify({ mcpServers: { "claude-session-pool": { command: "node", args: [join(repository, "src", "server.ts")] } } })}\n`;
@@ -54,8 +56,11 @@ export function runsLogged(log: string): string[] {
   return existsSync(log) ? readFileSync(log, "utf8").trimEnd().split("\n") : [];
 }
 
-/** A directory of stand-ins for the programs the server runs, to put first on PATH. The stand-in `claude` logs its runs. */
-export function standIns(sessions: unknown[], scripts: { osascript?: string } = {}) {
+/**
+ * A directory of stand-ins for the programs the server runs, to put first on PATH. The stand-in `claude` logs its runs,
+ * unless `scripts` gives it another body, as it can for each program.
+ */
+export function standIns(sessions: unknown[], scripts: { claude?: string; osascript?: string; tmux?: string } = {}) {
   const directory = temporaryDirectory();
   const listing = join(directory, "sessions.json");
   const log = join(directory, "claude-runs.log");

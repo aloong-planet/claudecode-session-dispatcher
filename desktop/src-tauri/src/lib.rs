@@ -1,6 +1,8 @@
 mod app;
 pub mod dispatcher;
+pub mod group;
 pub mod links;
+pub mod plugin;
 pub mod project;
 pub mod snapshot;
 pub mod status;
@@ -12,7 +14,12 @@ pub mod transcript;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(app::AppState::default())
+        .setup(|app| {
+            use tauri::Manager;
+            let plugin_dir = app::plugin_dir(app.handle())?;
+            app.manage(app::AppState::new(plugin_dir));
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             app::workspace_snapshot,
             app::resolve_folder,

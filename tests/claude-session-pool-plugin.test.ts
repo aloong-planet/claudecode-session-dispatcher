@@ -30,6 +30,7 @@ import { OTHER_SESSION, SESSION } from "./support/sessions.ts";
 import {
   MARK,
   PROJECT_CONFIGURATION,
+  appVariables,
   USER_CONFIGURATION,
   callText,
   declaredHooks,
@@ -131,6 +132,11 @@ describe("the server, as the plugin declares it", { timeout: 20_000 }, () => {
     { how: "by the start-up command", mark: startedByStartupCommand, tools: [...POOL_TOOLS, "compact_self"].sort() },
     { how: "by anything else", mark: {}, tools: ["compact_self"] },
     { how: "from inside a session that the start-up command started", mark: { [MARK]: String(process.ppid) }, tools: ["compact_self"] },
+    {
+      how: "by the desktop app",
+      mark: { ...startedByStartupCommand, ...appVariables("/usr/bin/false") },
+      tools: [...POOL_TOOLS.filter((tool) => tool !== "adopt"), "assign", "compact_self"].sort(),
+    },
   ])("runs under node without a build step and offers a session started $how the tools $tools", async ({ mark, tools }) => {
     const { path } = standIns([]);
 

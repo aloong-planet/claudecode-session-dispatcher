@@ -8,11 +8,17 @@ import type { SelfCompaction } from "./self-compaction.ts";
 const name = z
   .string()
   .describe("The slot's name, for example w1: 1 to 64 letters, digits, '.', '_' or '-', starting with a letter or digit.");
-const model = z.string().optional().describe("Model for the new session. Default: opus.");
+const model = z.string().optional().describe("Model for the new session. Default: the worker settings' model, else opus.");
+const effort = z
+  .string()
+  .optional()
+  .describe(
+    "Effort for the new session: auto, low, medium, high, xhigh or max; auto gives it the effort the user chose for Claude Code. Default: the worker settings' effort, else auto.",
+  );
 const permissionMode = z
   .string()
   .optional()
-  .describe("Permission mode for the new session: auto, acceptEdits, default, plan or dontAsk. Default: auto.");
+  .describe("Permission mode for the new session: auto, acceptEdits, default, plan or dontAsk. Default: the worker settings' permission mode, else auto.");
 const force = z.boolean().optional().describe("Close the session even when it is busy or waiting. Default: false.");
 
 const REPORTING = "A refusal or an unconfirmed step is returned as an error whose text gives the reason.";
@@ -34,13 +40,28 @@ const RESPONSIBILITIES =
   "session to fix; when it delivers again, check the change and the acceptance criteria it affects. Merge under the " +
   "authorization rules already in place. ";
 
-const POOL_INSTRUCTIONS =
-  RESPONSIBILITIES +
-  "For pool status, call only the exact function mcp__plugin_cc-session-pool_pool__status. If that exact function is missing from your callable tools, report that pool status is unavailable and stop the lookup. Never substitute compact_self or another tool. " +
-  "Manages the pool of worker sessions of the dispatcher session this server is attached to: interactive Claude Code " +
-  "sessions in Terminal windows, started in the dispatcher session's directory. A pool tool acts only on slots in the " +
-  "pool's roster. compact_self compacts the conversation of this session itself. " +
-  REPORTING;
+const STATUS_ONLY =
+  "For pool status, call only the exact function mcp__plugin_cc-session-pool_pool__status. If that exact function is missing from your callable tools, report that pool status is unavailable and stop the lookup. Never substitute compact_self or another tool. ";
+
+/** The instructions to a dispatcher session: for one the desktop app started, also its workers' session names and `assign` (claude-session-pool::REQ-010/AC-04). */
+function poolInstructions(pool: Pool): string {
+  const sessionName = pool.appSessionName;
+  const pooled =
+    sessionName === undefined
+      ? "Manages the pool of worker sessions of the dispatcher session this server is attached to: interactive Claude Code " +
+        "sessions in Terminal windows, started in the dispatcher session's directory. "
+      : "Manages the pool of worker sessions of the dispatcher session this server is attached to: interactive Claude Code " +
+        "sessions in tmux sessions of the desktop app, started in the dispatcher session's directory. The tools name a " +
+        `worker by its slot name; for a cross-session message, the worker of slot <slot> answers to the session name "${sessionName}.<slot>", ` +
+        "which init, open, recycle and restore give. Name the work you give a worker with assign before you send the worker that work. ";
+  return (
+    RESPONSIBILITIES +
+    STATUS_ONLY +
+    pooled +
+    "A pool tool acts only on slots in the pool's roster. compact_self compacts the conversation of this session itself. " +
+    REPORTING
+  );
+}
 
 const SELF_INSTRUCTIONS =
   "Offers one tool, compact_self, with which the session this server is attached to compacts its own conversation. It " +
@@ -54,7 +75,7 @@ export type Offer = { selfCompaction: SelfCompaction; pool?: Pool };
 export function createServer({ selfCompaction, pool }: Offer): McpServer {
   const server = new McpServer(
     { name: "claude-session-pool", version: "0.1.0" },
-    { instructions: pool ? POOL_INSTRUCTIONS : SELF_INSTRUCTIONS },
+    { instructions: pool ? poolInstructions(pool) : SELF_INSTRUCTIONS },
   );
 
   server.registerTool(
@@ -74,33 +95,41 @@ function registerPoolTools(server: McpServer, pool: Pool): void {
   // Declared deferred, so that the plugin's mod, which has Claude Code send them at once, changes Claude Code's own placement:
   // Claude Code takes a mod's placement only as such a change (2.1.327).
   const placement = { "anthropic/alwaysLoad": false };
+  // What hosts a worker session: a Terminal window and its tab, or for a dispatcher session the desktop app started, a
+  // tmux session of the app's (claude-session-pool::REQ-010/AC-01).
+  const { window, tab } = pool.startedByApp
+    ? { window: "tmux session of the desktop app", tab: "tmux pane" }
+    : { window: "Terminal window", tab: "Terminal tab" };
   server.registerTool(
     "init",
     {
-      description: "Open several worker sessions, one per name, each in its own Terminal window. Continues past a name that fails and reports every outcome.",
+      description: `Open several worker sessions, one per name, each in its own ${window}. Continues past a name that fails and reports every outcome.`,
       _meta: placement,
-      inputSchema: { names: z.array(z.string()).describe("Slot names to open, in order."), model, permissionMode },
+      inputSchema: { names: z.array(z.string()).describe("Slot names to open, in order."), model, effort, permissionMode },
     },
     async (args) => reply(await pool.init(args)),
   );
   server.registerTool(
     "open",
     {
-      description: "Open one worker session in a new Terminal window under this name, wait until it is idle and add it to the roster.",
+      description: `Open one worker session in a new ${window} under this name, wait until it is idle and add it to the roster.`,
       _meta: placement,
-      inputSchema: { name, model, permissionMode },
+      inputSchema: { name, model, effort, permissionMode },
     },
     async (args) => reply(await pool.open(args)),
   );
-  server.registerTool(
-    "adopt",
-    {
-      description: "Add a session the owner opened by hand, in this directory and in a Terminal window, to the roster.",
-      _meta: placement,
-      inputSchema: { name },
-    },
-    async (args) => reply(await pool.adopt(args)),
-  );
+  // session-workspace::REQ-002/AC-02
+  if (!pool.startedByApp) {
+    server.registerTool(
+      "adopt",
+      {
+        description: "Add a session the owner opened by hand, in this directory and in a Terminal window, to the roster.",
+        _meta: placement,
+        inputSchema: { name },
+      },
+      async (args) => reply(await pool.adopt(args)),
+    );
+  }
   server.registerTool(
     "status",
     {
@@ -114,7 +143,7 @@ function registerPoolTools(server: McpServer, pool: Pool): void {
     "clear",
     {
       description:
-        "Reset a slot's conversation with /clear. Where the plugin's hooks run in the slot's session, leaves an order that the plugin's mod runs and types nothing; otherwise types /clear into its Terminal tab. Returns once the slot's session ID has changed, and says which way it was delivered.",
+        `Reset a slot's conversation with /clear. Where the plugin's hooks run in the slot's session, leaves an order that the plugin's mod runs and types nothing; otherwise types /clear into its ${tab}. Returns once the slot's session ID has changed, and says which way it was delivered.`,
       _meta: placement,
       inputSchema: { name },
     },
@@ -123,7 +152,7 @@ function registerPoolTools(server: McpServer, pool: Pool): void {
   server.registerTool(
     "compact",
     {
-      description: "Compact a slot's conversation by typing /compact into its Terminal tab. Returns once its transcript records the compaction, or 'unconfirmed' with the reason.",
+      description: `Compact a slot's conversation by typing /compact into its ${tab}. Returns once its transcript records the compaction, or 'unconfirmed' with the reason.`,
       _meta: placement,
       inputSchema: { name, timeoutMinutes: z.number().optional().describe(`How long to wait for the compaction. Default: ${LIMITS.compactDefaultMinutes}.`) },
     },
@@ -132,7 +161,7 @@ function registerPoolTools(server: McpServer, pool: Pool): void {
   server.registerTool(
     "close",
     {
-      description: `End a slot's session and remove the slot from the roster. Closes the Terminal window only when this server opened it for the session being ended, it has no other tab, and no process is left in its tab within ${LIMITS.windowEmptyMs / 1000} seconds of the session ending; otherwise leaves it open and says so, naming any processes left.`,
+      description: `End a slot's session and remove the slot from the roster. Closes the ${window} only when this server opened it for the session being ended, it has no other tab, and no process is left in its tab within ${LIMITS.windowEmptyMs / 1000} seconds of the session ending; otherwise leaves it open and says so, naming any processes left.`,
       _meta: placement,
       inputSchema: { name, force },
     },
@@ -143,7 +172,7 @@ function registerPoolTools(server: McpServer, pool: Pool): void {
     {
       description: "Close a slot's session and open a new one under the same name: a new process and an empty conversation.",
       _meta: placement,
-      inputSchema: { name, force, model, permissionMode },
+      inputSchema: { name, force, model, effort, permissionMode },
     },
     async (args) => reply(await pool.recycle(args)),
   );
@@ -151,11 +180,15 @@ function registerPoolTools(server: McpServer, pool: Pool): void {
     "restore",
     {
       description:
-        "Bring back the conversations of slots whose sessions are gone: each in a new Terminal window under the slot's name, resuming the conversation the pool's look record names, when that conversation had work in it. Without names, acts on every such slot and names the other gone slots as not restored. A restored session starts idle and is sent nothing.",
+        `Bring back the conversations of slots whose sessions are gone: each in a new ${window} under the slot's name, resuming the conversation the pool's look record names, when that conversation had work in it. Without names, acts on every such slot and names the other gone slots as not restored. A restored session starts idle and is sent nothing.`,
       _meta: placement,
       inputSchema: {
         names: z.array(z.string()).optional().describe("Slot names to restore, in order. Default: every gone slot whose conversation had work in it."),
         model: z.string().optional().describe("Model for the restored sessions. Default: the one the roster records for the slot, else none is passed."),
+        effort: z
+          .string()
+          .optional()
+          .describe("Effort for the restored sessions: auto, low, medium, high, xhigh or max. Default: the one the roster records for the slot, else none is passed."),
         permissionMode: z
           .string()
           .optional()
@@ -164,6 +197,19 @@ function registerPoolTools(server: McpServer, pool: Pool): void {
     },
     async (args) => reply(await pool.restore(args)),
   );
+  // session-workspace::REQ-002/AC-04
+  if (pool.startedByApp) {
+    server.registerTool(
+      "assign",
+      {
+        description:
+          "Record the task name of the work you give a slot's worker, which the desktop app shows as the worker's title. Call it before you send the worker that work; it sends the worker nothing. clear, recycle and close drop the task name.",
+        _meta: placement,
+        inputSchema: { name, task: z.string().describe("A short name of the work, shown beside the worker in the desktop app.") },
+      },
+      async (args) => reply(await pool.assign(args)),
+    );
+  }
   server.registerTool(
     "release",
     {

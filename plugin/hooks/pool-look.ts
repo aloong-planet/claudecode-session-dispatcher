@@ -19,6 +19,8 @@ import {
   LOOK_STATES,
   SESSION_ID_FORM,
   SLOT_NAME,
+  appVariables,
+  groupKey,
   isRosterSlot,
   judgeRestore,
   parseLookRecord,
@@ -124,8 +126,16 @@ const PROCESS_ID = /^[1-9][0-9]*$/;
 /** claude-session-pool-monitor::REQ-001/AC-02: an activity record counts when written less than 3 minutes before the look. */
 const RECORD_COUNTS_MS = 180_000;
 
-/** A dispatcher session's pool: the user's home directory, the pool directory and the paths of its roster and look record. */
-type Pool = { home: string; directory: string; rosterPath: string; recordPath: string };
+/**
+ * A dispatcher session's pool: the user's home directory, the pool directory and the paths of its roster and look record;
+ * for a dispatcher session the desktop app started, also its session name, `dispatcher`.
+ */
+type Pool = { home: string; directory: string; rosterPath: string; recordPath: string; dispatcher?: string };
+
+/** The name the session of the slot `name` answers to (claude-session-pool::REQ-010/AC-02). */
+function sessionNameOf(pool: Pool, name: string): string {
+  return pool.dispatcher === undefined ? name : `${pool.dispatcher}.${name}`;
+}
 
 /**
  * A look at the pool, once the writes queued before have finished: writes every slot's entry of the look record
@@ -165,13 +175,13 @@ async function look($: PoolEngine, poolLook: PoolLook, only: readonly string[] |
       // A listing that fails judges no slot (claude-session-pool-monitor::REQ-003/AC-01).
       if (listed === undefined) return { seen: "no slot", reason: "listing" };
       sessions = listed;
-      realPaths = await realPathsOf($, sessions, names);
+      realPaths = await realPathsOf($, sessions, names.map((name) => sessionNameOf(pool, name)));
     }
     const canonical = (path: string) => realPaths.get(path) ?? path;
     const now = await $.clock.now();
     const found = new Map<string, { resolved: Resolved; record: ActivityRecord | undefined }>();
     for (const { name } of roster.filter(({ name }) => named === undefined || named.includes(name))) {
-      const resolved = resolveSlot(sessions, name, pool.directory, canonical);
+      const resolved = resolveSlot(sessions, sessionNameOf(pool, name), pool.directory, canonical);
       found.set(name, { resolved, record: await countingRecord($, pool, resolved, now) });
     }
     const entryAfter = (name: string) => {
@@ -196,14 +206,16 @@ async function look($: PoolEngine, poolLook: PoolLook, only: readonly string[] |
       }
     }
     try {
-      await $.fs.write(pool.recordPath, `${JSON.stringify({ version: 1, directory: pool.directory, slots: entries })}\n`);
+      const owner = pool.dispatcher === undefined ? {} : { dispatcher: pool.dispatcher };
+      await $.fs.write(pool.recordPath, `${JSON.stringify({ version: 1, directory: pool.directory, ...owner, slots: entries })}\n`);
     } catch {
       // Nothing is written; the next look writes the record again. What the look found stands.
     }
     if (named !== undefined) return NOTHING;
     const slots = roster.map((slot): SlotSight => {
       const { resolved, record } = found.get(slot.name)!;
-      return { slot, resolved, record, restorable: judgeRestore(slot, sessions, pool.directory, canonical, entries).verdict === "restore" };
+      const restorable = judgeRestore(slot, sessions, pool.directory, canonical, entries, sessionNameOf(pool, slot.name)).verdict === "restore";
+      return { slot, resolved, record, restorable };
     });
     return { seen: "slots", at: now, slots };
   } catch {
@@ -215,12 +227,20 @@ async function look($: PoolEngine, poolLook: PoolLook, only: readonly string[] |
 /**
  * The pool, when the session is a dispatcher session ("Which session the monitor runs in"): the start-up command's mark
  * names the process ID that the hook record of the session's present session ID names. The pool directory is the one the
- * mod took when it was loaded, and the key is that of the server's roster file.
+ * mod took when it was loaded, and the key is that of the server's roster file: for a dispatcher session the desktop app
+ * started, that of its roster under `groups` (docs/specs/session-workspace.md, "A dispatcher's roster").
  */
 async function dispatcherPool($: PoolEngine, poolLook: PoolLook): Promise<Pool | undefined> {
   const mark = await $.env.get("CLAUDE_SESSION_POOL_DISPATCHER_PID");
   const home = await $.env.get("HOME");
   if (mark === undefined || !PROCESS_ID.test(mark) || home === undefined || home === "") return undefined;
+  // Claude Code loads a mod only when each $.env.get names its variable literally, in the order of APP_VARIABLES.
+  const app = appVariables([
+    await $.env.get("CLAUDE_SESSION_POOL_DISPATCHER_NAME"),
+    await $.env.get("CLAUDE_SESSION_POOL_TMUX"),
+    await $.env.get("CLAUDE_SESSION_POOL_TMUX_SOCKET"),
+  ]);
+  if (app === "some") return undefined;
   let hookRecord: unknown;
   try {
     hookRecord = JSON.parse(await $.fs.read(`${home}/${STATE_DIRECTORY}/hooks/${mark}.json`));
@@ -234,8 +254,18 @@ async function dispatcherPool($: PoolEngine, poolLook: PoolLook): Promise<Pool |
   poolLook.directory ??= poolDirectoryOf($);
   const directory = await poolLook.directory;
   if (directory === undefined) return undefined;
-  const key = poolKey(directory);
-  return { home, directory, rosterPath: `${home}/${STATE_DIRECTORY}/pools/${key}.json`, recordPath: `${home}/${STATE_DIRECTORY}/pool-states/${key}.json` };
+  if (app === "none") {
+    const key = poolKey(directory);
+    return { home, directory, rosterPath: `${home}/${STATE_DIRECTORY}/pools/${key}.json`, recordPath: `${home}/${STATE_DIRECTORY}/pool-states/${key}.json` };
+  }
+  const key = groupKey(directory, app.sessionName);
+  return {
+    home,
+    directory,
+    rosterPath: `${home}/${STATE_DIRECTORY}/groups/${key}.json`,
+    recordPath: `${home}/${STATE_DIRECTORY}/group-states/${key}.json`,
+    dispatcher: app.sessionName,
+  };
 }
 
 /** A path with its symbolic links resolved, or the path itself where it cannot be resolved, as the server has it. */
@@ -257,8 +287,9 @@ async function rosterSlots($: PoolEngine, pool: Pool): Promise<RosterSlot[] | un
     if (!(await $.fs.exists(pool.rosterPath))) return [];
     const data: unknown = JSON.parse(await $.fs.read(pool.rosterPath));
     if (typeof data !== "object" || data === null) return undefined;
-    const { version, directory, slots } = data as Record<string, unknown>;
+    const { version, directory, dispatcher, slots } = data as Record<string, unknown>;
     if (version !== 1 || directory !== pool.directory || !Array.isArray(slots) || !slots.every(isRosterSlot)) return undefined;
+    if (pool.dispatcher !== undefined && dispatcher !== pool.dispatcher) return undefined;
     return slots.every(({ name }) => SLOT_NAME.test(name)) ? slots : undefined;
   } catch {
     return undefined;
@@ -268,7 +299,7 @@ async function rosterSlots($: PoolEngine, pool: Pool): Promise<RosterSlot[] | un
 /** The entries of the standing look record; none where there is none, or one that cannot be read or is not in form. */
 async function standingEntries($: PoolEngine, pool: Pool): Promise<LookEntry[]> {
   try {
-    return parseLookRecord(await $.fs.read(pool.recordPath), pool.directory) ?? [];
+    return parseLookRecord(await $.fs.read(pool.recordPath), pool.directory, pool.dispatcher) ?? [];
   } catch {
     return [];
   }

@@ -8,7 +8,7 @@ The server that offers the pool's tools, the hooks that wake a session and the m
 
 ## Solution
 
-One Claude Code plugin carries the server, two command hooks and the mod. The owner installs it once at user scope, from a marketplace in this repository, and every session of the owner's then loads it. The start-up command gives the dispatcher session the plugin where that installation does not reach it ([claude-session-pool-startup](claude-session-pool-startup.md)).
+One Claude Code plugin carries the server, two command hooks and the mod. The owner installs it once at user scope, from a marketplace in this repository, and every session of the owner's then loads it. The start-up command gives the dispatcher session the plugin where that installation does not reach it ([claude-session-pool-startup](claude-session-pool-startup.md)), and the desktop app gives the sessions it starts the copy it ships ([session-workspace](session-workspace.md)).
 
 ## Functional Requirements
 
@@ -60,7 +60,7 @@ Each condition that a feature reports is reported once, for as long as it lasts.
 Applies to: how a session gets the pool's tools, the hooks and the mod (ADR-0004).
 
 - claude-session-pool-plugin::CON-001/AC-01: The server, the hooks and the mod are one Claude Code plugin, named `cc-session-pool`, in which the server is named `pool`. A session sees each of the server's tools as `mcp__plugin_cc-session-pool_pool__<tool>`, and the tool definitions are loaded up front, so the session calls a tool without first searching for it.
-- claude-session-pool-plugin::CON-001/AC-02: A session the start-up command did not start has the server, the hooks and the mod only when the plugin is installed at user scope. With that installation every Claude Code session of this user on this Mac loads the plugin, in any directory, unless a setting disables it there. The owner installs it once; neither the server nor the start-up command installs, changes or removes it.
+- claude-session-pool-plugin::CON-001/AC-02: A session that neither the start-up command nor the desktop app ([session-workspace::CON-003](session-workspace.md)) started has the server, the hooks and the mod only when the plugin is installed at user scope. With that installation every Claude Code session of this user on this Mac loads the plugin, in any directory, unless a setting disables it there. The owner installs it once; neither the server, the start-up command nor the desktop app installs, changes or removes it.
 
 ### claude-session-pool-plugin::CON-002 Runtime (direct acceptance)
 
@@ -83,13 +83,13 @@ The plugin declares two command hooks, each run with `node` and with its program
 
 ### State files
 
-The files of the plugin lie under `~/.claude-session-pool/`: `pools/` holds rosters ([claude-session-pool](claude-session-pool.md)), `hooks/` hook records, `wake-requests/` wake requests ([claude-session-pool-compact-self](claude-session-pool-compact-self.md)), `clear-orders/` clear orders ([claude-session-pool](claude-session-pool.md)), `pool-states/` look records and `activity/` activity records.
+The files of the plugin lie under `~/.claude-session-pool/`: `pools/` holds rosters ([claude-session-pool](claude-session-pool.md)) and `groups/` those of the dispatcher sessions the desktop app started ([session-workspace](session-workspace.md), "A dispatcher's roster"), `hooks/` hook records, `wake-requests/` wake requests ([claude-session-pool-compact-self](claude-session-pool-compact-self.md)), `clear-orders/` clear orders ([claude-session-pool](claude-session-pool.md)), `pool-states/` look records, `group-states/` those of the dispatcher sessions the desktop app started, `activity/` activity records, and the file `worker-settings.json`, which the owner writes ([claude-session-pool](claude-session-pool.md), "Worker settings file").
 
 - A hook record is the file `~/.claude-session-pool/hooks/<pid>.json`, where `<pid>` is the process ID of the session, which is the hook's parent process. Content: a JSON object with `version` (the number `1`), `pid` and `sessionId`, the session ID the hook received.
 - A file of the three kinds that a hook, the server and the mod write for one another (hook record, wake request, clear order) that is not valid JSON, whose `version` is not `1`, or whose other fields are not in the form stated for it, is treated as absent; the tool that would write such a file writes over it. A session ID that contains anything but letters, digits and hyphens names no wake request, no clear order and no activity record.
 - Each file of those three kinds is replaced atomically when it is written.
 - An activity record is the file `~/.claude-session-pool/activity/<sessionId>.json`, which the mod writes and does not replace atomically. Content: a JSON object with `version` (the number `1`), `sessionId`, `writtenAt`, `turnRunning` (a boolean), `worked` (a boolean: whether a turn has started in the conversation), `progressAt`, and, where there is one, `lastTurnEndedAt` and `toolCall`, an object with `tool`, the tool's name as Claude Code gives it, and `startedAt`. Every time is in ISO 8601 form in UTC. A reader treats a record that is not in this form, or whose `sessionId` is not that of its file name, as absent.
-- `pool-states/` holds look records ([claude-session-pool](claude-session-pool.md), "Look records"), which the mod writes. A look record is not replaced atomically.
+- `pool-states/` and `group-states/` hold look records ([claude-session-pool](claude-session-pool.md), "Look records"), which the mod writes. A look record is not replaced atomically.
 
 ### Installation at user scope
 

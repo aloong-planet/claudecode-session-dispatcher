@@ -2,16 +2,23 @@
 //!
 //! Gap: the variables the app's tmux server must not inherit (`TMUX`, Claude Code's own) are removed only when the
 //! test run has them, as one inside Claude Code does; no case sets them or checks that they are gone.
+//!
+//! Gap: that the app starts no dispatcher when `claude agents --json` cannot be read (the failure-mode row "Claude
+//! Code's sessions cannot be listed when the owner starts a dispatcher" of docs/specs/session-workspace.md). The app's
+//! command reads the list and hands it to `Workspace::start_dispatcher`, and no case drives the commands; covering it
+//! needs the reading moved into the workspace, with a stand-in `claude` that fails to list.
 
 mod common;
 
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use common::{TestWorkspace, wait_for};
+use common::{TestWorkspace, no_sessions, wait_for};
 use session_workspace::dispatcher::Workspace;
+use session_workspace::status::Agents;
 use session_workspace::terminal::Terminal;
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -61,7 +68,7 @@ fn a_started_dispatcher_runs_claude_in_its_folder_and_is_listed_under_its_projec
     let folder = test.folder("我的 notes");
 
     test.workspace
-        .start_dispatcher(&folder, "dispatcher")
+        .start_dispatcher(&folder, "dispatcher", &no_sessions())
         .unwrap();
 
     let launch = wait_for(WAIT, "the stand-in to start", || {
@@ -69,7 +76,7 @@ fn a_started_dispatcher_runs_claude_in_its_folder_and_is_listed_under_its_projec
     });
     let launch: Vec<&str> = launch.lines().collect();
     assert_eq!(launch[0], folder.to_str().unwrap());
-    assert_eq!(launch[2..], ["-n", "我的 notes.dispatcher"]);
+    assert_eq!(launch[2..4], ["-n", "我的 notes.dispatcher"]);
     let listed = test.workspace.dispatchers().unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].project, "我的 notes");
@@ -83,6 +90,112 @@ fn a_started_dispatcher_runs_claude_in_its_folder_and_is_listed_under_its_projec
     assert!(!folder.join(".git").exists());
 }
 
+// claude-session-pool::REQ-010, session-workspace::CON-003, session-workspace::CON-004
+#[test]
+fn a_started_dispatcher_is_marked_for_a_pool_of_its_own_in_the_app_server_and_loads_the_app_plugin()
+{
+    let test = TestWorkspace::new(
+        "#!/bin/sh\n{ echo $$; for name in PID NAME; do printenv CLAUDE_SESSION_POOL_DISPATCHER_$name; done; printenv CLAUDE_SESSION_POOL_TMUX; printenv CLAUDE_SESSION_POOL_TMUX_SOCKET; for arg; do echo \"$arg\"; done; } > .launch.tmp && mv .launch.tmp .launch\nexec cat\n",
+    );
+    let folder = test.folder("atlas");
+
+    test.workspace
+        .start_dispatcher(&folder, "dispatcher", &no_sessions())
+        .unwrap();
+
+    let launch = wait_for(WAIT, "the stand-in to start", || {
+        read(&folder.join(".launch"))
+    });
+    let launch: Vec<&str> = launch.lines().collect();
+    assert_eq!(
+        launch[1], launch[0],
+        "the mark names the session's own process"
+    );
+    assert_eq!(
+        launch[2..5],
+        [
+            "atlas.dispatcher",
+            test.tmux_bin.to_str().unwrap(),
+            test.socket.as_str()
+        ]
+    );
+    assert_eq!(
+        launch[5..],
+        [
+            "-n",
+            "atlas.dispatcher",
+            "--plugin-dir",
+            test.plugin.dir.to_str().unwrap()
+        ]
+    );
+}
+
+// session-workspace::CON-004
+#[test]
+fn a_started_dispatcher_gets_the_option_values_the_owner_stored_for_the_installed_plugin() {
+    let test = TestWorkspace::new(RECORDS_ITS_ARGUMENTS);
+    fs::write(
+        &test.plugin.user_settings,
+        r#"{"model":"opus","pluginConfigs":{"cc-session-pool@cc-session-pool":{"options":{"compact_self_min_input_tokens":400000}}}}"#,
+    )
+    .unwrap();
+    let folder = test.folder("atlas");
+
+    test.workspace
+        .start_dispatcher(&folder, "dispatcher", &no_sessions())
+        .unwrap();
+
+    let arguments = wait_for(WAIT, "the stand-in to start", || {
+        read(&folder.join(".claude-args"))
+    });
+    assert_eq!(
+        arguments.lines().skip(2).collect::<Vec<_>>(),
+        [
+            "--plugin-dir",
+            test.plugin.dir.to_str().unwrap(),
+            "--settings",
+            r#"{"pluginConfigs":{"cc-session-pool@inline":{"options":{"compact_self_min_input_tokens":400000}}}}"#
+        ]
+    );
+}
+
+// session-workspace::REQ-002/AC-05, session-workspace::US-001/AC-07
+#[test]
+fn a_session_name_a_live_session_answers_to_is_refused_with_that_session_and_nothing_starts() {
+    let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
+    let folder = test.folder("atlas");
+    // Shaped like the output of `claude agents --json`; a background session has no process.
+    let listed = Agents::parse(
+        r#"[
+          {"pid":37993,"cwd":"/Users/owner/elsewhere","kind":"interactive","startedAt":1796263449647,"sessionId":"5848f792-6091-4f71-b52f-898b2cf6064e","name":"atlas.dispatcher","status":"idle"},
+          {"id":"dae87c04","cwd":"/Users/owner/elsewhere","kind":"background","startedAt":1794891452862,"sessionId":"dae87c04-080c-444e-98f5-38902e6915f9","name":"atlas.lead","state":"blocked"}
+        ]"#,
+    )
+    .unwrap();
+
+    let refused = test
+        .workspace
+        .start_dispatcher(&folder, "dispatcher", &listed);
+    let started = test.workspace.start_dispatcher(&folder, "lead", &listed);
+
+    assert_eq!(
+        refused,
+        Err(
+            "已有会话使用名称 atlas.dispatcher（进程 37993，在 /Users/owner/elsewhere）。"
+                .to_string()
+        )
+    );
+    assert!(started.is_ok());
+    let names: Vec<String> = test
+        .workspace
+        .dispatchers()
+        .unwrap()
+        .into_iter()
+        .map(|dispatcher| dispatcher.name)
+        .collect();
+    assert_eq!(names, ["lead"]);
+}
+
 // Claude Code asks the tmux it runs in, as the stand-in does here, whether focus events are on; when they are not, it
 // tells the owner to turn them on in a tmux configuration that the app's server never reads.
 #[test]
@@ -93,7 +206,7 @@ fn claude_in_a_dispatcher_finds_its_tmux_reporting_focus_events() {
     let folder = test.folder("atlas");
 
     test.workspace
-        .start_dispatcher(&folder, "dispatcher")
+        .start_dispatcher(&folder, "dispatcher", &no_sessions())
         .unwrap();
 
     let focus = wait_for(WAIT, "the stand-in to ask tmux", || {
@@ -112,11 +225,11 @@ fn typing_reaches_only_the_selected_dispatcher_and_switching_submits_nothing() {
     let bravo = test.folder("bravo");
     let a = test
         .workspace
-        .start_dispatcher(&alpha, "dispatcher")
+        .start_dispatcher(&alpha, "dispatcher", &no_sessions())
         .unwrap();
     let b = test
         .workspace
-        .start_dispatcher(&bravo, "dispatcher")
+        .start_dispatcher(&bravo, "dispatcher", &no_sessions())
         .unwrap();
     let shown = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&shown);
@@ -181,7 +294,9 @@ fn a_project_named_like_another_is_numbered_and_its_worktrees_join_it_under_that
         (&work, "dispatcher"),
         (&worktree, "lead"),
     ] {
-        test.workspace.start_dispatcher(folder, name).unwrap();
+        test.workspace
+            .start_dispatcher(folder, name, &no_sessions())
+            .unwrap();
     }
 
     let arguments = |folder: &Path| {
@@ -189,8 +304,15 @@ fn a_project_named_like_another_is_numbered_and_its_worktrees_join_it_under_that
             read(&folder.join(".claude-args"))
         })
     };
-    assert_eq!(arguments(&work), "-n\natlas-2.dispatcher\n");
-    assert_eq!(arguments(&worktree), "-n\natlas-2.lead\n");
+    let named = |folder: &Path| {
+        arguments(folder)
+            .lines()
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    assert_eq!(named(&work), "-n atlas-2.dispatcher");
+    assert_eq!(named(&worktree), "-n atlas-2.lead");
     let mut expected = vec![
         (
             "atlas".to_string(),
@@ -221,13 +343,15 @@ fn a_name_another_dispatcher_of_the_project_has_is_refused_from_any_of_its_workt
     let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
     let [play, work, worktree] = test.two_atlases();
     test.workspace
-        .start_dispatcher(&play, "dispatcher")
+        .start_dispatcher(&play, "dispatcher", &no_sessions())
         .unwrap();
     test.workspace
-        .start_dispatcher(&work, "dispatcher")
+        .start_dispatcher(&work, "dispatcher", &no_sessions())
         .unwrap();
 
-    let refused = test.workspace.start_dispatcher(&worktree, "dispatcher");
+    let refused = test
+        .workspace
+        .start_dispatcher(&worktree, "dispatcher", &no_sessions());
 
     assert_eq!(
         refused,
@@ -243,10 +367,10 @@ fn a_numbered_project_keeps_its_name_after_the_other_one_leaves_and_the_app_is_r
     let [play, work, worktree] = test.two_atlases();
     let first = test
         .workspace
-        .start_dispatcher(&play, "dispatcher")
+        .start_dispatcher(&play, "dispatcher", &no_sessions())
         .unwrap();
     test.workspace
-        .start_dispatcher(&work, "dispatcher")
+        .start_dispatcher(&work, "dispatcher", &no_sessions())
         .unwrap();
     test.end(&first);
 
@@ -274,5 +398,89 @@ fn a_numbered_project_keeps_its_name_after_the_other_one_leaves_and_the_app_is_r
             returning.renamed_from
         ),
         ("atlas", false, None)
+    );
+}
+
+// docs/specs/session-workspace.md, "A worker's tmux session"
+#[test]
+fn a_tmux_session_marked_with_a_dispatcher_and_a_slot_is_listed_as_that_worker() {
+    let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
+    let folder = test.folder("atlas");
+    test.workspace
+        .start_dispatcher(&folder, "dispatcher", &no_sessions())
+        .unwrap();
+    let records_its_pid = |file: &str| {
+        [
+            "/bin/sh",
+            "-c",
+            &format!("echo $$ > {file}.tmp && mv {file}.tmp {file}; exec cat"),
+        ]
+        .map(OsString::from)
+    };
+    // As the plugin's server marks the tmux session of a worker it opens; then three that lack one of the marks, and
+    // one unmarked.
+    let folder_text = folder.to_str().unwrap();
+    let marks = [
+        ("@sw-worker-of", "atlas.dispatcher"),
+        ("@sw-worker-folder", folder_text),
+        ("@sw-slot", "worker-01"),
+    ];
+    let marked = test
+        .tmux
+        .new_session(&folder, &[], &marks, &records_its_pid("worker-pid"))
+        .unwrap();
+    for (lacking, file) in [(0, "no-dispatcher"), (1, "no-folder"), (2, "no-slot")] {
+        let partial: Vec<_> = marks
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| *index != lacking)
+            .map(|(_, mark)| *mark)
+            .collect();
+        test.tmux
+            .new_session(&folder, &[], &partial, &records_its_pid(file))
+            .unwrap();
+    }
+    test.tmux
+        .new_session(&folder, &[], &[], &records_its_pid("plain-pid"))
+        .unwrap();
+    let pid = wait_for(WAIT, "the worker to record its process", || {
+        read(&folder.join("worker-pid"))
+    });
+
+    let workers = test.workspace.worker_panes().unwrap();
+
+    // What tmux itself reports for the marked session's creation.
+    let created: u64 = test
+        .tmux
+        .list_sessions(&["#{session_id}", "#{session_created}"])
+        .unwrap()
+        .into_iter()
+        .find(|row| row[0] == marked)
+        .unwrap()[1]
+        .parse()
+        .unwrap();
+    let listed: Vec<_> = workers
+        .iter()
+        .map(|worker| {
+            (
+                worker.id.as_str(),
+                worker.pid,
+                worker.created,
+                worker.dispatcher.as_str(),
+                worker.folder.as_path(),
+                worker.slot.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        listed,
+        [(
+            marked.as_str(),
+            pid.trim().parse().ok(),
+            created,
+            "atlas.dispatcher",
+            folder.as_path(),
+            "worker-01"
+        )]
     );
 }

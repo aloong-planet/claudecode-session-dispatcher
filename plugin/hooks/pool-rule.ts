@@ -17,6 +17,25 @@ export type SessionEntry = {
   waitingFor?: string;
 };
 
+/**
+ * The variables in which the desktop app gives a dispatcher session it starts, beside the mark, its session name, the
+ * tmux program and the socket of the app's tmux server, in that order.
+ */
+export const APP_VARIABLES = ["CLAUDE_SESSION_POOL_DISPATCHER_NAME", "CLAUDE_SESSION_POOL_TMUX", "CLAUDE_SESSION_POOL_TMUX_SOCKET"] as const;
+
+/**
+ * What the values of `APP_VARIABLES`, in their order, say of a session that has the mark: with none of them (an empty
+ * text counts as none), the start-up command started it; with all of them, the desktop app did, and they name its
+ * session name and its tmux server; with only some, neither, so that its pool is neither the Terminal.app pool of its
+ * directory nor one without its tmux server (session-workspace::CON-002). The server and the mod judge it alike.
+ */
+export function appVariables(values: readonly (string | undefined)[]): { sessionName: string; tmux: string; socket: string } | "none" | "some" {
+  const [sessionName, tmux, socket] = values.map((value) => (value === "" ? undefined : value));
+  if (sessionName === undefined && tmux === undefined && socket === undefined) return "none";
+  if (sessionName === undefined || tmux === undefined || socket === undefined) return "some";
+  return { sessionName, tmux, socket };
+}
+
 /** claude-session-pool::CON-003/AC-01. */
 export const SLOT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 /** The form of a session ID (docs/specs/claude-session-pool-startup.md, "Session IDs"). */
@@ -76,25 +95,30 @@ export type RosterSlot = {
   origin: "opened" | "adopted";
   /** For an opened slot: the process ID of the session the server opened, and with it of the window it opened. */
   pid?: number;
-  /** The model and the permission mode the slot's session was last started with by the server. */
+  /** The model, the effort and the permission mode the slot's session was last started with by the server. */
   model?: string;
+  effort?: string;
   permissionMode?: string;
   /** The session ID of the session that `recycle` ended for the slot before its new session was confirmed. */
   endedSessionId?: string;
+  /** In the roster of a dispatcher session the desktop app started: the slot's task name (session-workspace::REQ-002/AC-04). */
+  task?: string;
 };
 
 /** Whether `value` is a slot in the form a roster file holds it in. */
 export function isRosterSlot(value: unknown): value is RosterSlot {
   if (typeof value !== "object" || value === null) return false;
-  const { name, origin, pid, model, permissionMode, endedSessionId } = value as Record<string, unknown>;
+  const { name, origin, pid, model, effort, permissionMode, endedSessionId, task } = value as Record<string, unknown>;
   const text = (field: unknown) => field === undefined || typeof field === "string";
   return (
     typeof name === "string" &&
     (origin === "opened" || origin === "adopted") &&
     (pid === undefined || typeof pid === "number") &&
     text(model) &&
+    text(effort) &&
     text(permissionMode) &&
-    text(endedSessionId)
+    text(endedSessionId) &&
+    text(task)
   );
 }
 
@@ -122,10 +146,11 @@ function isLookEntry(value: unknown): value is LookEntry {
 }
 
 /**
- * The entries of the look record `text` for the pool directory `directory`; undefined when the text is not a look record
- * of that directory in the form stated under "Look records", so that the pool counts as having none.
+ * The entries of the look record `text` for the pool directory `directory`, and for the dispatcher session the desktop
+ * app started under the session name `dispatcher` where one is given; undefined when the text is not a look record of
+ * that pool in the form stated under "Look records", so that the pool counts as having none.
  */
-export function parseLookRecord(text: string, directory: string): LookEntry[] | undefined {
+export function parseLookRecord(text: string, directory: string, dispatcher?: string): LookEntry[] | undefined {
   let data: unknown;
   try {
     data = JSON.parse(text);
@@ -133,8 +158,9 @@ export function parseLookRecord(text: string, directory: string): LookEntry[] | 
     return undefined;
   }
   if (typeof data !== "object" || data === null || Array.isArray(data)) return undefined;
-  const { version, directory: named, slots } = data as Record<string, unknown>;
+  const { version, directory: named, dispatcher: namedDispatcher, slots } = data as Record<string, unknown>;
   if (version !== 1 || named !== directory || !Array.isArray(slots) || !slots.every(isLookEntry)) return undefined;
+  if (dispatcher !== undefined && namedDispatcher !== dispatcher) return undefined;
   return slots.map(({ name, sessionId, state, seenAt, worked }) => ({ name, sessionId, state, seenAt, worked }));
 }
 
@@ -151,7 +177,9 @@ export type RestoreJudgement =
 
 /**
  * Whether `restore` acts on the roster's slot `slot`, from the sessions listed on this Mac and the entries of the pool's
- * look record (undefined: the pool has none). The transcript of the conversation is not looked at here.
+ * look record (undefined: the pool has none). The slot's session answers to `sessionName`, which is the slot's name but
+ * in the pool of a dispatcher session the desktop app started (claude-session-pool::REQ-010/AC-02). The transcript of
+ * the conversation is not looked at here.
  */
 export function judgeRestore(
   slot: RosterSlot,
@@ -159,10 +187,11 @@ export function judgeRestore(
   directory: string,
   canonical: (path: string) => string,
   look: readonly LookEntry[] | undefined,
+  sessionName = slot.name,
 ): RestoreJudgement {
-  const resolved = resolveSlot(sessions, slot.name, directory, canonical);
+  const resolved = resolveSlot(sessions, sessionName, directory, canonical);
   if (resolved.state !== "gone") return { verdict: "not gone", resolved };
-  const taken = sessionNamed(sessions, slot.name);
+  const taken = sessionNamed(sessions, sessionName);
   if (taken) return { verdict: "name taken", session: taken };
   if (look === undefined) return { verdict: "no look record" };
   const entry = look.find((candidate) => candidate.name === slot.name);
@@ -182,6 +211,14 @@ export function judgeRestore(
  */
 export function poolKey(directory: string): string {
   return sha256(new TextEncoder().encode(directory)).slice(0, 16);
+}
+
+/**
+ * The key of the files of the pool of a dispatcher session the desktop app started in `directory`, already resolved,
+ * under the session name `dispatcher` (docs/specs/session-workspace.md, "A dispatcher's roster").
+ */
+export function groupKey(directory: string, dispatcher: string): string {
+  return poolKey(`${directory}\n${dispatcher}`);
 }
 
 const ROUND_CONSTANTS = [

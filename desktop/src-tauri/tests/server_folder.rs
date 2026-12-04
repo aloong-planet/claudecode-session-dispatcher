@@ -7,7 +7,7 @@ mod common;
 use std::fs;
 use std::time::Duration;
 
-use common::{TestWorkspace, wait_for};
+use common::{TestWorkspace, no_sessions, wait_for};
 
 // session-workspace::US-001/AC-01, session-workspace::REQ-001/AC-01
 #[test]
@@ -20,13 +20,13 @@ fn a_dispatcher_starts_in_its_folder_after_the_folder_the_app_was_started_from_i
     let launched_from = tempfile::tempdir().unwrap();
     std::env::set_current_dir(launched_from.path()).unwrap();
     test.workspace
-        .start_dispatcher(&first, "dispatcher")
+        .start_dispatcher(&first, "dispatcher", &no_sessions())
         .unwrap();
     std::env::set_current_dir("/").unwrap();
     launched_from.close().unwrap();
 
     test.workspace
-        .start_dispatcher(&second, "dispatcher")
+        .start_dispatcher(&second, "dispatcher", &no_sessions())
         .unwrap();
 
     let started_in = wait_for(

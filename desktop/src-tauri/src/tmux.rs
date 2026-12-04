@@ -64,11 +64,22 @@ impl Tmux {
         Tmux { bin, socket, path }
     }
 
-    /// Creates a detached session running `command` in `folder`, with `options` as its user options, and returns the
-    /// session's id.
+    /// The tmux program.
+    pub fn bin(&self) -> &Path {
+        &self.bin
+    }
+
+    /// The name of the server's socket.
+    pub fn socket(&self) -> &str {
+        &self.socket
+    }
+
+    /// Creates a detached session running `command` in `folder`, with `environment` added to its environment and
+    /// `options` as its user options, and returns the session's id.
     pub fn new_session(
         &self,
         folder: &Path,
+        environment: &[(&str, &OsStr)],
         options: &[(&str, &str)],
         command: &[OsString],
     ) -> Result<String, String> {
@@ -77,9 +88,14 @@ impl Tmux {
             args.push(";".into());
             args.extend(option.iter().map(OsString::from));
         }
-        args.extend(
-            [";", "new-session", "-d", "-P", "-F", "#{session_id}", "-c"].map(OsString::from),
-        );
+        args.extend([";", "new-session", "-d", "-P", "-F", "#{session_id}"].map(OsString::from));
+        for (name, value) in environment {
+            let mut variable = OsString::from(format!("{name}="));
+            variable.push(value);
+            args.push("-e".into());
+            args.push(literal(&variable));
+        }
+        args.push("-c".into());
         // The start directory is expanded as a tmux format, where `##` stands for `#`.
         let folder = folder
             .as_os_str()

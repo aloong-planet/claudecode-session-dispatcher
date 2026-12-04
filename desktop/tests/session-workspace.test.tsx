@@ -56,6 +56,8 @@ function backend({
           const id = `$${listed.length + 1}`;
           listed.push({
             id,
+            kind: "dispatcher",
+            dispatcherId: null,
             project: placed?.name ?? "",
             projectKey: placed?.key ?? "",
             name: args.name as string,
@@ -94,6 +96,8 @@ function showApp() {
 
 const atlasDispatcher: Session = {
   id: "$1",
+  kind: "dispatcher",
+  dispatcherId: null,
   project: "atlas",
   projectKey: "/work/atlas",
   name: "dispatcher",
@@ -104,6 +108,8 @@ const atlasDispatcher: Session = {
 };
 const atlasQa: Session = {
   id: "$3",
+  kind: "dispatcher",
+  dispatcherId: null,
   project: "atlas",
   projectKey: "/work/atlas",
   name: "dispatcher-qa",
@@ -115,6 +121,8 @@ const atlasQa: Session = {
 };
 const harborDispatcher: Session = {
   id: "$2",
+  kind: "dispatcher",
+  dispatcherId: null,
   project: "harbor",
   projectKey: "/work/harbor",
   name: "dispatcher",
@@ -124,6 +132,18 @@ const harborDispatcher: Session = {
   title: "发布调度",
 };
 const workspace = [harborDispatcher, atlasQa, atlasDispatcher];
+
+/** A worker of `owner`, as the snapshot lists it after its dispatcher. */
+function workerOf(owner: Session, fields: Pick<Session, "id" | "name" | "state" | "title">): Session {
+  return { ...owner, kind: "worker", dispatcherId: owner.id, created: 900, ...fields };
+}
+// Two dispatchers of one project, each with a worker-01; one worker waits on a permission prompt.
+const atlasWorkers = [
+  workerOf(atlasDispatcher, { id: "$5", name: "worker-01", state: "busy", title: "修复登录" }),
+  workerOf(atlasDispatcher, { id: "$6", name: "worker-02", state: "waiting", title: "整理发布说明" }),
+  workerOf(atlasQa, { id: "$7", name: "worker-01", state: "idle", title: "键盘验收" }),
+];
+const workspaceWithWorkers = [harborDispatcher, atlasDispatcher, ...atlasWorkers.slice(0, 2), atlasQa, atlasWorkers[2]!];
 
 beforeEach(async () => {
   // The window's size when it opens; a test of narrow windows sets its own.
@@ -490,6 +510,44 @@ describe("the roster", () => {
     await expectShown(waiting.getByText("search-fix"), labelsAndTitles);
     // The header keeps the selected session's state at every width.
     await expect.element(screen.getByRole("main").getByText("空闲")).toBeVisible();
+  });
+
+  // session-workspace::US-002/AC-01, session-workspace::US-002/AC-02, session-workspace::US-002/AC-04
+  test("lists each dispatcher's workers under it, each with its task name and state, and counts them", async () => {
+    backend({ sessions: workspaceWithWorkers });
+    const screen = await showApp();
+    const row = (name: RegExp) => screen.getByRole("button", { name });
+
+    await expect.element(row(/^atlas \/ dispatcher \/ worker-01 · 修复登录 · 工作中$/)).toBeVisible();
+    await expect.element(row(/^atlas \/ dispatcher \/ worker-02 · 整理发布说明 · 等你处理$/).getByText("等你处理")).toBeVisible();
+    await expect.element(row(/^atlas \/ dispatcher-qa \/ worker-01 · 键盘验收 · 空闲$/)).toBeVisible();
+    await expect.element(screen.getByText(/^6 在线$/)).toBeVisible();
+    await expect.element(screen.getByText(/^2 等待处理$/)).toBeVisible();
+    await expect.element(screen.getByText("2 个主会话")).toBeVisible();
+
+    await screen.getByText("2 个主会话").click();
+
+    await expect.element(screen.getByRole("button", { name: /^atlas \/ dispatcher \/ worker-01 · /, includeHidden: true })).not.toBeVisible();
+  });
+
+  // session-workspace::US-002/AC-03, session-workspace::REQ-002/AC-03
+  test("selecting one of two same-named workers shows its dispatcher above it and its own terminal", async () => {
+    const rust = backend({ sessions: workspaceWithWorkers });
+    const screen = await showApp();
+    await expect.poll(() => rust.calls("select_session").at(-1)?.id).toBe("$1");
+
+    await screen.getByRole("button", { name: /^atlas \/ dispatcher \/ worker-01 · / }).click();
+
+    await expect.element(screen.getByLabelText("当前会话位置")).toHaveTextContent("atlas / dispatcher /");
+    await expect.element(screen.getByRole("heading", { name: "worker-01", exact: true })).toBeVisible();
+    await expect.element(screen.getByRole("main").getByText("修复登录")).toBeVisible();
+    await expect.poll(() => rust.calls("select_session").at(-1)?.id).toBe("$5");
+
+    await screen.getByRole("button", { name: /^atlas \/ dispatcher-qa \/ worker-01 · / }).click();
+
+    await expect.element(screen.getByLabelText("当前会话位置")).toHaveTextContent("atlas / dispatcher-qa /");
+    await expect.element(screen.getByRole("main").getByText("键盘验收")).toBeVisible();
+    await expect.poll(() => rust.calls("select_session").at(-1)?.id).toBe("$7");
   });
 
   // session-workspace::US-002/AC-03

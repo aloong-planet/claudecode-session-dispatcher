@@ -27,6 +27,8 @@ struct Entry {
     pid: Option<u32>,
     session_id: Option<String>,
     status: Option<String>,
+    name: Option<String>,
+    cwd: Option<String>,
 }
 
 /// The sessions `claude agents --json` lists.
@@ -49,6 +51,18 @@ impl Agents {
         serde_json::from_str(json)
             .map(Agents)
             .map_err(|error| format!("claude agents --json: {error}"))
+    }
+
+    /// The live session, of whatever kind and folder, that answers to `name`: its process id and its folder.
+    pub fn live_named(&self, name: &str) -> Option<(u32, String)> {
+        self.0
+            .iter()
+            .find_map(|entry| match (entry.pid, entry.name.as_deref()) {
+                (Some(pid), Some(named)) if named == name => {
+                    Some((pid, entry.cwd.clone().unwrap_or_default()))
+                }
+                _ => None,
+            })
     }
 
     /// The interactive session whose process is `pid`, unless its state is one this app does not know.

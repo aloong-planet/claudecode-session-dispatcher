@@ -111,13 +111,7 @@ export class TerminalApp implements Terminal {
   }
 
   async lastLines(windowId: number): Promise<string> {
-    const contents = await this.script(CONTENTS, String(windowId));
-    return contents
-      .split("\n")
-      .map((line) => line.trimEnd())
-      .filter((line) => line !== "")
-      .slice(-LAST_LINES)
-      .join("\n");
+    return lastNonEmptyLines(await this.script(CONTENTS, String(windowId)));
   }
 
   async close(windowId: number): Promise<void> {
@@ -128,6 +122,16 @@ export class TerminalApp implements Terminal {
   private script(source: string, ...args: string[]): Promise<string> {
     return this.run("osascript", ["-e", source, ...args]);
   }
+}
+
+/** The last non-empty lines of what a window shows, as `lastLines` returns them. */
+export function lastNonEmptyLines(contents: string): string {
+  return contents
+    .split("\n")
+    .map((line) => line.trimEnd())
+    .filter((line) => line !== "")
+    .slice(-LAST_LINES)
+    .join("\n");
 }
 
 /** The shell command a new window runs: change to the directory, then replace the shell with the program. */

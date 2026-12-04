@@ -19,7 +19,7 @@ import {
 } from "./backend.ts";
 import { checkName, prefilledName } from "./dispatcherName.ts";
 import { FolderIcon, PlusIcon, SearchIcon, SettingsIcon, WorkspaceIcon } from "./icons.tsx";
-import { rosterProjects, shownState, stateLabels, workspaceCounts } from "./roster.ts";
+import { ancestorsOf, rosterProjects, shownState, stateLabels, workspaceCounts } from "./roster.ts";
 import { TerminalView } from "./TerminalView.tsx";
 
 /** How often the window asks for the workspace's sessions and their states. */
@@ -53,7 +53,7 @@ export function App() {
   const projects = rosterProjects(sessions);
   // The selected session, or the first in the roster when none is selected or the selected one has gone.
   const active =
-    sessions.find((session) => session.id === selected) ?? projects[0]?.dispatchers[0] ?? null;
+    sessions.find((session) => session.id === selected) ?? projects[0]?.dispatchers[0]?.session ?? null;
 
   // The card takes the terminal area while the owner creates a dispatcher, and always in a workspace without sessions
   // (session-workspace::US-001/AC-05).
@@ -113,10 +113,10 @@ export function App() {
                 {project.name}
                 <small>{project.dispatchers.length} 个主会话</small>
               </summary>
-              {project.dispatchers.map((session) => (
+              {project.dispatchers.map(({ session, workers }) => (
                 <div key={session.id} className="swdesk-branch">
                   <SessionRow
-                    project={project.name}
+                    ancestors={ancestorsOf(session, sessions)}
                     session={session}
                     selected={!showCard && session.id === active?.id}
                     onSelect={() => {
@@ -124,6 +124,22 @@ export function App() {
                       setCreating(false);
                     }}
                   />
+                  {workers.length > 0 && (
+                    <div className="swdesk-rows swdesk-children">
+                      {workers.map((worker) => (
+                        <SessionRow
+                          key={worker.id}
+                          ancestors={ancestorsOf(worker, sessions)}
+                          session={worker}
+                          selected={!showCard && worker.id === active?.id}
+                          onSelect={() => {
+                            setSelected(worker.id);
+                            setCreating(false);
+                          }}
+                        />
+                      ))}
+                    </div>
+                  )}
                 </div>
               ))}
             </details>
@@ -146,7 +162,7 @@ export function App() {
     />
   ) : (
     <>
-      <SessionHeader session={active} />
+      <SessionHeader session={active} ancestors={ancestorsOf(active, sessions)} />
       <TerminalView sessionId={active.id} sizeRef={sizeRef} />
     </>
   );
@@ -186,12 +202,13 @@ function StateDot({ state }: { state: Session["state"] }) {
 }
 
 function SessionRow({
-  project,
+  ancestors,
   session,
   selected,
   onSelect,
 }: {
-  project: string;
+  /** The project, and for a worker its dispatcher's name. */
+  ancestors: string[];
   session: Session;
   selected: boolean;
   onSelect: () => void;
@@ -204,7 +221,7 @@ function SessionRow({
       data-s={state}
       title={`${session.name} · ${session.title}`}
       aria-pressed={selected}
-      aria-label={`${project} / ${session.name} · ${session.title} · ${stateLabels[state]}`}
+      aria-label={`${[...ancestors, session.name].join(" / ")} · ${session.title} · ${stateLabels[state]}`}
       onClick={onSelect}
     >
       <StateDot state={session.state} />
@@ -219,13 +236,13 @@ function SessionRow({
   );
 }
 
-function SessionHeader({ session }: { session: Session }) {
+function SessionHeader({ session, ancestors }: { session: Session; ancestors: string[] }) {
   const state = shownState(session.state);
   return (
     <header className="swdesk-head">
       <div>
         <div className="swdesk-kicker" aria-label="当前会话位置">
-          {session.project} /
+          {ancestors.join(" / ")} /
         </div>
         <div className="swdesk-titleline">
           <h2>{session.name}</h2>

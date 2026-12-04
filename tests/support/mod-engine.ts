@@ -89,9 +89,10 @@ export async function modSetup({
 }: { interactive?: boolean; told?: boolean; registerFails?: boolean; homeKnown?: boolean; options?: Record<string, unknown> } = {}) {
   /**
    * The environment variable the start-up command leaves in a dispatcher session's environment
-   * (`CLAUDE_SESSION_POOL_DISPATCHER_PID`); unset in any other session.
+   * (`CLAUDE_SESSION_POOL_DISPATCHER_PID`); unset in any other session. `app`: the variables the desktop app gives a
+   * dispatcher session it starts beside it, by name.
    */
-  const variables = { dispatcherPid: undefined as string | undefined };
+  const variables = { dispatcherPid: undefined as string | undefined, app: {} as Record<string, string> };
   const hooks = new Map<string, Hook>();
   /** The mod's `tool.describe` hooks, each with the tool its matcher names: Claude Code matches it to the exact name (measured on 2.1.327). */
   const describers: { tool: unknown; hook: Hook }[] = [];
@@ -169,7 +170,7 @@ export async function modSetup({
     ui: { log: (text: string, options?: unknown) => void logs.push({ text, options }) },
     env: {
       get: (name: string) =>
-        Promise.resolve(name === "HOME" && homeKnown ? home : name === "CLAUDE_SESSION_POOL_DISPATCHER_PID" ? variables.dispatcherPid : undefined),
+        Promise.resolve(name === "HOME" && homeKnown ? home : name === "CLAUDE_SESSION_POOL_DISPATCHER_PID" ? variables.dispatcherPid : variables.app[name]),
     },
     fs: {
       read: (path: string, options: ReadOptions = {}) =>

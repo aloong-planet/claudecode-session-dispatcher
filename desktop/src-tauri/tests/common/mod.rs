@@ -10,6 +10,8 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use session_workspace::dispatcher::Workspace;
+use session_workspace::plugin::PluginCopy;
+use session_workspace::status::Agents;
 use session_workspace::tmux::Tmux;
 use session_workspace::transcript::Transcripts;
 
@@ -86,13 +88,20 @@ pub fn repository(path: &Path, init: &[&str]) {
     );
 }
 
-/// A workspace on a tmux server of its own, which is shut down when the test ends.
+/// A listing of Claude Code's sessions with none in it.
+pub fn no_sessions() -> Agents {
+    Agents::parse("[]").unwrap()
+}
+
+/// A workspace on a tmux server of its own, which is shut down when the test ends. Its copy of the plugin is the folder
+/// `plugin-copy`, and the owner's user settings are `settings.json`, which is missing until a test writes it.
 pub struct TestWorkspace {
     pub workspace: Workspace,
     pub tmux: Tmux,
     pub tmux_bin: PathBuf,
     pub socket: String,
     pub dir: tempfile::TempDir,
+    pub plugin: PluginCopy,
 }
 
 impl TestWorkspace {
@@ -119,11 +128,17 @@ impl TestWorkspace {
             .find(|bin| bin.is_file())
             .expect("tmux on PATH");
         let tmux = Tmux::new(tmux_bin.clone(), socket.clone(), path);
+        let plugin = PluginCopy {
+            dir: dir.path().join("plugin-copy"),
+            user_settings: dir.path().join("settings.json"),
+        };
+        fs::create_dir(&plugin.dir).unwrap();
         let workspace = Workspace::new(
             tmux.clone(),
             bin.join("login-shell"),
             bin.join("claude"),
             PathBuf::from(GIT),
+            plugin.clone(),
         );
         TestWorkspace {
             workspace,
@@ -131,6 +146,7 @@ impl TestWorkspace {
             tmux_bin,
             socket,
             dir,
+            plugin,
         }
     }
 
@@ -142,6 +158,7 @@ impl TestWorkspace {
             bin.join("login-shell"),
             bin.join("claude"),
             PathBuf::from(GIT),
+            self.plugin.clone(),
         )
     }
 

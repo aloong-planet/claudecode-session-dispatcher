@@ -3,6 +3,8 @@
  *
  * Claude Code's session listing, the Terminal application and process signals are replaced by `FakeMac`; rosters
  * and transcripts are real files in a temporary directory; time is the fake's virtual clock.
+ * One case runs the plugin's server as a process instead, with `claude` and `tmux` replaced by scripts on PATH, for the
+ * command with which it opens a worker of a dispatcher session the desktop app started.
  *
  * The plugin's hooks and mod are stood in for by the fake: it runs the real hook program, which writes the hook records,
  * and it models what Claude Code and the mod do about a clear order (see `modWatches` in `support/fake-mac.ts`). The real
@@ -16,6 +18,13 @@
  * locked for up to five minutes (a longer lock was not checked). The Claude Code part is to be checked again when Claude
  * Code changes its interface for mods.
  *
+ * Nor is it covered that a cross-session message one group's session sends to a live session of its own group reaches
+ * no session of another group (session-workspace::REQ-002/AC-03): Claude Code delivers it by session name, and the cases
+ * here cover only that each worker gets its group's qualified name. Delivery was checked by hand on Claude Code 2.1.327
+ * with two dispatchers in one folder, each with a `worker-01`: one worker's report reached its own dispatcher, and no
+ * session of the other group received anything. It is to be checked again when Claude Code changes how it addresses
+ * cross-session messages.
+ *
  * Two boundaries of the spec cannot be driven at all. A message that reaches a slot between the idle check and the
  * typing: the server does not detect it, so there is nothing to assert. The dispatcher session ending while a
  * `compact` call waits: the wait dies with the server process. Driving either needs a real session and a real race.
@@ -25,15 +34,18 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSy
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { FileTranscripts } from "../src/adapters/transcripts.ts";
+import { dispatcherKind } from "../src/dispatcher-kind.ts";
 import { runHook } from "../src/hooks.ts";
+import { inlineOptionSettings } from "../src/plugin-options.ts";
 import { type LookEntry, type RosterSlot, type SessionEntry, judgeRestore } from "../plugin/hooks/pool-rule.ts";
-import { Pool } from "../src/pool.ts";
+import { Pool, type PoolDeps } from "../src/pool.ts";
 import { RosterStore } from "../src/roster.ts";
 import { WakeState } from "../src/wake.ts";
 import { FakeMac } from "./support/fake-mac.ts";
 import { writeLookRecord } from "./support/look-record.ts";
 import { AFTER_CLEAR, modSetup, settle } from "./support/mod-engine.ts";
 import { OTHER_SESSION, SESSION } from "./support/sessions.ts";
+import { appVariables, callText, pluginDirectory, standIns, startedByStartupCommand, withServer } from "./support/plugin-processes.ts";
 import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
 
 const DISPATCHER_PID = 4242;
@@ -66,8 +78,9 @@ function setup(options: { plugin?: Plugin } = {}) {
   mac.modRuns = plugin === "hooks and mod";
   /** The names of the clear orders that stand on disk. */
   const standingOrders = () => (existsSync(ordersDirectory) ? readdirSync(ordersDirectory).sort() : []);
-  const poolIn = (poolDirectory: string) =>
+  const poolIn = (poolDirectory: string, app?: PoolDeps["app"]) =>
     new Pool({
+      app,
       directory: poolDirectory,
       dispatcherPid: DISPATCHER_PID,
       rosterRoot,
@@ -83,6 +96,14 @@ function setup(options: { plugin?: Plugin } = {}) {
 
 const NO_SLOTS = "The roster has no slots.";
 
+/** A worker settings file as the spec gives its form ("Worker settings file"); the app that writes it does not exist yet. */
+const WORKER_SETTINGS = { version: 1, model: "sonnet", effort: "max", permissionMode: "acceptEdits" };
+
+function writeWorkerSettings(rosterRoot: string, settings: object): void {
+  mkdirSync(rosterRoot, { recursive: true });
+  writeFileSync(join(rosterRoot, "worker-settings.json"), JSON.stringify(settings));
+}
+
 describe("open", () => {
   it("opens a worker session in the pool directory, waits until it is idle and registers the slot", async () => {
     const { mac, pool, directory } = setup();
@@ -96,14 +117,63 @@ describe("open", () => {
     expect((await pool.status()).text).toBe(`w1: idle, session ${session.sessionId}`);
   });
 
-  it("starts the session with the model opus in auto mode unless other values are given", async () => {
-    const { mac, pool } = setup();
+  it.each([
+    ["the model opus, the effort auto and the permission mode auto without a worker settings file", undefined, {}, ["--model", "opus", "--permission-mode", "auto"], ["opus", "auto", "auto"]],
+    ["the arguments where they are given", undefined, { model: "sonnet", effort: "high", permissionMode: "plan" }, ["--model", "sonnet", "--permission-mode", "plan", "--effort", "high"], ["sonnet", "high", "plan"]],
+    ["the worker settings", WORKER_SETTINGS, {}, ["--model", "sonnet", "--permission-mode", "acceptEdits", "--effort", "max"], ["sonnet", "max", "acceptEdits"]],
+    ["an argument for one and the worker settings for the others", WORKER_SETTINGS, { model: "haiku" }, ["--model", "haiku", "--permission-mode", "acceptEdits", "--effort", "max"], ["haiku", "max", "acceptEdits"]],
+    ["the effort auto given over that of the worker settings, which passes no --effort", WORKER_SETTINGS, { effort: "auto" }, ["--model", "sonnet", "--permission-mode", "acceptEdits"], ["sonnet", "auto", "acceptEdits"]],
+  ])("starts the session with %s, and records what it started with", async (_, settings, args, options, [model, effort, permissionMode]) => {
+    const { mac, pool, rosterRoot, directory } = setup();
+    if (settings) writeWorkerSettings(rosterRoot, settings);
 
+    await pool.open({ name: "w1", ...args });
+
+    expect(mac.launches).toEqual([{ directory, argv: ["claude", "-n", "w1", ...options], slot: "w1" }]);
+    expect(new RosterStore(rosterRoot, directory).read()).toEqual([{ name: "w1", origin: "opened", pid: mac.session("w1").pid, model, effort, permissionMode }]);
+  });
+
+  // claude-session-pool::REQ-009/AC-02
+  it.each([
+    { damage: "is not valid JSON", content: "{ not json", reason: "it is not valid JSON" },
+    { damage: "is not a JSON object", content: "[]", reason: "it is not a JSON object" },
+    { damage: "has another version", content: JSON.stringify({ ...WORKER_SETTINGS, version: 2 }), reason: "its version is 2, and this server reads version 1" },
+    { damage: "has no permission mode", content: JSON.stringify({ version: 1, model: "sonnet", effort: "max" }), reason: "its permissionMode is not a text" },
+    { damage: "names an effort that is not allowed", content: JSON.stringify({ ...WORKER_SETTINGS, effort: "extreme" }), reason: '"extreme" is not an allowed effort' },
+    { damage: "names a model out of form", content: JSON.stringify({ ...WORKER_SETTINGS, model: "opus; touch ~/pwned" }), reason: '"opus; touch ~/pwned" is not a valid model' },
+    {
+      damage: "names a permission mode that is not allowed",
+      content: JSON.stringify({ ...WORKER_SETTINGS, permissionMode: "bypassPermissions" }),
+      reason: '"bypassPermissions" is not an allowed permission mode',
+    },
+  ])("refuses to open, init or recycle while the worker settings file $damage, unless every value is given", async ({ content, reason }) => {
+    const { mac, pool, rosterRoot } = setup();
     await pool.open({ name: "w1" });
-    await pool.open({ name: "w2", model: "sonnet", permissionMode: "plan" });
+    writeWorkerSettings(rosterRoot, {});
+    writeFileSync(join(rosterRoot, "worker-settings.json"), content);
+    const launchesBefore = mac.launches.length;
 
-    expect([mac.session("w1").model, mac.session("w1").permissionMode]).toEqual(["opus", "auto"]);
-    expect([mac.session("w2").model, mac.session("w2").permissionMode]).toEqual(["sonnet", "plan"]);
+    const outcomes = [await pool.open({ name: "w2" }), await pool.init({ names: ["w3"] }), await pool.recycle({ name: "w1" })];
+    const given = await pool.open({ name: "w4", model: "sonnet", effort: "high", permissionMode: "plan" });
+
+    for (const outcome of outcomes) {
+      expect(outcome.ok).toBe(false);
+      expect(outcome.text).toContain(`The worker settings file ${join(rosterRoot, "worker-settings.json")} cannot be used: ${reason}`);
+    }
+    expect(mac.terminated).toEqual([]);
+    expect(given.ok).toBe(true);
+    expect(mac.launches.length).toBe(launchesBefore + 1);
+  });
+
+  it("refuses to open a session while the worker settings file cannot be read", async () => {
+    const { mac, pool, rosterRoot } = setup();
+    mkdirSync(join(rosterRoot, "worker-settings.json"), { recursive: true });
+
+    const outcome = await pool.open({ name: "w1" });
+
+    expect(outcome.ok).toBe(false);
+    expect(outcome.text).toMatch(/^The worker settings file .*worker-settings\.json cannot be used: it cannot be read \(/);
+    expect(mac.launches).toEqual([]);
   });
 
   it("refuses a name that a live session in another directory already answers to", async () => {
@@ -284,7 +354,9 @@ describe("argument validation", () => {
     { model: "", complaint: "is not a valid model" },
     { permissionMode: "bypassPermissions", complaint: "is not an allowed permission mode" },
     { permissionMode: "yolo", complaint: "is not an allowed permission mode" },
-  ])("refuses $model$permissionMode before anything is run", async ({ complaint, ...argument }) => {
+    { effort: "extreme", complaint: "is not an allowed effort" },
+    { effort: "high --dangerously-skip-permissions", complaint: "is not an allowed effort" },
+  ])("refuses $model$permissionMode$effort before anything is run", async ({ complaint, ...argument }) => {
     const { mac, pool } = setup();
     await pool.open({ name: "w1" });
     const launchesBefore = mac.launches.length;
@@ -1446,7 +1518,7 @@ describe("recycle", () => {
     const old = { ...mac.session("w1") };
     const oldWindow = mac.windowOf(mac.session("w1"));
 
-    const outcome = await pool.recycle({ name: "w1", model: "sonnet", permissionMode: "plan" });
+    const outcome = await pool.recycle({ name: "w1", model: "sonnet", effort: "high", permissionMode: "plan" });
 
     const fresh = mac.session("w1");
     expect(outcome.ok).toBe(true);
@@ -1454,9 +1526,20 @@ describe("recycle", () => {
     expect(mac.closedWindows).toEqual([oldWindow.id]);
     expect(fresh.pid).not.toBe(old.pid);
     expect(fresh.sessionId).not.toBe(old.sessionId);
-    expect([fresh.model, fresh.permissionMode]).toEqual(["sonnet", "plan"]);
-    expect(new RosterStore(rosterRoot, directory).read()).toEqual([{ name: "w1", origin: "opened", pid: fresh.pid, model: "sonnet", permissionMode: "plan" }]);
+    expect([fresh.model, fresh.effort, fresh.permissionMode]).toEqual(["sonnet", "high", "plan"]);
+    expect(new RosterStore(rosterRoot, directory).read()).toEqual([{ name: "w1", origin: "opened", pid: fresh.pid, model: "sonnet", effort: "high", permissionMode: "plan" }]);
     expect((await pool.status()).text).toBe(`w1: idle, session ${fresh.sessionId}`);
+  });
+
+  it("starts the new session with the worker settings where no argument is given", async () => {
+    const { mac, pool, rosterRoot } = setup();
+    await pool.open({ name: "w1" });
+    writeWorkerSettings(rosterRoot, WORKER_SETTINGS);
+
+    const outcome = await pool.recycle({ name: "w1" });
+
+    expect(outcome.ok).toBe(true);
+    expect(mac.launches.at(-1)!.argv).toEqual(["claude", "-n", "w1", "--model", "sonnet", "--permission-mode", "acceptEdits", "--effort", "max"]);
   });
 
   it("makes an adopted slot one whose window the server opened", async () => {
@@ -1566,7 +1649,7 @@ describe("recycle", () => {
 
 describe("restore", () => {
   const SEEN_AT = "2026-11-22T02:59:00.000Z";
-  type Ended = { name: string; worked?: boolean; entry?: boolean; model?: string; permissionMode?: string };
+  type Ended = { name: string; worked?: boolean; entry?: boolean; model?: string; effort?: string; permissionMode?: string };
   /**
    * A pool whose slots the server opened, each with a turn in its transcript, whose sessions then all ended, as when the
    * Mac restarts; the look record holds an entry for each slot, written while it was busy, unless `entry` is false.
@@ -1574,8 +1657,8 @@ describe("restore", () => {
   async function endedPool(slots: Ended[], context = setup()) {
     const { mac, pool, directory, rosterRoot } = context;
     const ended: Record<string, string> = {};
-    for (const { name, model, permissionMode } of slots) {
-      await pool.open({ name, model, permissionMode });
+    for (const { name, model, effort, permissionMode } of slots) {
+      await pool.open({ name, model, effort, permissionMode });
       ended[name] = mac.session(name).sessionId!;
       mac.appendTurnRecord(ended[name]);
     }
@@ -1598,31 +1681,32 @@ describe("restore", () => {
     const resumed = mac.session("w1");
     expect(outcome).toEqual({
       ok: true,
-      text: `w1: restored. Session ${ended.w1} is idle in a new window; the look record last saw it busy at ${SEEN_AT}. Passed --model opus and --permission-mode auto.`,
+      text: `w1: restored. Session ${ended.w1} is idle in a new window; the look record last saw it busy at ${SEEN_AT}. Passed --model opus, --permission-mode auto and the effort auto (no --effort).`,
     });
-    expect(mac.launches.at(-1)).toEqual({ directory, argv: ["claude", "-n", "w1", "--resume", ended.w1, "--model", "opus", "--permission-mode", "auto"] });
+    expect(mac.launches.at(-1)).toEqual({ directory, argv: ["claude", "-n", "w1", "--resume", ended.w1, "--model", "opus", "--permission-mode", "auto"], slot: "w1" });
     expect(mac.now - calledAt).toBeGreaterThanOrEqual(4000);
-    expect(rosterSlots(rosterPath)).toEqual([{ name: "w1", origin: "opened", pid: resumed.pid, model: "opus", permissionMode: "auto" }]);
+    expect(rosterSlots(rosterPath)).toEqual([{ name: "w1", origin: "opened", pid: resumed.pid, model: "opus", effort: "auto", permissionMode: "auto" }]);
     expect((await pool.status()).text).toBe(`w1: idle, session ${ended.w1}`);
   });
 
   it.each([
-    ["the arguments where they are given", {}, { model: "sonnet", permissionMode: "plan" }, ["sonnet", "plan"]],
-    ["what the roster records for the slot", { model: "sonnet", permissionMode: "plan" }, {}, ["sonnet", "plan"]],
-    ["an argument for one and what the roster records for the other", { model: "sonnet", permissionMode: "plan" }, { permissionMode: "acceptEdits" }, ["sonnet", "acceptEdits"]],
-  ])("starts the session with %s, names them and records them", async (_, opened, args, [model, permissionMode]) => {
+    ["the arguments where they are given", {}, { model: "sonnet", effort: "high", permissionMode: "plan" }, ["sonnet", "high", "plan"]],
+    ["what the roster records for the slot", { model: "sonnet", effort: "high", permissionMode: "plan" }, {}, ["sonnet", "high", "plan"]],
+    ["an argument for one and what the roster records for the others", { model: "sonnet", effort: "high", permissionMode: "plan" }, { permissionMode: "acceptEdits" }, ["sonnet", "high", "acceptEdits"]],
+  ])("starts the session with %s, names them and records them", async (_, opened, args, [model, effort, permissionMode]) => {
     const { mac, pool, ended, rosterPath } = await endedPool([{ name: "w1", ...opened }]);
 
     const outcome = await pool.restore({ names: ["w1"], ...args });
 
-    expect(mac.launches.at(-1)!.argv).toEqual(["claude", "-n", "w1", "--resume", ended.w1, "--model", model, "--permission-mode", permissionMode]);
-    expect(outcome.text).toMatch(new RegExp(`Passed --model ${model} and --permission-mode ${permissionMode}\\.$`));
-    expect(rosterSlots(rosterPath)).toEqual([{ name: "w1", origin: "opened", pid: mac.session("w1").pid, model, permissionMode }]);
+    expect(mac.launches.at(-1)!.argv).toEqual(["claude", "-n", "w1", "--resume", ended.w1, "--model", model, "--permission-mode", permissionMode, "--effort", effort]);
+    expect(outcome.text).toMatch(new RegExp(`Passed --model ${model}, --permission-mode ${permissionMode} and --effort ${effort}\\.$`));
+    expect(rosterSlots(rosterPath)).toEqual([{ name: "w1", origin: "opened", pid: mac.session("w1").pid, model, effort, permissionMode }]);
   });
 
-  it("passes no model and no permission mode for an adopted slot, and says so", async () => {
+  it("passes no model, effort or permission mode for an adopted slot, also where worker settings are stored, and says so", async () => {
     const context = setup();
     const { mac, pool, directory, rosterRoot } = context;
+    writeWorkerSettings(rosterRoot, WORKER_SETTINGS);
     const adopted = mac.addSession({ name: "w1", cwd: directory });
     await pool.adopt({ name: "w1" });
     mac.appendTurnRecord(adopted.sessionId!);
@@ -1631,8 +1715,8 @@ describe("restore", () => {
 
     const outcome = await pool.restore({ names: ["w1"] });
 
-    expect(mac.launches).toEqual([{ directory, argv: ["claude", "-n", "w1", "--resume", adopted.sessionId] }]);
-    expect(outcome.text).toMatch(/Passed no --model and no --permission-mode\. Claude Code chose what was not passed\.$/);
+    expect(mac.launches).toEqual([{ directory, argv: ["claude", "-n", "w1", "--resume", adopted.sessionId], slot: "w1" }]);
+    expect(outcome.text).toMatch(/Passed no --model, no --permission-mode and no --effort\. Claude Code chose what was not passed\.$/);
     expect(rosterSlots(new RosterStore(rosterRoot, directory).path)).toEqual([{ name: "w1", origin: "opened", pid: mac.session("w1").pid }]);
   });
 
@@ -1647,7 +1731,10 @@ describe("restore", () => {
 
     const outcome = await pool.restore({});
 
-    expect(mac.launches.slice(launchesBefore + 1).map((launch) => launch.argv[4])).toEqual([ended.w1, ended.w3]);
+    expect(mac.launches.slice(launchesBefore + 1).map((launch) => [launch.slot, launch.argv[4]])).toEqual([
+      ["w1", ended.w1],
+      ["w3", ended.w3],
+    ]);
     expect(outcome.ok).toBe(true);
     expect(outcome.text.split("\n")).toEqual([
       expect.stringMatching(/^w1: restored\. /),
@@ -1798,7 +1885,7 @@ describe("restore", () => {
     const other = mac.session("w1");
     expect(mac.terminated).not.toContain(other.pid);
     expect(mac.windowOf(other).open).toBe(true);
-    expect(rosterSlots(rosterPath)).toEqual([{ name: "w1", origin: "opened", model: "opus", permissionMode: "auto" }]);
+    expect(rosterSlots(rosterPath)).toEqual([{ name: "w1", origin: "opened", model: "opus", effort: "auto", permissionMode: "auto" }]);
   });
 
   it("resumes the entry's conversation after an open of the gone slot opened a window in which no session was listed in time", async () => {
@@ -1866,6 +1953,7 @@ describe("restore", () => {
   it.each([
     ["a permission mode that may not be passed", { permissionMode: "bypassPermissions" }, "is not an allowed permission mode", { permissionMode: "auto" }],
     ["a model out of form", { model: "opus; touch ~/pwned" }, "is not a valid model", { model: "opus" }],
+    ["an effort that may not be passed", { effort: "extreme" }, "is not an allowed effort", { effort: "auto" }],
   ])("passes to no command line %s that the roster records, unless an argument replaces it", async (_, recorded, complaint, argument) => {
     const { mac, pool, rosterPath, launchesBefore } = await endedPool([{ name: "w1" }]);
     const roster = JSON.parse(readFileSync(rosterPath, "utf8")) as { slots: object[] };
@@ -1875,7 +1963,7 @@ describe("restore", () => {
 
     expect(refused.ok).toBe(false);
     expect(refused.text).toContain(complaint);
-    expect(refused.text).toContain("Nothing was opened; pass model and permissionMode to start it with others.");
+    expect(refused.text).toContain("Nothing was opened; pass model, effort and permissionMode to start it with others.");
     expect(mac.launches).toHaveLength(launchesBefore);
 
     const replaced = await pool.restore({ names: ["w1"], ...argument });
@@ -1966,7 +2054,7 @@ describe("restore", () => {
 
       await pool.open({ name: "w1" });
 
-      expect(rosterSlots(rosterPath)).toEqual([{ name: "w1", origin: "opened", pid: mac.session("w1").pid, model: "opus", permissionMode: "auto" }]);
+      expect(rosterSlots(rosterPath)).toEqual([{ name: "w1", origin: "opened", pid: mac.session("w1").pid, model: "opus", effort: "auto", permissionMode: "auto" }]);
     });
 
     it.each([
@@ -2145,8 +2233,8 @@ describe("the roster", () => {
       version: 1,
       directory: "/pools/fixture/project",
       slots: [
-        { name: "w1", origin: "opened", pid: mac.session("w1").pid, model: "opus", permissionMode: "auto" },
-        { name: "w2", origin: "opened", pid: mac.session("w2").pid, model: "sonnet", permissionMode: "plan" },
+        { name: "w1", origin: "opened", pid: mac.session("w1").pid, model: "opus", effort: "auto", permissionMode: "auto" },
+        { name: "w2", origin: "opened", pid: mac.session("w2").pid, model: "sonnet", effort: "auto", permissionMode: "plan" },
         { name: "by-hand", origin: "adopted" },
       ],
     });
@@ -2245,6 +2333,433 @@ describe("the roster", () => {
 });
 
 // The mod's part of `clear`: the real mod, handed the fake engine of `support/mod-engine.ts`. The cases above stand the mod in with `FakeMac`.
+describe("the pool of a dispatcher session the desktop app started", () => {
+  const WORKER_ARGUMENTS = ["--plugin-dir", "/Applications/Session Workspace.app/Contents/Resources/plugin", "--settings", '{"pluginConfigs":{}}'];
+  const app = (sessionName: string) => ({ sessionName, workerArguments: () => WORKER_ARGUMENTS });
+
+  /** Writes the look record of the pool of the dispatcher session `dispatcher`, as the mod would have; its key is computed here with node:crypto. */
+  function writeGroupLookRecord(rosterRoot: string, key: string, record: object): void {
+    mkdirSync(join(rosterRoot, "group-states"), { recursive: true });
+    writeFileSync(join(rosterRoot, "group-states", `${key}.json`), JSON.stringify(record));
+  }
+  const groupKeyOf = (directory: string, dispatcher: string) => createHash("sha256").update(`${directory}\n${dispatcher}`).digest("hex").slice(0, 16);
+
+  // session-workspace::REQ-002/AC-01, session-workspace::REQ-002/AC-03, claude-session-pool::REQ-010/AC-02, claude-session-pool::REQ-010/AC-03
+  it("gives two dispatcher sessions in one directory a worker-01 each, under its own session name and in its own roster", async () => {
+    const { mac, poolIn, directory } = setup();
+    const first = poolIn(directory, app("atlas.d1"));
+    const second = poolIn(directory, app("atlas.d2"));
+
+    const opened = [await first.open({ name: "worker-01" }), await second.open({ name: "worker-01" })];
+
+    const [one, two] = [mac.session("atlas.d1.worker-01"), mac.session("atlas.d2.worker-01")];
+    expect(mac.launches.map(({ argv }) => argv)).toEqual([
+      ["claude", "-n", "atlas.d1.worker-01", "--model", "opus", "--permission-mode", "auto", ...WORKER_ARGUMENTS],
+      ["claude", "-n", "atlas.d2.worker-01", "--model", "opus", "--permission-mode", "auto", ...WORKER_ARGUMENTS],
+    ]);
+    expect(opened).toEqual([
+      { ok: true, text: `Opened "worker-01" as "atlas.d1.worker-01": idle, session ${one.sessionId}.` },
+      { ok: true, text: `Opened "worker-01" as "atlas.d2.worker-01": idle, session ${two.sessionId}.` },
+    ]);
+    expect((await first.status()).text).toBe(`worker-01: idle, session ${one.sessionId}`);
+    expect((await second.status()).text).toBe(`worker-01: idle, session ${two.sessionId}`);
+  });
+
+  // session-workspace::REQ-002/AC-01
+  it("clears and closes one dispatcher session's worker-01 and leaves the other's", async () => {
+    const { mac, poolIn, directory } = setup();
+    const first = poolIn(directory, app("atlas.d1"));
+    const second = poolIn(directory, app("atlas.d2"));
+    await first.open({ name: "worker-01" });
+    await second.open({ name: "worker-01" });
+    const [one, two] = [{ ...mac.session("atlas.d1.worker-01") }, { ...mac.session("atlas.d2.worker-01") }];
+
+    const cleared = await first.clear({ name: "worker-01" });
+
+    expect(cleared.ok).toBe(true);
+    expect(mac.session("atlas.d1.worker-01").sessionId).not.toBe(one.sessionId);
+    expect(mac.session("atlas.d2.worker-01").sessionId).toBe(two.sessionId);
+
+    const closed = await first.close({ name: "worker-01" });
+
+    expect(closed).toEqual({ ok: true, text: `Closed "worker-01": its session (pid ${one.pid}) ended. Its tmux session was closed.` });
+    expect(mac.terminated).toEqual([one.pid]);
+    expect((await first.status()).text).toBe(NO_SLOTS);
+    expect((await second.status()).text).toBe(`worker-01: idle, session ${two.sessionId}`);
+  });
+
+  it("keeps its roster in a file named by a hash of the directory and the session name, holding the session name, and nothing under pools", async () => {
+    const { mac, poolIn, rosterRoot } = setup();
+    const pool = poolIn("/pools/fixture/project", app("atlas.dispatcher-qa"));
+
+    await pool.open({ name: "worker-01" });
+
+    // sha256("/pools/fixture/project\natlas.dispatcher-qa") starts with c2af200679e99ac0; computed with `printf '%s\n%s' … | shasum -a 256`.
+    expect(JSON.parse(readFileSync(join(rosterRoot, "groups", "c2af200679e99ac0.json"), "utf8"))).toEqual({
+      version: 1,
+      directory: "/pools/fixture/project",
+      dispatcher: "atlas.dispatcher-qa",
+      slots: [{ name: "worker-01", origin: "opened", pid: mac.session("atlas.dispatcher-qa.worker-01").pid, model: "opus", effort: "auto", permissionMode: "auto" }],
+    });
+    expect(existsSync(join(rosterRoot, "pools"))).toBe(false);
+  });
+
+  it("makes its tools refuse and leaves its roster file unchanged when the file names another dispatcher session", async () => {
+    const { mac, poolIn, directory, rosterRoot } = setup();
+    const path = join(rosterRoot, "groups", `${groupKeyOf(directory, "atlas.d1")}.json`);
+    const text = JSON.stringify({ version: 1, directory, dispatcher: "atlas.d2", slots: [{ name: "worker-01", origin: "opened", pid: 4711 }] });
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, text);
+    const pool = poolIn(directory, app("atlas.d1"));
+
+    const outcomes = [await pool.open({ name: "worker-02" }), await pool.status(), await pool.close({ name: "worker-01" })];
+
+    expect(outcomes.map((outcome) => outcome.ok)).toEqual([false, false, false]);
+    expect(outcomes[0]!.text).toBe(`The roster file ${path} cannot be used: it belongs to the dispatcher session "atlas.d2". It was left unchanged.`);
+    expect(readFileSync(path, "utf8")).toBe(text);
+    expect([mac.launches, mac.terminated]).toEqual([[], []]);
+  });
+
+  // claude-session-pool::US-001/AC-05, session-workspace::REQ-002/AC-05
+  it("opens no worker under a session name that a live session answers to, and a session that answers to the slot name alone does not stop it", async () => {
+    const { mac, poolIn, directory, elsewhere } = setup();
+    const holder = mac.addSession({ name: "atlas.d1.worker-01", cwd: elsewhere });
+    mac.addSession({ name: "worker-02", cwd: directory });
+    const pool = poolIn(directory, app("atlas.d1"));
+
+    const refused = await pool.open({ name: "worker-01" });
+    const opened = await pool.open({ name: "worker-02" });
+
+    expect(refused).toEqual({ ok: false, text: `A live session already answers to "atlas.d1.worker-01" (pid ${holder.pid}, in ${elsewhere}); nothing was opened.` });
+    expect(opened.ok).toBe(true);
+    expect(mac.launches.map(({ argv }) => argv[2])).toEqual(["atlas.d1.worker-02"]);
+  });
+
+  it("ends no session when two in its directory answer to a slot's session name", async () => {
+    const { mac, poolIn, directory } = setup();
+    const pool = poolIn(directory, app("atlas.d1"));
+    await pool.open({ name: "worker-01" });
+    mac.addSession({ name: "atlas.d1.worker-01", cwd: directory });
+
+    const outcome = await pool.close({ name: "worker-01" });
+
+    expect(outcome).toEqual({ ok: false, text: '2 sessions answer to the slot "worker-01"; none was ended.' });
+    expect(mac.terminated).toEqual([]);
+  });
+
+  // claude-session-pool::REQ-010/AC-02, claude-session-pool::REQ-010/AC-03
+  it("restores a slot under its session name, resuming the conversation its own look record names", async () => {
+    const { mac, poolIn, directory, rosterRoot } = setup();
+    const pool = poolIn(directory, app("atlas.d1"));
+    await pool.open({ name: "worker-01" });
+    const ended = mac.session("atlas.d1.worker-01").sessionId!;
+    mac.appendTurnRecord(ended);
+    mac.endSession(mac.session("atlas.d1.worker-01").pid!);
+    const entry = { name: "worker-01", sessionId: ended, state: "idle", seenAt: "2026-12-04T02:59:00.000Z", worked: true };
+    writeGroupLookRecord(rosterRoot, groupKeyOf(directory, "atlas.d1"), { version: 1, directory, dispatcher: "atlas.d1", slots: [entry] });
+    // The Terminal.app pool's look record of the same directory names another conversation.
+    writeLookRecord(rosterRoot, directory, { version: 1, directory, slots: [{ ...entry, sessionId: OTHER_SESSION }] });
+
+    const outcome = await pool.restore({ names: ["worker-01"] });
+
+    expect(outcome.ok).toBe(true);
+    expect(outcome.text).toContain(`Session ${ended} is idle in a new window as "atlas.d1.worker-01";`);
+    expect(mac.launches.at(-1)!.argv).toEqual(["claude", "-n", "atlas.d1.worker-01", "--resume", ended, "--model", "opus", "--permission-mode", "auto", ...WORKER_ARGUMENTS]);
+  });
+
+  it("has no look record where the one under its key names another dispatcher session", async () => {
+    const { mac, poolIn, directory, rosterRoot } = setup();
+    const pool = poolIn(directory, app("atlas.d1"));
+    await pool.open({ name: "worker-01" });
+    const ended = mac.session("atlas.d1.worker-01").sessionId!;
+    mac.appendTurnRecord(ended);
+    mac.endSession(mac.session("atlas.d1.worker-01").pid!);
+    const entry = { name: "worker-01", sessionId: ended, state: "idle", seenAt: "2026-12-04T02:59:00.000Z", worked: true };
+    writeGroupLookRecord(rosterRoot, groupKeyOf(directory, "atlas.d1"), { version: 1, directory, dispatcher: "atlas.d2", slots: [entry] });
+
+    const outcome = await pool.restore({ names: ["worker-01"] });
+
+    expect(outcome.ok).toBe(false);
+    expect(outcome.text).toContain("The pool has no look record");
+  });
+
+  // session-workspace::REQ-002/AC-02
+  it("adopts no session", async () => {
+    const { mac, poolIn, directory } = setup();
+    mac.addSession({ name: "atlas.d1.w1", cwd: directory });
+    const pool = poolIn(directory, app("atlas.d1"));
+
+    const outcome = await pool.adopt({ name: "w1" });
+
+    expect(outcome).toEqual({ ok: false, text: 'A dispatcher session the desktop app started adopts no session; "w1" was not adopted.' });
+    expect((await pool.status()).text).toBe(NO_SLOTS);
+  });
+
+  /** The slots of the pool's roster file, which the desktop app reads for the task names. */
+  const groupSlots = (rosterRoot: string, directory: string, dispatcher: string) =>
+    (JSON.parse(readFileSync(new RosterStore(rosterRoot, directory, dispatcher).path, "utf8")) as { slots: Record<string, unknown>[] }).slots;
+
+  // session-workspace::REQ-002/AC-04
+  it("records a slot's task name with assign and sends its session nothing", async () => {
+    const { mac, poolIn, directory, rosterRoot } = setup();
+    const pool = poolIn(directory, app("atlas.d1"));
+    await pool.open({ name: "worker-01" });
+    const before = { launches: mac.launches.length, typed: mac.typed.length };
+
+    const outcome = await pool.assign({ name: "worker-01", task: "修复登录" });
+
+    expect(outcome).toEqual({ ok: true, text: 'Recorded the task name "修复登录" for "worker-01"; nothing was sent to its session.' });
+    expect(groupSlots(rosterRoot, directory, "atlas.d1")).toEqual([expect.objectContaining({ name: "worker-01", task: "修复登录" })]);
+    expect([mac.launches.length, mac.typed.length, mac.terminated]).toEqual([before.launches, before.typed, []]);
+  });
+
+  // session-workspace::REQ-002/AC-04, session-workspace::REQ-002/AC-06
+  it.each([
+    ["a name that is not a slot of its roster", { name: "worker-02", task: "修复登录" }, '"worker-02" is not a slot in this pool\'s roster; nothing was done.'],
+    ["an empty task name", { name: "worker-01", task: "" }, 'The task name is empty; nothing was recorded for "worker-01".'],
+    ["a task name of white space alone", { name: "worker-01", task: " \t\n" }, 'The task name is empty; nothing was recorded for "worker-01".'],
+    ["a task name with a line break", { name: "worker-01", task: "修复\n登录" }, 'The task name holds a line break or another control character; nothing was recorded for "worker-01".'],
+    ["a task name with a tab", { name: "worker-01", task: "修复\t登录" }, 'The task name holds a line break or another control character; nothing was recorded for "worker-01".'],
+    ["a task name with a line separator", { name: "worker-01", task: "修复\u2028登录" }, 'The task name holds a line break or another control character; nothing was recorded for "worker-01".'],
+    ["a task name with a paragraph separator", { name: "worker-01", task: "修复\u2029登录" }, 'The task name holds a line break or another control character; nothing was recorded for "worker-01".'],
+    ["a task name with a delete character", { name: "worker-01", task: "修复\u007f登录" }, 'The task name holds a line break or another control character; nothing was recorded for "worker-01".'],
+    ["a task name with a next-line character", { name: "worker-01", task: "修复\u0085登录" }, 'The task name holds a line break or another control character; nothing was recorded for "worker-01".'],
+    ["a task name of 101 code points", { name: "worker-01", task: "修".repeat(101) }, 'The task name is longer than 100 characters; nothing was recorded for "worker-01".'],
+  ])("refuses %s and leaves the roster as it was", async (_, args, text) => {
+    const { poolIn, directory, rosterRoot } = setup();
+    const pool = poolIn(directory, app("atlas.d1"));
+    await pool.open({ name: "worker-01" });
+    const path = new RosterStore(rosterRoot, directory, "atlas.d1").path;
+    const before = readFileSync(path, "utf8");
+
+    const outcome = await pool.assign(args);
+
+    expect(outcome).toEqual({ ok: false, text });
+    expect(readFileSync(path, "utf8")).toBe(before);
+  });
+
+  // session-workspace::REQ-002/AC-04, session-workspace::REQ-002/AC-06
+  it.each([
+    ["without the white space around it", "  修复登录 \n", "修复登录"],
+    // 100 characters outside the Basic Multilingual Plane are 200 UTF-16 code units.
+    ["of exactly 100 code points", "𝒳".repeat(100), "𝒳".repeat(100)],
+  ])("records a task name %s, also for a slot whose session has ended", async (_, task, recorded) => {
+    const { mac, poolIn, directory, rosterRoot } = setup();
+    const pool = poolIn(directory, app("atlas.d1"));
+    await pool.open({ name: "worker-01" });
+    mac.endSession(mac.session("atlas.d1.worker-01").pid!);
+
+    const outcome = await pool.assign({ name: "worker-01", task });
+
+    expect(outcome.ok).toBe(true);
+    expect(groupSlots(rosterRoot, directory, "atlas.d1")).toEqual([expect.objectContaining({ name: "worker-01", task: recorded })]);
+  });
+
+  // session-workspace::REQ-002/AC-04
+  it("is the only kind of pool that records a task name", async () => {
+    const { pool, rosterRoot, directory } = setup();
+    await pool.open({ name: "w1" });
+    const before = readFileSync(new RosterStore(rosterRoot, directory).path, "utf8");
+
+    const outcome = await pool.assign({ name: "w1", task: "修复登录" });
+
+    expect(outcome).toEqual({ ok: false, text: "assign names the work of a dispatcher session the desktop app started; nothing was recorded." });
+    expect(readFileSync(new RosterStore(rosterRoot, directory).path, "utf8")).toBe(before);
+  });
+
+  // session-workspace::REQ-002/AC-04
+  it.each([
+    ["a confirmed clear", async (pool: Pool) => pool.clear({ name: "worker-01" })],
+    ["recycle", async (pool: Pool) => pool.recycle({ name: "worker-01" })],
+    [
+      "a recycle whose open step fails after its session ended",
+      async (pool: Pool, mac: FakeMac, elsewhere: string) => {
+        mac.addSession({ name: "atlas.d1.worker-01", cwd: elsewhere });
+        return pool.recycle({ name: "worker-01" });
+      },
+    ],
+    [
+      "an open of the slot after its session ended",
+      async (pool: Pool, mac: FakeMac) => {
+        mac.endSession(mac.session("atlas.d1.worker-01").pid!);
+        return pool.open({ name: "worker-01" });
+      },
+    ],
+  ])("drops the slot's task name on %s", async (_, act) => {
+    const { mac, poolIn, directory, elsewhere, rosterRoot } = setup();
+    const pool = poolIn(directory, app("atlas.d1"));
+    await pool.open({ name: "worker-01" });
+    await pool.assign({ name: "worker-01", task: "修复登录" });
+
+    await act(pool, mac, elsewhere);
+
+    const [slot] = groupSlots(rosterRoot, directory, "atlas.d1");
+    expect(slot).toMatchObject({ name: "worker-01" });
+    expect(slot).not.toHaveProperty("task");
+  });
+
+  // session-workspace::REQ-002/AC-07
+  it.each([
+    [
+      "a clear that is not confirmed",
+      false,
+      async (pool: Pool, mac: FakeMac) => {
+        mac.clearEffect = "nothing";
+        return pool.clear({ name: "worker-01" });
+      },
+    ],
+    [
+      "a restore of the slot's conversation",
+      true,
+      async (pool: Pool, mac: FakeMac, rosterRoot: string, directory: string) => {
+        const ended = mac.session("atlas.d1.worker-01").sessionId!;
+        mac.appendTurnRecord(ended);
+        mac.endSession(mac.session("atlas.d1.worker-01").pid!);
+        const entry = { name: "worker-01", sessionId: ended, state: "idle", seenAt: "2026-12-04T02:59:00.000Z", worked: true };
+        writeGroupLookRecord(rosterRoot, groupKeyOf(directory, "atlas.d1"), { version: 1, directory, dispatcher: "atlas.d1", slots: [entry] });
+        return pool.restore({ names: ["worker-01"] });
+      },
+    ],
+  ])("keeps the slot's task name on %s", async (_, succeeds, act) => {
+    const { mac, poolIn, directory, rosterRoot } = setup();
+    const pool = poolIn(directory, app("atlas.d1"));
+    await pool.open({ name: "worker-01" });
+    await pool.assign({ name: "worker-01", task: "修复登录" });
+
+    const outcome = await act(pool, mac, rosterRoot, directory);
+
+    expect(outcome.ok).toBe(succeeds);
+    expect(groupSlots(rosterRoot, directory, "atlas.d1")).toEqual([expect.objectContaining({ name: "worker-01", task: "修复登录" })]);
+  });
+
+  // session-workspace::CON-002
+  it("leaves the roster file of the Terminal.app pool of its directory as it was, and writes no look record of that pool", async () => {
+    const { mac, pool: terminalPool, poolIn, directory, rosterRoot } = setup();
+    await terminalPool.open({ name: "w1" });
+    const rosterPath = new RosterStore(rosterRoot, directory).path;
+    const before = readFileSync(rosterPath);
+    const pool = poolIn(directory, app("atlas.d1"));
+
+    await pool.open({ name: "worker-01" });
+    await pool.assign({ name: "worker-01", task: "修复登录" });
+    await pool.clear({ name: "worker-01" });
+    await pool.recycle({ name: "worker-01" });
+    await pool.close({ name: "worker-01" });
+
+    expect(readFileSync(rosterPath).equals(before)).toBe(true);
+    expect(existsSync(join(rosterRoot, "pool-states"))).toBe(false);
+    expect((await terminalPool.status()).text).toBe(`w1: idle, session ${mac.session("w1").sessionId}`);
+  });
+});
+
+describe("the plugin's server, as a process, for a dispatcher session the desktop app started", { timeout: 20_000 }, () => {
+  // claude-session-pool::REQ-010/AC-01, claude-session-pool::REQ-010/AC-02, claude-session-pool::REQ-010/AC-03, session-workspace::CON-003, session-workspace::CON-004; docs/specs/session-workspace.md, "A worker's tmux session"
+  it.each([
+    {
+      stored: "with the stored option values",
+      settings: { pluginConfigs: { "cc-session-pool@cc-session-pool": { options: { compact_self_min_input_tokens: 400000 } } } },
+      passed: ["--settings", '{"pluginConfigs":{"cc-session-pool@inline":{"options":{"compact_self_min_input_tokens":400000}}}}'],
+    },
+    { stored: "without option values when none are stored", settings: undefined, passed: [] },
+  ])("opens a worker of a dispatcher the desktop app started in the app's tmux server, under its session name, marked as that dispatcher's, with the app's plugin, $stored", async ({ settings, passed }) => {
+    const home = temporaryDirectory();
+    const project = join(home, "project");
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    mkdirSync(project);
+    if (settings !== undefined) writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify(settings));
+    // The stand-in tmux logs its arguments one to a line and, once it has opened a session, the stand-in claude lists it.
+    const tmuxLog = join(home, "tmux-args.log");
+    const opened = join(home, "opened");
+    const worker = { kind: "interactive", pid: 99_999, cwd: project, name: "atlas.d1.w1", sessionId: "s-1", status: "idle" };
+    const listing = join(home, "worker.json");
+    writeFileSync(listing, JSON.stringify([worker]));
+    const { path, directory } = standIns([], {
+      tmux: `printf '%s\\n' "$@" > '${tmuxLog}'\ntouch '${opened}'\necho '$7 /dev/ttys001'`,
+      claude: `if [ -f '${opened}' ]; then cat '${listing}'; else echo '[]'; fi`,
+    });
+
+    const result = await withServer({ cwd: project, env: { PATH: path, HOME: home, ...startedByStartupCommand, ...appVariables(join(directory, "tmux")) } }, (client) =>
+      callText(client, "open", { name: "w1" }),
+    );
+
+    expect(result).toEqual({ isError: false, text: 'Opened "w1" as "atlas.d1.w1": idle, session s-1.' });
+    const args = readFileSync(tmuxLog, "utf8").trimEnd().split("\n");
+    expect(args.slice(0, 5)).toEqual(["-u", "-L", "pool-test", "-f", "/dev/null"]);
+    expect(args.slice(args.indexOf("--") + 6)).toEqual([
+      project,
+      "claude",
+      "-n",
+      "atlas.d1.w1",
+      "--model",
+      "opus",
+      "--permission-mode",
+      "auto",
+      "--plugin-dir",
+      pluginDirectory,
+      ...passed,
+      ";",
+      "set-option",
+      "@sw-worker-of",
+      "atlas.d1",
+      ";",
+      "set-option",
+      "@sw-worker-folder",
+      project,
+      ";",
+      "set-option",
+      "@sw-slot",
+      "w1",
+    ]);
+    expect(readdirSync(join(home, ".claude-session-pool"))).toEqual(["groups"]);
+  });
+});
+
+// docs/specs/claude-session-pool.md, "Which session is the dispatcher session"; claude-session-pool::REQ-006/AC-03
+describe("which kind of dispatcher session the attached session is", () => {
+  const APP = {
+    CLAUDE_SESSION_POOL_DISPATCHER_NAME: "atlas.dispatcher-qa",
+    CLAUDE_SESSION_POOL_TMUX: "/opt/homebrew/bin/tmux",
+    CLAUDE_SESSION_POOL_TMUX_SOCKET: "session-dispatcher",
+  };
+  const MARKED = { CLAUDE_SESSION_POOL_DISPATCHER_PID: "4242" };
+
+  it.each([
+    ["one the start-up command started, by the mark alone", MARKED, { kind: "start-up command" }],
+    [
+      "one the desktop app started, by the mark and the app's variables",
+      { ...MARKED, ...APP },
+      { kind: "desktop app", sessionName: "atlas.dispatcher-qa", tmux: "/opt/homebrew/bin/tmux", socket: "session-dispatcher" },
+    ],
+    ["none, when the mark names another process", { CLAUDE_SESSION_POOL_DISPATCHER_PID: "4243", ...APP }, undefined],
+    ["none, without the mark", APP, undefined],
+    ["none, when the app's variables do not name its tmux server", { ...MARKED, CLAUDE_SESSION_POOL_DISPATCHER_NAME: "atlas.dispatcher-qa" }, undefined],
+    ["none, when a variable of the app is empty", { ...MARKED, ...APP, CLAUDE_SESSION_POOL_TMUX_SOCKET: "" }, undefined],
+  ])("is %s", (_, env, expected) => {
+    expect(dispatcherKind(env, 4242)).toEqual(expected);
+  });
+});
+
+// session-workspace::CON-004. No user settings on this Mac hold option values of the plugin (2026-12-04), so the
+// fixtures take the form the README documents: `options` of the entry `cc-session-pool@cc-session-pool` in `pluginConfigs`.
+describe("the option values that a session loading the app's copy of the plugin is given", () => {
+  const installed = (entry: unknown) => JSON.stringify({ model: "opus", pluginConfigs: { "cc-session-pool@cc-session-pool": entry, "other@market": { options: { x: 1 } } } });
+
+  it.each([
+    [
+      "those stored for the installed plugin, under the entry of a plugin loaded from a directory",
+      installed({ options: { compact_self_min_input_tokens: 400000 } }),
+      '{"pluginConfigs":{"cc-session-pool@inline":{"options":{"compact_self_min_input_tokens":400000}}}}',
+    ],
+    ["none, without user settings", undefined, undefined],
+    ["none, for user settings that are not JSON", "{ not json", undefined],
+    ["none, for user settings without the plugin's entry", JSON.stringify({ pluginConfigs: { "other@market": { options: { x: 1 } } } }), undefined],
+    ["none, for an entry without options", installed({}), undefined],
+    ["none, for an entry that holds no option value", installed({ options: {} }), undefined],
+  ])("are %s", (_, userSettings, expected) => {
+    expect(inlineOptionSettings(userSettings)).toBe(expected);
+  });
+});
+
 describe("the directory of the clear orders", () => {
   const ORDERS = (home: string) => `${home}/.claude-session-pool/clear-orders`;
 

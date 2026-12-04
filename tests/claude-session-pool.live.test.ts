@@ -22,19 +22,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { run } from "../src/adapters/exec.ts";
 import { SystemProcesses } from "../src/adapters/processes.ts";
 import { TerminalApp } from "../src/adapters/terminal-app.ts";
+import { eventually, eventuallyAsync } from "./support/eventually.ts";
 import { pluginDirectory, repository } from "./support/plugin-processes.ts";
 import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
 
 const keylogger = join(dirname(fileURLToPath(import.meta.url)), "support", "keylogger.ts");
-
-async function eventually<T>(read: () => T | undefined, what: string): Promise<T> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    const value = read();
-    if (value !== undefined) return value;
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  throw new Error(`timed out waiting for ${what}`);
-}
 
 const frontWindowId = async () => Number((await run("osascript", ["-e", 'tell application "Terminal" to id of front window'])).trim());
 
@@ -49,7 +41,7 @@ describe.skipIf(process.env.CLAUDE_SESSION_POOL_LIVE !== "1")("Terminal, live", 
     const frontBefore = await frontWindowId();
     let windowId: number | undefined;
     try {
-      const opened = await terminal.open({ directory, argv: [process.execPath, keylogger, log] });
+      const opened = await terminal.open({ directory, argv: [process.execPath, keylogger, log], slot: "w1" });
       windowId = opened.windowId;
       expect(await frontWindowId()).toBe(frontBefore);
       expect(windowId).not.toBe(frontBefore);
@@ -100,11 +92,11 @@ describe.skipIf(process.env.CLAUDE_SESSION_POOL_LIVE !== "1")("Terminal, live", 
     const opened: { windowId: number; tty: string }[] = [];
     let keyloggerPid: number | undefined;
     try {
-      const ended = await terminal.open({ directory: home, argv: ["/usr/bin/true"] });
+      const ended = await terminal.open({ directory: home, argv: ["/usr/bin/true"], slot: "w1" });
       opened.push(ended);
       await eventuallyAsync(async () => ((await processes.onTty(ended.tty)).length === 0 ? true : undefined), "the first window's program to end");
 
-      const live = await terminal.open({ directory: home, argv: [process.execPath, keylogger, log] });
+      const live = await terminal.open({ directory: home, argv: [process.execPath, keylogger, log], slot: "w2" });
       opened.push(live);
       await eventually(() => lines()[0], "the program to start");
       keyloggerPid = (await processes.onTty(live.tty)).find((left) => left.command !== "login")?.pid;
@@ -126,15 +118,6 @@ describe.skipIf(process.env.CLAUDE_SESSION_POOL_LIVE !== "1")("Terminal, live", 
     }
   }, 60_000);
 });
-
-async function eventuallyAsync<T>(read: () => Promise<T | undefined>, what: string): Promise<T> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    const value = await read();
-    if (value !== undefined) return value;
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  throw new Error(`timed out waiting for ${what}`);
-}
 
 const POOL = "mcp__plugin_cc-session-pool_pool__";
 const START = "Reply OK to begin the ordinary session.";
