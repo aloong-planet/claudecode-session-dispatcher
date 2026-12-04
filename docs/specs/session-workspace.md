@@ -2,7 +2,7 @@
 
 > Related: [ADR-0001 — Interactive worker sessions in Terminal windows](../adr/0001-interactive-terminal-worker-sessions.md) governs the separate Terminal.app pool; [ADR-0005 — App-managed sessions run in a tmux server of the desktop app's own](../adr/0005-app-managed-sessions-in-the-apps-own-tmux-server.md); [ADR-0004 — The server, the hooks and the mod are one plugin](../adr/0004-one-plugin-installed-once.md).
 
-> Pending: the desktop app can open the creation card in a workspace that already has sessions, start more than one dispatcher per project, name projects that share a name apart, detect missing tools, give its dispatchers the plugin it ships, display and control their worker sessions, show an offline session with its reason, and recover its groups after a host restart.
+> Pending: the desktop app can detect missing tools, give its dispatchers the plugin it ships, display and control their worker sessions, show an offline session with its reason, and recover its groups after a host restart.
 
 ## Problem Statement
 
