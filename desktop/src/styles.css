@@ -95,6 +95,9 @@
 .swdesk-project summary small { margin-left: auto; font-size: 11px; font-weight: 400; letter-spacing: 0; color: var(--faint); }
 .swdesk-branch { margin-top: 4px; }
 .swdesk-branch + .swdesk-branch { margin-top: 10px; }
+.swdesk-rows { display: grid; gap: 1px; }
+/* A dispatcher's workers, indented under its row. */
+.swdesk-children { margin: 1px 0 0 17px; padding-left: 6px; border-left: 1px solid var(--line); }
 
 .swdesk-row { width: 100%; min-width: 0; display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: center; gap: 0 9px; padding: 6px 8px 6px 9px; border: 0; border-radius: 7px; background: transparent; color: var(--ink); text-align: left; cursor: pointer; }
 .swdesk-row:hover { background: var(--hover); }
@@ -161,6 +164,7 @@
   .swdesk-projects { padding: 4px 4px 12px; }
   .swdesk-row { gap: 0 7px; padding: 6px 6px 6px 7px; }
   .swdesk-row .swdesk-pill[data-s="busy"] { display: none; }
+  .swdesk-children { margin-left: 10px; padding-left: 4px; }
   .swdesk-content { padding: 12px 10px; gap: 10px; }
   .swdesk-head h2 { font-size: 17px; }
   .swdesk-head > div:first-child { flex: 1 1 auto; max-width: none; }

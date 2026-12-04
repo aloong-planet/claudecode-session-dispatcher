@@ -10,15 +10,21 @@ export type SessionState = "idle" | "busy" | "waiting";
 /** A session the app's tmux server runs, as `workspace_snapshot` lists it. */
 export interface Session {
   id: string;
+  /** A dispatcher, or a worker that a dispatcher's pool opened. */
+  kind: "dispatcher" | "worker";
+  /** For a worker, the id of the dispatcher whose roster has its slot. */
+  dispatcherId: string | null;
   project: string;
   /** The main checkout of the project's Git repository, or the plain folder itself. */
   projectKey: string;
+  /** The dispatcher's name, or the worker's slot name. */
   name: string;
   folder: string;
   /** When tmux created the session, in seconds. */
   created: number;
   /** Absent while Claude Code does not list the session. */
   state: SessionState | null;
+  /** A worker's task name; otherwise the latest prompt of the session's conversation, or its folder's name. */
   title: string;
 }
 
