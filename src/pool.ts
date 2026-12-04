@@ -22,6 +22,17 @@ export type PoolDeps = {
   clock: Clock;
   /** Where the hook records show in which sessions the plugin's hooks run, and where clear orders are left. */
   wake: WakeState;
+  /**
+   * For a dispatcher session the desktop app started (claude-session-pool::REQ-010): its session name, which keys its
+   * roster and qualifies its slots' session names, and the arguments that end the command of every session it opens.
+   */
+  app?: { sessionName: string; workerArguments: string[] };
+};
+
+/** What the server calls the window that hosts a worker session and the tab in it, for each kind of pool. */
+const HOSTS = {
+  terminal: { window: "Terminal window", tab: "Terminal tab" },
+  tmux: { window: "tmux session", tab: "tmux pane" },
 };
 
 export const LIMITS = {
@@ -52,15 +63,22 @@ export class Pool {
   private readonly roster: RosterStore;
   private readonly lookRecords: LookRecordStore;
   private readonly workerSettings: string;
+  private readonly host: { window: string; tab: string };
   private readonly opening = new Set<string>();
   private queue: Promise<unknown> = Promise.resolve();
 
   constructor(deps: PoolDeps) {
     this.deps = deps;
     this.directory = canonical(deps.directory);
-    this.roster = new RosterStore(deps.rosterRoot, this.directory);
-    this.lookRecords = new LookRecordStore(deps.rosterRoot, this.directory);
+    this.roster = new RosterStore(deps.rosterRoot, this.directory, deps.app?.sessionName);
+    this.lookRecords = new LookRecordStore(deps.rosterRoot, this.directory, deps.app?.sessionName);
     this.workerSettings = workerSettingsPath(deps.rosterRoot);
+    this.host = deps.app === undefined ? HOSTS.terminal : HOSTS.tmux;
+  }
+
+  /** Whether the desktop app started the dispatcher session (claude-session-pool::REQ-010). */
+  get startedByApp(): boolean {
+    return this.deps.app !== undefined;
   }
 
   open(args: OpenArgs): Promise<Outcome> {
@@ -162,7 +180,7 @@ export class Pool {
     const sessions = await this.deps.sessions.list();
     const look = this.lookRecords.read();
     return slots.flatMap((slot) => {
-      const judgement = judgeRestore(slot, sessions, this.directory, canonical, look);
+      const judgement = judgeRestore(slot, sessions, this.directory, canonical, look, this.sessionNameOf(slot.name));
       if (judgement.verdict === "not gone") return [];
       const unfinished = judgement.verdict !== "no entry" && judgement.verdict !== "no work" && judgement.verdict !== "ended by recycle";
       return [unfinished ? { name: slot.name } : { name: slot.name, named: this.describeRefusal(slot.name, judgement) }];
@@ -175,7 +193,7 @@ export class Pool {
     if (this.opening.has(name)) throw new Refusal(`Another call is already opening "${name}"; nothing was opened.`);
     this.opening.add(name);
     try {
-      const judgement = judgeRestore(slot, await this.deps.sessions.list(), this.directory, canonical, this.lookRecords.read());
+      const judgement = judgeRestore(slot, await this.deps.sessions.list(), this.directory, canonical, this.lookRecords.read(), this.sessionNameOf(name));
       if (judgement.verdict !== "restore") throw new Refusal(this.describeRefusal(name, judgement));
       const { entry } = judgement;
       if (!this.deps.transcripts.mark(entry.sessionId)) {
@@ -193,10 +211,10 @@ export class Pool {
           `The roster records for "${name}" a value that may not be passed: ${messageOf(error)} Nothing was opened; pass model, effort and permissionMode to start it with others.`,
         );
       }
-      const argv = ["claude", "-n", name, "--resume", entry.sessionId];
+      const argv = ["claude", "-n", this.sessionNameOf(name), "--resume", entry.sessionId];
       if (startedWith.model !== undefined) argv.push("--model", startedWith.model);
       if (startedWith.permissionMode !== undefined) argv.push("--permission-mode", startedWith.permissionMode);
-      argv.push(...effortArguments(startedWith.effort));
+      argv.push(...effortArguments(startedWith.effort), ...this.workerArguments());
       const session = await this.launch(name, argv, startedWith, true, false, entry.sessionId);
       const { model, effort, permissionMode } = startedWith;
       const passed = [
@@ -205,7 +223,7 @@ export class Pool {
         effort === undefined ? "no --effort" : effort === "auto" ? "the effort auto (no --effort)" : `--effort ${effort}`,
       ];
       const own = model === undefined || effort === undefined || permissionMode === undefined ? " Claude Code chose what was not passed." : "";
-      return `Session ${session.sessionId} is idle in a new window; the look record last saw it ${entry.state} at ${entry.seenAt}. Passed ${passed[0]}, ${passed[1]} and ${passed[2]}.${own}`;
+      return `Session ${session.sessionId} is idle in a new window${this.answersTo(name)}; the look record last saw it ${entry.state} at ${entry.seenAt}. Passed ${passed[0]}, ${passed[1]} and ${passed[2]}.${own}`;
     } finally {
       this.opening.delete(name);
     }
@@ -218,7 +236,7 @@ export class Pool {
       case "not gone":
         return `The slot "${name}" is ${this.describeResolved(judgement.resolved)}, not gone; nothing was opened.`;
       case "name taken":
-        return nameTaken(name, judgement.session);
+        return nameTaken(this.sessionNameOf(name), judgement.session);
       case "no look record":
         return `The pool has no look record (${this.lookRecords.path}), so nothing says which conversation "${name}" had; nothing was opened.`;
       case "no entry":
@@ -253,11 +271,12 @@ export class Pool {
     if (this.opening.has(name)) throw new Refusal(`Another call is already opening "${name}"; nothing was opened.`);
     this.opening.add(name);
     try {
-      const taken = sessionNamed(await this.deps.sessions.list(), name);
-      if (taken) throw new Refusal(nameTaken(name, taken));
-      const argv = ["claude", "-n", name, "--model", model, "--permission-mode", permissionMode, ...effortArguments(effort)];
+      const sessionName = this.sessionNameOf(name);
+      const taken = sessionNamed(await this.deps.sessions.list(), sessionName);
+      if (taken) throw new Refusal(nameTaken(sessionName, taken));
+      const argv = ["claude", "-n", sessionName, "--model", model, "--permission-mode", permissionMode, ...effortArguments(effort), ...this.workerArguments()];
       const session = await this.launch(name, argv, { model, effort, permissionMode }, keepsSlot, recycling);
-      return `Opened "${name}": idle, session ${session.sessionId}.`;
+      return `Opened "${name}"${this.answersTo(name)}: idle, session ${session.sessionId}.`;
     } finally {
       this.opening.delete(name);
     }
@@ -328,6 +347,8 @@ export class Pool {
 
   private async adoptSlot(name: string): Promise<string> {
     checkSlotName(name);
+    // session-workspace::REQ-002/AC-02
+    if (this.startedByApp) throw new Refusal(`A dispatcher session the desktop app started adopts no session; "${name}" was not adopted.`);
     if (this.roster.read().some((slot) => slot.name === name)) return `"${name}" is already a slot; nothing changed.`;
     const named = (await this.deps.sessions.list()).filter(
       (session): session is LiveSession => session.kind === "interactive" && session.pid !== undefined && session.name === name,
@@ -511,20 +532,20 @@ export class Pool {
       }
     }
     if (!serverOpened) {
-      return `${ended} Its Terminal window was left open, because the roster does not record this session as one the server opened.`;
+      return `${ended} Its ${this.host.window} was left open, because the roster does not record this session as one the server opened.`;
     }
-    if (!tab || tty === undefined) return `${ended} No Terminal window was found for it.`;
+    if (!tab || tty === undefined) return `${ended} No ${this.host.window} was found for it.`;
     if (tab.tabCount > 1) return `${ended} Its tab was left open, because its window has other tabs and Terminal cannot close a single tab.`;
     // Terminal asks before closing a window in which a process still runs, and the question keeps it open, so the
     // window is closed only once what the session started has left its tab too.
     const stillThere = await this.awaitEmptyTab(tty, group);
-    if (stillThere) return `${ended} Its Terminal window was left open, because ${stillThere}`;
+    if (stillThere) return `${ended} Its ${this.host.window} was left open, because ${stillThere}`;
     try {
       await this.exclusive(() => this.deps.terminal.close(tab.windowId));
     } catch (error) {
-      throw new Refusal(`${ended} Its Terminal window could not be closed: ${messageOf(error)}`);
+      throw new Refusal(`${ended} Its ${this.host.window} could not be closed: ${messageOf(error)}`);
     }
-    return `${ended} Its Terminal window was closed.`;
+    return `${ended} Its ${this.host.window} was closed.`;
   }
 
   /** Types a command into an idle slot's Terminal tab and returns the session as it was just before. */
@@ -558,7 +579,7 @@ export class Pool {
   private async typeIntoIdle(name: string, session: LiveSession, command: string, beforeTyping?: (session: LiveSession) => void): Promise<void> {
     const tab = await this.findTab(session.pid);
     if (!tab) {
-      throw new Refusal(`No Terminal tab hosts the slot "${name}" (pid ${session.pid}); nothing was typed.`);
+      throw new Refusal(`No ${this.host.tab} hosts the slot "${name}" (pid ${session.pid}); nothing was typed.`);
     }
     beforeTyping?.(session);
     await this.exclusive(() => this.deps.terminal.typeCommand(tab, command));
@@ -673,7 +694,22 @@ export class Pool {
   }
 
   private resolveIn(sessions: SessionEntry[], name: string): Resolved {
-    return resolveSlot(sessions, name, this.directory, canonical);
+    return resolveSlot(sessions, this.sessionNameOf(name), this.directory, canonical);
+  }
+
+  /** The name the session of the slot `name` answers to (claude-session-pool::REQ-010/AC-02, session-workspace::REQ-002/AC-03). */
+  private sessionNameOf(name: string): string {
+    return this.deps.app === undefined ? name : `${this.deps.app.sessionName}.${name}`;
+  }
+
+  /** The session name a result gives for a session opened for the slot `name`, where it is not the slot's name. */
+  private answersTo(name: string): string {
+    return this.deps.app === undefined ? "" : ` as "${this.sessionNameOf(name)}"`;
+  }
+
+  /** claude-session-pool::REQ-010/AC-03. */
+  private workerArguments(): string[] {
+    return this.deps.app?.workerArguments ?? [];
   }
 
   private describeResolved(resolved: Resolved): string {

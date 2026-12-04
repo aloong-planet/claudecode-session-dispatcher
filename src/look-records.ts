@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type LookEntry, parseLookRecord, poolKey } from "../plugin/hooks/pool-rule.ts";
+import { type LookEntry, groupKey, parseLookRecord, poolKey } from "../plugin/hooks/pool-rule.ts";
 
 /**
  * The pool's look record (docs/specs/claude-session-pool.md, "Look records"), which the plugin's mod in the dispatcher
@@ -9,10 +9,14 @@ import { type LookEntry, parseLookRecord, poolKey } from "../plugin/hooks/pool-r
 export class LookRecordStore {
   readonly path: string;
   private readonly directory: string;
+  private readonly dispatcher: string | undefined;
 
-  constructor(root: string, directory: string) {
+  /** `dispatcher`: the session name of a dispatcher session the desktop app started, whose look record lies under `group-states`. */
+  constructor(root: string, directory: string, dispatcher?: string) {
     this.directory = directory;
-    this.path = join(root, "pool-states", `${poolKey(directory)}.json`);
+    this.dispatcher = dispatcher;
+    this.path =
+      dispatcher === undefined ? join(root, "pool-states", `${poolKey(directory)}.json`) : join(root, "group-states", `${groupKey(directory, dispatcher)}.json`);
   }
 
   /** The entries, by slot name; none where there is no file, or one that cannot be read or is not in the documented form. */
@@ -23,7 +27,7 @@ export class LookRecordStore {
   /** The entries; undefined where there is no file, or one that cannot be read or is not in the documented form: the pool has no look record. */
   read(): LookEntry[] | undefined {
     try {
-      return parseLookRecord(readFileSync(this.path, "utf8"), this.directory);
+      return parseLookRecord(readFileSync(this.path, "utf8"), this.directory, this.dispatcher);
     } catch {
       return undefined;
     }
