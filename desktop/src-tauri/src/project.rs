@@ -9,7 +9,8 @@ use serde::Serialize;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Project {
-    /// The sidebar name: the main checkout's folder name, or the folder's own name.
+    /// The main checkout's folder name, or the folder's own name. The roster may give the project another name, which
+    /// `place` finds.
     pub name: String,
     /// What makes two folders the same project: the main checkout's path, or the folder's own path.
     pub key: PathBuf,

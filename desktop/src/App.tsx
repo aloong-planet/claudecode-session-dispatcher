@@ -265,7 +265,10 @@ function CreateCard({
   onCancel: (() => void) | undefined;
   onStarted: (id: string) => Promise<void>;
 }) {
-  const [folder, setFolder] = useState<{ path: string; project: Project } | null>(null);
+  // The chosen folder, its project and the roster's projects it was placed among.
+  const [folder, setFolder] = useState<{ path: string; project: Project; roster: string } | null>(null);
+  // How many times a folder was chosen, so that each choice offers its name selected.
+  const [chosen, setChosen] = useState(0);
   const [name, setName] = useState("");
   const [starting, setStarting] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -273,12 +276,31 @@ function CreateCard({
   const taken = (project: Project) =>
     sessions.filter((session) => session.projectKey === project.key).map((session) => session.name);
   const checked = folder ? checkName(name, folder.project.name, taken(folder.project)) : checkName(name, "", []);
+  // The roster's projects, which decide the project a folder is placed in (session-workspace::REQ-001/AC-03).
+  const roster = [...new Set(sessions.map((session) => `${session.projectKey}\t${session.project}`))].sort().join("\n");
 
   // A chosen folder offers its prefilled name selected, to confirm with Return or type over.
   useEffect(() => {
     nameField.current?.focus();
     nameField.current?.select();
-  }, [folder]);
+  }, [chosen]);
+
+  // Once the roster's projects change, the chosen folder may go elsewhere at Start: a project it joined has left, or the
+  // one it was numbered for. The card shows where it would go now, and keeps what it shows when that cannot be found.
+  useEffect(() => {
+    if (!folder || folder.roster === roster) return;
+    const { path } = folder;
+    let current = true;
+    resolveFolder(path).then(
+      (project) => {
+        if (current) setFolder((shown) => (shown?.path === path ? { path, project, roster } : shown));
+      },
+      (error: unknown) => console.error("Placing the chosen folder again failed:", error),
+    );
+    return () => {
+      current = false;
+    };
+  }, [folder, roster]);
 
   async function choose() {
     const path = await chooseFolder();
@@ -286,7 +308,8 @@ function CreateCard({
     setFailure(null);
     const project = await resolveFolder(path);
     setName(prefilledName(taken(project)));
-    setFolder({ path, project });
+    setFolder({ path, project, roster });
+    setChosen((count) => count + 1);
   }
 
   async function start() {

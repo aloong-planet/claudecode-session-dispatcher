@@ -7,6 +7,8 @@
 //   side needs Tauri's mock runtime.
 // - The Return that commits an input method's text is dispatched here in the two shapes browsers are known to send
 //   (WebKit bug 165004); which one the app's WebKit sends needs a real input method in the running app.
+// - The creation card drops a new placement of its folder that answers after the owner chose another folder; the
+//   stand-in answers at once, so no test holds an answer back until then.
 
 import { ThemeProvider } from "@aloong-planet/ui";
 import { emit } from "@tauri-apps/api/event";
@@ -20,7 +22,10 @@ import "../src/styles.css";
 
 type Call = { command: string; args: Record<string, unknown> };
 
-/** A Rust side holding `sessions`, whose folder picker returns `chosen`, resolved to `project`. */
+/**
+ * A Rust side holding `sessions`, whose folder picker returns `chosen`, resolved to `project`. A test can end a session
+ * and change what the folder resolves to, which a failure makes the resolution fail with.
+ */
 function backend({
   sessions = [],
   chosen = null,
@@ -31,6 +36,7 @@ function backend({
   project?: Project;
 }) {
   const listed = [...sessions];
+  let resolved: Project | Error | undefined = project;
   const calls: Call[] = [];
   mockIPC(
     (command, payload) => {
@@ -38,17 +44,20 @@ function backend({
       calls.push({ command, args });
       switch (command) {
         case "workspace_snapshot":
-          return listed;
+          // A new list each time, as from the Rust side.
+          return [...listed];
         case "plugin:dialog|open":
           return chosen;
         case "resolve_folder":
-          return project;
+          if (resolved instanceof Error) throw resolved;
+          return resolved;
         case "start_dispatcher": {
+          const placed = resolved instanceof Error ? undefined : resolved;
           const id = `$${listed.length + 1}`;
           listed.push({
             id,
-            project: project?.name ?? "",
-            projectKey: project?.key ?? "",
+            project: placed?.name ?? "",
+            projectKey: placed?.key ?? "",
             name: args.name as string,
             folder: args.path as string,
             created: 1000,
@@ -63,7 +72,11 @@ function backend({
     },
     { shouldMockEvents: true },
   );
-  return { calls: (command: string) => calls.filter((call) => call.command === command).map((call) => call.args) };
+  return {
+    calls: (command: string) => calls.filter((call) => call.command === command).map((call) => call.args),
+    end: (id: string) => listed.splice(listed.findIndex((session) => session.id === id), 1),
+    resolveTo: (outcome: Project | Error) => (resolved = outcome),
+  };
 }
 
 async function expectShown(element: Locator, shown: boolean) {
@@ -305,6 +318,7 @@ describe("a failed start", () => {
 
 describe("a dispatcher created beside others", () => {
   const atlasJoined: Project = { name: "atlas", key: "/work/atlas", kind: "git", joins: true, renamedFrom: null };
+  const atlasNumbered: Project = { name: "atlas-2", key: "/play/atlas", kind: "git", joins: false, renamedFrom: "atlas" };
   const card = (screen: Awaited<ReturnType<typeof showApp>>) => screen.getByRole("region", { name: "新建主会话" });
   const plus = (screen: Awaited<ReturnType<typeof showApp>>) => screen.getByRole("button", { name: "新建主会话" });
 
@@ -349,14 +363,20 @@ describe("a dispatcher created beside others", () => {
   });
 
   // session-workspace::US-001/AC-01, session-workspace::US-001/AC-06
-  test("joins the project of the chosen folder and offers the next free name, which it starts", async () => {
-    const rust = backend({ sessions: workspace, chosen: "/wt/atlas/release", project: atlasJoined });
+  test.each([
+    { kind: "git", shown: "项目：atlas · 加入已有项目（同一 Git 仓库）" },
+    { kind: "plain", shown: "项目：atlas · 加入已有项目" },
+  ] as const)("joins the $kind project of the chosen folder and offers the next free name, which it starts", async ({
+    kind,
+    shown,
+  }) => {
+    const rust = backend({ sessions: workspace, chosen: "/wt/atlas/release", project: { ...atlasJoined, kind } });
     const screen = await showApp();
     await plus(screen).click();
 
     await screen.getByRole("button", { name: "选择…" }).click();
 
-    await expect.element(screen.getByText("项目：atlas · 加入已有项目（同一 Git 仓库）")).toBeVisible();
+    await expect.element(screen.getByText(shown, { exact: true })).toBeVisible();
     await expect.element(screen.getByRole("textbox", { name: "名称" })).toHaveValue("dispatcher-2");
 
     await screen.getByRole("button", { name: "启动" }).click();
@@ -385,11 +405,7 @@ describe("a dispatcher created beside others", () => {
 
   // session-workspace::US-001/AC-06, session-workspace::REQ-001/AC-03
   test("shows a project numbered for another of the same name, offering the first name of its own", async () => {
-    backend({
-      sessions: workspace,
-      chosen: "/play/atlas",
-      project: { name: "atlas-2", key: "/play/atlas", kind: "git", joins: false, renamedFrom: "atlas" },
-    });
+    backend({ sessions: workspace, chosen: "/play/atlas", project: atlasNumbered });
     const screen = await showApp();
     await plus(screen).click();
 
@@ -397,6 +413,38 @@ describe("a dispatcher created beside others", () => {
 
     await expect.element(screen.getByText("项目：atlas-2 · 已有另一个 atlas，自动编号")).toBeVisible();
     await expect.element(screen.getByRole("textbox", { name: "名称" })).toHaveValue("dispatcher");
+  });
+
+  // session-workspace::US-001/AC-06, session-workspace::REQ-001/AC-03
+  test("shows the project the chosen folder belongs to once the roster's projects change", async () => {
+    const rust = backend({ sessions: workspace, chosen: "/play/atlas", project: atlasNumbered });
+    const screen = await showApp();
+    await plus(screen).click();
+    await screen.getByRole("button", { name: "选择…" }).click();
+    await expect.element(screen.getByText("项目：atlas-2 · 已有另一个 atlas，自动编号")).toBeVisible();
+
+    // The other atlas leaves the roster, so the folder's project would now take its own name.
+    rust.end(atlasDispatcher.id);
+    rust.end(atlasQa.id);
+    rust.resolveTo({ ...atlasNumbered, name: "atlas", renamedFrom: null });
+
+    await expect.element(screen.getByText("项目：atlas · Git 仓库", { exact: true }), { timeout: 5000 }).toBeVisible();
+    await expect.element(screen.getByRole("textbox", { name: "名称" })).toHaveValue("dispatcher");
+  });
+
+  // session-workspace::US-001/AC-06
+  test("keeps the project it shows when resolving the folder again fails", async () => {
+    const rust = backend({ sessions: workspace, chosen: "/play/atlas", project: atlasNumbered });
+    const screen = await showApp();
+    await plus(screen).click();
+    await screen.getByRole("button", { name: "选择…" }).click();
+
+    rust.end(harborDispatcher.id);
+    rust.resolveTo(new Error("tmux is gone"));
+
+    await expect.poll(() => rust.calls("resolve_folder").length, { timeout: 5000 }).toBe(2);
+    await expect.element(screen.getByText("项目：atlas-2 · 已有另一个 atlas，自动编号")).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "启动" })).toBeEnabled();
   });
 });
 
