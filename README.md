@@ -220,7 +220,7 @@ One user's measurements over 30 days found that a compaction below 200,000 token
 
 ```sh
 pnpm install
-pnpm verify    # typecheck, lint and tests
+pnpm verify    # typecheck, lint and tests, then the same checks for the desktop app, its Rust side included
 ```
 
 Three test files run only with `CLAUDE_SESSION_POOL_LIVE=1` set:

@@ -2,7 +2,7 @@
 
 > Related: [ADR-0001 — Interactive worker sessions in Terminal windows](../adr/0001-interactive-terminal-worker-sessions.md) governs the separate Terminal.app pool; [ADR-0005 — App-managed sessions run in a tmux server of the desktop app's own](../adr/0005-app-managed-sessions-in-the-apps-own-tmux-server.md); [ADR-0004 — The server, the hooks and the mod are one plugin](../adr/0004-one-plugin-installed-once.md).
 
-> Pending: the desktop app can start more than one dispatcher per project, detect missing tools, give its dispatchers the plugin it ships, display and control their worker sessions, and recover its groups after a host restart.
+> Pending: the desktop app can open the creation card in a workspace that already has sessions, start more than one dispatcher per project, name projects that share a name apart, detect missing tools, give its dispatchers the plugin it ships, display and control their worker sessions, show an offline session with its reason, and recover its groups after a host restart.
 
 ## Problem Statement
 
@@ -18,7 +18,7 @@ One desktop window presents the owner's projects, dispatcher sessions and worker
 
 As the owner, I can start work from a folder even when my workspace has no sessions yet.
 
-- session-workspace::US-001/AC-01: With tmux and Claude Code available, the owner chooses a folder and confirms a dispatcher name, prefilled with `dispatcher` or, when the project already has a dispatcher of that name, `dispatcher-<n>` with the smallest unused `n` from 2. The dispatcher's interactive terminal then opens in that folder and the dispatcher is listed under its project. The owner need not open Terminal.app.
+- session-workspace::US-001/AC-01: With tmux, Claude Code and Node available, the owner chooses a folder and confirms a dispatcher name, prefilled with `dispatcher` or, when the project already has a dispatcher of that name, `dispatcher-<n>` with the smallest unused `n` from 2. The dispatcher's interactive terminal then opens in that folder and the dispatcher is listed under its project. The owner need not open Terminal.app.
 - session-workspace::US-001/AC-02: The app looks for tmux, Claude Code and Node when it opens and when the owner chooses **Recheck**. While any of them is missing, the creation card shows, in place of folder and name, each tool with its state and, for a missing one, how to install it: for tmux the command `brew install tmux` with a copy button, for Claude Code and Node a pointer to their official installation instructions. The card then offers **Recheck** and no **Start**; a recheck that still finds a tool missing names the tools still missing. The app installs nothing.
 - session-workspace::US-001/AC-03: A name is what the owner types without the spaces around it. An empty name, or a name that another dispatcher of the same project already has, is refused before anything starts, with the reason shown below the name field and **Start** unavailable.
 - session-workspace::US-001/AC-05: Creating a dispatcher happens in the terminal area: the detail header and terminal give way to one creation card. In a workspace with no sessions the roster says there are no projects yet and the card is shown without **Cancel**. Otherwise the roster header's new-dispatcher button, with the Lucide `plus` icon, opens the card; while it is open no roster row is shown as selected. **Cancel** returns to the session that was selected; choosing a row shows that row's session.
