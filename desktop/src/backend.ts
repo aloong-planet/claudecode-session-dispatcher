@@ -22,10 +22,16 @@ export interface Session {
   title: string;
 }
 
+/** The project a chosen folder belongs to, as the roster would place a dispatcher started there. */
 export interface Project {
+  /** The name on the roster: the one a project already there has, or its own, numbered when another project has it. */
   name: string;
   key: string;
   kind: "git" | "plain";
+  /** Whether the project is on the roster already. */
+  joins: boolean;
+  /** The name another project has, when this one is numbered for it. */
+  renamedFrom: string | null;
 }
 
 /** The terminal's size in character cells. */

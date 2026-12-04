@@ -4,6 +4,7 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::process::Command;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -44,4 +45,40 @@ pub fn wait_for<T>(limit: Duration, what: &str, mut read: impl FnMut() -> Option
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
         sleep(Duration::from_millis(25));
     }
+}
+
+/// The Git the tests run, found on PATH.
+pub const GIT: &str = "git";
+
+/// Runs `git` in `dir` without the owner's Git configuration, failing the test when it fails.
+pub fn git(dir: &Path, args: &[&str]) {
+    let status = Command::new(GIT)
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?} failed");
+}
+
+/// A repository at `path` with one empty commit on `main`, made with `git init` and the further `init` arguments.
+pub fn repository(path: &Path, init: &[&str]) {
+    fs::create_dir_all(path).unwrap();
+    git(path, &[&["init", "-q", "-b", "main"], init].concat());
+    git(
+        path,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "start",
+        ],
+    );
 }

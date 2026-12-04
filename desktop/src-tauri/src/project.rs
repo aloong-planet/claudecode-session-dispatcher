@@ -23,6 +23,51 @@ pub enum ProjectKind {
     Plain,
 }
 
+/// Where a dispatcher started in a folder goes on the roster: its project, under the name the roster gives it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Placement {
+    #[serde(flatten)]
+    pub project: Project,
+    /// Whether a project with this key is on the roster already, so that the dispatcher joins it.
+    pub joins: bool,
+    /// The name another project of the roster already has, when this one is numbered for it.
+    pub renamed_from: Option<String>,
+}
+
+/// Places `project` on a roster whose dispatchers belong to the projects `roster` lists by key and name
+/// (session-workspace::REQ-001/AC-01, session-workspace::REQ-001/AC-03): a project on the roster keeps the name it has
+/// there; a new one takes its own name, or `<name>-<n>` with the smallest unused `n` from 2 when another project has
+/// that name.
+pub fn place(mut project: Project, roster: &[(PathBuf, String)]) -> Placement {
+    if let Some((_, name)) = roster.iter().find(|(key, _)| *key == project.key) {
+        project.name = name.clone();
+        return Placement {
+            project,
+            joins: true,
+            renamed_from: None,
+        };
+    }
+    let taken = |name: &str| roster.iter().any(|(_, other)| other == name);
+    if !taken(&project.name) {
+        return Placement {
+            project,
+            joins: false,
+            renamed_from: None,
+        };
+    }
+    let own = project.name.clone();
+    project.name = (2..)
+        .map(|n| format!("{own}-{n}"))
+        .find(|name| !taken(name))
+        .expect("an unused number");
+    Placement {
+        project,
+        joins: false,
+        renamed_from: Some(own),
+    }
+}
+
 /// The project `folder` belongs to, asking `git` about it. Nothing is written to the folder.
 pub fn resolve_project(git: &Path, folder: &Path) -> Project {
     let folder = fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());

@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use common::{wait_for, write_executable};
+use common::{GIT, git, repository, wait_for, write_executable};
 use session_workspace::dispatcher::Workspace;
 use session_workspace::terminal::Terminal;
 use session_workspace::tmux::Tmux;
@@ -56,7 +56,7 @@ impl TestWorkspace {
             tmux.clone(),
             bin.join("login-shell"),
             bin.join("claude"),
-            PathBuf::from("git"),
+            PathBuf::from(GIT),
         );
         TestWorkspace {
             workspace,
@@ -65,6 +65,47 @@ impl TestWorkspace {
             socket,
             dir,
         }
+    }
+
+    /// A workspace on the same server, as the app has after it is opened again.
+    fn reopened(&self) -> Workspace {
+        let bin = self.dir.path().join("bin");
+        Workspace::new(
+            self.tmux.clone(),
+            bin.join("login-shell"),
+            bin.join("claude"),
+            PathBuf::from(GIT),
+        )
+    }
+
+    /// Two repositories both named `atlas`, in `play/` and `work/`, and a linked worktree of the second in
+    /// `wt/atlas-fix`.
+    fn two_atlases(&self) -> [PathBuf; 3] {
+        let play = self.dir.path().join("play").join("atlas");
+        let work = self.dir.path().join("work").join("atlas");
+        let worktree = self.dir.path().join("wt").join("atlas-fix");
+        repository(&play, &[]);
+        repository(&work, &[]);
+        git(
+            &work,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "fix",
+                worktree.to_str().unwrap(),
+            ],
+        );
+        [play, work, worktree].map(|folder| fs::canonicalize(folder).unwrap())
+    }
+
+    fn end(&self, id: &str) {
+        let status = Command::new(&self.tmux_bin)
+            .args(["-L", &self.socket, "kill-session", "-t", id])
+            .status()
+            .unwrap();
+        assert!(status.success());
     }
 
     fn folder(&self, name: &str) -> PathBuf {
@@ -94,6 +135,28 @@ impl Drop for TestWorkspace {
 fn read(path: &Path) -> Option<String> {
     fs::read_to_string(path).ok()
 }
+
+/// Each listed dispatcher as its project's name and key, its own name and its folder.
+fn listed(workspace: &Workspace) -> Vec<(String, PathBuf, String, PathBuf)> {
+    let mut listed: Vec<_> = workspace
+        .dispatchers()
+        .unwrap()
+        .into_iter()
+        .map(|dispatcher| {
+            (
+                dispatcher.project,
+                dispatcher.project_key,
+                dispatcher.name,
+                dispatcher.folder,
+            )
+        })
+        .collect();
+    listed.sort();
+    listed
+}
+
+/// A stand-in for Claude Code that records its arguments in `.claude-args` of its folder, one per line.
+const RECORDS_ITS_ARGUMENTS: &str = "#!/bin/sh\n{ for arg; do echo \"$arg\"; done; } > .claude-args.tmp && mv .claude-args.tmp .claude-args\nexec cat\n";
 
 // session-workspace::US-001/AC-05
 #[test]
@@ -220,5 +283,112 @@ fn typing_reaches_only_the_selected_dispatcher_and_switching_submits_nothing() {
     assert_eq!(
         read(&alpha.join("received")).unwrap(),
         "got:alpha\ngot:after\n"
+    );
+}
+
+// session-workspace::REQ-001/AC-01, session-workspace::REQ-001/AC-03, session-workspace::REQ-002/AC-03
+#[test]
+fn a_project_named_like_another_is_numbered_and_its_worktrees_join_it_under_that_name() {
+    let test = TestWorkspace::new(RECORDS_ITS_ARGUMENTS);
+    let [play, work, worktree] = test.two_atlases();
+
+    for (folder, name) in [
+        (&play, "dispatcher"),
+        (&work, "dispatcher"),
+        (&worktree, "lead"),
+    ] {
+        test.workspace.start_dispatcher(folder, name).unwrap();
+    }
+
+    let arguments = |folder: &Path| {
+        wait_for(WAIT, "the stand-in to start", || {
+            read(&folder.join(".claude-args"))
+        })
+    };
+    assert_eq!(arguments(&work), "-n\natlas-2.dispatcher\n");
+    assert_eq!(arguments(&worktree), "-n\natlas-2.lead\n");
+    let mut expected = vec![
+        (
+            "atlas".to_string(),
+            play.clone(),
+            "dispatcher".to_string(),
+            play.clone(),
+        ),
+        (
+            "atlas-2".to_string(),
+            work.clone(),
+            "dispatcher".to_string(),
+            work.clone(),
+        ),
+        (
+            "atlas-2".to_string(),
+            work.clone(),
+            "lead".to_string(),
+            worktree.clone(),
+        ),
+    ];
+    expected.sort();
+    assert_eq!(listed(&test.workspace), expected);
+}
+
+// session-workspace::US-001/AC-03
+#[test]
+fn a_name_another_dispatcher_of_the_project_has_is_refused_from_any_of_its_worktrees() {
+    let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
+    let [play, work, worktree] = test.two_atlases();
+    test.workspace
+        .start_dispatcher(&play, "dispatcher")
+        .unwrap();
+    test.workspace
+        .start_dispatcher(&work, "dispatcher")
+        .unwrap();
+
+    let refused = test.workspace.start_dispatcher(&worktree, "dispatcher");
+
+    assert_eq!(
+        refused,
+        Err("atlas-2 已有名为 dispatcher 的主会话。".to_string())
+    );
+    assert_eq!(test.workspace.dispatchers().unwrap().len(), 2);
+}
+
+// session-workspace::REQ-001/AC-03
+#[test]
+fn a_numbered_project_keeps_its_name_after_the_other_one_leaves_and_the_app_is_reopened() {
+    let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
+    let [play, work, worktree] = test.two_atlases();
+    let first = test
+        .workspace
+        .start_dispatcher(&play, "dispatcher")
+        .unwrap();
+    test.workspace
+        .start_dispatcher(&work, "dispatcher")
+        .unwrap();
+    test.end(&first);
+
+    let reopened = test.reopened();
+
+    assert_eq!(
+        listed(&reopened),
+        [(
+            "atlas-2".to_string(),
+            work.clone(),
+            "dispatcher".to_string(),
+            work.clone()
+        )]
+    );
+    let joining = reopened.place(&worktree).unwrap();
+    assert_eq!(
+        (joining.project.name.as_str(), joining.joins),
+        ("atlas-2", true)
+    );
+    let returning = reopened.place(&play).unwrap();
+    assert_eq!(
+        (
+            returning.project.name.as_str(),
+            returning.joins,
+            returning.renamed_from
+        ),
+        ("atlas", false, None)
     );
 }

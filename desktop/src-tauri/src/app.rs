@@ -8,7 +8,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::dispatcher::Workspace;
-use crate::project::{Project, resolve_project};
+use crate::project::Placement;
 use crate::snapshot::{SessionView, session_views};
 use crate::status::Agents;
 use crate::terminal::Terminal;
@@ -23,7 +23,6 @@ struct Tools {
     workspace: Workspace,
     tmux: Tmux,
     claude: PathBuf,
-    git: PathBuf,
     transcripts: Transcripts,
 }
 
@@ -55,13 +54,12 @@ fn find_tools() -> Result<Tools, String> {
         return Err(format!("找不到 {}", missing.join("、")));
     };
     let tmux = Tmux::new(tmux, SOCKET.to_string(), path.as_os_str().to_os_string());
-    let workspace = Workspace::new(tmux.clone(), login_shell(), claude.clone(), git.clone());
+    let workspace = Workspace::new(tmux.clone(), login_shell(), claude.clone(), git);
     let home = std::env::home_dir().ok_or("the home folder is unknown")?;
     Ok(Tools {
         workspace,
         tmux,
         claude,
-        git,
         transcripts: Transcripts::new(home.join(".claude").join("projects")),
     })
 }
@@ -94,8 +92,8 @@ pub fn workspace_snapshot(state: State<'_, AppState>) -> Result<Vec<SessionView>
 }
 
 #[tauri::command(async)]
-pub fn resolve_folder(state: State<'_, AppState>, path: PathBuf) -> Result<Project, String> {
-    Ok(resolve_project(&state.tools()?.git, &path))
+pub fn resolve_folder(state: State<'_, AppState>, path: PathBuf) -> Result<Placement, String> {
+    state.tools()?.workspace.place(&path)
 }
 
 #[tauri::command(async)]

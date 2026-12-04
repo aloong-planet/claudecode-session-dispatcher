@@ -142,8 +142,8 @@ describe("an empty workspace", () => {
 
   // session-workspace::US-001/AC-06, session-workspace::REQ-001/AC-01, session-workspace::REQ-001/AC-02
   test.each([
-    { chosen: "/wt/atlas/search-fix", project: { name: "atlas", key: "/work/atlas", kind: "git" }, shown: "atlas · Git 仓库" },
-    { chosen: "/notes", project: { name: "notes", key: "/notes", kind: "plain" }, shown: "notes · 普通文件夹" },
+    { chosen: "/wt/atlas/search-fix", project: { name: "atlas", key: "/work/atlas", kind: "git", joins: false, renamedFrom: null }, shown: "atlas · Git 仓库" },
+    { chosen: "/notes", project: { name: "notes", key: "/notes", kind: "plain", joins: false, renamedFrom: null }, shown: "notes · 普通文件夹" },
   ] satisfies { chosen: string; project: Project; shown: string }[])(
     "shows the chosen folder $chosen with the project it belongs to",
     async ({ chosen, project, shown }) => {
@@ -169,7 +169,7 @@ describe("an empty workspace", () => {
   test("starts the first dispatcher in the chosen folder and selects it", async () => {
     const rust = backend({
       chosen: "/wt/atlas/search-fix",
-      project: { name: "atlas", key: "/work/atlas", kind: "git" },
+      project: { name: "atlas", key: "/work/atlas", kind: "git", joins: false, renamedFrom: null },
     });
     const screen = await showApp();
     await screen.getByRole("button", { name: "选择…" }).click();
@@ -191,7 +191,7 @@ describe("an empty workspace", () => {
 async function cardForAtlas() {
   const rust = backend({
     chosen: "/wt/atlas/search-fix",
-    project: { name: "atlas", key: "/work/atlas", kind: "git" },
+    project: { name: "atlas", key: "/work/atlas", kind: "git", joins: false, renamedFrom: null },
   });
   const screen = await showApp();
   await screen.getByRole("button", { name: "选择…" }).click();
@@ -233,7 +233,7 @@ describe("the dispatcher name", () => {
       (command, payload) => {
         if (command === "workspace_snapshot") return [];
         if (command === "plugin:dialog|open") return "/notes";
-        if (command === "resolve_folder") return { name: "notes", key: "/notes", kind: "plain" } satisfies Project;
+        if (command === "resolve_folder") return { name: "notes", key: "/notes", kind: "plain", joins: false, renamedFrom: null } satisfies Project;
         if (command === "start_dispatcher") {
           starts.push(payload);
           // The dispatcher is still starting.
@@ -281,7 +281,7 @@ describe("a failed start", () => {
       (command) => {
         if (command === "workspace_snapshot") return [];
         if (command === "plugin:dialog|open") return "/notes";
-        if (command === "resolve_folder") return { name: "notes", key: "/notes", kind: "plain" } satisfies Project;
+        if (command === "resolve_folder") return { name: "notes", key: "/notes", kind: "plain", joins: false, renamedFrom: null } satisfies Project;
         // A command whose Rust side returns an error rejects with that error's text, not with an Error.
         // eslint-disable-next-line @typescript-eslint/only-throw-error
         if (command === "start_dispatcher") throw "tmux: server exited unexpectedly";
@@ -300,6 +300,103 @@ describe("a failed start", () => {
     await expect.element(screen.getByText("/notes", { exact: true })).toBeVisible();
     await expect.element(screen.getByRole("textbox", { name: "名称" })).toHaveValue("lead");
     await expect.element(screen.getByRole("button", { name: "启动" })).toBeEnabled();
+  });
+});
+
+describe("a dispatcher created beside others", () => {
+  const atlasJoined: Project = { name: "atlas", key: "/work/atlas", kind: "git", joins: true, renamedFrom: null };
+  const card = (screen: Awaited<ReturnType<typeof showApp>>) => screen.getByRole("region", { name: "新建主会话" });
+  const plus = (screen: Awaited<ReturnType<typeof showApp>>) => screen.getByRole("button", { name: "新建主会话" });
+
+  // session-workspace::US-001/AC-05, session-workspace::REQ-004
+  test("opens from the roster's button with no row selected, and Cancel returns to the selected session", async () => {
+    const rust = backend({ sessions: workspace });
+    const screen = await showApp();
+    await screen.getByRole("button", { name: /^harbor \/ dispatcher · / }).click();
+    await expect.element(plus(screen)).toHaveAttribute("aria-expanded", "false");
+
+    await plus(screen).click();
+
+    await expect.element(card(screen)).toBeVisible();
+    await expect.element(plus(screen)).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByLabelText("当前会话位置").query()).toBeNull();
+    expect(screen.getByRole("region", { name: "终端" }).query()).toBeNull();
+    const rows = screen.getByRole("button", { name: / \/ dispatcher/ }).all();
+    expect(rows).toHaveLength(3);
+    for (const row of rows) {
+      await expect.element(row).toHaveAttribute("aria-pressed", "false");
+    }
+
+    await screen.getByRole("button", { name: "取消" }).click();
+
+    expect(card(screen).query()).toBeNull();
+    await expect.element(screen.getByLabelText("当前会话位置")).toHaveTextContent("harbor /");
+    await expect.element(screen.getByRole("button", { name: /^harbor \/ dispatcher · / })).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(() => rust.calls("select_session").at(-1)?.id).toBe("$2");
+  });
+
+  // session-workspace::US-001/AC-05
+  test("gives way to the session of a row chosen while it is open", async () => {
+    backend({ sessions: workspace });
+    const screen = await showApp();
+    await plus(screen).click();
+
+    await screen.getByRole("button", { name: /^atlas \/ dispatcher-qa · / }).click();
+
+    expect(card(screen).query()).toBeNull();
+    await expect.element(screen.getByRole("heading", { name: "dispatcher-qa", exact: true })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: /^atlas \/ dispatcher-qa · / })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  // session-workspace::US-001/AC-01, session-workspace::US-001/AC-06
+  test("joins the project of the chosen folder and offers the next free name, which it starts", async () => {
+    const rust = backend({ sessions: workspace, chosen: "/wt/atlas/release", project: atlasJoined });
+    const screen = await showApp();
+    await plus(screen).click();
+
+    await screen.getByRole("button", { name: "选择…" }).click();
+
+    await expect.element(screen.getByText("项目：atlas · 加入已有项目（同一 Git 仓库）")).toBeVisible();
+    await expect.element(screen.getByRole("textbox", { name: "名称" })).toHaveValue("dispatcher-2");
+
+    await screen.getByRole("button", { name: "启动" }).click();
+
+    await expect.element(screen.getByRole("button", { name: /^atlas \/ dispatcher-2 · / })).toHaveAttribute("aria-pressed", "true");
+    await expect.element(screen.getByText("3 个主会话")).toBeVisible();
+    expect(rust.calls("start_dispatcher")).toMatchObject([{ path: "/wt/atlas/release", name: "dispatcher-2" }]);
+  });
+
+  // session-workspace::US-001/AC-03
+  test("refuses a name another dispatcher of the project has before anything starts", async () => {
+    const rust = backend({ sessions: workspace, chosen: "/wt/atlas/release", project: atlasJoined });
+    const screen = await showApp();
+    await plus(screen).click();
+    await screen.getByRole("button", { name: "选择…" }).click();
+    const name = screen.getByRole("textbox", { name: "名称" });
+
+    await name.fill("dispatcher-qa");
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(screen.getByText("atlas 已有名为 dispatcher-qa 的主会话。")).toBeVisible();
+    await expect.element(name).toHaveAttribute("aria-invalid", "true");
+    await expect.element(screen.getByRole("button", { name: "启动" })).toBeDisabled();
+    expect(rust.calls("start_dispatcher")).toEqual([]);
+  });
+
+  // session-workspace::US-001/AC-06, session-workspace::REQ-001/AC-03
+  test("shows a project numbered for another of the same name, offering the first name of its own", async () => {
+    backend({
+      sessions: workspace,
+      chosen: "/play/atlas",
+      project: { name: "atlas-2", key: "/play/atlas", kind: "git", joins: false, renamedFrom: "atlas" },
+    });
+    const screen = await showApp();
+    await plus(screen).click();
+
+    await screen.getByRole("button", { name: "选择…" }).click();
+
+    await expect.element(screen.getByText("项目：atlas-2 · 已有另一个 atlas，自动编号")).toBeVisible();
+    await expect.element(screen.getByRole("textbox", { name: "名称" })).toHaveValue("dispatcher");
   });
 });
 
