@@ -83,13 +83,13 @@ The plugin declares two command hooks, each run with `node` and with its program
 
 ### State files
 
-The files of the plugin lie under `~/.claude-session-pool/`: `pools/` holds rosters ([claude-session-pool](claude-session-pool.md)), `hooks/` hook records, `wake-requests/` wake requests ([claude-session-pool-compact-self](claude-session-pool-compact-self.md)), `clear-orders/` clear orders ([claude-session-pool](claude-session-pool.md)), `pool-states/` look records and `activity/` activity records.
+The files of the plugin lie under `~/.claude-session-pool/`: `pools/` holds rosters ([claude-session-pool](claude-session-pool.md)) and `groups/` those of the dispatcher sessions the desktop app started ([session-workspace](session-workspace.md), "A dispatcher's roster"), `hooks/` hook records, `wake-requests/` wake requests ([claude-session-pool-compact-self](claude-session-pool-compact-self.md)), `clear-orders/` clear orders ([claude-session-pool](claude-session-pool.md)), `pool-states/` look records, `group-states/` those of the dispatcher sessions the desktop app started, `activity/` activity records, and the file `worker-settings.json`, which the owner writes ([claude-session-pool](claude-session-pool.md), "Worker settings file").
 
 - A hook record is the file `~/.claude-session-pool/hooks/<pid>.json`, where `<pid>` is the process ID of the session, which is the hook's parent process. Content: a JSON object with `version` (the number `1`), `pid` and `sessionId`, the session ID the hook received.
 - A file of the three kinds that a hook, the server and the mod write for one another (hook record, wake request, clear order) that is not valid JSON, whose `version` is not `1`, or whose other fields are not in the form stated for it, is treated as absent; the tool that would write such a file writes over it. A session ID that contains anything but letters, digits and hyphens names no wake request, no clear order and no activity record.
 - Each file of those three kinds is replaced atomically when it is written.
 - An activity record is the file `~/.claude-session-pool/activity/<sessionId>.json`, which the mod writes and does not replace atomically. Content: a JSON object with `version` (the number `1`), `sessionId`, `writtenAt`, `turnRunning` (a boolean), `worked` (a boolean: whether a turn has started in the conversation), `progressAt`, and, where there is one, `lastTurnEndedAt` and `toolCall`, an object with `tool`, the tool's name as Claude Code gives it, and `startedAt`. Every time is in ISO 8601 form in UTC. A reader treats a record that is not in this form, or whose `sessionId` is not that of its file name, as absent.
-- `pool-states/` holds look records ([claude-session-pool](claude-session-pool.md), "Look records"), which the mod writes. A look record is not replaced atomically.
+- `pool-states/` and `group-states/` hold look records ([claude-session-pool](claude-session-pool.md), "Look records"), which the mod writes. A look record is not replaced atomically.
 
 ### Installation at user scope
 

@@ -51,7 +51,7 @@ claude --continue              # the most recent session in the current director
 ```
 
 - **An ordinary session.** A resumed session, or one started by plain `claude`, gets from the plugin's server only `compact_self`, and `context_usage` from the plugin's mod where the mod runs and Claude Code accepts its tool (see [Tools](#tools)). The session compacts itself with `compact_self` at the points its instructions name: see [When a session compacts](#when-a-session-compacts), which also tells this apart from Claude Code's own automatic compaction.
-- **A dispatcher session.** A session started through the start-up command is a dispatcher session and gets every tool in [Tools](#tools), `context_usage` with the same exception. Use them as needed; see [Start a dispatcher session](#start-a-dispatcher-session).
+- **A dispatcher session.** A session started through the start-up command is a dispatcher session and gets the tools in [Tools](#tools) that the table offers to it, `context_usage` with the same exception. Use them as needed; see [Start a dispatcher session](#start-a-dispatcher-session).
 
 ## Start a dispatcher session
 
@@ -91,7 +91,7 @@ A dispatcher session the desktop app started opens its worker sessions in the ap
 - **With the mod.** When a hook record shows that the plugin's hooks run in the worker session, the server leaves a clear order for the session's session ID, a file under `~/.claude-session-pool/clear-orders/`, and types nothing. The plugin's mod in that session has Claude Code watch that directory and runs `/clear` once no turn is running. The result says that the command was delivered as a clear order. If the session ID has not changed 30 seconds after the order was written, `clear` reports that the order was written and not confirmed, removes it, and does not type the command instead. A mod that Claude Code loads again, as it does when a file under a `--plugin-dir` directory is saved, is told of no more changes until the session starts again, so `clear` reports the same for that session.
 - **By typing.** With no such hook record, the server types `/clear` into the session's Terminal tab, as `compact` does, and the result says so.
 
-Only `clear` has the first way. `compact`, `init`, `open`, `adopt`, `close`, `recycle` and `restore` still use Terminal's scripting interface.
+Only `clear` has the first way. `compact`, `init`, `open`, `adopt`, `close`, `recycle` and `restore` still use Terminal's scripting interface, or tmux for a dispatcher session the desktop app started.
 
 ## Worker settings
 
