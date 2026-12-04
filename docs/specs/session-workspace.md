@@ -104,3 +104,4 @@ App-managed sessions load the cc-session-pool plugin that the app ships, so the 
 - Migrating running Terminal.app processes or importing their old roster: the desktop and Terminal.app pools have different ownership boundaries.
 - Implementing Projects, Search or Settings destinations from the navigation rail: those entries provide visual context for the workspace, not confirmed features of those destinations.
 - Relaunching editors, shell jobs or other machine processes after shutdown: the unit of recovery is the agent conversation.
+- Grouping under session-workspace::REQ-001/AC-01 the linked worktrees of a repository whose Git directory is kept apart from its checkouts (`git init --separate-git-dir`, `git clone --separate-git-dir`): Git records no main checkout for such a repository, so a dispatcher started in one of those worktrees joins a project named after the folder that holds the Git directory.
