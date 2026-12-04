@@ -37,10 +37,11 @@ export class RosterStore {
     if (version !== VERSION) throw this.unusable(`its version is ${JSON.stringify(version)}, and this server reads version ${VERSION}`);
     if (directory !== this.directory) throw this.unusable(`it belongs to the directory ${JSON.stringify(directory)}`);
     if (!Array.isArray(slots) || !slots.every(isRosterSlot)) throw this.unusable("its slots are not in the expected form");
-    return slots.map(({ name, origin, pid, model, permissionMode, endedSessionId }) => {
+    return slots.map(({ name, origin, pid, model, effort, permissionMode, endedSessionId }) => {
       const slot: Slot = { name, origin };
       if (pid !== undefined) slot.pid = pid;
       if (model !== undefined) slot.model = model;
+      if (effort !== undefined) slot.effort = effort;
       if (permissionMode !== undefined) slot.permissionMode = permissionMode;
       if (endedSessionId !== undefined) slot.endedSessionId = endedSessionId;
       return slot;

@@ -149,23 +149,24 @@ describe("the MCP server", () => {
   it("init opens every name in the list it is given", async () => {
     const { mac, call } = await connect();
 
-    const result = await call("init", { names: ["w1", "w2"], model: "sonnet", permissionMode: "plan" });
+    const result = await call("init", { names: ["w1", "w2"], model: "sonnet", effort: "high", permissionMode: "plan" });
 
     expect(result.isError).toBe(false);
     expect([mac.session("w1").model, mac.session("w2").model]).toEqual(["sonnet", "sonnet"]);
+    expect([mac.session("w1").effort, mac.session("w2").effort]).toEqual(["high", "high"]);
     expect([mac.session("w1").permissionMode, mac.session("w2").permissionMode]).toEqual(["plan", "plan"]);
   });
 
-  it("open passes the name, the model and the permission mode", async () => {
+  it("open passes the name, the model, the effort and the permission mode", async () => {
     const { mac, call } = await connect();
 
-    const result = await call("open", { name: "w1", model: "sonnet", permissionMode: "plan" });
+    const result = await call("open", { name: "w1", model: "sonnet", effort: "high", permissionMode: "plan" });
 
     expect(result.isError).toBe(false);
-    expect([mac.session("w1").model, mac.session("w1").permissionMode]).toEqual(["sonnet", "plan"]);
+    expect([mac.session("w1").model, mac.session("w1").effort, mac.session("w1").permissionMode]).toEqual(["sonnet", "high", "plan"]);
   });
 
-  it("restore passes the names, the model and the permission mode", async () => {
+  it("restore passes the names, the model, the effort and the permission mode", async () => {
     const { mac, call, directory, home } = await connect();
     await call("init", { names: ["w1", "w2"] });
     const slots = ["w1", "w2"].map((name) => ({ name, sessionId: mac.session(name).sessionId!, state: "idle", seenAt: "2026-11-22T02:59:00.000Z", worked: true }));
@@ -175,11 +176,11 @@ describe("the MCP server", () => {
     }
     writeLookRecord(join(home, "rosters"), directory, { version: 1, directory, slots });
 
-    const result = await call("restore", { names: ["w2", "w1"], model: "sonnet", permissionMode: "plan" });
+    const result = await call("restore", { names: ["w2", "w1"], model: "sonnet", effort: "high", permissionMode: "plan" });
 
     expect(result.isError).toBe(false);
     expect(mac.launches.slice(2).map(({ argv }) => argv)).toEqual(
-      [slots[1]!, slots[0]!].map(({ name, sessionId }) => ["claude", "-n", name, "--resume", sessionId, "--model", "sonnet", "--permission-mode", "plan"]),
+      [slots[1]!, slots[0]!].map(({ name, sessionId }) => ["claude", "-n", name, "--resume", sessionId, "--model", "sonnet", "--permission-mode", "plan", "--effort", "high"]),
     );
   });
 
@@ -233,17 +234,17 @@ describe("the MCP server", () => {
     expect(mac.terminated).toEqual([session.pid]);
   });
 
-  it("recycle passes force, the model and the permission mode", async () => {
+  it("recycle passes force, the model, the effort and the permission mode", async () => {
     const { mac, call } = await connect();
     await call("open", { name: "w1" });
     const old = mac.session("w1");
     old.status = "busy";
 
-    const result = await call("recycle", { name: "w1", force: true, model: "sonnet", permissionMode: "plan" });
+    const result = await call("recycle", { name: "w1", force: true, model: "sonnet", effort: "high", permissionMode: "plan" });
 
     expect(result.isError).toBe(false);
     expect(mac.terminated).toEqual([old.pid]);
-    expect([mac.session("w1").model, mac.session("w1").permissionMode]).toEqual(["sonnet", "plan"]);
+    expect([mac.session("w1").model, mac.session("w1").effort, mac.session("w1").permissionMode]).toEqual(["sonnet", "high", "plan"]);
   });
 
   it("release removes the named slot and no other", async () => {

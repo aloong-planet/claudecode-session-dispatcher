@@ -76,8 +76,9 @@ export type RosterSlot = {
   origin: "opened" | "adopted";
   /** For an opened slot: the process ID of the session the server opened, and with it of the window it opened. */
   pid?: number;
-  /** The model and the permission mode the slot's session was last started with by the server. */
+  /** The model, the effort and the permission mode the slot's session was last started with by the server. */
   model?: string;
+  effort?: string;
   permissionMode?: string;
   /** The session ID of the session that `recycle` ended for the slot before its new session was confirmed. */
   endedSessionId?: string;
@@ -86,13 +87,14 @@ export type RosterSlot = {
 /** Whether `value` is a slot in the form a roster file holds it in. */
 export function isRosterSlot(value: unknown): value is RosterSlot {
   if (typeof value !== "object" || value === null) return false;
-  const { name, origin, pid, model, permissionMode, endedSessionId } = value as Record<string, unknown>;
+  const { name, origin, pid, model, effort, permissionMode, endedSessionId } = value as Record<string, unknown>;
   const text = (field: unknown) => field === undefined || typeof field === "string";
   return (
     typeof name === "string" &&
     (origin === "opened" || origin === "adopted") &&
     (pid === undefined || typeof pid === "number") &&
     text(model) &&
+    text(effort) &&
     text(permissionMode) &&
     text(endedSessionId)
   );

@@ -7,6 +7,7 @@ export type FakeSession = SessionEntry & {
   /** The process group of the session, which is that of the window it runs in. */
   group?: number;
   model?: string;
+  effort?: string;
   permissionMode?: string;
   /** Text that sits in the session's input box, not yet submitted. */
   inputBox?: string;
@@ -428,6 +429,7 @@ export class FakeMac {
       tty: window.tty,
       group: window.group,
       model: option("--model"),
+      effort: option("--effort"),
       permissionMode: option("--permission-mode"),
     };
   }

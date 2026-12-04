@@ -83,6 +83,14 @@ function setup(options: { plugin?: Plugin } = {}) {
 
 const NO_SLOTS = "The roster has no slots.";
 
+/** A worker settings file as the spec gives its form ("Worker settings file"); the app that writes it does not exist yet. */
+const WORKER_SETTINGS = { version: 1, model: "sonnet", effort: "max", permissionMode: "acceptEdits" };
+
+function writeWorkerSettings(rosterRoot: string, settings: object): void {
+  mkdirSync(rosterRoot, { recursive: true });
+  writeFileSync(join(rosterRoot, "worker-settings.json"), JSON.stringify(settings));
+}
+
 describe("open", () => {
   it("opens a worker session in the pool directory, waits until it is idle and registers the slot", async () => {
     const { mac, pool, directory } = setup();
@@ -96,14 +104,20 @@ describe("open", () => {
     expect((await pool.status()).text).toBe(`w1: idle, session ${session.sessionId}`);
   });
 
-  it("starts the session with the model opus in auto mode unless other values are given", async () => {
-    const { mac, pool } = setup();
+  it.each([
+    ["the model opus, the effort auto and the permission mode auto without a worker settings file", undefined, {}, ["--model", "opus", "--permission-mode", "auto"], ["opus", "auto", "auto"]],
+    ["the arguments where they are given", undefined, { model: "sonnet", effort: "high", permissionMode: "plan" }, ["--model", "sonnet", "--permission-mode", "plan", "--effort", "high"], ["sonnet", "high", "plan"]],
+    ["the worker settings", WORKER_SETTINGS, {}, ["--model", "sonnet", "--permission-mode", "acceptEdits", "--effort", "max"], ["sonnet", "max", "acceptEdits"]],
+    ["an argument for one and the worker settings for the others", WORKER_SETTINGS, { model: "haiku" }, ["--model", "haiku", "--permission-mode", "acceptEdits", "--effort", "max"], ["haiku", "max", "acceptEdits"]],
+    ["the effort auto given over that of the worker settings, which passes no --effort", WORKER_SETTINGS, { effort: "auto" }, ["--model", "sonnet", "--permission-mode", "acceptEdits"], ["sonnet", "auto", "acceptEdits"]],
+  ])("starts the session with %s, and records what it started with", async (_, settings, args, options, [model, effort, permissionMode]) => {
+    const { mac, pool, rosterRoot, directory } = setup();
+    if (settings) writeWorkerSettings(rosterRoot, settings);
 
-    await pool.open({ name: "w1" });
-    await pool.open({ name: "w2", model: "sonnet", permissionMode: "plan" });
+    await pool.open({ name: "w1", ...args });
 
-    expect([mac.session("w1").model, mac.session("w1").permissionMode]).toEqual(["opus", "auto"]);
-    expect([mac.session("w2").model, mac.session("w2").permissionMode]).toEqual(["sonnet", "plan"]);
+    expect(mac.launches).toEqual([{ directory, argv: ["claude", "-n", "w1", ...options] }]);
+    expect(new RosterStore(rosterRoot, directory).read()).toEqual([{ name: "w1", origin: "opened", pid: mac.session("w1").pid, model, effort, permissionMode }]);
   });
 
   it("refuses a name that a live session in another directory already answers to", async () => {
@@ -284,7 +298,9 @@ describe("argument validation", () => {
     { model: "", complaint: "is not a valid model" },
     { permissionMode: "bypassPermissions", complaint: "is not an allowed permission mode" },
     { permissionMode: "yolo", complaint: "is not an allowed permission mode" },
-  ])("refuses $model$permissionMode before anything is run", async ({ complaint, ...argument }) => {
+    { effort: "extreme", complaint: "is not an allowed effort" },
+    { effort: "high --dangerously-skip-permissions", complaint: "is not an allowed effort" },
+  ])("refuses $model$permissionMode$effort before anything is run", async ({ complaint, ...argument }) => {
     const { mac, pool } = setup();
     await pool.open({ name: "w1" });
     const launchesBefore = mac.launches.length;
@@ -1446,7 +1462,7 @@ describe("recycle", () => {
     const old = { ...mac.session("w1") };
     const oldWindow = mac.windowOf(mac.session("w1"));
 
-    const outcome = await pool.recycle({ name: "w1", model: "sonnet", permissionMode: "plan" });
+    const outcome = await pool.recycle({ name: "w1", model: "sonnet", effort: "high", permissionMode: "plan" });
 
     const fresh = mac.session("w1");
     expect(outcome.ok).toBe(true);
@@ -1454,9 +1470,20 @@ describe("recycle", () => {
     expect(mac.closedWindows).toEqual([oldWindow.id]);
     expect(fresh.pid).not.toBe(old.pid);
     expect(fresh.sessionId).not.toBe(old.sessionId);
-    expect([fresh.model, fresh.permissionMode]).toEqual(["sonnet", "plan"]);
-    expect(new RosterStore(rosterRoot, directory).read()).toEqual([{ name: "w1", origin: "opened", pid: fresh.pid, model: "sonnet", permissionMode: "plan" }]);
+    expect([fresh.model, fresh.effort, fresh.permissionMode]).toEqual(["sonnet", "high", "plan"]);
+    expect(new RosterStore(rosterRoot, directory).read()).toEqual([{ name: "w1", origin: "opened", pid: fresh.pid, model: "sonnet", effort: "high", permissionMode: "plan" }]);
     expect((await pool.status()).text).toBe(`w1: idle, session ${fresh.sessionId}`);
+  });
+
+  it("starts the new session with the worker settings where no argument is given", async () => {
+    const { mac, pool, rosterRoot } = setup();
+    await pool.open({ name: "w1" });
+    writeWorkerSettings(rosterRoot, WORKER_SETTINGS);
+
+    const outcome = await pool.recycle({ name: "w1" });
+
+    expect(outcome.ok).toBe(true);
+    expect(mac.launches.at(-1)!.argv).toEqual(["claude", "-n", "w1", "--model", "sonnet", "--permission-mode", "acceptEdits", "--effort", "max"]);
   });
 
   it("makes an adopted slot one whose window the server opened", async () => {
@@ -1566,7 +1593,7 @@ describe("recycle", () => {
 
 describe("restore", () => {
   const SEEN_AT = "2026-11-22T02:59:00.000Z";
-  type Ended = { name: string; worked?: boolean; entry?: boolean; model?: string; permissionMode?: string };
+  type Ended = { name: string; worked?: boolean; entry?: boolean; model?: string; effort?: string; permissionMode?: string };
   /**
    * A pool whose slots the server opened, each with a turn in its transcript, whose sessions then all ended, as when the
    * Mac restarts; the look record holds an entry for each slot, written while it was busy, unless `entry` is false.
@@ -1574,8 +1601,8 @@ describe("restore", () => {
   async function endedPool(slots: Ended[], context = setup()) {
     const { mac, pool, directory, rosterRoot } = context;
     const ended: Record<string, string> = {};
-    for (const { name, model, permissionMode } of slots) {
-      await pool.open({ name, model, permissionMode });
+    for (const { name, model, effort, permissionMode } of slots) {
+      await pool.open({ name, model, effort, permissionMode });
       ended[name] = mac.session(name).sessionId!;
       mac.appendTurnRecord(ended[name]);
     }
@@ -1598,31 +1625,32 @@ describe("restore", () => {
     const resumed = mac.session("w1");
     expect(outcome).toEqual({
       ok: true,
-      text: `w1: restored. Session ${ended.w1} is idle in a new window; the look record last saw it busy at ${SEEN_AT}. Passed --model opus and --permission-mode auto.`,
+      text: `w1: restored. Session ${ended.w1} is idle in a new window; the look record last saw it busy at ${SEEN_AT}. Passed --model opus, --permission-mode auto and the effort auto (no --effort).`,
     });
     expect(mac.launches.at(-1)).toEqual({ directory, argv: ["claude", "-n", "w1", "--resume", ended.w1, "--model", "opus", "--permission-mode", "auto"] });
     expect(mac.now - calledAt).toBeGreaterThanOrEqual(4000);
-    expect(rosterSlots(rosterPath)).toEqual([{ name: "w1", origin: "opened", pid: resumed.pid, model: "opus", permissionMode: "auto" }]);
+    expect(rosterSlots(rosterPath)).toEqual([{ name: "w1", origin: "opened", pid: resumed.pid, model: "opus", effort: "auto", permissionMode: "auto" }]);
     expect((await pool.status()).text).toBe(`w1: idle, session ${ended.w1}`);
   });
 
   it.each([
-    ["the arguments where they are given", {}, { model: "sonnet", permissionMode: "plan" }, ["sonnet", "plan"]],
-    ["what the roster records for the slot", { model: "sonnet", permissionMode: "plan" }, {}, ["sonnet", "plan"]],
-    ["an argument for one and what the roster records for the other", { model: "sonnet", permissionMode: "plan" }, { permissionMode: "acceptEdits" }, ["sonnet", "acceptEdits"]],
-  ])("starts the session with %s, names them and records them", async (_, opened, args, [model, permissionMode]) => {
+    ["the arguments where they are given", {}, { model: "sonnet", effort: "high", permissionMode: "plan" }, ["sonnet", "high", "plan"]],
+    ["what the roster records for the slot", { model: "sonnet", effort: "high", permissionMode: "plan" }, {}, ["sonnet", "high", "plan"]],
+    ["an argument for one and what the roster records for the others", { model: "sonnet", effort: "high", permissionMode: "plan" }, { permissionMode: "acceptEdits" }, ["sonnet", "high", "acceptEdits"]],
+  ])("starts the session with %s, names them and records them", async (_, opened, args, [model, effort, permissionMode]) => {
     const { mac, pool, ended, rosterPath } = await endedPool([{ name: "w1", ...opened }]);
 
     const outcome = await pool.restore({ names: ["w1"], ...args });
 
-    expect(mac.launches.at(-1)!.argv).toEqual(["claude", "-n", "w1", "--resume", ended.w1, "--model", model, "--permission-mode", permissionMode]);
-    expect(outcome.text).toMatch(new RegExp(`Passed --model ${model} and --permission-mode ${permissionMode}\\.$`));
-    expect(rosterSlots(rosterPath)).toEqual([{ name: "w1", origin: "opened", pid: mac.session("w1").pid, model, permissionMode }]);
+    expect(mac.launches.at(-1)!.argv).toEqual(["claude", "-n", "w1", "--resume", ended.w1, "--model", model, "--permission-mode", permissionMode, "--effort", effort]);
+    expect(outcome.text).toMatch(new RegExp(`Passed --model ${model}, --permission-mode ${permissionMode} and --effort ${effort}\\.$`));
+    expect(rosterSlots(rosterPath)).toEqual([{ name: "w1", origin: "opened", pid: mac.session("w1").pid, model, effort, permissionMode }]);
   });
 
-  it("passes no model and no permission mode for an adopted slot, and says so", async () => {
+  it("passes no model, effort or permission mode for an adopted slot, also where worker settings are stored, and says so", async () => {
     const context = setup();
     const { mac, pool, directory, rosterRoot } = context;
+    writeWorkerSettings(rosterRoot, WORKER_SETTINGS);
     const adopted = mac.addSession({ name: "w1", cwd: directory });
     await pool.adopt({ name: "w1" });
     mac.appendTurnRecord(adopted.sessionId!);
@@ -1632,7 +1660,7 @@ describe("restore", () => {
     const outcome = await pool.restore({ names: ["w1"] });
 
     expect(mac.launches).toEqual([{ directory, argv: ["claude", "-n", "w1", "--resume", adopted.sessionId] }]);
-    expect(outcome.text).toMatch(/Passed no --model and no --permission-mode\. Claude Code chose what was not passed\.$/);
+    expect(outcome.text).toMatch(/Passed no --model, no --permission-mode and no --effort\. Claude Code chose what was not passed\.$/);
     expect(rosterSlots(new RosterStore(rosterRoot, directory).path)).toEqual([{ name: "w1", origin: "opened", pid: mac.session("w1").pid }]);
   });
 
@@ -1798,7 +1826,7 @@ describe("restore", () => {
     const other = mac.session("w1");
     expect(mac.terminated).not.toContain(other.pid);
     expect(mac.windowOf(other).open).toBe(true);
-    expect(rosterSlots(rosterPath)).toEqual([{ name: "w1", origin: "opened", model: "opus", permissionMode: "auto" }]);
+    expect(rosterSlots(rosterPath)).toEqual([{ name: "w1", origin: "opened", model: "opus", effort: "auto", permissionMode: "auto" }]);
   });
 
   it("resumes the entry's conversation after an open of the gone slot opened a window in which no session was listed in time", async () => {
@@ -1866,6 +1894,7 @@ describe("restore", () => {
   it.each([
     ["a permission mode that may not be passed", { permissionMode: "bypassPermissions" }, "is not an allowed permission mode", { permissionMode: "auto" }],
     ["a model out of form", { model: "opus; touch ~/pwned" }, "is not a valid model", { model: "opus" }],
+    ["an effort that may not be passed", { effort: "extreme" }, "is not an allowed effort", { effort: "auto" }],
   ])("passes to no command line %s that the roster records, unless an argument replaces it", async (_, recorded, complaint, argument) => {
     const { mac, pool, rosterPath, launchesBefore } = await endedPool([{ name: "w1" }]);
     const roster = JSON.parse(readFileSync(rosterPath, "utf8")) as { slots: object[] };
@@ -1875,7 +1904,7 @@ describe("restore", () => {
 
     expect(refused.ok).toBe(false);
     expect(refused.text).toContain(complaint);
-    expect(refused.text).toContain("Nothing was opened; pass model and permissionMode to start it with others.");
+    expect(refused.text).toContain("Nothing was opened; pass model, effort and permissionMode to start it with others.");
     expect(mac.launches).toHaveLength(launchesBefore);
 
     const replaced = await pool.restore({ names: ["w1"], ...argument });
@@ -1966,7 +1995,7 @@ describe("restore", () => {
 
       await pool.open({ name: "w1" });
 
-      expect(rosterSlots(rosterPath)).toEqual([{ name: "w1", origin: "opened", pid: mac.session("w1").pid, model: "opus", permissionMode: "auto" }]);
+      expect(rosterSlots(rosterPath)).toEqual([{ name: "w1", origin: "opened", pid: mac.session("w1").pid, model: "opus", effort: "auto", permissionMode: "auto" }]);
     });
 
     it.each([
@@ -2145,8 +2174,8 @@ describe("the roster", () => {
       version: 1,
       directory: "/pools/fixture/project",
       slots: [
-        { name: "w1", origin: "opened", pid: mac.session("w1").pid, model: "opus", permissionMode: "auto" },
-        { name: "w2", origin: "opened", pid: mac.session("w2").pid, model: "sonnet", permissionMode: "plan" },
+        { name: "w1", origin: "opened", pid: mac.session("w1").pid, model: "opus", effort: "auto", permissionMode: "auto" },
+        { name: "w2", origin: "opened", pid: mac.session("w2").pid, model: "sonnet", effort: "auto", permissionMode: "plan" },
         { name: "by-hand", origin: "adopted" },
       ],
     });

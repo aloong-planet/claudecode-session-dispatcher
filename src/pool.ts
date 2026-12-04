@@ -4,15 +4,16 @@ import { LookRecordStore } from "./look-records.ts";
 import type { Clock, Processes, SessionEntry, SessionLister, TabRef, Terminal, TranscriptMark, Transcripts } from "./ports.ts";
 import { type Outcome, attempt, describeSession, messageOf } from "./report.ts";
 import { RosterStore, type Slot } from "./roster.ts";
-import { Refusal, checkModel, checkPermissionMode, checkSlotName, checkTimeoutMinutes } from "./validate.ts";
+import { Refusal, checkEffort, checkModel, checkPermissionMode, checkSlotName, checkTimeoutMinutes } from "./validate.ts";
 import type { WakeState } from "./wake.ts";
+import { readWorkerSettings, workerSettingsPath } from "./worker-settings.ts";
 
 export type PoolDeps = {
   /** The pool directory: where the dispatcher session was started. */
   directory: string;
   /** The process ID of the dispatcher session, which no tool may act on. */
   dispatcherPid: number;
-  /** The directory that holds the roster files of every pool. */
+  /** The directory that holds the roster files of every pool, and the worker settings file. */
   rosterRoot: string;
   sessions: SessionLister;
   terminal: Terminal;
@@ -36,16 +37,13 @@ export const LIMITS = {
   windowEmptyMs: 10_000,
 };
 
-const DEFAULT_MODEL = "opus";
-const DEFAULT_PERMISSION_MODE = "auto";
-
 /** What a wait saw on one poll: the slot's state, or nothing because the sessions could not be listed. */
 type Observed = Resolved | { state: "unknown"; error: string };
 
-type OpenArgs = { name: string; model?: string; permissionMode?: string };
-/** The model and the permission mode a session is started with; one that is left out is not passed. */
-type StartedWith = { model?: string; permissionMode?: string };
-type RestoreArgs = { names?: string[]; model?: string; permissionMode?: string };
+/** The model, the effort and the permission mode a session is started with; one that is left out is not passed. */
+type StartedWith = { model?: string; effort?: string; permissionMode?: string };
+type OpenArgs = { name: string } & StartedWith;
+type RestoreArgs = { names?: string[] } & StartedWith;
 
 /** The slots registered for one directory, and the operations a dispatcher session performs on them. */
 export class Pool {
@@ -53,6 +51,7 @@ export class Pool {
   private readonly directory: string;
   private readonly roster: RosterStore;
   private readonly lookRecords: LookRecordStore;
+  private readonly workerSettings: string;
   private readonly opening = new Set<string>();
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -61,18 +60,19 @@ export class Pool {
     this.directory = canonical(deps.directory);
     this.roster = new RosterStore(deps.rosterRoot, this.directory);
     this.lookRecords = new LookRecordStore(deps.rosterRoot, this.directory);
+    this.workerSettings = workerSettingsPath(deps.rosterRoot);
   }
 
   open(args: OpenArgs): Promise<Outcome> {
     return attempt(() => this.openSlot(args));
   }
 
-  async init(args: { names: string[]; model?: string; permissionMode?: string }): Promise<Outcome> {
+  async init(args: { names: string[] } & StartedWith): Promise<Outcome> {
     if (args.names.length === 0) return { ok: false, text: "init needs at least one slot name." };
     const lines: string[] = [];
     let ok = true;
     for (const name of args.names) {
-      const outcome = await this.open({ name, model: args.model, permissionMode: args.permissionMode });
+      const outcome = await this.open({ name, model: args.model, effort: args.effort, permissionMode: args.permissionMode });
       ok &&= outcome.ok;
       lines.push(`${name}: ${outcome.ok ? "opened" : "failed"}. ${outcome.text}`);
     }
@@ -114,11 +114,10 @@ export class Pool {
   recycle(args: OpenArgs & { force?: boolean }): Promise<Outcome> {
     return attempt(async () => {
       checkSlotName(args.name);
-      checkModel(args.model ?? DEFAULT_MODEL);
-      checkPermissionMode(args.permissionMode ?? DEFAULT_PERMISSION_MODE);
+      const startWith = this.startValues(args);
       const closed = await this.closeSlot(args.name, args.force ?? false, true);
       try {
-        return `${closed}\n${await this.openSlot(args, true)}`;
+        return `${closed}\n${await this.openSlot({ name: args.name, ...startWith }, true)}`;
       } catch (error) {
         const state = this.describeObserved(await this.observe(args.name));
         throw new Refusal(
@@ -134,8 +133,7 @@ export class Pool {
     let turns: { name: string; named?: string }[];
     try {
       if (args.names !== undefined && args.names.length === 0) throw new Refusal("names lists no slot; nothing was restored.");
-      if (args.model !== undefined) checkModel(args.model);
-      if (args.permissionMode !== undefined) checkPermissionMode(args.permissionMode);
+      checkGiven(args);
       turns = args.names === undefined ? await this.restoreCandidates() : args.names.map((name) => ({ name }));
     } catch (error) {
       return { ok: false, text: messageOf(error) };
@@ -183,25 +181,31 @@ export class Pool {
       if (!this.deps.transcripts.mark(entry.sessionId)) {
         throw new Refusal(`The transcript of session ${entry.sessionId}, which the look record names for "${name}", cannot be found; nothing was opened.`);
       }
-      const startedWith: StartedWith = { model: args.model ?? slot.model, permissionMode: args.permissionMode ?? slot.permissionMode };
+      const startedWith: StartedWith = {
+        model: args.model ?? slot.model,
+        effort: args.effort ?? slot.effort,
+        permissionMode: args.permissionMode ?? slot.permissionMode,
+      };
       try {
-        if (startedWith.model !== undefined) checkModel(startedWith.model);
-        if (startedWith.permissionMode !== undefined) checkPermissionMode(startedWith.permissionMode);
+        checkGiven(startedWith);
       } catch (error) {
         throw new Refusal(
-          `The roster records for "${name}" a value that may not be passed: ${messageOf(error)} Nothing was opened; pass model and permissionMode to start it with others.`,
+          `The roster records for "${name}" a value that may not be passed: ${messageOf(error)} Nothing was opened; pass model, effort and permissionMode to start it with others.`,
         );
       }
       const argv = ["claude", "-n", name, "--resume", entry.sessionId];
       if (startedWith.model !== undefined) argv.push("--model", startedWith.model);
       if (startedWith.permissionMode !== undefined) argv.push("--permission-mode", startedWith.permissionMode);
+      argv.push(...effortArguments(startedWith.effort));
       const session = await this.launch(name, argv, startedWith, true, false, entry.sessionId);
+      const { model, effort, permissionMode } = startedWith;
       const passed = [
-        startedWith.model === undefined ? "no --model" : `--model ${startedWith.model}`,
-        startedWith.permissionMode === undefined ? "no --permission-mode" : `--permission-mode ${startedWith.permissionMode}`,
+        model === undefined ? "no --model" : `--model ${model}`,
+        permissionMode === undefined ? "no --permission-mode" : `--permission-mode ${permissionMode}`,
+        effort === undefined ? "no --effort" : effort === "auto" ? "the effort auto (no --effort)" : `--effort ${effort}`,
       ];
-      const own = startedWith.model === undefined || startedWith.permissionMode === undefined ? " Claude Code chose what was not passed." : "";
-      return `Session ${session.sessionId} is idle in a new window; the look record last saw it ${entry.state} at ${entry.seenAt}. Passed ${passed.join(" and ")}.${own}`;
+      const own = model === undefined || effort === undefined || permissionMode === undefined ? " Claude Code chose what was not passed." : "";
+      return `Session ${session.sessionId} is idle in a new window; the look record last saw it ${entry.state} at ${entry.seenAt}. Passed ${passed[0]}, ${passed[1]} and ${passed[2]}.${own}`;
     } finally {
       this.opening.delete(name);
     }
@@ -240,13 +244,10 @@ export class Pool {
     });
   }
 
-  private async openSlot(
-    { name, model = DEFAULT_MODEL, permissionMode = DEFAULT_PERMISSION_MODE }: OpenArgs,
-    recycling = false,
-  ): Promise<string> {
+  private async openSlot(args: OpenArgs, recycling = false): Promise<string> {
+    const { name } = args;
     checkSlotName(name);
-    checkModel(model);
-    checkPermissionMode(permissionMode);
+    const { model, effort, permissionMode } = this.startValues(args);
     // A name that is already a slot stays in the roster whatever happens next.
     const keepsSlot = recycling || this.roster.read().some((slot) => slot.name === name);
     if (this.opening.has(name)) throw new Refusal(`Another call is already opening "${name}"; nothing was opened.`);
@@ -254,12 +255,25 @@ export class Pool {
     try {
       const taken = sessionNamed(await this.deps.sessions.list(), name);
       if (taken) throw new Refusal(nameTaken(name, taken));
-      const argv = ["claude", "-n", name, "--model", model, "--permission-mode", permissionMode];
-      const session = await this.launch(name, argv, { model, permissionMode }, keepsSlot, recycling);
+      const argv = ["claude", "-n", name, "--model", model, "--permission-mode", permissionMode, ...effortArguments(effort)];
+      const session = await this.launch(name, argv, { model, effort, permissionMode }, keepsSlot, recycling);
       return `Opened "${name}": idle, session ${session.sessionId}.`;
     } finally {
       this.opening.delete(name);
     }
+  }
+
+  /**
+   * What a session that `open` or `recycle` opens starts with: each value that `args` gives, and otherwise that of the
+   * worker settings (claude-session-pool::US-001/AC-02). The worker settings file is read only when an argument is
+   * missing.
+   */
+  private startValues(args: StartedWith): Required<StartedWith> {
+    checkGiven(args);
+    const { model, effort, permissionMode } = args;
+    if (model !== undefined && effort !== undefined && permissionMode !== undefined) return { model, effort, permissionMode };
+    const settings = readWorkerSettings(this.workerSettings);
+    return { model: model ?? settings.model, effort: effort ?? settings.effort, permissionMode: permissionMode ?? settings.permissionMode };
   }
 
   /**
@@ -589,7 +603,7 @@ export class Pool {
    * answers has not the entry's session ID), the conversation `recycle` ended stays recorded
    * (docs/specs/claude-session-pool.md, "Roster file").
    */
-  private registerOpened(name: string, pid: number | undefined, { model, permissionMode }: StartedWith): Promise<void> {
+  private registerOpened(name: string, pid: number | undefined, { model, effort, permissionMode }: StartedWith): Promise<void> {
     return this.updateRoster((slots) => {
       const slot: Slot = { name, origin: "opened" };
       if (pid !== undefined) slot.pid = pid;
@@ -598,6 +612,7 @@ export class Pool {
         if (endedSessionId !== undefined) slot.endedSessionId = endedSessionId;
       }
       if (model !== undefined) slot.model = model;
+      if (effort !== undefined) slot.effort = effort;
       if (permissionMode !== undefined) slot.permissionMode = permissionMode;
       return [...slots.filter((candidate) => candidate.name !== name), slot];
     });
@@ -673,6 +688,18 @@ export class Pool {
     this.queue = result.catch(() => undefined);
     return result;
   }
+}
+
+/** Refuses a model, an effort or a permission mode that is given and may not be passed (claude-session-pool::CON-003). */
+function checkGiven({ model, effort, permissionMode }: StartedWith): void {
+  if (model !== undefined) checkModel(model);
+  if (effort !== undefined) checkEffort(effort);
+  if (permissionMode !== undefined) checkPermissionMode(permissionMode);
+}
+
+/** The arguments that start a session with `effort`: none for `auto`, which leaves the effort the owner chose for Claude Code (claude-session-pool::REQ-009/AC-01). */
+function effortArguments(effort: string | undefined): string[] {
+  return effort === undefined || effort === "auto" ? [] : ["--effort", effort];
 }
 
 /** The refusal of a name that a live session already answers to (claude-session-pool::US-001/AC-05). */

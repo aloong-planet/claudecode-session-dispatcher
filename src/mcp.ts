@@ -8,11 +8,17 @@ import type { SelfCompaction } from "./self-compaction.ts";
 const name = z
   .string()
   .describe("The slot's name, for example w1: 1 to 64 letters, digits, '.', '_' or '-', starting with a letter or digit.");
-const model = z.string().optional().describe("Model for the new session. Default: opus.");
+const model = z.string().optional().describe("Model for the new session. Default: the worker settings' model, else opus.");
+const effort = z
+  .string()
+  .optional()
+  .describe(
+    "Effort for the new session: auto, low, medium, high, xhigh or max; auto gives it the effort the user chose for Claude Code. Default: the worker settings' effort, else auto.",
+  );
 const permissionMode = z
   .string()
   .optional()
-  .describe("Permission mode for the new session: auto, acceptEdits, default, plan or dontAsk. Default: auto.");
+  .describe("Permission mode for the new session: auto, acceptEdits, default, plan or dontAsk. Default: the worker settings' permission mode, else auto.");
 const force = z.boolean().optional().describe("Close the session even when it is busy or waiting. Default: false.");
 
 const REPORTING = "A refusal or an unconfirmed step is returned as an error whose text gives the reason.";
@@ -79,7 +85,7 @@ function registerPoolTools(server: McpServer, pool: Pool): void {
     {
       description: "Open several worker sessions, one per name, each in its own Terminal window. Continues past a name that fails and reports every outcome.",
       _meta: placement,
-      inputSchema: { names: z.array(z.string()).describe("Slot names to open, in order."), model, permissionMode },
+      inputSchema: { names: z.array(z.string()).describe("Slot names to open, in order."), model, effort, permissionMode },
     },
     async (args) => reply(await pool.init(args)),
   );
@@ -88,7 +94,7 @@ function registerPoolTools(server: McpServer, pool: Pool): void {
     {
       description: "Open one worker session in a new Terminal window under this name, wait until it is idle and add it to the roster.",
       _meta: placement,
-      inputSchema: { name, model, permissionMode },
+      inputSchema: { name, model, effort, permissionMode },
     },
     async (args) => reply(await pool.open(args)),
   );
@@ -143,7 +149,7 @@ function registerPoolTools(server: McpServer, pool: Pool): void {
     {
       description: "Close a slot's session and open a new one under the same name: a new process and an empty conversation.",
       _meta: placement,
-      inputSchema: { name, force, model, permissionMode },
+      inputSchema: { name, force, model, effort, permissionMode },
     },
     async (args) => reply(await pool.recycle(args)),
   );
@@ -156,6 +162,10 @@ function registerPoolTools(server: McpServer, pool: Pool): void {
       inputSchema: {
         names: z.array(z.string()).optional().describe("Slot names to restore, in order. Default: every gone slot whose conversation had work in it."),
         model: z.string().optional().describe("Model for the restored sessions. Default: the one the roster records for the slot, else none is passed."),
+        effort: z
+          .string()
+          .optional()
+          .describe("Effort for the restored sessions: auto, low, medium, high, xhigh or max. Default: the one the roster records for the slot, else none is passed."),
         permissionMode: z
           .string()
           .optional()
