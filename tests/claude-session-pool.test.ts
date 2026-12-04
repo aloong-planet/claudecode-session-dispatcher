@@ -123,6 +123,44 @@ describe("open", () => {
     expect(new RosterStore(rosterRoot, directory).read()).toEqual([{ name: "w1", origin: "opened", pid: mac.session("w1").pid, model, effort, permissionMode }]);
   });
 
+  // claude-session-pool::REQ-009/AC-02
+  it.each([
+    { damage: "is not valid JSON", content: "{ not json", reason: "it is not valid JSON" },
+    { damage: "is not a JSON object", content: "[]", reason: "it is not a JSON object" },
+    { damage: "has another version", content: JSON.stringify({ ...WORKER_SETTINGS, version: 2 }), reason: "its version is 2, and this server reads version 1" },
+    { damage: "has no permission mode", content: JSON.stringify({ version: 1, model: "sonnet", effort: "max" }), reason: "its permissionMode is not a text" },
+    { damage: "names an effort that is not allowed", content: JSON.stringify({ ...WORKER_SETTINGS, effort: "extreme" }), reason: '"extreme" is not an allowed effort' },
+    { damage: "names a model out of form", content: JSON.stringify({ ...WORKER_SETTINGS, model: "opus; touch ~/pwned" }), reason: '"opus; touch ~/pwned" is not a valid model' },
+  ])("refuses to open, init or recycle while the worker settings file $damage, unless every value is given", async ({ content, reason }) => {
+    const { mac, pool, rosterRoot } = setup();
+    await pool.open({ name: "w1" });
+    writeWorkerSettings(rosterRoot, {});
+    writeFileSync(join(rosterRoot, "worker-settings.json"), content);
+    const launchesBefore = mac.launches.length;
+
+    const outcomes = [await pool.open({ name: "w2" }), await pool.init({ names: ["w3"] }), await pool.recycle({ name: "w1" })];
+    const given = await pool.open({ name: "w4", model: "sonnet", effort: "high", permissionMode: "plan" });
+
+    for (const outcome of outcomes) {
+      expect(outcome.ok).toBe(false);
+      expect(outcome.text).toContain(`The worker settings file ${join(rosterRoot, "worker-settings.json")} cannot be used: ${reason}`);
+    }
+    expect(mac.terminated).toEqual([]);
+    expect(given.ok).toBe(true);
+    expect(mac.launches.length).toBe(launchesBefore + 1);
+  });
+
+  it("refuses to open a session while the worker settings file cannot be read", async () => {
+    const { mac, pool, rosterRoot } = setup();
+    mkdirSync(join(rosterRoot, "worker-settings.json"), { recursive: true });
+
+    const outcome = await pool.open({ name: "w1" });
+
+    expect(outcome.ok).toBe(false);
+    expect(outcome.text).toMatch(/^The worker settings file .*worker-settings\.json cannot be used: it cannot be read \(/);
+    expect(mac.launches).toEqual([]);
+  });
+
   it("refuses a name that a live session in another directory already answers to", async () => {
     const { mac, pool, elsewhere } = setup();
     mac.addSession({ name: "w1", cwd: elsewhere });
@@ -2457,10 +2495,15 @@ describe("the pool of a dispatcher session the desktop app started", () => {
     expect([mac.launches.length, mac.typed.length, mac.terminated]).toEqual([before.launches, before.typed, []]);
   });
 
-  // session-workspace::REQ-002/AC-04
+  // session-workspace::REQ-002/AC-04, session-workspace::REQ-002/AC-06
   it.each([
     ["a name that is not a slot of its roster", { name: "worker-02", task: "修复登录" }, '"worker-02" is not a slot in this pool\'s roster; nothing was done.'],
     ["an empty task name", { name: "worker-01", task: "" }, 'The task name is empty; nothing was recorded for "worker-01".'],
+    ["a task name of white space alone", { name: "worker-01", task: " \t\n" }, 'The task name is empty; nothing was recorded for "worker-01".'],
+    ["a task name with a line break", { name: "worker-01", task: "修复\n登录" }, 'The task name holds a line break or another control character; nothing was recorded for "worker-01".'],
+    ["a task name with a tab", { name: "worker-01", task: "修复\t登录" }, 'The task name holds a line break or another control character; nothing was recorded for "worker-01".'],
+    ["a task name with a line separator", { name: "worker-01", task: "修复\u2028登录" }, 'The task name holds a line break or another control character; nothing was recorded for "worker-01".'],
+    ["a task name of 101 code points", { name: "worker-01", task: "修".repeat(101) }, 'The task name is longer than 100 characters; nothing was recorded for "worker-01".'],
   ])("refuses %s and leaves the roster as it was", async (_, args, text) => {
     const { poolIn, directory, rosterRoot } = setup();
     const pool = poolIn(directory, app("atlas.d1"));
@@ -2472,6 +2515,23 @@ describe("the pool of a dispatcher session the desktop app started", () => {
 
     expect(outcome).toEqual({ ok: false, text });
     expect(readFileSync(path, "utf8")).toBe(before);
+  });
+
+  // session-workspace::REQ-002/AC-04, session-workspace::REQ-002/AC-06
+  it.each([
+    ["without the white space around it", "  修复登录 \n", "修复登录"],
+    // 100 characters outside the Basic Multilingual Plane are 200 UTF-16 code units.
+    ["of exactly 100 code points", "𝒳".repeat(100), "𝒳".repeat(100)],
+  ])("records a task name %s, also for a slot whose session has ended", async (_, task, recorded) => {
+    const { mac, poolIn, directory, rosterRoot } = setup();
+    const pool = poolIn(directory, app("atlas.d1"));
+    await pool.open({ name: "worker-01" });
+    mac.endSession(mac.session("atlas.d1.worker-01").pid!);
+
+    const outcome = await pool.assign({ name: "worker-01", task });
+
+    expect(outcome.ok).toBe(true);
+    expect(groupSlots(rosterRoot, directory, "atlas.d1")).toEqual([expect.objectContaining({ name: "worker-01", task: recorded })]);
   });
 
   // session-workspace::REQ-002/AC-04
@@ -2517,17 +2577,38 @@ describe("the pool of a dispatcher session the desktop app started", () => {
     expect(slot).not.toHaveProperty("task");
   });
 
-  it("keeps the slot's task name when a clear is not confirmed", async () => {
+  // session-workspace::REQ-002/AC-07
+  it.each([
+    [
+      "a clear that is not confirmed",
+      false,
+      async (pool: Pool, mac: FakeMac) => {
+        mac.clearEffect = "nothing";
+        return pool.clear({ name: "worker-01" });
+      },
+    ],
+    [
+      "a restore of the slot's conversation",
+      true,
+      async (pool: Pool, mac: FakeMac, rosterRoot: string, directory: string) => {
+        const ended = mac.session("atlas.d1.worker-01").sessionId!;
+        mac.appendTurnRecord(ended);
+        mac.endSession(mac.session("atlas.d1.worker-01").pid!);
+        const entry = { name: "worker-01", sessionId: ended, state: "idle", seenAt: "2026-12-04T02:59:00.000Z", worked: true };
+        writeGroupLookRecord(rosterRoot, groupKeyOf(directory, "atlas.d1"), { version: 1, directory, dispatcher: "atlas.d1", slots: [entry] });
+        return pool.restore({ names: ["worker-01"] });
+      },
+    ],
+  ])("keeps the slot's task name on %s", async (_, succeeds, act) => {
     const { mac, poolIn, directory, rosterRoot } = setup();
     const pool = poolIn(directory, app("atlas.d1"));
     await pool.open({ name: "worker-01" });
     await pool.assign({ name: "worker-01", task: "修复登录" });
-    mac.clearEffect = "nothing";
 
-    const outcome = await pool.clear({ name: "worker-01" });
+    const outcome = await act(pool, mac, rosterRoot, directory);
 
-    expect(outcome.ok).toBe(false);
-    expect(groupSlots(rosterRoot, directory, "atlas.d1")).toEqual([expect.objectContaining({ task: "修复登录" })]);
+    expect(outcome.ok).toBe(succeeds);
+    expect(groupSlots(rosterRoot, directory, "atlas.d1")).toEqual([expect.objectContaining({ name: "worker-01", task: "修复登录" })]);
   });
 
   // session-workspace::CON-002

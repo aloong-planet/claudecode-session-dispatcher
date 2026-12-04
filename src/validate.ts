@@ -34,6 +34,18 @@ export function checkEffort(effort: string): void {
   }
 }
 
+/** The task name `task` without the white space around it, which `assign` records (session-workspace::REQ-002/AC-06). */
+export function checkTaskName(task: string, slot: string): string {
+  const trimmed = task.trim();
+  const nothing = `nothing was recorded for "${slot}"`;
+  if (trimmed === "") throw new Refusal(`The task name is empty; ${nothing}.`);
+  if (/[\p{Cc}\u2028\u2029]/u.test(trimmed)) throw new Refusal(`The task name holds a line break or another control character; ${nothing}.`);
+  if ([...trimmed].length > TASK_NAME_MAX) throw new Refusal(`The task name is longer than ${TASK_NAME_MAX} characters; ${nothing}.`);
+  return trimmed;
+}
+
+const TASK_NAME_MAX = 100;
+
 export function checkTimeoutMinutes(minutes: number): void {
   if (!Number.isFinite(minutes) || minutes <= 0) {
     throw new Refusal(`timeoutMinutes must be a positive number, got ${minutes}.`);

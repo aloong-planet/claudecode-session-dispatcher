@@ -140,6 +140,7 @@ The server's instructions to a dispatcher session begin with the four responsibi
 ### claude-session-pool::REQ-009 Worker settings
 
 - claude-session-pool::REQ-009/AC-01: The worker settings name a model, an effort and a permission mode, which hold for the sessions that the server opens for a dispatcher session of either kind. Without a worker settings file ("Worker settings file") they are `opus`, `auto` and `auto`. A session started with the effort `auto` has the effort the owner chose for Claude Code.
+- claude-session-pool::REQ-009/AC-02: A worker settings file that cannot be read, is not a JSON object, or has a `version` or a value that "Worker settings file" does not allow makes `init`, `open` and `recycle` refuse before anything is run, with an error that names the file and what is wrong; the defaults are not used in its place. A call that gives the `model`, `effort` and `permissionMode` arguments does not read the file.
 
 ### claude-session-pool::REQ-010 Pools of dispatcher sessions the desktop app started
 

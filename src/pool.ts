@@ -4,7 +4,7 @@ import { LookRecordStore } from "./look-records.ts";
 import type { Clock, Processes, SessionEntry, SessionLister, TabRef, Terminal, TranscriptMark, Transcripts } from "./ports.ts";
 import { type Outcome, attempt, describeSession, messageOf } from "./report.ts";
 import { RosterStore, type Slot } from "./roster.ts";
-import { Refusal, checkEffort, checkModel, checkPermissionMode, checkSlotName, checkTimeoutMinutes } from "./validate.ts";
+import { Refusal, checkEffort, checkModel, checkPermissionMode, checkSlotName, checkTaskName, checkTimeoutMinutes } from "./validate.ts";
 import type { WakeState } from "./wake.ts";
 import { readWorkerSettings, workerSettingsPath } from "./worker-settings.ts";
 
@@ -134,12 +134,13 @@ export class Pool {
     return attempt(async () => {
       if (!this.startedByApp) throw new Refusal("assign names the work of a dispatcher session the desktop app started; nothing was recorded.");
       checkSlotName(args.name);
-      if (args.task === "") throw new Refusal(`The task name is empty; nothing was recorded for "${args.name}".`);
+      const task = checkTaskName(args.task, args.name);
+      // Any slot of the roster, also one whose session has ended (session-workspace::REQ-002/AC-04).
       await this.updateRoster((slots) => {
         if (!slots.some((slot) => slot.name === args.name)) throw new Refusal(`"${args.name}" is not a slot in this pool's roster; nothing was done.`);
-        return slots.map((slot) => (slot.name === args.name ? { ...slot, task: args.task } : slot));
+        return slots.map((slot) => (slot.name === args.name ? { ...slot, task } : slot));
       });
-      return `Recorded the task name "${args.task}" for "${args.name}"; nothing was sent to its session.`;
+      return `Recorded the task name "${task}" for "${args.name}"; nothing was sent to its session.`;
     });
   }
 
@@ -339,7 +340,7 @@ export class Pool {
     for (;;) {
       seen = await this.observe(name);
       if (seen.state === "live" && seen.session.status === "idle" && started(seen.session)) {
-        await this.recordOpened(name, seen.session.pid, startedWith);
+        await this.recordOpened(name, seen.session.pid, startedWith, resumes !== undefined);
         return seen.session;
       }
       if (this.deps.clock.now() >= deadline) break;
@@ -347,7 +348,7 @@ export class Pool {
     }
     const other = seen.state === "live" && !started(seen.session) ? seen.session : undefined;
     // A slot that stays in the roster must record the session just opened for it, or forget the one it recorded.
-    if (keepsSlot) await this.recordOpened(name, seen.state === "live" && !other ? seen.session.pid : undefined, startedWith);
+    if (keepsSlot) await this.recordOpened(name, seen.state === "live" && !other ? seen.session.pid : undefined, startedWith, resumes !== undefined);
     const visible = await this.deps.terminal
       .lastLines(windowId)
       .catch((error: unknown) => `(the window's contents could not be read: ${messageOf(error)})`);
@@ -620,9 +621,9 @@ export class Pool {
   }
 
   /** Records the session opened for a slot. A failure here follows an opened window, so the error says so. */
-  private async recordOpened(name: string, pid: number | undefined, startedWith: StartedWith): Promise<void> {
+  private async recordOpened(name: string, pid: number | undefined, startedWith: StartedWith, resumed: boolean): Promise<void> {
     try {
-      await this.registerOpened(name, pid, startedWith);
+      await this.registerOpened(name, pid, startedWith, resumed);
     } catch (error) {
       throw new Refusal(`A window was opened for "${name}", but the roster could not be updated: ${messageOf(error)}`);
     }
@@ -646,7 +647,7 @@ export class Pool {
    * answers has not the entry's session ID), the conversation `recycle` ended stays recorded
    * (docs/specs/claude-session-pool.md, "Roster file").
    */
-  private registerOpened(name: string, pid: number | undefined, { model, effort, permissionMode }: StartedWith): Promise<void> {
+  private registerOpened(name: string, pid: number | undefined, { model, effort, permissionMode }: StartedWith, resumed: boolean): Promise<void> {
     return this.updateRoster((slots) => {
       const slot: Slot = { name, origin: "opened" };
       if (pid !== undefined) slot.pid = pid;
@@ -657,6 +658,9 @@ export class Pool {
       if (model !== undefined) slot.model = model;
       if (effort !== undefined) slot.effort = effort;
       if (permissionMode !== undefined) slot.permissionMode = permissionMode;
+      // The task name holds for the conversation, which `restore` resumes and `open` replaces (session-workspace::REQ-002/AC-07).
+      const task = resumed ? slots.find((candidate) => candidate.name === name)?.task : undefined;
+      if (task !== undefined) slot.task = task;
       return [...slots.filter((candidate) => candidate.name !== name), slot];
     });
   }
