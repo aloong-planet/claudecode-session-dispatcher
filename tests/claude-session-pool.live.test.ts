@@ -22,19 +22,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { run } from "../src/adapters/exec.ts";
 import { SystemProcesses } from "../src/adapters/processes.ts";
 import { TerminalApp } from "../src/adapters/terminal-app.ts";
+import { eventually, eventuallyAsync } from "./support/eventually.ts";
 import { pluginDirectory, repository } from "./support/plugin-processes.ts";
 import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
 
 const keylogger = join(dirname(fileURLToPath(import.meta.url)), "support", "keylogger.ts");
-
-async function eventually<T>(read: () => T | undefined, what: string): Promise<T> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    const value = read();
-    if (value !== undefined) return value;
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  throw new Error(`timed out waiting for ${what}`);
-}
 
 const frontWindowId = async () => Number((await run("osascript", ["-e", 'tell application "Terminal" to id of front window'])).trim());
 
@@ -126,15 +118,6 @@ describe.skipIf(process.env.CLAUDE_SESSION_POOL_LIVE !== "1")("Terminal, live", 
     }
   }, 60_000);
 });
-
-async function eventuallyAsync<T>(read: () => Promise<T | undefined>, what: string): Promise<T> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    const value = await read();
-    if (value !== undefined) return value;
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  throw new Error(`timed out waiting for ${what}`);
-}
 
 const POOL = "mcp__plugin_cc-session-pool_pool__";
 const START = "Reply OK to begin the ordinary session.";

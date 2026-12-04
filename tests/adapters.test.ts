@@ -1,20 +1,25 @@
 /**
  * The adapters to the programs the server relies on. Only the step that runs a program is replaced; the outputs
  * fed in are shaped like what `claude agents --json`, `ps` and Terminal printed on 2026-11-10 (Claude Code 2.1.318).
+ * The tmux adapter runs the real tmux, on a server of its own socket that the test starts and stops; it is skipped
+ * where tmux is not installed.
  *
  * Not covered here: what Terminal does with the scripts it is sent. That needs the real application; see
- * `claude-session-pool.live.test.ts`.
+ * `claude-session-pool.live.test.ts`. Nor what Claude Code does with the keys tmux sends: the keylogger stands in for it.
  */
 import { spawn, execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { ClaudeCli } from "../src/adapters/claude-cli.ts";
-import type { Run } from "../src/adapters/exec.ts";
+import { type Run, runWith } from "../src/adapters/exec.ts";
 import { SystemProcesses } from "../src/adapters/processes.ts";
 import { TerminalApp, shellCommandFor } from "../src/adapters/terminal-app.ts";
+import { TmuxTerminal } from "../src/adapters/tmux.ts";
 import { FileTranscripts } from "../src/adapters/transcripts.ts";
+import { eventually } from "./support/eventually.ts";
 import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
 
 afterEach(cleanUpTemporaryDirectories);
@@ -296,6 +301,79 @@ describe("Terminal", () => {
       "unexpected reply when opening a window: missing value",
     );
   });
+});
+
+const TMUX = ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux"].find((path) => existsSync(path));
+const keylogger = join(dirname(fileURLToPath(import.meta.url)), "support", "keylogger.ts");
+
+describe.skipIf(TMUX === undefined)("the app's tmux server", () => {
+  // A server of the test's own, which nothing else uses; never the app's.
+  const socket = `pool-adapter-test-${process.pid}`;
+  // Made here rather than with temporaryDirectory, whose directories go after each test: the server runs in it throughout.
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "claude-session-pool-tmux-")));
+  // The first client starts the server, which hands its environment to every session: the login shell reads no
+  // configuration of the person running the tests.
+  const tmux = runWith({ env: { PATH: process.env.PATH, HOME: home, ZDOTDIR: home, TERM: "xterm-256color", LANG: "en_US.UTF-8" }, cwd: "/" });
+  const terminal = new TmuxTerminal(tmux, { tmux: TMUX!, socket, shell: "/bin/zsh" });
+  afterAll(async () => {
+    await tmux(TMUX!, ["-L", socket, "kill-server"]).catch(() => undefined);
+    // tmux leaves the socket of a server it was told to stop; it lies where tmux puts sockets without TMUX_TMPDIR.
+    rmSync(join("/tmp", `tmux-${process.getuid!()}`, socket), { force: true });
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  async function keyloggerSession() {
+    const directory = join(home, `a "#1" dir;`);
+    mkdirSync(directory, { recursive: true });
+    const log = join(home, `keys-${Date.now()}.log`);
+    const lines = () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : []);
+    const opened = await terminal.open({ directory, argv: [process.execPath, keylogger, log] });
+    await eventually(() => lines()[0], "the program to start");
+    return { directory, opened, lines };
+  }
+
+  it("opens a session that runs the program in the directory through the login shell, and finds it by its device", async () => {
+    const { directory, opened, lines } = await keyloggerSession();
+
+    expect(lines()[0]).toBe(`ready ${directory}`);
+    expect(await terminal.findTab(opened.tty)).toEqual({ windowId: opened.windowId, tab: 1, tabCount: 1 });
+    await terminal.close(opened.windowId);
+  }, 20_000);
+
+  it("types a command after Ctrl+C, and a text without it, each followed by Return, into that session only", async () => {
+    const first = await keyloggerSession();
+    const second = await keyloggerSession();
+    const tab = (await terminal.findTab(first.opened.tty))!;
+    const keys = (lines: () => string[]) => lines().slice(1).join("");
+
+    await terminal.typeCommand(tab, "/clear");
+    await eventually(() => (keys(first.lines).endsWith("0d") ? true : undefined), "the command to arrive");
+    await terminal.typeText(tab, "plain;");
+    await eventually(() => (keys(first.lines).endsWith(`${Buffer.from("plain;").toString("hex")}0d`) ? true : undefined), "the text to arrive");
+
+    expect(keys(first.lines)).toBe(`03${Buffer.from("/clear").toString("hex")}0d${Buffer.from("plain;").toString("hex")}0d`);
+    expect(keys(second.lines)).toBe("");
+    expect(await terminal.lastLines(first.opened.windowId)).toContain("keylogger ready");
+    await terminal.close(first.opened.windowId);
+    await terminal.close(second.opened.windowId);
+  }, 20_000);
+
+  it("closes a session, after which its device has no session, and closing it again succeeds", async () => {
+    const { opened } = await keyloggerSession();
+
+    await terminal.close(opened.windowId);
+
+    expect(await terminal.findTab(opened.tty)).toBeUndefined();
+    await expect(terminal.close(opened.windowId)).resolves.toBeUndefined();
+  }, 20_000);
+
+  it("finds no session for a device it does not have, nor on a socket where no server runs", async () => {
+    const nowhere = new TmuxTerminal(tmux, { tmux: TMUX!, socket: `${socket}-none`, shell: "/bin/zsh" });
+
+    expect(await terminal.findTab("/dev/ttys999")).toBeUndefined();
+    expect(await nowhere.findTab("/dev/ttys001")).toBeUndefined();
+    await expect(nowhere.close(1)).resolves.toBeUndefined();
+  }, 20_000);
 });
 
 describe("transcripts", () => {
