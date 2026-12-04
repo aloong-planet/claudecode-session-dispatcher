@@ -2,6 +2,11 @@
 //!
 //! Gap: the variables the app's tmux server must not inherit (`TMUX`, Claude Code's own) are removed only when the
 //! test run has them, as one inside Claude Code does; no case sets them or checks that they are gone.
+//!
+//! Gap: that the app starts no dispatcher when `claude agents --json` cannot be read (the failure-mode row "Claude
+//! Code's sessions cannot be listed when the owner starts a dispatcher" of docs/specs/session-workspace.md). The app's
+//! command reads the list and hands it to `Workspace::start_dispatcher`, and no case drives the commands; covering it
+//! needs the reading moved into the workspace, with a stand-in `claude` that fails to list.
 
 mod common;
 
@@ -412,27 +417,29 @@ fn a_tmux_session_marked_with_a_dispatcher_and_a_slot_is_listed_as_that_worker()
         ]
         .map(OsString::from)
     };
-    // As the plugin's server marks the tmux session of a worker it opens; then one without a slot, and one unmarked.
+    // As the plugin's server marks the tmux session of a worker it opens; then three that lack one of the marks, and
+    // one unmarked.
+    let folder_text = folder.to_str().unwrap();
+    let marks = [
+        ("@sw-worker-of", "atlas.dispatcher"),
+        ("@sw-worker-folder", folder_text),
+        ("@sw-slot", "worker-01"),
+    ];
     let marked = test
         .tmux
-        .new_session(
-            &folder,
-            &[],
-            &[
-                ("@sw-worker-of", "atlas.dispatcher"),
-                ("@sw-slot", "worker-01"),
-            ],
-            &records_its_pid("worker-pid"),
-        )
+        .new_session(&folder, &[], &marks, &records_its_pid("worker-pid"))
         .unwrap();
-    test.tmux
-        .new_session(
-            &folder,
-            &[],
-            &[("@sw-worker-of", "atlas.dispatcher")],
-            &records_its_pid("half-pid"),
-        )
-        .unwrap();
+    for (lacking, file) in [(0, "no-dispatcher"), (1, "no-folder"), (2, "no-slot")] {
+        let partial: Vec<_> = marks
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| *index != lacking)
+            .map(|(_, mark)| *mark)
+            .collect();
+        test.tmux
+            .new_session(&folder, &[], &partial, &records_its_pid(file))
+            .unwrap();
+    }
     test.tmux
         .new_session(&folder, &[], &[], &records_its_pid("plain-pid"))
         .unwrap();
@@ -442,13 +449,25 @@ fn a_tmux_session_marked_with_a_dispatcher_and_a_slot_is_listed_as_that_worker()
 
     let workers = test.workspace.worker_panes().unwrap();
 
+    // What tmux itself reports for the marked session's creation.
+    let created: u64 = test
+        .tmux
+        .list_sessions(&["#{session_id}", "#{session_created}"])
+        .unwrap()
+        .into_iter()
+        .find(|row| row[0] == marked)
+        .unwrap()[1]
+        .parse()
+        .unwrap();
     let listed: Vec<_> = workers
         .iter()
         .map(|worker| {
             (
                 worker.id.as_str(),
                 worker.pid,
+                worker.created,
                 worker.dispatcher.as_str(),
+                worker.folder.as_path(),
                 worker.slot.as_str(),
             )
         })
@@ -458,7 +477,9 @@ fn a_tmux_session_marked_with_a_dispatcher_and_a_slot_is_listed_as_that_worker()
         [(
             marked.as_str(),
             pid.trim().parse().ok(),
+            created,
             "atlas.dispatcher",
+            folder.as_path(),
             "worker-01"
         )]
     );

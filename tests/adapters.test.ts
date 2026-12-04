@@ -337,7 +337,7 @@ describe.skipIf(TMUX === undefined)("the app's tmux server", () => {
     const { directory, opened, lines } = await keyloggerSession();
 
     expect(lines()[0]).toBe(`ready ${directory}`);
-    expect(await tmux(TMUX!, ["-L", socket, "display-message", "-p", "-t", `$${opened.windowId}`, "#{@sw-worker-of}|#{@sw-slot}"])).toBe("atlas.d1|worker-01\n");
+    expect(await tmux(TMUX!, ["-L", socket, "display-message", "-p", "-t", `$${opened.windowId}`, "#{@sw-worker-of}|#{@sw-worker-folder}|#{@sw-slot}"])).toBe(`atlas.d1|${directory}|worker-01\n`);
     expect(await terminal.findTab(opened.tty)).toEqual({ windowId: opened.windowId, tab: 1, tabCount: 1 });
     await terminal.close(opened.windowId);
   }, 20_000);

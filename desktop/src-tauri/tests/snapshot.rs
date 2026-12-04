@@ -39,13 +39,21 @@ fn dispatcher(id: &str, project: &str, name: &str, folder: &str, pid: u32) -> Di
     }
 }
 
-/// The tmux session `id` in which the pool of the dispatcher running under `dispatcher` opened the slot `slot`.
-fn worker_pane(id: &str, pid: u32, created: u64, dispatcher: &str, slot: &str) -> WorkerPane {
+/// The tmux session `id` in which the pool of the dispatcher running under `dispatcher` in `folder` opened the slot
+/// `slot`.
+fn worker_pane(
+    id: &str,
+    pid: u32,
+    created: u64,
+    (dispatcher, folder): (&str, &Path),
+    slot: &str,
+) -> WorkerPane {
     WorkerPane {
         id: id.into(),
         pid: Some(pid),
         created,
         dispatcher: dispatcher.into(),
+        folder: folder.into(),
         slot: slot.into(),
     }
 }
@@ -170,18 +178,40 @@ fn each_dispatcher_is_followed_by_the_workers_its_pool_opened_in_the_app_server(
     .unwrap();
     // Out of the roster's order. worker-04 and worker-05 are still starting: the roster does not have them yet, and
     // Claude Code does not list them; worker-02 of dispatcher-qa waits on a prompt before the roster has it.
+    // worker-06 was opened by the pool of an ended dispatcher of the same session name in another folder.
+    let (lead, qa) = (
+        ("atlas.dispatcher", &*folder),
+        ("atlas.dispatcher-qa", &*folder),
+    );
+    let elsewhere = folder.join("elsewhere");
     let panes = [
-        worker_pane("$8", 50004, 1796263600, "atlas.dispatcher", "worker-04"),
-        worker_pane("$11", 50005, 1796263550, "atlas.dispatcher", "worker-05"),
-        worker_pane("$6", 50002, 1796263500, "atlas.dispatcher", "worker-02"),
-        worker_pane("$5", 50001, 1796263500, "atlas.dispatcher", "worker-01"),
-        worker_pane("$7", 50003, 1796263500, "atlas.dispatcher-qa", "worker-01"),
-        worker_pane("$10", 50006, 1796263500, "atlas.dispatcher-qa", "worker-02"),
-        worker_pane("$12", 50007, 1796263500, "notes.dispatcher", "worker-01"),
+        worker_pane("$8", 50004, 1796263600, lead, "worker-04"),
+        worker_pane("$11", 50005, 1796263550, lead, "worker-05"),
+        worker_pane("$6", 50002, 1796263500, lead, "worker-02"),
+        worker_pane("$5", 50001, 1796263500, lead, "worker-01"),
+        worker_pane("$7", 50003, 1796263500, qa, "worker-01"),
+        worker_pane("$10", 50006, 1796263500, qa, "worker-02"),
+        worker_pane(
+            "$12",
+            50007,
+            1796263500,
+            ("notes.dispatcher", &*folder),
+            "worker-01",
+        ),
+        worker_pane(
+            "$13",
+            50008,
+            1796263500,
+            ("atlas.dispatcher", &*elsewhere),
+            "worker-06",
+        ),
     ];
+    // The app knows a dispatcher's folder as it was given; on macOS a temporary folder's path holds a symbolic link.
+    let given = folder_dir.path().to_str().unwrap();
+    assert_ne!(Path::new(given), folder);
     let dispatchers = vec![
-        dispatcher("$1", "atlas", "dispatcher", folder_text, 37993),
-        dispatcher("$2", "atlas", "dispatcher-qa", folder_text, 41210),
+        dispatcher("$1", "atlas", "dispatcher", given, 37993),
+        dispatcher("$2", "atlas", "dispatcher-qa", given, 41210),
     ];
 
     let views = session_views(dispatchers, &panes, &agents, &transcripts, state.path());
@@ -237,7 +267,7 @@ fn a_slot_whose_session_ended_is_not_shown_with_the_session_that_took_its_proces
             "$9",
             50001,
             1796263500,
-            "atlas.d2",
+            ("atlas.d2", &folder),
             "worker-07",
         )],
         &agents,
@@ -282,7 +312,7 @@ fn a_roster_that_names_another_dispatcher_gives_its_workers_no_task_names() {
             "$5",
             50001,
             1796263500,
-            "atlas.dispatcher",
+            ("atlas.dispatcher", &folder),
             "worker-01",
         )],
         &Agents::parse("[]").unwrap(),

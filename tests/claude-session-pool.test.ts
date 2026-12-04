@@ -2652,15 +2652,21 @@ describe("the pool of a dispatcher session the desktop app started", () => {
   });
 });
 
-// docs/specs/claude-session-pool.md, "Which session is the dispatcher session"; claude-session-pool::REQ-006/AC-03
-describe("the plugin's server, as a process, for a dispatcher session the desktop app started", () => {
+describe("the plugin's server, as a process, for a dispatcher session the desktop app started", { timeout: 20_000 }, () => {
   // claude-session-pool::REQ-010/AC-01, claude-session-pool::REQ-010/AC-02, claude-session-pool::REQ-010/AC-03, session-workspace::CON-003, session-workspace::CON-004; docs/specs/session-workspace.md, "A worker's tmux session"
-  it("opens a worker of a dispatcher the desktop app started in the app's tmux server, under its session name, marked as that dispatcher's, with the app's plugin and the stored option values", async () => {
+  it.each([
+    {
+      stored: "with the stored option values",
+      settings: { pluginConfigs: { "cc-session-pool@cc-session-pool": { options: { compact_self_min_input_tokens: 400000 } } } },
+      passed: ["--settings", '{"pluginConfigs":{"cc-session-pool@inline":{"options":{"compact_self_min_input_tokens":400000}}}}'],
+    },
+    { stored: "without option values when none are stored", settings: undefined, passed: [] },
+  ])("opens a worker of a dispatcher the desktop app started in the app's tmux server, under its session name, marked as that dispatcher's, with the app's plugin, $stored", async ({ settings, passed }) => {
     const home = temporaryDirectory();
     const project = join(home, "project");
     mkdirSync(join(home, ".claude"), { recursive: true });
     mkdirSync(project);
-    writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ pluginConfigs: { "cc-session-pool@cc-session-pool": { options: { compact_self_min_input_tokens: 400000 } } } }));
+    if (settings !== undefined) writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify(settings));
     // The stand-in tmux logs its arguments one to a line and, once it has opened a session, the stand-in claude lists it.
     const tmuxLog = join(home, "tmux-args.log");
     const opened = join(home, "opened");
@@ -2690,12 +2696,15 @@ describe("the plugin's server, as a process, for a dispatcher session the deskto
       "auto",
       "--plugin-dir",
       pluginDirectory,
-      "--settings",
-      '{"pluginConfigs":{"cc-session-pool@inline":{"options":{"compact_self_min_input_tokens":400000}}}}',
+      ...passed,
       ";",
       "set-option",
       "@sw-worker-of",
       "atlas.d1",
+      ";",
+      "set-option",
+      "@sw-worker-folder",
+      project,
       ";",
       "set-option",
       "@sw-slot",
@@ -2703,9 +2712,9 @@ describe("the plugin's server, as a process, for a dispatcher session the deskto
     ]);
     expect(readdirSync(join(home, ".claude-session-pool"))).toEqual(["groups"]);
   });
-
 });
 
+// docs/specs/claude-session-pool.md, "Which session is the dispatcher session"; claude-session-pool::REQ-006/AC-03
 describe("which kind of dispatcher session the attached session is", () => {
   const APP = {
     CLAUDE_SESSION_POOL_DISPATCHER_NAME: "atlas.dispatcher-qa",

@@ -51,6 +51,8 @@ pub struct WorkerPane {
     pub created: u64,
     /// The session name of the dispatcher whose pool opened it.
     pub dispatcher: String,
+    /// The folder of that pool, its symbolic links resolved.
+    pub folder: PathBuf,
     /// The slot it was opened for.
     pub slot: String,
 }
@@ -151,27 +153,30 @@ impl Workspace {
     }
 
     /// Every tmux session of the app's server that the plugin's server marked as a worker's: with the user options
-    /// `@sw-worker-of`, the dispatcher's session name, and `@sw-slot`, the slot's name (docs/specs/session-workspace.md, "A worker's tmux session").
+    /// `@sw-worker-of`, the dispatcher's session name, `@sw-worker-folder`, its pool's folder, and `@sw-slot`, the
+    /// slot's name (docs/specs/session-workspace.md, "A worker's tmux session").
     pub fn worker_panes(&self) -> Result<Vec<WorkerPane>, String> {
         let fields = [
             "#{session_id}",
             "#{pane_pid}",
             "#{session_created}",
             "#{@sw-worker-of}",
+            "#{@sw-worker-folder}",
             "#{@sw-slot}",
         ];
         let rows = self.tmux.list_sessions(&fields)?;
         Ok(rows
             .into_iter()
             .filter_map(|row| match row.as_slice() {
-                [id, pid, created, dispatcher, slot]
-                    if !dispatcher.is_empty() && !slot.is_empty() =>
+                [id, pid, created, dispatcher, folder, slot]
+                    if !dispatcher.is_empty() && !folder.is_empty() && !slot.is_empty() =>
                 {
                     Some(WorkerPane {
                         id: id.clone(),
                         pid: pid.parse().ok(),
                         created: created.parse().unwrap_or(0),
                         dispatcher: dispatcher.clone(),
+                        folder: PathBuf::from(folder),
                         slot: slot.clone(),
                     })
                 }

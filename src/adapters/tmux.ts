@@ -17,8 +17,8 @@ export type TmuxServer = {
  * The desktop app's tmux server, in which each worker session of a dispatcher session the app started runs in a
  * detached tmux session of its own (claude-session-pool::REQ-010/AC-01). That tmux session stands for a Terminal window
  * with one tab; the window's ID is the number in the tmux session's ID (`$<n>`). It carries the user options
- * `@sw-worker-of`, the session name of the dispatcher session, and `@sw-slot`, the slot's name, by which the app shows
- * it under its dispatcher (docs/specs/session-workspace.md, "A worker's tmux session").
+ * `@sw-worker-of`, the session name of the dispatcher session, `@sw-worker-folder`, the pool directory, and `@sw-slot`,
+ * the slot's name, by which the app shows it under its dispatcher (docs/specs/session-workspace.md, "A worker's tmux session").
  */
 export class TmuxTerminal implements Terminal {
   private readonly run: Run;
@@ -48,6 +48,7 @@ export class TmuxTerminal implements Terminal {
         "--",
         ...command.map(literal),
         ...[";", "set-option", "@sw-worker-of", literal(this.dispatcher)],
+        ...[";", "set-option", "@sw-worker-folder", literal(launch.directory)],
         ...[";", "set-option", "@sw-slot", literal(launch.slot)],
       )
     ).trim();

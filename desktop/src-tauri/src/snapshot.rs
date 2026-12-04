@@ -80,7 +80,8 @@ pub fn session_views(
     views
 }
 
-/// The workers of `dispatcher`, which runs under `session_name`: the tmux sessions its pool marked as its own
+/// The workers of `dispatcher`, which runs under `session_name`: the tmux sessions its pool marked as its own, by that
+/// session name and its folder with symbolic links resolved
 /// (docs/specs/session-workspace.md, "A worker's tmux session"), each with the state Claude Code lists for the process in it, in the order of
 /// the roster's slots, and after them, oldest first, those whose slot the roster does not have, as while `open` waits
 /// for the session to be idle. A slot without such a tmux session, whose session has ended, is not shown.
@@ -93,13 +94,15 @@ fn workers(
     state: &Path,
 ) -> Vec<SessionView> {
     let slots = roster(state, &dispatcher.folder, session_name);
+    let folder =
+        std::fs::canonicalize(&dispatcher.folder).unwrap_or_else(|_| dispatcher.folder.clone());
     let place = |pane: &WorkerPane| {
         let in_roster = slots.iter().position(|slot| slot.name == pane.slot);
         (in_roster.unwrap_or(slots.len()), pane.created)
     };
     let mut own: Vec<&WorkerPane> = panes
         .iter()
-        .filter(|pane| pane.dispatcher == session_name)
+        .filter(|pane| pane.dispatcher == session_name && pane.folder == folder)
         .collect();
     own.sort_by_key(|pane| place(pane));
     own.into_iter()
