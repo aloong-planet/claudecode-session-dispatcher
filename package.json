@@ -11,7 +11,10 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --max-warnings 0",
     "test": "vitest run",
-    "verify": "pnpm typecheck && pnpm lint && pnpm test"
+    "verify": "pnpm typecheck && pnpm lint && pnpm test && pnpm desktop:verify",
+    "desktop:dev": "pnpm --filter ./desktop tauri dev",
+    "desktop:verify": "pnpm --filter ./desktop verify",
+    "desktop:build": "pnpm --filter ./desktop app:build"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

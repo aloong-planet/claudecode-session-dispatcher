@@ -3,3 +3,9 @@ node_modules/
 # Claude Code writes these when it loads the plugin's mod: the types of its interface for mods, and a tsconfig that extends them.
 plugin/.claude-plugin/types/
 plugin/tsconfig.json
+# The desktop app's build output: the frontend bundle, Cargo's target directory and Tauri's generated schemas.
+desktop/dist/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+# Screenshots vitest's browser mode takes of failing frontend tests.
+desktop/.vitest/

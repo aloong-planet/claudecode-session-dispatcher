@@ -1,6 +1,6 @@
 # claude-session-pool
 
-A Claude Code plugin whose MCP server lets one Claude Code session open, reset, compact and close a set of interactive Claude Code sessions running in Terminal windows on the same Mac, and offers every session that loads it a tool with which that session compacts its own conversation; the plugin's mod, or where it does not run a hook of the plugin, wakes that session afterwards. Where the plugin's mod runs and Claude Code accepts the mod's tool, the plugin also offers every session a tool that reports the size of its own context. In an interactive session the plugin's mod also watches the session's subagents and, in a dispatcher session, the slots of its pool, and starts a turn there with a report when one of them needs attention. It exists so that a session handing out tickets no longer needs a person to create its worker sessions or to type `/clear` and `/compact` into them.
+A Claude Code plugin whose MCP server lets one Claude Code session open, reset, compact and close a set of interactive Claude Code sessions running in Terminal windows on the same Mac, and offers every session that loads it a tool with which that session compacts its own conversation; the plugin's mod, or where it does not run a hook of the plugin, wakes that session afterwards. Where the plugin's mod runs and Claude Code accepts the mod's tool, the plugin also offers every session a tool that reports the size of its own context. In an interactive session the plugin's mod also watches the session's subagents and, in a dispatcher session, the slots of its pool, and starts a turn there with a report when one of them needs attention. It exists so that a session handing out tickets no longer needs a person to create its worker sessions or to type `/clear` and `/compact` into them. The repository's desktop app is the other way to run such sessions: it hosts dispatcher sessions of its own in tmux and shows them in one window, apart from the Terminal windows.
 
 ## Language
 
@@ -59,3 +59,11 @@ _Avoid_: poll, check, scan
 **Look record**:
 The file in which the plugin's mod in a dispatcher session states, for each slot of the pool, what the look that last wrote the slot's entry found. It is not the roster, which lists the slots, and not an activity record, which a worker session's mod writes of its own conversation.
 _Avoid_: pool state (a slot's state is what `status` finds now), snapshot
+
+**Workspace**:
+The sessions that the desktop app hosts in its tmux server, grouped by project, and the window that shows them. It is not a pool: the Terminal-window sessions of the plugin's server are never part of it.
+_Avoid_: pool (the plugin's sessions of one directory), session list
+
+**Project**:
+A group of the workspace: the folders of one local Git repository, its main checkout and every worktree, or one folder outside any Git repository. It is not Claude Code's project, which Claude Code keeps for each working directory, so two worktrees of one repository are one project here and two there.
+_Avoid_: repository, repo (a plain folder is a project too), folder

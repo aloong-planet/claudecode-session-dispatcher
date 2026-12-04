@@ -1,0 +1,93 @@
+import { FitAddon } from "@xterm/addon-fit";
+import { WebLinksAddon } from "@xterm/addon-web-links";
+import { Terminal } from "@xterm/xterm";
+import "@xterm/xterm/css/xterm.css";
+import { useEffect, useRef, type RefObject } from "react";
+import {
+  onTerminalOutput,
+  openLink,
+  selectSession,
+  terminalInput,
+  terminalResize,
+  type TerminalSize,
+} from "./backend.ts";
+
+function reportFailure(what: string) {
+  return (error: unknown) => console.error(`${what} failed:`, error);
+}
+
+/** A link opens on ⌘-click only, so that a plain click still reaches the session (session-workspace::REQ-003/AC-01). */
+function openOnCommandClick(event: MouseEvent, url: string) {
+  if (event.metaKey) openLink(url).catch(reportFailure("Opening the link"));
+}
+
+/**
+ * The terminal of the selected session (session-workspace::US-002/AC-03). One tmux client shows whichever session is
+ * selected, so this one terminal stays while the selection changes; what is typed goes to that client, and with it to
+ * the selected session only. `sizeRef` is kept at the terminal's size in cells.
+ */
+export function TerminalView({ sessionId, sizeRef }: { sessionId: string; sizeRef: RefObject<TerminalSize> }) {
+  const host = useRef<HTMLDivElement>(null);
+  const terminal = useRef<{ xterm: Terminal; fit: FitAddon } | null>(null);
+
+  useEffect(() => {
+    const element = host.current;
+    if (!element) return;
+    // The terminal's colours are the stylesheet's, read here because xterm takes them as values rather than CSS.
+    const colour = (name: string) => getComputedStyle(element).getPropertyValue(name).trim();
+    const xterm = new Terminal({
+      fontFamily: colour("--mono"),
+      fontSize: 13,
+      theme: { background: colour("--term"), foreground: colour("--output"), cursor: colour("--output") },
+      // Links a program marks in its output take the same way as the web links found in the text.
+      linkHandler: { activate: openOnCommandClick },
+    });
+    const fit = new FitAddon();
+    xterm.loadAddon(fit);
+    xterm.loadAddon(new WebLinksAddon(openOnCommandClick));
+    xterm.open(element);
+    terminal.current = { xterm, fit };
+
+    const typed = xterm.onData((data) => {
+      terminalInput(data).catch(reportFailure("Typing into the terminal"));
+    });
+    let stopListening: (() => void) | null = null;
+    let stopped = false;
+    onTerminalOutput((bytes) => xterm.write(bytes))
+      .then((unlisten) => (stopped ? unlisten() : (stopListening = unlisten)))
+      .catch(reportFailure("Listening to the terminal"));
+
+    const resized = new ResizeObserver(() => {
+      fit.fit();
+      if (xterm.cols === sizeRef.current.cols && xterm.rows === sizeRef.current.rows) return;
+      sizeRef.current = { cols: xterm.cols, rows: xterm.rows };
+      terminalResize(sizeRef.current).catch(reportFailure("Resizing the terminal"));
+    });
+    resized.observe(element);
+
+    return () => {
+      stopped = true;
+      stopListening?.();
+      resized.disconnect();
+      typed.dispose();
+      xterm.dispose();
+      terminal.current = null;
+    };
+  }, [sizeRef]);
+
+  useEffect(() => {
+    const shown = terminal.current;
+    if (!shown) return;
+    shown.fit.fit();
+    sizeRef.current = { cols: shown.xterm.cols, rows: shown.xterm.rows };
+    selectSession(sessionId, sizeRef.current).catch(reportFailure("Showing the session"));
+  }, [sessionId, sizeRef]);
+
+  return (
+    <section className="swdesk-terminal" aria-label="终端">
+      <div className="swdesk-screen">
+        <div className="swdesk-xterm" ref={host} />
+      </div>
+    </section>
+  );
+}

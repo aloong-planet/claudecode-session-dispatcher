@@ -1,0 +1,76 @@
+// The Rust side of the app, as the window reaches it: its commands, the macOS folder picker and the terminal's
+// output. The names and argument shapes here are the contract with `src-tauri/src/app.rs`.
+
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
+
+export type SessionState = "idle" | "busy" | "waiting";
+
+/** A session the app's tmux server runs, as `workspace_snapshot` lists it. */
+export interface Session {
+  id: string;
+  project: string;
+  /** The main checkout of the project's Git repository, or the plain folder itself. */
+  projectKey: string;
+  name: string;
+  folder: string;
+  /** When tmux created the session, in seconds. */
+  created: number;
+  /** Absent while Claude Code does not list the session. */
+  state: SessionState | null;
+  title: string;
+}
+
+export interface Project {
+  name: string;
+  key: string;
+  kind: "git" | "plain";
+}
+
+/** The terminal's size in character cells. */
+export interface TerminalSize {
+  cols: number;
+  rows: number;
+}
+
+export function workspaceSnapshot(): Promise<Session[]> {
+  return invoke<Session[]>("workspace_snapshot");
+}
+
+/** The folder the owner chooses in the macOS folder picker, or null when they cancel it. */
+export async function chooseFolder(): Promise<string | null> {
+  const chosen = await open({ directory: true, multiple: false });
+  return typeof chosen === "string" ? chosen : null;
+}
+
+export function resolveFolder(path: string): Promise<Project> {
+  return invoke<Project>("resolve_folder", { path });
+}
+
+/** Starts a dispatcher in `path` and shows it in the terminal; resolves to its session id. */
+export function startDispatcher(path: string, name: string, size: TerminalSize): Promise<string> {
+  return invoke<string>("start_dispatcher", { path, name, cols: size.cols, rows: size.rows });
+}
+
+export function selectSession(id: string, size: TerminalSize): Promise<void> {
+  return invoke<void>("select_session", { id, cols: size.cols, rows: size.rows });
+}
+
+export function terminalInput(data: string): Promise<void> {
+  return invoke<void>("terminal_input", { data });
+}
+
+export function terminalResize(size: TerminalSize): Promise<void> {
+  return invoke<void>("terminal_resize", { cols: size.cols, rows: size.rows });
+}
+
+/** Opens a web link in the default browser; the Rust side refuses any other kind of link. */
+export function openLink(url: string): Promise<void> {
+  return invoke<void>("open_link", { url });
+}
+
+/** Calls `handler` with each chunk the terminal prints, until the returned function is called. */
+export function onTerminalOutput(handler: (bytes: Uint8Array) => void): Promise<UnlistenFn> {
+  return listen<number[]>("terminal-output", (event) => handler(Uint8Array.from(event.payload)));
+}

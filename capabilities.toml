@@ -1,4 +1,4 @@
-client-framework = "none"
+client-framework = "tauri"
 working-language = "en"
 
 [i18n]
@@ -9,8 +9,8 @@ enabled = false
 
 [lint]
 enabled = true
-source = "eslint.config.js"
-enforced-by = ["pnpm lint"]
+source = ["eslint.config.js", "desktop/eslint.config.js"]
+enforced-by = ["pnpm lint", "pnpm --filter ./desktop lint", "pnpm --filter ./desktop lint:rust"]
 
 [e2e-suite]
 enabled = false
@@ -22,4 +22,7 @@ enabled = false
 enabled = false
 
 [theming]
+enabled = false
+
+[macos-distribution]
 enabled = false

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- The rail's brand mark at app-icon size: a purple rounded square with a white dot and its halo. -->
+  <rect x="100" y="100" width="824" height="824" rx="190" fill="#6b4f92"/>
+  <circle cx="512" cy="512" r="190" fill="#ffffff" fill-opacity="0.28"/>
+  <circle cx="512" cy="512" r="126" fill="#ffffff"/>
+</svg>

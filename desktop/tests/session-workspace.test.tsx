@@ -1,0 +1,430 @@
+// The workspace window against a stand-in for the Rust side: every command and event crosses the real Tauri IPC
+// boundary of `@tauri-apps/api`, answered here instead of by `src-tauri`. The sessions the stand-in lists have the
+// shape `src-tauri/tests/snapshot.rs` checks on the Rust side.
+//
+// Gaps, each seen only in the running app:
+// - The command names and argument names the window sends are checked on neither side; checking them on the Rust
+//   side needs Tauri's mock runtime.
+// - The Return that commits an input method's text is dispatched here in the two shapes browsers are known to send
+//   (WebKit bug 165004); which one the app's WebKit sends needs a real input method in the running app.
+
+import { ThemeProvider } from "@aloong-planet/ui";
+import { emit } from "@tauri-apps/api/event";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { page, userEvent, type Locator } from "vitest/browser";
+import { cleanup, render } from "vitest-browser-react";
+import { App } from "../src/App.tsx";
+import type { Project, Session } from "../src/backend.ts";
+import "../src/styles.css";
+
+type Call = { command: string; args: Record<string, unknown> };
+
+/** A Rust side holding `sessions`, whose folder picker returns `chosen`, resolved to `project`. */
+function backend({
+  sessions = [],
+  chosen = null,
+  project,
+}: {
+  sessions?: Session[];
+  chosen?: string | null;
+  project?: Project;
+}) {
+  const listed = [...sessions];
+  const calls: Call[] = [];
+  mockIPC(
+    (command, payload) => {
+      const args = (payload ?? {}) as Record<string, unknown>;
+      calls.push({ command, args });
+      switch (command) {
+        case "workspace_snapshot":
+          return listed;
+        case "plugin:dialog|open":
+          return chosen;
+        case "resolve_folder":
+          return project;
+        case "start_dispatcher": {
+          const id = `$${listed.length + 1}`;
+          listed.push({
+            id,
+            project: project?.name ?? "",
+            projectKey: project?.key ?? "",
+            name: args.name as string,
+            folder: args.path as string,
+            created: 1000,
+            state: null,
+            title: "search-fix",
+          });
+          return id;
+        }
+        default:
+          return null;
+      }
+    },
+    { shouldMockEvents: true },
+  );
+  return { calls: (command: string) => calls.filter((call) => call.command === command).map((call) => call.args) };
+}
+
+async function expectShown(element: Locator, shown: boolean) {
+  if (shown) await expect.element(element).toBeVisible();
+  else await expect.element(element).not.toBeVisible();
+}
+
+function showApp() {
+  return render(
+    <ThemeProvider theme="purple" mode="light">
+      <App />
+    </ThemeProvider>,
+  );
+}
+
+const atlasDispatcher: Session = {
+  id: "$1",
+  project: "atlas",
+  projectKey: "/work/atlas",
+  name: "dispatcher",
+  folder: "/work/atlas",
+  created: 100,
+  state: "idle",
+  title: "调度与派工",
+};
+const atlasQa: Session = {
+  id: "$3",
+  project: "atlas",
+  projectKey: "/work/atlas",
+  name: "dispatcher-qa",
+  folder: "/wt/atlas/search-fix",
+  created: 300,
+  // Claude Code does not list it yet, so it has no state and no prompt.
+  state: null,
+  title: "search-fix",
+};
+const harborDispatcher: Session = {
+  id: "$2",
+  project: "harbor",
+  projectKey: "/work/harbor",
+  name: "dispatcher",
+  folder: "/work/harbor",
+  created: 200,
+  state: "busy",
+  title: "发布调度",
+};
+const workspace = [harborDispatcher, atlasQa, atlasDispatcher];
+
+beforeEach(async () => {
+  // The window's size when it opens; a test of narrow windows sets its own.
+  await page.viewport(1200, 780);
+});
+
+afterEach(async () => {
+  // The window stops listening to the terminal as it closes, which needs the stand-in still in place.
+  await cleanup();
+  clearMocks();
+});
+
+describe("an empty workspace", () => {
+  // session-workspace::US-001/AC-05, session-workspace::US-002/AC-01
+  test("says there are no projects yet and shows the creation card without Cancel", async () => {
+    backend({});
+    const screen = await showApp();
+
+    await expect.element(screen.getByText("还没有项目")).toBeVisible();
+    await expect.element(screen.getByText("新建的主会话会按项目列在这里。")).toBeVisible();
+    await expect.element(screen.getByRole("region", { name: "新建主会话" })).toBeVisible();
+    await expect.element(screen.getByText("尚未选择文件夹")).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "启动" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "取消" }).query()).toBeNull();
+    expect(screen.getByRole("textbox", { name: "名称" }).query()).toBeNull();
+    expect(screen.getByRole("region", { name: "终端" }).query()).toBeNull();
+    expect(screen.getByLabelText("当前会话位置").query()).toBeNull();
+  });
+
+  // session-workspace::US-001/AC-06, session-workspace::REQ-001/AC-01, session-workspace::REQ-001/AC-02
+  test.each([
+    { chosen: "/wt/atlas/search-fix", project: { name: "atlas", key: "/work/atlas", kind: "git" }, shown: "atlas · Git 仓库" },
+    { chosen: "/notes", project: { name: "notes", key: "/notes", kind: "plain" }, shown: "notes · 普通文件夹" },
+  ] satisfies { chosen: string; project: Project; shown: string }[])(
+    "shows the chosen folder $chosen with the project it belongs to",
+    async ({ chosen, project, shown }) => {
+      const rust = backend({ chosen, project });
+      const screen = await showApp();
+
+      await screen.getByRole("button", { name: "选择…" }).click();
+
+      await expect.element(screen.getByText(chosen, { exact: true })).toBeVisible();
+      await expect.element(screen.getByText(`项目：${shown}`)).toBeVisible();
+      await expect.element(screen.getByRole("button", { name: "更换…" })).toBeVisible();
+      await expect.element(screen.getByRole("button", { name: "启动" })).toBeEnabled();
+      expect(rust.calls("resolve_folder")).toEqual([{ path: chosen }]);
+      const name = screen.getByRole("textbox", { name: "名称" });
+      await expect.element(name).toHaveValue("dispatcher");
+      await expect.element(name).toHaveFocus();
+      const typed = name.element() as HTMLInputElement;
+      expect([typed.selectionStart, typed.selectionEnd]).toEqual([0, "dispatcher".length]);
+    },
+  );
+
+  // session-workspace::US-001/AC-01, session-workspace::US-001/AC-06
+  test("starts the first dispatcher in the chosen folder and selects it", async () => {
+    const rust = backend({
+      chosen: "/wt/atlas/search-fix",
+      project: { name: "atlas", key: "/work/atlas", kind: "git" },
+    });
+    const screen = await showApp();
+    await screen.getByRole("button", { name: "选择…" }).click();
+
+    await screen.getByRole("button", { name: "启动" }).click();
+
+    await expect.element(screen.getByLabelText("当前会话位置")).toHaveTextContent("atlas /");
+    await expect.element(screen.getByRole("heading", { name: "dispatcher", exact: true })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: /^atlas \/ dispatcher · / })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("region", { name: "新建主会话" }).query()).toBeNull();
+    const [start] = rust.calls("start_dispatcher");
+    expect(start).toMatchObject({ path: "/wt/atlas/search-fix", name: "dispatcher" });
+    expect(start?.cols).toBeGreaterThan(0);
+    expect(start?.rows).toBeGreaterThan(0);
+  });
+});
+
+/** The creation card after choosing a folder of `atlas`, with its name field focused. */
+async function cardForAtlas() {
+  const rust = backend({
+    chosen: "/wt/atlas/search-fix",
+    project: { name: "atlas", key: "/work/atlas", kind: "git" },
+  });
+  const screen = await showApp();
+  await screen.getByRole("button", { name: "选择…" }).click();
+  const name = screen.getByRole("textbox", { name: "名称" });
+  await expect.element(name).toHaveFocus();
+  return { rust, screen, name };
+}
+
+describe("the dispatcher name", () => {
+  // session-workspace::US-001/AC-03
+  test("refuses an empty name before anything starts", async () => {
+    const { rust, screen, name } = await cardForAtlas();
+
+    await name.fill("");
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(screen.getByText("请输入名称。")).toBeVisible();
+    await expect.element(name).toHaveAccessibleDescription("请输入名称。");
+    await expect.element(name).toHaveAttribute("aria-invalid", "true");
+    await expect.element(screen.getByRole("button", { name: "启动" })).toBeDisabled();
+    expect(rust.calls("start_dispatcher")).toEqual([]);
+  });
+
+  // session-workspace::US-001/AC-01, session-workspace::US-001/AC-06
+  test("starts the dispatcher under the typed name when Return is pressed", async () => {
+    const { rust, screen, name } = await cardForAtlas();
+
+    await name.fill("  lead ");
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(screen.getByRole("heading", { name: "lead", exact: true })).toBeVisible();
+    expect(rust.calls("start_dispatcher")).toMatchObject([{ path: "/wt/atlas/search-fix", name: "lead" }]);
+  });
+
+  // session-workspace::US-001/AC-06
+  test("starts one dispatcher however often Return is pressed while it starts", async () => {
+    const starts: unknown[] = [];
+    mockIPC(
+      (command, payload) => {
+        if (command === "workspace_snapshot") return [];
+        if (command === "plugin:dialog|open") return "/notes";
+        if (command === "resolve_folder") return { name: "notes", key: "/notes", kind: "plain" } satisfies Project;
+        if (command === "start_dispatcher") {
+          starts.push(payload);
+          // The dispatcher is still starting.
+          return new Promise(() => undefined);
+        }
+        return null;
+      },
+      { shouldMockEvents: true },
+    );
+    const screen = await showApp();
+    await screen.getByRole("button", { name: "选择…" }).click();
+    await expect.element(screen.getByRole("textbox", { name: "名称" })).toHaveFocus();
+
+    await userEvent.keyboard("{Enter}");
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(screen.getByRole("button", { name: "启动" })).toBeDisabled();
+    expect(starts).toHaveLength(1);
+  });
+
+  // session-workspace::US-001/AC-06: Chromium marks the Return that commits an input method's text as composing;
+  // WebKit without the fix for its bug 165004 sends it after the composition ends, with key code 229.
+  test.each([{ isComposing: true }, { keyCode: 229 }])(
+    "leaves a Return that commits an input method's text to the input method: %o",
+    async (composing) => {
+      const { rust, name } = await cardForAtlas();
+      await name.fill("调度");
+      const returnKey = (init: KeyboardEventInit) =>
+        name.element().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, ...init }));
+
+      returnKey(composing);
+      expect(rust.calls("start_dispatcher")).toEqual([]);
+
+      // The same Return outside a composition starts, so the one above did reach the field.
+      returnKey({});
+      expect(rust.calls("start_dispatcher")).toMatchObject([{ name: "调度" }]);
+    },
+  );
+});
+
+describe("a failed start", () => {
+  // session-workspace::US-001/AC-07
+  test("keeps the card with the reason and lets the owner start again", async () => {
+    mockIPC(
+      (command) => {
+        if (command === "workspace_snapshot") return [];
+        if (command === "plugin:dialog|open") return "/notes";
+        if (command === "resolve_folder") return { name: "notes", key: "/notes", kind: "plain" } satisfies Project;
+        // A command whose Rust side returns an error rejects with that error's text, not with an Error.
+        // eslint-disable-next-line @typescript-eslint/only-throw-error
+        if (command === "start_dispatcher") throw "tmux: server exited unexpectedly";
+        return null;
+      },
+      { shouldMockEvents: true },
+    );
+    const screen = await showApp();
+    await screen.getByRole("button", { name: "选择…" }).click();
+    await screen.getByRole("textbox", { name: "名称" }).fill("lead");
+
+    await screen.getByRole("button", { name: "启动" }).click();
+
+    await expect.element(screen.getByText("tmux: server exited unexpectedly")).toBeVisible();
+    await expect.element(screen.getByRole("region", { name: "新建主会话" })).toBeVisible();
+    await expect.element(screen.getByText("/notes", { exact: true })).toBeVisible();
+    await expect.element(screen.getByRole("textbox", { name: "名称" })).toHaveValue("lead");
+    await expect.element(screen.getByRole("button", { name: "启动" })).toBeEnabled();
+  });
+});
+
+describe("the roster", () => {
+  // session-workspace::US-002/AC-01
+  test("lists dispatchers under their projects with the workspace's counts, and collapsing keeps the selection", async () => {
+    backend({ sessions: workspace });
+    const screen = await showApp();
+    await screen.getByRole("button", { name: /^atlas \/ dispatcher-qa · / }).click();
+
+    await expect.element(screen.getByText(/^3 在线$/)).toBeVisible();
+    await expect.element(screen.getByText(/^1 等待处理$/)).toBeVisible();
+    await expect.element(screen.getByText("2 个主会话")).toBeVisible();
+    await expect.element(screen.getByText("1 个主会话")).toBeVisible();
+
+    await screen.getByText("2 个主会话").click();
+
+    const hidden = (name: RegExp) => screen.getByRole("button", { name, includeHidden: true });
+    await expect.element(hidden(/^atlas \/ dispatcher-qa · /)).not.toBeVisible();
+    await expect.element(hidden(/^atlas \/ dispatcher · /)).not.toBeVisible();
+    await expect.element(screen.getByRole("button", { name: /^harbor \/ dispatcher · / })).toBeVisible();
+    await expect.element(screen.getByRole("heading", { name: "dispatcher-qa", exact: true })).toBeVisible();
+  });
+
+  // session-workspace::US-002/AC-02
+  test.each([
+    { width: 1200, busyText: true, labelsAndTitles: true },
+    { width: 720, busyText: false, labelsAndTitles: true },
+    { width: 410, busyText: false, labelsAndTitles: false },
+  ])("at $width px shows each row's name, title and state as wide windows allow", async ({ width, busyText, labelsAndTitles }) => {
+    await page.viewport(width, 780);
+    backend({ sessions: workspace });
+    const screen = await showApp();
+    const row = (name: RegExp) => screen.getByRole("button", { name });
+    const idle = row(/^atlas \/ dispatcher · /);
+    const waiting = row(/^atlas \/ dispatcher-qa · /);
+    const busy = row(/^harbor \/ dispatcher · /);
+
+    await expect.element(idle.getByText("dispatcher", { exact: true })).toBeVisible();
+    await expect.element(idle.getByText("空闲")).not.toBeVisible();
+    await expectShown(busy.getByText("工作中"), busyText);
+    await expectShown(waiting.getByText("等你处理"), labelsAndTitles);
+    await expectShown(waiting.getByText("search-fix"), labelsAndTitles);
+    // The header keeps the selected session's state at every width.
+    await expect.element(screen.getByRole("main").getByText("空闲")).toBeVisible();
+  });
+
+  // session-workspace::US-002/AC-03
+  test("selecting a dispatcher shows its project, name and title and its terminal", async () => {
+    const rust = backend({ sessions: workspace });
+    const screen = await showApp();
+    await expect.poll(() => rust.calls("select_session").at(-1)?.id).toBe("$1");
+
+    await screen.getByRole("button", { name: /^harbor \/ dispatcher · / }).click();
+
+    await expect.element(screen.getByLabelText("当前会话位置")).toHaveTextContent("harbor /");
+    await expect.element(screen.getByRole("heading", { name: "dispatcher", exact: true })).toBeVisible();
+    await expect.element(screen.getByRole("main").getByText("发布调度")).toBeVisible();
+    await expect.poll(() => rust.calls("select_session").at(-1)?.id).toBe("$2");
+  });
+});
+
+describe("the terminal", () => {
+  // session-workspace::REQ-003/AC-01
+  test("opens a web link on ⌘-click and leaves a plain click to the session", async () => {
+    const rust = backend({ sessions: [atlasDispatcher] });
+    const screen = await showApp();
+    const terminal = screen.getByRole("region", { name: "终端" });
+    await expect.poll(() => rust.calls("select_session").length).toBeGreaterThan(0);
+    // The app's tmux server asks its terminal for mouse reports, as here.
+    const output = "\x1b[?1000h\x1b[?1002h\x1b[?1006hhttps://example.com/pr/12\r\n";
+    await emit("terminal-output", [...new TextEncoder().encode(output)]);
+    await expect.element(terminal.getByText("https://example.com/pr/12")).toBeVisible();
+    // The text takes no pointer events: the mouse acts on the terminal at the link's place, the start of the row
+    // xterm draws it in.
+    const rows = terminal.element().querySelector(".xterm-rows")?.children ?? [];
+    const row = [...rows].find((line) => line.textContent?.includes("https://example.com/pr/12"));
+    const frame = terminal.element().getBoundingClientRect();
+    const line = row?.getBoundingClientRect();
+    if (!line) throw new Error("the terminal drew no row with the link");
+    const onLink = { x: line.left - frame.left + 12, y: line.top - frame.top + line.height / 2 };
+
+    await terminal.click({ position: onLink });
+    await expect.poll(() => rust.calls("terminal_input").map((call) => call.data).join("")).toContain("\x1b[<0;");
+    expect(rust.calls("open_link")).toEqual([]);
+
+    await terminal.hover({ position: onLink });
+    // xterm finds the link under the mouse after the move, and shows it with a pointer.
+    await expect.poll(() => terminal.element().querySelector(".xterm-cursor-pointer")).not.toBeNull();
+    await terminal.click({ position: onLink, modifiers: ["Meta"] });
+    await expect.poll(() => rust.calls("open_link")).toEqual([{ url: "https://example.com/pr/12" }]);
+  });
+
+  // session-workspace::US-002/AC-03: a terminal larger than its frame would hide its last rows and columns.
+  test.each([
+    { width: 1200, height: 780 },
+    { width: 720, height: 600 },
+  ])("fits its rows and columns inside its frame at $width×$height", async ({ width, height }) => {
+    await page.viewport(width, height);
+    const rust = backend({ sessions: [atlasDispatcher] });
+    const screen = await showApp();
+    const frame = screen.getByRole("region", { name: "终端" });
+    await expect.poll(() => rust.calls("select_session").length).toBeGreaterThan(0);
+
+    const outer = frame.element().getBoundingClientRect();
+    // xterm draws its character grid in this element, sized to the rows and columns it was given.
+    const grid = frame.element().querySelector(".xterm-screen")?.getBoundingClientRect();
+
+    expect(grid?.height).toBeGreaterThan(0);
+    expect(grid?.bottom).toBeLessThanOrEqual(outer.bottom);
+    expect(grid?.right).toBeLessThanOrEqual(outer.right);
+  });
+
+  // session-workspace::US-002/AC-03
+  test("shows what the session prints and sends what is typed", async () => {
+    const rust = backend({ sessions: [atlasDispatcher] });
+    const screen = await showApp();
+    const terminal = screen.getByRole("region", { name: "终端" });
+    await expect.poll(() => rust.calls("select_session").length).toBeGreaterThan(0);
+
+    await emit("terminal-output", [...new TextEncoder().encode("hello from 调度\r\n")]);
+    await expect.element(terminal.getByText("hello from 调度")).toBeVisible();
+
+    await terminal.click();
+    await userEvent.keyboard("ls");
+    await expect.poll(() => rust.calls("terminal_input").map((call) => call.data).join("")).toBe("ls");
+  });
+});
