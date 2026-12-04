@@ -17,6 +17,25 @@ export type SessionEntry = {
   waitingFor?: string;
 };
 
+/**
+ * The variables in which the desktop app gives a dispatcher session it starts, beside the mark, its session name, the
+ * tmux program and the socket of the app's tmux server, in that order.
+ */
+export const APP_VARIABLES = ["CLAUDE_SESSION_POOL_DISPATCHER_NAME", "CLAUDE_SESSION_POOL_TMUX", "CLAUDE_SESSION_POOL_TMUX_SOCKET"] as const;
+
+/**
+ * What the values of `APP_VARIABLES`, in their order, say of a session that has the mark: with none of them (an empty
+ * text counts as none), the start-up command started it; with all of them, the desktop app did, and they name its
+ * session name and its tmux server; with only some, neither, so that its pool is neither the Terminal.app pool of its
+ * directory nor one without its tmux server (session-workspace::CON-002). The server and the mod judge it alike.
+ */
+export function appVariables(values: readonly (string | undefined)[]): { sessionName: string; tmux: string; socket: string } | "none" | "some" {
+  const [sessionName, tmux, socket] = values.map((value) => (value === "" ? undefined : value));
+  if (sessionName === undefined && tmux === undefined && socket === undefined) return "none";
+  if (sessionName === undefined || tmux === undefined || socket === undefined) return "some";
+  return { sessionName, tmux, socket };
+}
+
 /** claude-session-pool::CON-003/AC-01. */
 export const SLOT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 /** The form of a session ID (docs/specs/claude-session-pool-startup.md, "Session IDs"). */

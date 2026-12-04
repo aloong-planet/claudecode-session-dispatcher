@@ -14,7 +14,9 @@
  *
  * Gaps: two dispatcher sessions in the same directory (claude-session-pool-monitor, "Two dispatcher sessions") need two
  * mods sharing one home directory and one roster, which the fake engine does not set up; each mod keeps its own state,
- * reads its own transcript and reports to its own session.
+ * reads its own transcript and reports to its own session. Two dispatcher sessions the desktop app started in one
+ * directory are not driven either: their mods take the key of their files from `groupKey` in pool-rule.ts, whose result
+ * the server's roster test in claude-session-pool.test.ts checks against a hash computed by hand.
  */
 import { copyFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -101,6 +103,32 @@ describe("what a look takes", () => {
   });
 });
 
+// claude-session-pool::REQ-010/AC-02; docs/specs/session-workspace.md, "A dispatcher's roster"
+describe("a look in a dispatcher session the desktop app started", () => {
+  it("reads its own roster, finds each slot's session by the slot's session name, and writes its own look record", async () => {
+    const { mod, real, entry, lookRecord, lookRecordPath, stateDirectory, status } = await dispatcher(["w1", "w2"], { app: "atlas.d1" });
+    mod.listing.text = JSON.stringify([entry(501, "atlas.d1.w1", W1, "idle"), entry(502, "w2", W2, "busy"), entry(503, "atlas.d2.w2", W3, "busy")]);
+
+    await mod.look();
+
+    const seenAt = new Date(mod.time.now).toISOString();
+    expect(lookRecordPath.startsWith(join(stateDirectory, "group-states"))).toBe(true);
+    expect(lookRecord()).toEqual({ version: 1, directory: real, dispatcher: "atlas.d1", slots: [{ name: "w1", sessionId: W1, state: "idle", seenAt, worked: false }] });
+    expect(await status()).toBe(`w1: idle, session ${W1}\nw2: gone`);
+    expect(mod.writes.filter((path) => path.includes("/pool-states/"))).toEqual([]);
+  });
+
+  it("judges no slot when its roster file names another dispatcher session", async () => {
+    const { mod, real, roster } = await dispatcher(["w1"], { app: "atlas.d1" });
+    writeFileSync(roster.path, JSON.stringify({ version: 1, directory: real, dispatcher: "atlas.d2", slots: [{ name: "w1", origin: "adopted" }] }));
+    mod.listing.text = JSON.stringify([]);
+
+    await mod.look();
+
+    expect(mod.writes.filter((path) => path.includes("-states/"))).toEqual([]);
+  });
+});
+
 describe("which session the monitor runs in", () => {
   it("looks at no pool, and reports nothing, in a session that the start-up command did not start", async () => {
     const { mod, stateDirectory } = await dispatcher(["w1"]);
@@ -119,6 +147,10 @@ describe("which session the monitor runs in", () => {
     ["the hook record of its process names another session ID", (mod: Mod) => mod.wake.writeHookRecord(DISPATCHER_PID, OTHER_SESSION)],
     ["the start-up command's variable names another process than the hook record of its session ID", (mod: Mod) => (mod.variables.dispatcherPid = "4243")],
     ["the variable is not a process ID", (mod: Mod) => (mod.variables.dispatcherPid = "4242 ")],
+    [
+      "the desktop app's variables name its session name and not its tmux server",
+      (mod: Mod) => (mod.variables.app = { CLAUDE_SESSION_POOL_DISPATCHER_NAME: "atlas.d1" }),
+    ],
   ])("writes no look record and makes no report when %s", async (_, change) => {
     const { mod } = await dispatcher(["w1"]);
     mod.listing.text = JSON.stringify([]);
@@ -127,7 +159,7 @@ describe("which session the monitor runs in", () => {
     await mod.look();
 
     expect(mod.runs).toEqual([]);
-    expect(mod.writes.filter((path) => path.includes("/pool-states/"))).toEqual([]);
+    expect(mod.writes.filter((path) => /\/(pool|group)-states\//.test(path))).toEqual([]);
     expect(mod.prompts).toEqual([]);
   });
 
