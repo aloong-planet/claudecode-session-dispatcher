@@ -7,93 +7,40 @@ mod common;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use common::{wait_for, write_executable};
+use common::{TestWorkspace, wait_for};
 use session_workspace::dispatcher::Workspace;
 use session_workspace::terminal::Terminal;
-use session_workspace::tmux::Tmux;
 
 const WAIT: Duration = Duration::from_secs(10);
-
-/// A workspace on a tmux server of its own, which is shut down when the test ends.
-struct TestWorkspace {
-    workspace: Workspace,
-    tmux: Tmux,
-    tmux_bin: PathBuf,
-    socket: String,
-    dir: tempfile::TempDir,
-}
-
-impl TestWorkspace {
-    /// `claude` is the stand-in's script body; it runs in place of Claude Code.
-    fn new(claude: &str) -> TestWorkspace {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let dir = tempfile::tempdir().unwrap();
-        let bin = dir.path().join("bin");
-        fs::create_dir(&bin).unwrap();
-        write_executable(&bin.join("claude"), claude);
-        // Stands in for the owner's login shell: drops the login and interactive flags and runs the rest with sh.
-        write_executable(
-            &bin.join("login-shell"),
-            "#!/bin/sh\nshift 2\nexec /bin/sh \"$@\"\n",
-        );
-        let socket = format!(
-            "session-workspace-test-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        );
-        let path = std::env::var_os("PATH").unwrap();
-        let tmux_bin = std::env::split_paths(&path)
-            .map(|dir| dir.join("tmux"))
-            .find(|bin| bin.is_file())
-            .expect("tmux on PATH");
-        let tmux = Tmux::new(tmux_bin.clone(), socket.clone(), path);
-        let workspace = Workspace::new(
-            tmux.clone(),
-            bin.join("login-shell"),
-            bin.join("claude"),
-            PathBuf::from("git"),
-        );
-        TestWorkspace {
-            workspace,
-            tmux,
-            tmux_bin,
-            socket,
-            dir,
-        }
-    }
-
-    fn folder(&self, name: &str) -> PathBuf {
-        let folder = self.dir.path().join(name);
-        fs::create_dir(&folder).unwrap();
-        fs::canonicalize(folder).unwrap()
-    }
-}
-
-impl Drop for TestWorkspace {
-    fn drop(&mut self) {
-        let tmux = |args: &[&str]| {
-            Command::new(&self.tmux_bin)
-                .args(["-L", &self.socket])
-                .args(args)
-                .output()
-        };
-        let socket_path = tmux(&["display-message", "-p", "#{socket_path}"]).ok();
-        let _ = tmux(&["kill-server"]);
-        // tmux leaves the socket file behind.
-        if let Some(output) = socket_path {
-            let _ = fs::remove_file(String::from_utf8_lossy(&output.stdout).trim_end());
-        }
-    }
-}
 
 fn read(path: &Path) -> Option<String> {
     fs::read_to_string(path).ok()
 }
+
+/// Each listed dispatcher as its project's name and key, its own name and its folder.
+fn listed(workspace: &Workspace) -> Vec<(String, PathBuf, String, PathBuf)> {
+    let mut listed: Vec<_> = workspace
+        .dispatchers()
+        .unwrap()
+        .into_iter()
+        .map(|dispatcher| {
+            (
+                dispatcher.project,
+                dispatcher.project_key,
+                dispatcher.name,
+                dispatcher.folder,
+            )
+        })
+        .collect();
+    listed.sort();
+    listed
+}
+
+/// A stand-in for Claude Code that records its arguments in `.claude-args` of its folder, one per line.
+const RECORDS_ITS_ARGUMENTS: &str = "#!/bin/sh\n{ for arg; do echo \"$arg\"; done; } > .claude-args.tmp && mv .claude-args.tmp .claude-args\nexec cat\n";
 
 // session-workspace::US-001/AC-05
 #[test]
@@ -220,5 +167,112 @@ fn typing_reaches_only_the_selected_dispatcher_and_switching_submits_nothing() {
     assert_eq!(
         read(&alpha.join("received")).unwrap(),
         "got:alpha\ngot:after\n"
+    );
+}
+
+// session-workspace::REQ-001/AC-01, session-workspace::REQ-001/AC-03, session-workspace::REQ-002/AC-03
+#[test]
+fn a_project_named_like_another_is_numbered_and_its_worktrees_join_it_under_that_name() {
+    let test = TestWorkspace::new(RECORDS_ITS_ARGUMENTS);
+    let [play, work, worktree] = test.two_atlases();
+
+    for (folder, name) in [
+        (&play, "dispatcher"),
+        (&work, "dispatcher"),
+        (&worktree, "lead"),
+    ] {
+        test.workspace.start_dispatcher(folder, name).unwrap();
+    }
+
+    let arguments = |folder: &Path| {
+        wait_for(WAIT, "the stand-in to start", || {
+            read(&folder.join(".claude-args"))
+        })
+    };
+    assert_eq!(arguments(&work), "-n\natlas-2.dispatcher\n");
+    assert_eq!(arguments(&worktree), "-n\natlas-2.lead\n");
+    let mut expected = vec![
+        (
+            "atlas".to_string(),
+            play.clone(),
+            "dispatcher".to_string(),
+            play.clone(),
+        ),
+        (
+            "atlas-2".to_string(),
+            work.clone(),
+            "dispatcher".to_string(),
+            work.clone(),
+        ),
+        (
+            "atlas-2".to_string(),
+            work.clone(),
+            "lead".to_string(),
+            worktree.clone(),
+        ),
+    ];
+    expected.sort();
+    assert_eq!(listed(&test.workspace), expected);
+}
+
+// session-workspace::US-001/AC-03
+#[test]
+fn a_name_another_dispatcher_of_the_project_has_is_refused_from_any_of_its_worktrees() {
+    let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
+    let [play, work, worktree] = test.two_atlases();
+    test.workspace
+        .start_dispatcher(&play, "dispatcher")
+        .unwrap();
+    test.workspace
+        .start_dispatcher(&work, "dispatcher")
+        .unwrap();
+
+    let refused = test.workspace.start_dispatcher(&worktree, "dispatcher");
+
+    assert_eq!(
+        refused,
+        Err("atlas-2 已有名为 dispatcher 的主会话。".to_string())
+    );
+    assert_eq!(test.workspace.dispatchers().unwrap().len(), 2);
+}
+
+// session-workspace::REQ-001/AC-03
+#[test]
+fn a_numbered_project_keeps_its_name_after_the_other_one_leaves_and_the_app_is_reopened() {
+    let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
+    let [play, work, worktree] = test.two_atlases();
+    let first = test
+        .workspace
+        .start_dispatcher(&play, "dispatcher")
+        .unwrap();
+    test.workspace
+        .start_dispatcher(&work, "dispatcher")
+        .unwrap();
+    test.end(&first);
+
+    let reopened = test.reopened();
+
+    assert_eq!(
+        listed(&reopened),
+        [(
+            "atlas-2".to_string(),
+            work.clone(),
+            "dispatcher".to_string(),
+            work.clone()
+        )]
+    );
+    let joining = reopened.place(&worktree).unwrap();
+    assert_eq!(
+        (joining.project.name.as_str(), joining.joins),
+        ("atlas-2", true)
+    );
+    let returning = reopened.place(&play).unwrap();
+    assert_eq!(
+        (
+            returning.project.name.as_str(),
+            returning.joins,
+            returning.renamed_from
+        ),
+        ("atlas", false, None)
     );
 }

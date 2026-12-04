@@ -76,6 +76,9 @@
 .swdesk-brandrow { display: flex; align-items: center; gap: 9px; margin-bottom: 5px; }
 .swdesk-brandrow h1 { font-size: 15px; font-weight: 650; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .swdesk-meta { margin-left: auto; flex: none; font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; background: var(--card); }
+/* The new-dispatcher button is the kit's 22 px ghost icon button, so the title row keeps its height. While the creation
+   card is open it is marked by the card colour and a ring inside its box, which hovering does not give it. */
+.swdesk-add[aria-expanded="true"] { background: var(--card); color: var(--purple); box-shadow: inset 0 0 0 1px var(--line); }
 .swdesk-summary { display: flex; gap: 10px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .swdesk-summary b { color: var(--ink); font-weight: 650; }
 .swdesk-summary [data-alert="true"], .swdesk-summary [data-alert="true"] b { color: var(--amber); }
@@ -154,6 +157,7 @@
   .swdesk-railbtn { width: 32px; height: 32px; }
   .swdesk-top { padding: 10px 10px 8px; }
   .swdesk-meta { display: none; }
+  .swdesk-add { margin-left: auto; }
   .swdesk-projects { padding: 4px 4px 12px; }
   .swdesk-row { gap: 0 7px; padding: 6px 6px 6px 7px; }
   .swdesk-row .swdesk-pill[data-s="busy"] { display: none; }

@@ -17,21 +17,20 @@ import {
   type Session,
   type TerminalSize,
 } from "./backend.ts";
-import { checkName } from "./dispatcherName.ts";
-import { FolderIcon, SearchIcon, SettingsIcon, WorkspaceIcon } from "./icons.tsx";
+import { checkName, prefilledName } from "./dispatcherName.ts";
+import { FolderIcon, PlusIcon, SearchIcon, SettingsIcon, WorkspaceIcon } from "./icons.tsx";
 import { rosterProjects, shownState, stateLabels, workspaceCounts } from "./roster.ts";
 import { TerminalView } from "./TerminalView.tsx";
 
 /** How often the window asks for the workspace's sessions and their states. */
 const REFRESH_MS = 2000;
 
-/** The name a project's first dispatcher is given (session-workspace::US-001/AC-01). */
-const FIRST_DISPATCHER = "dispatcher";
-
 export function App() {
   // Undefined until the first snapshot arrives, so that a workspace with sessions never flashes the creation card.
   const [sessions, setSessions] = useState<Session[]>();
   const [selected, setSelected] = useState<string | null>(null);
+  // Whether the owner opened the creation card over the selected session.
+  const [creating, setCreating] = useState(false);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const sizeRef = useRef<TerminalSize>({ cols: 80, rows: 24 });
 
@@ -56,6 +55,9 @@ export function App() {
   const active =
     sessions.find((session) => session.id === selected) ?? projects[0]?.dispatchers[0] ?? null;
 
+  // The card takes the terminal area while the owner creates a dispatcher, and always in a workspace without sessions
+  // (session-workspace::US-001/AC-05).
+  const showCard = creating || !active;
   const counts = workspaceCounts(sessions);
   const roster = (
     <>
@@ -63,6 +65,17 @@ export function App() {
         <div className="swdesk-brandrow">
           <h1>会话工作区</h1>
           <span className="swdesk-meta">本机会话</span>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="swdesk-add"
+            aria-label="新建主会话"
+            title="新建主会话"
+            aria-expanded={showCard}
+            onClick={() => setCreating(true)}
+          >
+            <PlusIcon size={14} />
+          </Button>
         </div>
         <span className="swdesk-summary">
           <span data-alert="false">
@@ -105,8 +118,11 @@ export function App() {
                   <SessionRow
                     project={project.name}
                     session={session}
-                    selected={session.id === active?.id}
-                    onSelect={() => setSelected(session.id)}
+                    selected={!showCard && session.id === active?.id}
+                    onSelect={() => {
+                      setSelected(session.id);
+                      setCreating(false);
+                    }}
                   />
                 </div>
               ))}
@@ -117,19 +133,22 @@ export function App() {
     </>
   );
 
-  const detail = active ? (
+  const detail = showCard ? (
+    <CreateCard
+      sessions={sessions}
+      sizeRef={sizeRef}
+      onCancel={active ? () => setCreating(false) : undefined}
+      onStarted={async (id) => {
+        await refresh();
+        setSelected(id);
+        setCreating(false);
+      }}
+    />
+  ) : (
     <>
       <SessionHeader session={active} />
       <TerminalView sessionId={active.id} sizeRef={sizeRef} />
     </>
-  ) : (
-    <CreateCard
-      sizeRef={sizeRef}
-      onStarted={async (id) => {
-        await refresh();
-        setSelected(id);
-      }}
-    />
   );
 
   return <Shell roster={roster} detail={detail} />;
@@ -223,38 +242,74 @@ function SessionHeader({ session }: { session: Session }) {
 
 const projectKinds: Record<Project["kind"], string> = { git: "Git 仓库", plain: "普通文件夹" };
 
+/** What the card says of the project a chosen folder belongs to (session-workspace::US-001/AC-06). */
+function projectKind(project: Project): string {
+  if (project.joins) return project.kind === "git" ? "加入已有项目（同一 Git 仓库）" : "加入已有项目";
+  if (project.renamedFrom !== null) return `已有另一个 ${project.renamedFrom}，自动编号`;
+  return projectKinds[project.kind];
+}
+
 /**
  * The creation card (session-workspace::US-001/AC-05, AC-06): the owner chooses a folder, sees the project it belongs
  * to, confirms or types the dispatcher's name, and starts it there. In an empty workspace it is the only way on, so it
  * has no Cancel.
  */
 function CreateCard({
+  sessions,
   sizeRef,
+  onCancel,
   onStarted,
 }: {
+  sessions: readonly Session[];
   sizeRef: RefObject<TerminalSize>;
+  onCancel: (() => void) | undefined;
   onStarted: (id: string) => Promise<void>;
 }) {
-  const [folder, setFolder] = useState<{ path: string; project: Project } | null>(null);
-  const [name, setName] = useState(FIRST_DISPATCHER);
+  // The chosen folder, its project and the roster's projects it was placed among.
+  const [folder, setFolder] = useState<{ path: string; project: Project; roster: string } | null>(null);
+  // How many times a folder was chosen, so that each choice offers its name selected.
+  const [chosen, setChosen] = useState(0);
+  const [name, setName] = useState("");
   const [starting, setStarting] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const nameField = useRef<HTMLInputElement>(null);
-  const checked = checkName(name);
+  const taken = (project: Project) =>
+    sessions.filter((session) => session.projectKey === project.key).map((session) => session.name);
+  const checked = folder ? checkName(name, folder.project.name, taken(folder.project)) : checkName(name, "", []);
+  // The roster's projects, which decide the project a folder is placed in (session-workspace::REQ-001/AC-03).
+  const roster = [...new Set(sessions.map((session) => `${session.projectKey}\t${session.project}`))].sort().join("\n");
 
   // A chosen folder offers its prefilled name selected, to confirm with Return or type over.
   useEffect(() => {
     nameField.current?.focus();
     nameField.current?.select();
-  }, [folder]);
+  }, [chosen]);
+
+  // Once the roster's projects change, the chosen folder may go elsewhere at Start: a project it joined has left, or the
+  // one it was numbered for. The card shows where it would go now, and keeps what it shows when that cannot be found.
+  useEffect(() => {
+    if (!folder || folder.roster === roster) return;
+    const { path } = folder;
+    let current = true;
+    resolveFolder(path).then(
+      (project) => {
+        if (current) setFolder((shown) => (shown?.path === path ? { path, project, roster } : shown));
+      },
+      (error: unknown) => console.error("Placing the chosen folder again failed:", error),
+    );
+    return () => {
+      current = false;
+    };
+  }, [folder, roster]);
 
   async function choose() {
     const path = await chooseFolder();
     if (path === null) return;
     setFailure(null);
     const project = await resolveFolder(path);
-    setName(FIRST_DISPATCHER);
-    setFolder({ path, project });
+    setName(prefilledName(taken(project)));
+    setFolder({ path, project, roster });
+    setChosen((count) => count + 1);
   }
 
   async function start() {
@@ -297,7 +352,7 @@ function CreateCard({
           </div>
           {folder && (
             <p className="swdesk-help">
-              项目：<b>{folder.project.name}</b> · {projectKinds[folder.project.kind]}
+              项目：<b>{folder.project.name}</b> · {projectKind(folder.project)}
             </p>
           )}
         </div>
@@ -316,6 +371,7 @@ function CreateCard({
         )}
         {failure && <p className="swdesk-error">{failure}</p>}
         <div className="swdesk-actions">
+          {onCancel && <Button onClick={onCancel}>取消</Button>}
           <Button
             variant="primary"
             disabled={!folder || checked.name === undefined || starting}

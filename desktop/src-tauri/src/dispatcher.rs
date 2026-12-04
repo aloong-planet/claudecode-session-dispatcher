@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use crate::project::resolve_project;
+use crate::project::{Placement, place, resolve_project};
 use crate::tmux::Tmux;
 
 /// tmux user options holding what the app knows about a session.
@@ -50,9 +50,30 @@ impl Workspace {
         }
     }
 
-    /// Starts a dispatcher named `name` in `folder` and returns its id.
+    /// Where a dispatcher started in `folder` would go on the roster of the running dispatchers.
+    pub fn place(&self, folder: &Path) -> Result<Placement, String> {
+        Ok(self.place_among(folder, &self.dispatchers()?))
+    }
+
+    fn place_among(&self, folder: &Path, running: &[Dispatcher]) -> Placement {
+        let roster: Vec<(PathBuf, String)> = running
+            .iter()
+            .map(|dispatcher| (dispatcher.project_key.clone(), dispatcher.project.clone()))
+            .collect();
+        place(resolve_project(&self.git, folder), &roster)
+    }
+
+    /// Starts a dispatcher named `name` in `folder` and returns its id. A name another dispatcher of the same project
+    /// has is refused before anything starts (session-workspace::US-001/AC-03).
     pub fn start_dispatcher(&self, folder: &Path, name: &str) -> Result<String, String> {
-        let project = resolve_project(&self.git, folder);
+        let running = self.dispatchers()?;
+        let project = self.place_among(folder, &running).project;
+        if running
+            .iter()
+            .any(|dispatcher| dispatcher.project_key == project.key && dispatcher.name == name)
+        {
+            return Err(format!("{} 已有名为 {name} 的主会话。", project.name));
+        }
         let mut command: Vec<OsString> = vec![
             // Through the owner's login shell, so that Claude Code sees the environment a Terminal window would give it;
             // the shell then replaces itself with Claude Code.

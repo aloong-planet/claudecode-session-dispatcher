@@ -71,3 +71,13 @@ export function SettingsIcon({ size }: IconProps) {
     </Icon>
   );
 }
+
+/** Lucide `plus`. */
+export function PlusIcon({ size }: IconProps) {
+  return (
+    <Icon size={size}>
+      <path d="M5 12h14" />
+      <path d="M12 5v14" />
+    </Icon>
+  );
+}

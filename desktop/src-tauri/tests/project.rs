@@ -3,25 +3,13 @@
 //! Gap: a repository folder whose path holds a line break is taken for a plain folder, as Git answers one path per
 //! line; no case covers it.
 
+mod common;
+
 use std::fs;
-use std::path::Path;
-use std::process::Command;
+use std::path::{Path, PathBuf};
 
-use session_workspace::project::{Project, ProjectKind, resolve_project};
-
-const GIT: &str = "git";
-
-fn git(dir: &Path, args: &[&str]) {
-    let status = Command::new(GIT)
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .status()
-        .unwrap();
-    assert!(status.success(), "git {args:?} failed");
-}
+use common::{GIT, git, repository};
+use session_workspace::project::{Placement, Project, ProjectKind, place, resolve_project};
 
 // session-workspace::REQ-001/AC-02
 #[test]
@@ -48,22 +36,7 @@ fn a_folder_outside_git_is_its_own_project_and_stays_without_git() {
 fn every_worktree_of_a_repository_belongs_to_the_project_named_after_its_main_checkout() {
     let dir = tempfile::tempdir().unwrap();
     let atlas = dir.path().join("atlas");
-    fs::create_dir(&atlas).unwrap();
-    git(&atlas, &["init", "-q", "-b", "main"]);
-    git(
-        &atlas,
-        &[
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@example.invalid",
-            "commit",
-            "-q",
-            "--allow-empty",
-            "-m",
-            "start",
-        ],
-    );
+    repository(&atlas, &[]);
     let worktree = dir.path().join("wt").join("search-fix");
     git(
         &atlas,
@@ -98,24 +71,6 @@ fn every_worktree_of_a_repository_belongs_to_the_project_named_after_its_main_ch
 #[test]
 fn a_repository_whose_git_directory_is_kept_elsewhere_is_named_after_its_own_checkout() {
     let dir = tempfile::tempdir().unwrap();
-    let repository = |path: &Path, init: &[&str]| {
-        fs::create_dir_all(path).unwrap();
-        git(path, &[&["init", "-q", "-b", "main"], init].concat());
-        git(
-            path,
-            &[
-                "-c",
-                "user.name=t",
-                "-c",
-                "user.email=t@example.invalid",
-                "commit",
-                "-q",
-                "--allow-empty",
-                "-m",
-                "start",
-            ],
-        );
-    };
     let atlas = dir.path().join("atlas");
     repository(&atlas, &[]);
     for (name, origin) in [
@@ -170,6 +125,66 @@ fn a_repository_whose_git_directory_is_kept_elsewhere_is_named_after_its_own_che
             },
             "resolved from {}",
             folder.display()
+        );
+    }
+}
+
+// session-workspace::REQ-001/AC-01, session-workspace::REQ-001/AC-03
+#[test]
+fn a_project_keeps_its_roster_name_and_a_new_one_is_numbered_past_the_names_taken() {
+    let atlas = || Project {
+        name: "atlas".into(),
+        key: PathBuf::from("/work/atlas"),
+        kind: ProjectKind::Git,
+    };
+    let on_roster = |entries: &[(&str, &str)]| -> Vec<(PathBuf, String)> {
+        entries
+            .iter()
+            .map(|(key, name)| (PathBuf::from(key), name.to_string()))
+            .collect()
+    };
+    /// The roster by key and name, then the name, whether it joins and the name it is numbered for.
+    type Case = (
+        &'static [(&'static str, &'static str)],
+        &'static str,
+        bool,
+        Option<&'static str>,
+    );
+    let cases: [Case; 5] = [
+        (&[("/play/notes", "notes")], "atlas", false, None),
+        (
+            &[("/play/atlas", "atlas"), ("/work/atlas", "atlas-2")],
+            "atlas-2",
+            true,
+            None,
+        ),
+        (&[("/play/atlas", "atlas")], "atlas-2", false, Some("atlas")),
+        (
+            &[("/play/atlas", "atlas"), ("/old/atlas", "atlas-2")],
+            "atlas-3",
+            false,
+            Some("atlas"),
+        ),
+        (
+            &[("/play/atlas", "atlas"), ("/old/atlas", "atlas-3")],
+            "atlas-2",
+            false,
+            Some("atlas"),
+        ),
+    ];
+
+    for (roster, name, joins, renamed_from) in cases {
+        assert_eq!(
+            place(atlas(), &on_roster(roster)),
+            Placement {
+                project: Project {
+                    name: name.into(),
+                    ..atlas()
+                },
+                joins,
+                renamed_from: renamed_from.map(String::from),
+            },
+            "on a roster of {roster:?}"
         );
     }
 }
