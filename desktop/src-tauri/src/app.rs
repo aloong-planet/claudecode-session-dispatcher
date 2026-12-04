@@ -25,6 +25,8 @@ struct Tools {
     tmux: Tmux,
     claude: PathBuf,
     transcripts: Transcripts,
+    /// `~/.claude-session-pool`, where the plugin's server keeps the dispatchers' rosters.
+    pool_state: PathBuf,
 }
 
 pub struct AppState {
@@ -90,6 +92,7 @@ fn find_tools(plugin_dir: &std::path::Path) -> Result<Tools, String> {
         tmux,
         claude,
         transcripts: Transcripts::new(home.join(".claude").join("projects")),
+        pool_state: home.join(".claude-session-pool"),
     })
 }
 
@@ -116,8 +119,15 @@ fn login_shell() -> PathBuf {
 pub fn workspace_snapshot(state: State<'_, AppState>) -> Result<Vec<SessionView>, String> {
     let tools = state.tools()?;
     let dispatchers = tools.workspace.dispatchers()?;
+    let panes = tools.workspace.panes()?;
     let agents = Agents::read(&tools.claude)?;
-    Ok(session_views(dispatchers, &agents, &tools.transcripts))
+    Ok(session_views(
+        dispatchers,
+        &panes,
+        &agents,
+        &tools.transcripts,
+        &tools.pool_state,
+    ))
 }
 
 #[tauri::command(async)]

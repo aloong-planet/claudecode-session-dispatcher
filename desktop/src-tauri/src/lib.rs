@@ -1,5 +1,6 @@
 mod app;
 pub mod dispatcher;
+pub mod group;
 pub mod links;
 pub mod plugin;
 pub mod project;

@@ -40,6 +40,17 @@ pub struct Dispatcher {
     pub created: u64,
 }
 
+/// A session of the app's tmux server, whichever program runs in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pane {
+    /// The tmux session's id.
+    pub id: String,
+    /// The process running in its terminal.
+    pub pid: Option<u32>,
+    /// When it started, in seconds since the epoch.
+    pub created: u64,
+}
+
 pub struct Workspace {
     tmux: Tmux,
     login_shell: PathBuf,
@@ -133,6 +144,24 @@ impl Workspace {
             ],
             &command,
         )
+    }
+
+    /// Every session the app's server is running, the workers that the plugin's server opened in it included.
+    pub fn panes(&self) -> Result<Vec<Pane>, String> {
+        let rows =
+            self.tmux
+                .list_sessions(&["#{session_id}", "#{pane_pid}", "#{session_created}"])?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|row| match row.as_slice() {
+                [id, pid, created] => Some(Pane {
+                    id: id.clone(),
+                    pid: pid.parse().ok(),
+                    created: created.parse().unwrap_or(0),
+                }),
+                _ => None,
+            })
+            .collect())
     }
 
     /// Every dispatcher the app's server is running.
