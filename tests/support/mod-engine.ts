@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSyn
 import { dirname, join } from "node:path";
 import { register } from "../../plugin/hooks/register.ts";
 import { WakeState } from "../../src/wake.ts";
+import { declaredDefaults } from "./plugin-processes.ts";
 import { SESSION } from "./sessions.ts";
 import { temporaryDirectory } from "./temporary.ts";
 
@@ -77,9 +78,15 @@ export const settle = async () => {
 /**
  * A session with the mod registered in it, and the events Claude Code tells a mod of. `told` is whether the mod was told
  * that the session started; `registerFails`, whether Claude Code refuses the mod's tool; `homeKnown`, whether the
- * mod can learn the user's home directory.
+ * mod can learn the user's home directory; `options`, the values of the plugin's options stored in the settings.
  */
-export async function modSetup({ interactive = true, told = true, registerFails = false, homeKnown = true } = {}) {
+export async function modSetup({
+  interactive = true,
+  told = true,
+  registerFails = false,
+  homeKnown = true,
+  options = {},
+}: { interactive?: boolean; told?: boolean; registerFails?: boolean; homeKnown?: boolean; options?: Record<string, unknown> } = {}) {
   /**
    * The environment variable the start-up command leaves in a dispatcher session's environment
    * (`CLAUDE_SESSION_POOL_DISPATCHER_PID`); unset in any other session.
@@ -93,7 +100,9 @@ export async function modSetup({ interactive = true, told = true, registerFails 
     if (event === "tool.describe") describers.push({ tool: (rest[0] as { tool?: unknown } | undefined)?.tool, hook });
     else hooks.set(event, hook);
   };
-  register(on);
+  // The plugin's options as Claude Code loads the mod with them: the stored values over the declared defaults.
+  let loadedWith = { ...declaredDefaults, ...options };
+  register(on, loadedWith);
   /** `idFails`: Claude Code does not give the mod the session's ID. */
   const session = { id: SESSION, idFails: false };
   // The user's home directory, where the server keeps its wake requests; `wake` is how the server leaves one.
@@ -353,11 +362,15 @@ export async function modSetup({ interactive = true, told = true, registerFails 
         await settle();
       }
     },
-    /** Claude Code loads the mod again, as when a file of the plugin is saved: the earlier timers stop and the mod is started anew. */
-    reload: async () => {
+    /**
+     * Claude Code loads the mod again, as when a file of the plugin is saved, or, given `stored`, when the plugin's options
+     * are changed in `/config`: the earlier timers stop and the mod is started anew.
+     */
+    reload: async (stored?: Record<string, unknown>) => {
       intervals.length = 0;
       describers.length = 0;
-      register(on);
+      if (stored !== undefined) loadedWith = { ...declaredDefaults, ...stored };
+      register(on, loadedWith);
       await start();
     },
     tools,

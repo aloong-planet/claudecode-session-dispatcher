@@ -22,12 +22,23 @@ export const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8"))
 export const manifest = readJson(join(pluginDirectory, ".claude-plugin", "plugin.json")) as {
   name: string;
   mcpServers: Record<string, Program & { alwaysLoad?: boolean; timeout?: number }>;
+  userConfig: Record<string, { default?: unknown }>;
 };
+/** The plugin's options as Claude Code fills them in when none is stored: each option's declared default. */
+export const declaredDefaults: Record<string, unknown> = Object.fromEntries(Object.entries(manifest.userConfig).map(([key, field]) => [key, field.default]));
 export const hooksFile = readJson(join(pluginDirectory, "hooks", "hooks.json")) as { modules: string[]; hooks: Record<string, HookGroup[]> };
 export const declaredHooks = hooksFile.hooks;
 
-/** The arguments Claude Code runs a declared program with: it puts the plugin's directory where the declaration names it. */
-const argumentsOf = (program: Program) => program.args.map((argument) => argument.replaceAll("${CLAUDE_PLUGIN_ROOT}", pluginDirectory));
+/**
+ * The arguments Claude Code runs a declared program with: it puts the plugin's directory where the declaration names it,
+ * and the value of an option, stored or else its default, written as text, where the declaration names that option.
+ */
+const argumentsOf = (program: Program, stored: Record<string, unknown> = {}) =>
+  program.args.map((argument) =>
+    argument
+      .replaceAll("${CLAUDE_PLUGIN_ROOT}", pluginDirectory)
+      .replace(/\$\{user_config\.(\w+)\}/g, (_, key: string) => String({ ...declaredDefaults, ...stored }[key])),
+  );
 
 /** The variable in which the start-up command leaves the process ID of the session it starts. */
 export const MARK = "CLAUDE_SESSION_POOL_DISPATCHER_PID";
@@ -57,10 +68,17 @@ export function standIns(sessions: unknown[], scripts: { osascript?: string } = 
   return { directory, path: `${directory}:${dirname(process.execPath)}:/usr/bin:/bin`, claudeRuns: () => runsLogged(log) };
 }
 
-/** Starts the server as the plugin declares it. The declaration's `node` is the one that runs these tests. */
-export async function withServer<T>(options: { cwd: string; env: Record<string, string> }, use: (client: Client) => Promise<T>): Promise<T> {
+/**
+ * Starts the server as the plugin declares it, with the values of the plugin's options stored in `options`; or, given
+ * `args`, with those arguments instead, as something other than the plugin starts it. The declaration's `node` is the
+ * one that runs these tests.
+ */
+export async function withServer<T>(
+  { options, args, ...spawned }: { cwd: string; env: Record<string, string>; options?: Record<string, unknown>; args?: string[] },
+  use: (client: Client) => Promise<T>,
+): Promise<T> {
   const client = new Client({ name: "test", version: "0" });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: argumentsOf(manifest.mcpServers.pool!), stderr: "pipe", ...options }));
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: args ?? argumentsOf(manifest.mcpServers.pool!, options), stderr: "pipe", ...spawned }));
   try {
     return await use(client);
   } finally {

@@ -67,7 +67,7 @@ A session sees each tool as `mcp__plugin_cc-session-pool_pool__<tool>`, except `
 
 | Tool | Offered to | What it does |
 |---|---|---|
-| `compact_self` | every session | Requires at least 300,000 input tokens in the latest model request. On acceptance, compacts the session's conversation when the turn ends and wakes the session afterwards. |
+| `compact_self` | every session | Requires at least the floor in input tokens in the latest model request: 300,000 unless you set it otherwise (see [When a session compacts](#when-a-session-compacts)). On acceptance, compacts the session's conversation when the turn ends and wakes the session afterwards. |
 | `context_usage` | every session in which the plugin's mod runs, interactive or not, unless Claude Code refuses the mod's tool | Reports the size of the session's own context: the input tokens of its latest model request, the context window of its model, and the share of the window they fill. |
 | `init`, `open` | the dispatcher session | Open worker sessions in new Terminal windows, in the pool's directory, and add them to the roster. |
 | `adopt` | the dispatcher session | Adds a session you opened by hand to the roster. |
@@ -166,7 +166,13 @@ Write each of these decisions, with its reason, into the pull request's descript
 
 ## When a session compacts
 
-Both handlers for `compact_self` check the latest model request's input tokens (uncached, cache-written and cache-read combined). Below 300,000, or when the count is unavailable, the tool refuses the request before scheduling compaction, typing `/compact` or arranging a wake. Exactly 300,000 passes the size check.
+Both handlers for `compact_self` check the latest model request's input tokens (uncached, cache-written and cache-read combined) against a floor. Below the floor, or when the count is unavailable, the tool refuses the request before scheduling compaction, typing `/compact` or arranging a wake, and its error states the floor. A count equal to the floor passes the size check.
+
+The floor is the plugin's option `compact_self_min_input_tokens`: a whole number from 200,000 to 1,000,000, by default 300,000. Set it in `/config`, which shows the option as a row, or at installation with `claude plugin install cc-session-pool@cc-session-pool --config compact_self_min_input_tokens=<value>`. Both refuse a number outside the range.
+
+- **After a change.** Where the plugin's mod runs, the next call is checked against the new value. The description of `compact_self` states the floor the plugin's server was started with, and the server takes a new value only when it starts again, as it does when the session restarts. Restart the session after a change. A conversation the restarted session resumes keeps the description it was already sent until it compacts.
+- **A value that is not valid.** While the option holds a number that is not whole or lies outside the range, every call is refused with an error that names the option, the value and the valid range; the default is not used instead. `/config` and `--config` do not check that a number is whole. A value outside the range can only be written into the settings by hand, and it also keeps Claude Code from loading the plugin's mod, so `context_usage` and the rest of the mod's work are gone until the value is corrected.
+- **No value.** Settings that hold an empty text for the option hold no value, and a server started by something other than the plugin gets none; both hold the default.
 
 Two different things compact a conversation.
 
@@ -214,7 +220,7 @@ A subagent never calls `compact_self`: where the call is not refused, it compact
 not the subagent.
 ```
 
-One user's measurements over 30 days found that a compaction below 200,000 tokens, with 20 to 50 requests still to go, cost more than it saved. The plugin's floor and this example's threshold sit higher, at 300,000.
+One user's measurements over 30 days found that a compaction below 200,000 tokens, with 20 to 50 requests still to go, cost more than it saved. This example's threshold and the floor's default sit higher, at 300,000. A floor set above the threshold in your rules refuses the calls they make between the two.
 
 ## Development
 

@@ -42,7 +42,7 @@
 // clear order uses (the watch paths of classic.SessionStart, classic.FileChanged and $.command.run) was measured on 2.1.327.
 
 import { callReturned, callStarted, loadActivity, lookAtActivity, newActivity, turnEnded, turnStarted, writeActivity, type Activity } from "./activity.ts";
-import { compactionRefusal } from "./compaction-limit.ts";
+import { FLOOR_OPTION, compactionRefusal, floorOf, optionRefusal, type Floor } from "./compaction-limit.ts";
 import { entriesWrittenAfter, lookAtPool, newPoolLook, recordPool, slotsActedOn, takePoolDirectory, type PoolEngine, type PoolLook } from "./pool-look.ts";
 import { actingEnds, actingNow, actingStarts, judgePool, monitorReport, newMonitor, type Monitor, type MonitorEngine } from "./pool-monitor.ts";
 import { lookAtSubagents, reportText, type Watch, type WatchEngine } from "./subagent-watch.ts";
@@ -136,6 +136,8 @@ const reasonOf = (reported: string): string => reported.replace(/^.*\$\.session\
 
 /** What the mod keeps for the session it runs in, in the memory of the session's process. */
 type State = {
+  /** The floor of the size check, from the value of the plugin's option that Claude Code loaded the mod with (claude-session-pool-compact-self::US-003/AC-05). */
+  floor: Floor;
   isInteractive: boolean;
   isTurnRunning: boolean;
   request: Request | undefined;
@@ -323,7 +325,7 @@ async function trackCall($: Engine, state: State, e: ToolCall, next: (e: ToolCal
 async function answerCall($: Engine, state: State, e: ToolCall, next: (e: ToolCall) => Promise<unknown>): Promise<unknown> {
   if (e.tool === USAGE_TOOL) return e.agentId === undefined ? contextUsage($) : { deny: USAGE_SUBAGENT_REFUSAL };
   if (e.tool !== TOOL || !state.isInteractive) return next(e);
-  if (e.agentId !== undefined) return { deny: SUBAGENT_REFUSAL };
+  if (e.agentId !== undefined) return { deny: optionRefusal(state.floor) ?? SUBAGENT_REFUSAL };
   let sessionId: string;
   try {
     sessionId = await $.session.id();
@@ -337,7 +339,7 @@ async function answerCall($: Engine, state: State, e: ToolCall, next: (e: ToolCa
   } catch {
     // A failed usage read leaves the count unknown.
   }
-  const refusal = compactionRefusal(tokens);
+  const refusal = compactionRefusal(tokens, state.floor);
   if (refusal !== undefined) return { deny: refusal };
   // A request that stands is for this conversation again, or for one that was cleared since; either way this one takes its place.
   state.request = { sessionId };
@@ -357,9 +359,10 @@ async function contextUsage($: Engine): Promise<{ result: string } | { deny: str
   return { result: `Context: ${tokens} input tokens of a ${window}-token window (${percent}%). ${USAGE_EXPLANATION}` };
 }
 
-export const register = (on: On): void => {
-  // Kept in this closure, so a reload of the mod starts it anew.
+export const register = (on: On, options?: Readonly<Record<string, unknown>>): void => {
+  // Kept in this closure, so a reload of the mod starts it anew, with the options Claude Code loads it with then.
   const state: State = {
+    floor: floorOf(options?.[FLOOR_OPTION]),
     isInteractive: false,
     isTurnRunning: false,
     request: undefined,

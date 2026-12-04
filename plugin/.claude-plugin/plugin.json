@@ -9,10 +9,22 @@
     "pool": {
       "command": "node",
       "args": [
-        "${CLAUDE_PLUGIN_ROOT}/../src/server.ts"
+        "${CLAUDE_PLUGIN_ROOT}/../src/server.ts",
+        "--compact-self-min-input-tokens=${user_config.compact_self_min_input_tokens}"
       ],
       "alwaysLoad": true,
       "timeout": 86400000
+    }
+  },
+  "userConfig": {
+    "compact_self_min_input_tokens": {
+      "type": "number",
+      "title": "compact_self minimum input tokens",
+      "description": "compact_self refuses to compact a session whose latest model request used fewer input tokens than this. A whole number from 200,000 to 1,000,000; default 300,000. Restart the session after a change so the tool's description shows the new value.",
+      "required": false,
+      "default": 300000,
+      "min": 200000,
+      "max": 1000000
     }
   }
 }
