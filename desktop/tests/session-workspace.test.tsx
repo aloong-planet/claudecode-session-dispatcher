@@ -128,6 +128,7 @@ describe("an empty workspace", () => {
     await expect.element(screen.getByText("尚未选择文件夹")).toBeVisible();
     await expect.element(screen.getByRole("button", { name: "启动" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "取消" }).query()).toBeNull();
+    expect(screen.getByRole("textbox", { name: "名称" }).query()).toBeNull();
     expect(screen.getByRole("region", { name: "终端" }).query()).toBeNull();
     expect(screen.getByLabelText("当前会话位置").query()).toBeNull();
   });
@@ -149,6 +150,11 @@ describe("an empty workspace", () => {
       await expect.element(screen.getByRole("button", { name: "更换…" })).toBeVisible();
       await expect.element(screen.getByRole("button", { name: "启动" })).toBeEnabled();
       expect(rust.calls("resolve_folder")).toEqual([{ path: chosen }]);
+      const name = screen.getByRole("textbox", { name: "名称" });
+      await expect.element(name).toHaveValue("dispatcher");
+      await expect.element(name).toHaveFocus();
+      const typed = name.element() as HTMLInputElement;
+      expect([typed.selectionStart, typed.selectionEnd]).toEqual([0, "dispatcher".length]);
     },
   );
 
@@ -174,6 +180,65 @@ describe("an empty workspace", () => {
   });
 });
 
+/** The creation card after choosing a folder of `atlas`, with its name field focused. */
+async function cardForAtlas() {
+  const rust = backend({
+    chosen: "/wt/atlas/search-fix",
+    project: { name: "atlas", key: "/work/atlas", kind: "git" },
+  });
+  const screen = await showApp();
+  await screen.getByRole("button", { name: "选择…" }).click();
+  const name = screen.getByRole("textbox", { name: "名称" });
+  await expect.element(name).toHaveFocus();
+  return { rust, screen, name };
+}
+
+describe("the dispatcher name", () => {
+  // session-workspace::US-001/AC-03
+  test.each(["", "   "])("refuses the name %j before anything starts", async (typed) => {
+    const { rust, screen, name } = await cardForAtlas();
+
+    await name.fill(typed);
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(screen.getByText("请输入名称。")).toBeVisible();
+    await expect.element(name).toHaveAccessibleDescription("请输入名称。");
+    await expect.element(name).toHaveAttribute("aria-invalid", "true");
+    await expect.element(screen.getByRole("button", { name: "启动" })).toBeDisabled();
+    expect(rust.calls("start_dispatcher")).toEqual([]);
+  });
+
+  // session-workspace::US-001/AC-01, session-workspace::US-001/AC-06
+  test("starts the dispatcher under the typed name when Return is pressed", async () => {
+    const { rust, screen, name } = await cardForAtlas();
+
+    await name.fill("  lead ");
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(screen.getByRole("heading", { name: "lead", exact: true })).toBeVisible();
+    expect(rust.calls("start_dispatcher")).toMatchObject([{ path: "/wt/atlas/search-fix", name: "lead" }]);
+  });
+
+  // session-workspace::US-001/AC-06: Chromium marks the Return that commits an input method's text as composing;
+  // WebKit, the window's engine on macOS, sends it after the composition ends with key code 229.
+  test.each([{ isComposing: true }, { keyCode: 229 }])(
+    "leaves a Return that commits an input method's text to the input method: %o",
+    async (composing) => {
+      const { rust, name } = await cardForAtlas();
+      await name.fill("调度");
+      const returnKey = (init: KeyboardEventInit) =>
+        name.element().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, ...init }));
+
+      returnKey(composing);
+      expect(rust.calls("start_dispatcher")).toEqual([]);
+
+      // The same Return outside a composition starts, so the one above did reach the field.
+      returnKey({});
+      expect(rust.calls("start_dispatcher")).toMatchObject([{ name: "调度" }]);
+    },
+  );
+});
+
 describe("a failed start", () => {
   // session-workspace::US-001/AC-07
   test("keeps the card with the reason and lets the owner start again", async () => {
@@ -191,11 +256,14 @@ describe("a failed start", () => {
     );
     const screen = await showApp();
     await screen.getByRole("button", { name: "选择…" }).click();
+    await screen.getByRole("textbox", { name: "名称" }).fill("lead");
 
     await screen.getByRole("button", { name: "启动" }).click();
 
     await expect.element(screen.getByText("tmux: server exited unexpectedly")).toBeVisible();
     await expect.element(screen.getByRole("region", { name: "新建主会话" })).toBeVisible();
+    await expect.element(screen.getByText("/notes", { exact: true })).toBeVisible();
+    await expect.element(screen.getByRole("textbox", { name: "名称" })).toHaveValue("lead");
     await expect.element(screen.getByRole("button", { name: "启动" })).toBeEnabled();
   });
 });

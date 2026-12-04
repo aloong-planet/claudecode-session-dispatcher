@@ -116,7 +116,7 @@ importers:
 packages:
 
   '@aloong-planet/ui@file:desktop/vendor/aloong-planet-ui-0.0.0.tgz':
-    resolution: {integrity: sha512-UKpncmc6V8VtT6t00fJv4lkjdklTIFL6QZMGrdB5ZZCtiBaHlaL0snJtPRDkAIHLGJcZlK6QTnWMv7716M1Y7w==, tarball: file:desktop/vendor/aloong-planet-ui-0.0.0.tgz}
+    resolution: {integrity: sha512-SjnGtyD2WMX4HoTkKc5CrcQ4Ffm6QF/UcWslzpOUUTkxiqxAAy6LlKlhlfKIHHMsAaQUrEZRjwMpqOCZhTKL4Q==, tarball: file:desktop/vendor/aloong-planet-ui-0.0.0.tgz}
     version: 0.0.0
     peerDependencies:
       react: ^19.0.0

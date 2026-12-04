@@ -1,5 +1,13 @@
-import { Button, Card } from "@aloong-planet/ui";
-import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Button, Card, TextField } from "@aloong-planet/ui";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import {
   chooseFolder,
   resolveFolder,
@@ -216,7 +224,8 @@ const projectKinds: Record<Project["kind"], string> = { git: "Git 仓库", plain
 
 /**
  * The creation card (session-workspace::US-001/AC-05, AC-06): the owner chooses a folder, sees the project it belongs
- * to, and starts a dispatcher there. In an empty workspace it is the only way on, so it has no Cancel.
+ * to, confirms or types the dispatcher's name, and starts it there. In an empty workspace it is the only way on, so it
+ * has no Cancel.
  */
 function CreateCard({
   sizeRef,
@@ -226,28 +235,46 @@ function CreateCard({
   onStarted: (id: string) => Promise<void>;
 }) {
   const [folder, setFolder] = useState<{ path: string; project: Project } | null>(null);
+  const [name, setName] = useState(FIRST_DISPATCHER);
   const [starting, setStarting] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const name = FIRST_DISPATCHER;
+  const nameField = useRef<HTMLInputElement>(null);
+  // session-workspace::US-001/AC-03
+  const nameError = name.trim() === "" ? "请输入名称。" : undefined;
+
+  // A chosen folder offers its prefilled name selected, to confirm with Return or type over.
+  useEffect(() => {
+    nameField.current?.focus();
+    nameField.current?.select();
+  }, [folder]);
 
   async function choose() {
     const path = await chooseFolder();
     if (path === null) return;
     setFailure(null);
-    setFolder({ path, project: await resolveFolder(path) });
+    const project = await resolveFolder(path);
+    setName(FIRST_DISPATCHER);
+    setFolder({ path, project });
   }
 
   async function start() {
-    if (!folder || starting) return;
+    if (!folder || nameError || starting) return;
     setStarting(true);
     setFailure(null);
     try {
-      const id = await startDispatcher(folder.path, name, sizeRef.current);
+      const id = await startDispatcher(folder.path, name.trim(), sizeRef.current);
       await onStarted(id);
     } catch (error) {
       setFailure(String(error));
       setStarting(false);
     }
+  }
+
+  function startOnReturn(event: KeyboardEvent<HTMLInputElement>) {
+    // The Return that commits an input method's text belongs to the input method: Chromium marks it as composing,
+    // and WebKit, the window's engine on macOS, sends it after the composition has ended with key code 229.
+    if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    void start();
   }
 
   return (
@@ -273,9 +300,26 @@ function CreateCard({
             </p>
           )}
         </div>
+        {folder && (
+          <TextField
+            ref={nameField}
+            label="名称"
+            value={name}
+            onValueChange={setName}
+            onKeyDown={startOnReturn}
+            error={nameError}
+            autoComplete="off"
+            spellCheck={false}
+            monospace
+          />
+        )}
         {failure && <p className="swdesk-error">{failure}</p>}
         <div className="swdesk-actions">
-          <Button variant="primary" disabled={!folder || starting} onClick={() => void start()}>
+          <Button
+            variant="primary"
+            disabled={!folder || nameError !== undefined || starting}
+            onClick={() => void start()}
+          >
             启动
           </Button>
         </div>

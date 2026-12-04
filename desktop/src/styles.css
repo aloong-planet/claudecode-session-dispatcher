@@ -37,7 +37,6 @@
   --pill-ink: #5b5662;
   --mark-dot: #fff;
   --mark-halo: rgba(255, 255, 255, 0.28);
-  --danger: #b3261e;
   --dash: #d6d1dd;
   --term: #1c1b21;
   --edge: #35333c;
@@ -55,8 +54,11 @@
   font: 14px/1.5 var(--sans);
   -webkit-font-smoothing: antialiased;
 }
-.swdesk-app :focus-visible { outline: 2px solid var(--purple); outline-offset: 1px; }
-.swdesk-app h1, .swdesk-app h2, .swdesk-app p { margin: 0; }
+/* The kit's text field shows its focus on its own border, so the outline leaves inputs alone. */
+.swdesk-app :not(input):focus-visible { outline: 2px solid var(--purple); outline-offset: 1px; }
+/* Paragraphs are left to Tailwind's preflight, which already clears their margins: a rule here would also clear the
+   margin above the kit's text field message. */
+.swdesk-app h1, .swdesk-app h2 { margin: 0; }
 
 /* ---------- Rail ---------- */
 .swdesk-rail { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 0; background: var(--rail); border-right: 1px solid var(--line); }
@@ -135,14 +137,15 @@
 .swdesk-card { width: min(100%, 460px); display: grid; gap: 16px; padding: 22px 24px; background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 1px 2px var(--lift-soft), 0 12px 32px -18px var(--lift-deep); }
 .swdesk-cardtitle { font: 650 17px/1.35 var(--sans); }
 .swdesk-cardhint { margin-top: 4px; font-size: 13px; color: var(--muted); }
-.swdesk-field { display: grid; gap: 6px; min-width: 0; }
-.swdesk-label { font-size: 12px; font-weight: 600; color: var(--muted); }
+/* The folder field is laid out as the kit's text field is, so the card's two fields match. */
+.swdesk-field { display: grid; gap: 4px; min-width: 0; }
+.swdesk-label { font-size: var(--text-sm); line-height: var(--text-sm--line-height); font-weight: 600; color: var(--foreground); }
 .swdesk-pick { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 5px 5px 5px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }
 .swdesk-path { flex: 1; min-width: 0; font: 12.5px/1.5 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .swdesk-path[data-empty="true"] { color: var(--faint); font-family: var(--sans); }
 .swdesk-help { font-size: 12px; color: var(--muted); }
 .swdesk-help b { color: var(--ink); font-weight: 600; }
-.swdesk-error { font-size: 12px; color: var(--danger); }
+.swdesk-error { font-size: 12px; color: var(--error-foreground); }
 .swdesk-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
 /* ---------- Narrow windows (session-workspace::US-002/AC-02) ---------- */
