@@ -23,5 +23,5 @@ Spec: [session-workspace](../specs/session-workspace.md), session-workspace::US-
 
 ## Defences now in place
 
-- Every tmux command the app runs, including the one that starts the server, now starts in `/`.
+- Every tmux command the app runs to start, list or switch sessions, including the one that starts the server, now starts in `/`. The attach that connects the window's terminal to a session is left as it was.
 - A test starts a dispatcher, removes the folder the server was started in, and starts a second dispatcher. It checks that the second runs in its own folder. It fails without the fix (the stand-in found no working directory) and runs in its own test binary, since it changes the process's working directory.
