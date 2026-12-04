@@ -8,6 +8,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::dispatcher::Workspace;
+use crate::plugin::PluginCopy;
 use crate::project::Placement;
 use crate::snapshot::{SessionView, session_views};
 use crate::status::Agents;
@@ -26,22 +27,46 @@ struct Tools {
     transcripts: Transcripts,
 }
 
-#[derive(Default)]
 pub struct AppState {
+    /// The app's copy of the plugin.
+    plugin_dir: PathBuf,
     tools: OnceLock<Result<Tools, String>>,
     terminal: Mutex<Option<Terminal>>,
 }
 
 impl AppState {
+    pub fn new(plugin_dir: PathBuf) -> AppState {
+        AppState {
+            plugin_dir,
+            tools: OnceLock::new(),
+            terminal: Mutex::new(None),
+        }
+    }
+
     fn tools(&self) -> Result<&Tools, String> {
         self.tools
-            .get_or_init(find_tools)
+            .get_or_init(|| find_tools(&self.plugin_dir))
             .as_ref()
             .map_err(Clone::clone)
     }
 }
 
-fn find_tools() -> Result<Tools, String> {
+/// The plugin the app ships: in a build for development, the repository's own, so that a change to it holds at once.
+pub fn plugin_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    if cfg!(debug_assertions) {
+        return Ok(PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../plugin"
+        )));
+    }
+    use tauri::Manager;
+    app.path()
+        .resource_dir()
+        .map(|resources| resources.join("cc-session-pool").join("plugin"))
+        .map_err(|error| error.to_string())
+}
+
+fn find_tools(plugin_dir: &std::path::Path) -> Result<Tools, String> {
     let process_path = std::env::var_os("PATH").unwrap_or_default();
     let path = SearchPath::discover(&login_shell(), &process_path, Duration::from_secs(10));
     let found = ["tmux", "claude", "git"].map(|name| (name, path.find(name)));
@@ -54,8 +79,12 @@ fn find_tools() -> Result<Tools, String> {
         return Err(format!("找不到 {}", missing.join("、")));
     };
     let tmux = Tmux::new(tmux, SOCKET.to_string(), path.as_os_str().to_os_string());
-    let workspace = Workspace::new(tmux.clone(), login_shell(), claude.clone(), git);
     let home = std::env::home_dir().ok_or("the home folder is unknown")?;
+    let plugin = PluginCopy {
+        dir: plugin_dir.to_path_buf(),
+        user_settings: home.join(".claude").join("settings.json"),
+    };
+    let workspace = Workspace::new(tmux.clone(), login_shell(), claude.clone(), git, plugin);
     Ok(Tools {
         workspace,
         tmux,
@@ -105,7 +134,10 @@ pub fn start_dispatcher(
     cols: u16,
     rows: u16,
 ) -> Result<String, String> {
-    let id = state.tools()?.workspace.start_dispatcher(&path, &name)?;
+    let tools = state.tools()?;
+    let listed = Agents::read(&tools.claude)
+        .map_err(|error| format!("无法列出 Claude Code 的会话：{error}"))?;
+    let id = tools.workspace.start_dispatcher(&path, &name, &listed)?;
     show(&app, &state, &id, cols, rows)?;
     Ok(id)
 }
