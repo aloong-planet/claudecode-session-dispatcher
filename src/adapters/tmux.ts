@@ -16,22 +16,40 @@ export type TmuxServer = {
 /**
  * The desktop app's tmux server, in which each worker session of a dispatcher session the app started runs in a
  * detached tmux session of its own (claude-session-pool::REQ-010/AC-01). That tmux session stands for a Terminal window
- * with one tab; the window's ID is the number in the tmux session's ID (`$<n>`).
+ * with one tab; the window's ID is the number in the tmux session's ID (`$<n>`). It carries the user options
+ * `@sw-worker-of`, the session name of the dispatcher session, and `@sw-slot`, the slot's name, by which the app shows
+ * it under its dispatcher (docs/specs/session-workspace.md, "A worker's tmux session").
  */
 export class TmuxTerminal implements Terminal {
   private readonly run: Run;
   private readonly server: TmuxServer;
+  private readonly dispatcher: string;
 
-  constructor(run: Run, server: TmuxServer) {
+  /** `dispatcher` is the session name of the dispatcher session whose workers it opens. */
+  constructor(run: Run, server: TmuxServer, dispatcher: string) {
     this.run = run;
     this.server = server;
+    this.dispatcher = dispatcher;
   }
 
   async open(launch: Launch): Promise<{ windowId: number; tty: string }> {
     // The shell takes the directory as $0 and the program as its arguments, so that neither is parsed by it.
     const command = [this.server.shell, "-l", "-i", "-c", 'cd -- "$0" && exec "$@"', launch.directory, ...launch.argv];
+    // The options are set in the same tmux call that creates the session.
     const reply = (
-      await this.tmux("new-session", "-d", "-P", "-F", "#{session_id} #{pane_tty}", "-c", literal(startDirectory(launch.directory)), "--", ...command.map(literal))
+      await this.tmux(
+        "new-session",
+        "-d",
+        "-P",
+        "-F",
+        "#{session_id} #{pane_tty}",
+        "-c",
+        literal(startDirectory(launch.directory)),
+        "--",
+        ...command.map(literal),
+        ...[";", "set-option", "@sw-worker-of", literal(this.dispatcher)],
+        ...[";", "set-option", "@sw-slot", literal(launch.slot)],
+      )
     ).trim();
     const match = /^\$(\d+) (\/dev\/\S+)$/.exec(reply);
     if (!match) throw new Error(`tmux gave an unexpected reply when opening a session: ${reply}`);

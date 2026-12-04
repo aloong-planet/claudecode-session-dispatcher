@@ -333,7 +333,7 @@ export class Pool {
     recycling: boolean,
     resumes?: string,
   ): Promise<LiveSession> {
-    const { windowId } = await this.exclusive(() => this.deps.terminal.open({ directory: this.directory, argv }));
+    const { windowId } = await this.exclusive(() => this.deps.terminal.open({ directory: this.directory, argv, slot: name }));
     const deadline = this.deps.clock.now() + LIMITS.openReadyMs;
     const started = (session: LiveSession) => resumes === undefined || session.sessionId === resumes;
     let seen: Observed;

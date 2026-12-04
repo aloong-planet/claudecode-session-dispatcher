@@ -240,7 +240,7 @@ describe("the command a new window runs", () => {
   it("changes to a directory whose path holds spaces and quotes, and passes each argument as one word", () => {
     const directory = join(temporaryDirectory(), `it's a "pool" dir`);
     mkdirSync(directory);
-    const command = shellCommandFor({ directory, argv: ["sh", "-c", 'pwd; printf "%s|" "$@"', "sh", "two words", "it's", "$HOME"] });
+    const command = shellCommandFor({ directory, argv: ["sh", "-c", 'pwd; printf "%s|" "$@"', "sh", "two words", "it's", "$HOME"], slot: "w1" });
 
     const output = execFileSync("sh", ["-c", command], { encoding: "utf8" });
 
@@ -260,7 +260,7 @@ describe("Terminal", () => {
 
   it("hands the launch command to osascript as an argument and reads back the new window and its device", async () => {
     const { calls, terminal } = recording("165153 /dev/ttys007\n");
-    const launch = { directory: "/Users/someone/project", argv: ["claude", "-n", "w1"] };
+    const launch = { directory: "/Users/someone/project", argv: ["claude", "-n", "w1"], slot: "w1" };
 
     const opened = await terminal.open(launch);
 
@@ -297,7 +297,7 @@ describe("Terminal", () => {
   });
 
   it("fails with the reply when Terminal answers an open with something unexpected", async () => {
-    await expect(recording("missing value\n").terminal.open({ directory: "/", argv: ["true"] })).rejects.toThrow(
+    await expect(recording("missing value\n").terminal.open({ directory: "/", argv: ["true"], slot: "w1" })).rejects.toThrow(
       "unexpected reply when opening a window: missing value",
     );
   });
@@ -314,7 +314,7 @@ describe.skipIf(TMUX === undefined)("the app's tmux server", () => {
   // The first client starts the server, which hands its environment to every session: the login shell reads no
   // configuration of the person running the tests.
   const tmux = runWith({ env: { PATH: process.env.PATH, HOME: home, ZDOTDIR: home, TERM: "xterm-256color", LANG: "en_US.UTF-8" }, cwd: "/" });
-  const terminal = new TmuxTerminal(tmux, { tmux: TMUX!, socket, shell: "/bin/zsh" });
+  const terminal = new TmuxTerminal(tmux, { tmux: TMUX!, socket, shell: "/bin/zsh" }, "atlas.d1");
   afterAll(async () => {
     await tmux(TMUX!, ["-L", socket, "kill-server"]).catch(() => undefined);
     // tmux leaves the socket of a server it was told to stop; it lies where tmux puts sockets without TMUX_TMPDIR.
@@ -327,15 +327,17 @@ describe.skipIf(TMUX === undefined)("the app's tmux server", () => {
     mkdirSync(directory, { recursive: true });
     const log = join(home, `keys-${Date.now()}.log`);
     const lines = () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : []);
-    const opened = await terminal.open({ directory, argv: [process.execPath, keylogger, log] });
+    const opened = await terminal.open({ directory, argv: [process.execPath, keylogger, log], slot: "worker-01" });
     await eventually(() => lines()[0], "the program to start");
     return { directory, opened, lines };
   }
 
-  it("opens a session that runs the program in the directory through the login shell, and finds it by its device", async () => {
+  // claude-session-pool::REQ-010/AC-01; docs/specs/session-workspace.md, "A worker's tmux session"
+  it("opens a session that runs the program in the directory through the login shell, marked with its dispatcher and slot, and finds it by its device", async () => {
     const { directory, opened, lines } = await keyloggerSession();
 
     expect(lines()[0]).toBe(`ready ${directory}`);
+    expect(await tmux(TMUX!, ["-L", socket, "display-message", "-p", "-t", `$${opened.windowId}`, "#{@sw-worker-of}|#{@sw-slot}"])).toBe("atlas.d1|worker-01\n");
     expect(await terminal.findTab(opened.tty)).toEqual({ windowId: opened.windowId, tab: 1, tabCount: 1 });
     await terminal.close(opened.windowId);
   }, 20_000);
@@ -344,7 +346,7 @@ describe.skipIf(TMUX === undefined)("the app's tmux server", () => {
     const out = join(home, `arguments-${Date.now()}.txt`);
     const given = ['{"pluginConfigs":{"cc-session-pool@inline":{"options":{"x":1}}}}', "#{session_id}", "ends;", "two words"];
 
-    const opened = await terminal.open({ directory: home, argv: ["/bin/sh", "-c", 'printf "%s\\n" "$@" > "$0.part" && mv "$0.part" "$0"; sleep 5', out, ...given] });
+    const opened = await terminal.open({ directory: home, argv: ["/bin/sh", "-c", 'printf "%s\\n" "$@" > "$0.part" && mv "$0.part" "$0"; sleep 5', out, ...given], slot: "worker-01" });
 
     const written = await eventually(() => (existsSync(out) ? readFileSync(out, "utf8") : undefined), "the arguments to be written");
     expect(written.split("\n").slice(0, -1)).toEqual(given);
@@ -379,7 +381,7 @@ describe.skipIf(TMUX === undefined)("the app's tmux server", () => {
   }, 20_000);
 
   it("finds no session for a device it does not have, nor on a socket where no server runs", async () => {
-    const nowhere = new TmuxTerminal(tmux, { tmux: TMUX!, socket: `${socket}-none`, shell: "/bin/zsh" });
+    const nowhere = new TmuxTerminal(tmux, { tmux: TMUX!, socket: `${socket}-none`, shell: "/bin/zsh" }, "atlas.d1");
 
     expect(await terminal.findTab("/dev/ttys999")).toBeUndefined();
     expect(await nowhere.findTab("/dev/ttys001")).toBeUndefined();

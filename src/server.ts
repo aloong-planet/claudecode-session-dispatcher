@@ -72,7 +72,7 @@ function poolFor(kind: NonNullable<typeof dispatcher>): Pool {
     wake,
     ...adapters,
     // claude-session-pool::REQ-010/AC-01
-    terminal: new TmuxTerminal(runWith({ env: tmuxClientEnvironment(), cwd: "/" }), { tmux: kind.tmux, socket: kind.socket, shell: userInfo().shell ?? "/bin/zsh" }),
+    terminal: new TmuxTerminal(runWith({ env: tmuxClientEnvironment(), cwd: "/" }), { tmux: kind.tmux, socket: kind.socket, shell: userInfo().shell ?? "/bin/zsh" }, kind.sessionName),
     app: { sessionName: kind.sessionName, workerArguments },
   });
 }

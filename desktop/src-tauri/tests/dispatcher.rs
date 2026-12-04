@@ -5,6 +5,7 @@
 
 mod common;
 
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -392,5 +393,73 @@ fn a_numbered_project_keeps_its_name_after_the_other_one_leaves_and_the_app_is_r
             returning.renamed_from
         ),
         ("atlas", false, None)
+    );
+}
+
+// docs/specs/session-workspace.md, "A worker's tmux session"
+#[test]
+fn a_tmux_session_marked_with_a_dispatcher_and_a_slot_is_listed_as_that_worker() {
+    let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
+    let folder = test.folder("atlas");
+    test.workspace
+        .start_dispatcher(&folder, "dispatcher", &no_sessions())
+        .unwrap();
+    let records_its_pid = |file: &str| {
+        [
+            "/bin/sh",
+            "-c",
+            &format!("echo $$ > {file}.tmp && mv {file}.tmp {file}; exec cat"),
+        ]
+        .map(OsString::from)
+    };
+    // As the plugin's server marks the tmux session of a worker it opens; then one without a slot, and one unmarked.
+    let marked = test
+        .tmux
+        .new_session(
+            &folder,
+            &[],
+            &[
+                ("@sw-worker-of", "atlas.dispatcher"),
+                ("@sw-slot", "worker-01"),
+            ],
+            &records_its_pid("worker-pid"),
+        )
+        .unwrap();
+    test.tmux
+        .new_session(
+            &folder,
+            &[],
+            &[("@sw-worker-of", "atlas.dispatcher")],
+            &records_its_pid("half-pid"),
+        )
+        .unwrap();
+    test.tmux
+        .new_session(&folder, &[], &[], &records_its_pid("plain-pid"))
+        .unwrap();
+    let pid = wait_for(WAIT, "the worker to record its process", || {
+        read(&folder.join("worker-pid"))
+    });
+
+    let workers = test.workspace.worker_panes().unwrap();
+
+    let listed: Vec<_> = workers
+        .iter()
+        .map(|worker| {
+            (
+                worker.id.as_str(),
+                worker.pid,
+                worker.dispatcher.as_str(),
+                worker.slot.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        listed,
+        [(
+            marked.as_str(),
+            pid.trim().parse().ok(),
+            "atlas.dispatcher",
+            "worker-01"
+        )]
     );
 }

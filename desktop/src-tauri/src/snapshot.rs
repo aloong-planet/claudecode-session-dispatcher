@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::dispatcher::{Dispatcher, Pane};
+use crate::dispatcher::{Dispatcher, WorkerPane};
 use crate::group::roster;
 use crate::project::folder_name;
 use crate::status::{Agents, SessionState};
@@ -38,11 +38,11 @@ pub struct SessionView {
 
 /// The dispatchers, each followed by its workers, as the window shows them (session-workspace::US-002/AC-02): each with
 /// the state Claude Code lists for its process; a dispatcher titled by its latest prompt, or by its folder until it has
-/// one, and a worker by its task name, or else as a dispatcher is. A dispatcher's workers are the slots of its roster in
-/// the state folder `state` whose session runs in a tmux session of `panes`.
+/// one, and a worker by its task name, or else as a dispatcher is. A dispatcher's workers are the tmux sessions of
+/// `panes` that its pool opened; their task names come from its roster in the state folder `state`.
 pub fn session_views(
     dispatchers: Vec<Dispatcher>,
-    panes: &[Pane],
+    panes: &[WorkerPane],
     agents: &Agents,
     transcripts: &Transcripts,
     state: &Path,
@@ -80,46 +80,54 @@ pub fn session_views(
     views
 }
 
-/// The workers of `dispatcher`, which runs under `session_name`, in the order of its roster. A slot's session is the
-/// one Claude Code lists under the slot's session name in the dispatcher's folder (claude-session-pool::REQ-010/AC-02),
-/// or, while it lists none, the process the roster records for the slot; a slot whose session no tmux session of the
-/// app's server hosts is not shown.
+/// The workers of `dispatcher`, which runs under `session_name`: the tmux sessions its pool marked as its own
+/// (docs/specs/session-workspace.md, "A worker's tmux session"), each with the state Claude Code lists for the process in it, in the order of
+/// the roster's slots, and after them, oldest first, those whose slot the roster does not have, as while `open` waits
+/// for the session to be idle. A slot without such a tmux session, whose session has ended, is not shown.
 fn workers(
     dispatcher: &Dispatcher,
     session_name: &str,
-    panes: &[Pane],
+    panes: &[WorkerPane],
     agents: &Agents,
     transcripts: &Transcripts,
     state: &Path,
 ) -> Vec<SessionView> {
-    roster(state, &dispatcher.folder, session_name)
-        .into_iter()
-        .filter_map(|slot| {
-            let pid = agents
-                .live_pid_in(&format!("{session_name}.{}", slot.name), &dispatcher.folder)
-                .or(slot.pid)?;
-            let pane = panes.iter().find(|pane| pane.pid == Some(pid))?;
-            let listed = agents.by_pid(pid);
-            let title = slot
-                .task
+    let slots = roster(state, &dispatcher.folder, session_name);
+    let place = |pane: &WorkerPane| {
+        let in_roster = slots.iter().position(|slot| slot.name == pane.slot);
+        (in_roster.unwrap_or(slots.len()), pane.created)
+    };
+    let mut own: Vec<&WorkerPane> = panes
+        .iter()
+        .filter(|pane| pane.dispatcher == session_name)
+        .collect();
+    own.sort_by_key(|pane| place(pane));
+    own.into_iter()
+        .map(|pane| {
+            let listed = pane.pid.and_then(|pid| agents.by_pid(pid));
+            let task = slots
+                .iter()
+                .find(|slot| slot.name == pane.slot)
+                .and_then(|slot| slot.task.clone());
+            let title = task
                 .or_else(|| {
                     listed
                         .as_ref()
                         .and_then(|listed| transcripts.latest_prompt(&listed.session_id))
                 })
                 .unwrap_or_else(|| folder_name(&dispatcher.folder));
-            Some(SessionView {
+            SessionView {
                 id: pane.id.clone(),
                 kind: SessionKind::Worker,
                 dispatcher_id: Some(dispatcher.id.clone()),
                 project: dispatcher.project.clone(),
                 project_key: dispatcher.project_key.clone(),
-                name: slot.name,
+                name: pane.slot.clone(),
                 folder: dispatcher.folder.clone(),
                 created: pane.created,
                 state: listed.map(|listed| listed.state),
                 title,
-            })
+            }
         })
         .collect()
 }

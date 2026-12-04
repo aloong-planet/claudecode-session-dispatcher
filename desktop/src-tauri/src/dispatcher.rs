@@ -40,15 +40,19 @@ pub struct Dispatcher {
     pub created: u64,
 }
 
-/// A session of the app's tmux server, whichever program runs in it.
+/// A tmux session of the app's server in which the plugin's server opened a worker of a dispatcher.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Pane {
+pub struct WorkerPane {
     /// The tmux session's id.
     pub id: String,
     /// The process running in its terminal.
     pub pid: Option<u32>,
     /// When it started, in seconds since the epoch.
     pub created: u64,
+    /// The session name of the dispatcher whose pool opened it.
+    pub dispatcher: String,
+    /// The slot it was opened for.
+    pub slot: String,
 }
 
 pub struct Workspace {
@@ -146,19 +150,31 @@ impl Workspace {
         )
     }
 
-    /// Every session the app's server is running, the workers that the plugin's server opened in it included.
-    pub fn panes(&self) -> Result<Vec<Pane>, String> {
-        let rows =
-            self.tmux
-                .list_sessions(&["#{session_id}", "#{pane_pid}", "#{session_created}"])?;
+    /// Every tmux session of the app's server that the plugin's server marked as a worker's: with the user options
+    /// `@sw-worker-of`, the dispatcher's session name, and `@sw-slot`, the slot's name (docs/specs/session-workspace.md, "A worker's tmux session").
+    pub fn worker_panes(&self) -> Result<Vec<WorkerPane>, String> {
+        let fields = [
+            "#{session_id}",
+            "#{pane_pid}",
+            "#{session_created}",
+            "#{@sw-worker-of}",
+            "#{@sw-slot}",
+        ];
+        let rows = self.tmux.list_sessions(&fields)?;
         Ok(rows
             .into_iter()
             .filter_map(|row| match row.as_slice() {
-                [id, pid, created] => Some(Pane {
-                    id: id.clone(),
-                    pid: pid.parse().ok(),
-                    created: created.parse().unwrap_or(0),
-                }),
+                [id, pid, created, dispatcher, slot]
+                    if !dispatcher.is_empty() && !slot.is_empty() =>
+                {
+                    Some(WorkerPane {
+                        id: id.clone(),
+                        pid: pid.parse().ok(),
+                        created: created.parse().unwrap_or(0),
+                        dispatcher: dispatcher.clone(),
+                        slot: slot.clone(),
+                    })
+                }
                 _ => None,
             })
             .collect())

@@ -24,7 +24,6 @@ pub struct ListedSession {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Entry {
-    kind: Option<String>,
     pid: Option<u32>,
     session_id: Option<String>,
     status: Option<String>,
@@ -64,31 +63,6 @@ impl Agents {
                 }
                 _ => None,
             })
-    }
-
-    /// The process of the one live interactive session that answers to `name` in `folder`, compared with symbolic
-    /// links resolved; none when no session or more than one does.
-    pub fn live_pid_in(&self, name: &str, folder: &Path) -> Option<u32> {
-        let resolved =
-            |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        let folder = resolved(folder);
-        let mut matching = self.0.iter().filter_map(|entry| {
-            match (
-                entry.kind.as_deref(),
-                entry.pid,
-                entry.name.as_deref(),
-                entry.cwd.as_deref(),
-            ) {
-                (Some("interactive"), Some(pid), Some(named), Some(cwd))
-                    if named == name && resolved(Path::new(cwd)) == folder =>
-                {
-                    Some(pid)
-                }
-                _ => None,
-            }
-        });
-        let first = matching.next()?;
-        matching.next().is_none().then_some(first)
     }
 
     /// The interactive session whose process is `pid`, unless its state is one this app does not know.

@@ -3,6 +3,8 @@
  *
  * Claude Code's session listing, the Terminal application and process signals are replaced by `FakeMac`; rosters
  * and transcripts are real files in a temporary directory; time is the fake's virtual clock.
+ * One case runs the plugin's server as a process instead, with `claude` and `tmux` replaced by scripts on PATH, for the
+ * command with which it opens a worker of a dispatcher session the desktop app started.
  *
  * The plugin's hooks and mod are stood in for by the fake: it runs the real hook program, which writes the hook records,
  * and it models what Claude Code and the mod do about a clear order (see `modWatches` in `support/fake-mac.ts`). The real
@@ -15,6 +17,13 @@
  * is enabled; the Claude Code part was checked by hand with real sessions on Claude Code 2.1.327, also with the screen
  * locked for up to five minutes (a longer lock was not checked). The Claude Code part is to be checked again when Claude
  * Code changes its interface for mods.
+ *
+ * Nor is it covered that a cross-session message one group's session sends to a live session of its own group reaches
+ * no session of another group (session-workspace::REQ-002/AC-03): Claude Code delivers it by session name, and the cases
+ * here cover only that each worker gets its group's qualified name. Delivery was checked by hand on Claude Code 2.1.327
+ * with two dispatchers in one folder, each with a `worker-01`: one worker's report reached its own dispatcher, and no
+ * session of the other group received anything. It is to be checked again when Claude Code changes how it addresses
+ * cross-session messages.
  *
  * Two boundaries of the spec cannot be driven at all. A message that reaches a slot between the idle check and the
  * typing: the server does not detect it, so there is nothing to assert. The dispatcher session ending while a
@@ -36,6 +45,7 @@ import { FakeMac } from "./support/fake-mac.ts";
 import { writeLookRecord } from "./support/look-record.ts";
 import { AFTER_CLEAR, modSetup, settle } from "./support/mod-engine.ts";
 import { OTHER_SESSION, SESSION } from "./support/sessions.ts";
+import { appVariables, callText, pluginDirectory, standIns, startedByStartupCommand, withServer } from "./support/plugin-processes.ts";
 import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
 
 const DISPATCHER_PID = 4242;
@@ -119,7 +129,7 @@ describe("open", () => {
 
     await pool.open({ name: "w1", ...args });
 
-    expect(mac.launches).toEqual([{ directory, argv: ["claude", "-n", "w1", ...options] }]);
+    expect(mac.launches).toEqual([{ directory, argv: ["claude", "-n", "w1", ...options], slot: "w1" }]);
     expect(new RosterStore(rosterRoot, directory).read()).toEqual([{ name: "w1", origin: "opened", pid: mac.session("w1").pid, model, effort, permissionMode }]);
   });
 
@@ -131,6 +141,11 @@ describe("open", () => {
     { damage: "has no permission mode", content: JSON.stringify({ version: 1, model: "sonnet", effort: "max" }), reason: "its permissionMode is not a text" },
     { damage: "names an effort that is not allowed", content: JSON.stringify({ ...WORKER_SETTINGS, effort: "extreme" }), reason: '"extreme" is not an allowed effort' },
     { damage: "names a model out of form", content: JSON.stringify({ ...WORKER_SETTINGS, model: "opus; touch ~/pwned" }), reason: '"opus; touch ~/pwned" is not a valid model' },
+    {
+      damage: "names a permission mode that is not allowed",
+      content: JSON.stringify({ ...WORKER_SETTINGS, permissionMode: "bypassPermissions" }),
+      reason: '"bypassPermissions" is not an allowed permission mode',
+    },
   ])("refuses to open, init or recycle while the worker settings file $damage, unless every value is given", async ({ content, reason }) => {
     const { mac, pool, rosterRoot } = setup();
     await pool.open({ name: "w1" });
@@ -1668,7 +1683,7 @@ describe("restore", () => {
       ok: true,
       text: `w1: restored. Session ${ended.w1} is idle in a new window; the look record last saw it busy at ${SEEN_AT}. Passed --model opus, --permission-mode auto and the effort auto (no --effort).`,
     });
-    expect(mac.launches.at(-1)).toEqual({ directory, argv: ["claude", "-n", "w1", "--resume", ended.w1, "--model", "opus", "--permission-mode", "auto"] });
+    expect(mac.launches.at(-1)).toEqual({ directory, argv: ["claude", "-n", "w1", "--resume", ended.w1, "--model", "opus", "--permission-mode", "auto"], slot: "w1" });
     expect(mac.now - calledAt).toBeGreaterThanOrEqual(4000);
     expect(rosterSlots(rosterPath)).toEqual([{ name: "w1", origin: "opened", pid: resumed.pid, model: "opus", effort: "auto", permissionMode: "auto" }]);
     expect((await pool.status()).text).toBe(`w1: idle, session ${ended.w1}`);
@@ -1700,7 +1715,7 @@ describe("restore", () => {
 
     const outcome = await pool.restore({ names: ["w1"] });
 
-    expect(mac.launches).toEqual([{ directory, argv: ["claude", "-n", "w1", "--resume", adopted.sessionId] }]);
+    expect(mac.launches).toEqual([{ directory, argv: ["claude", "-n", "w1", "--resume", adopted.sessionId], slot: "w1" }]);
     expect(outcome.text).toMatch(/Passed no --model, no --permission-mode and no --effort\. Claude Code chose what was not passed\.$/);
     expect(rosterSlots(new RosterStore(rosterRoot, directory).path)).toEqual([{ name: "w1", origin: "opened", pid: mac.session("w1").pid }]);
   });
@@ -1716,7 +1731,10 @@ describe("restore", () => {
 
     const outcome = await pool.restore({});
 
-    expect(mac.launches.slice(launchesBefore + 1).map((launch) => launch.argv[4])).toEqual([ended.w1, ended.w3]);
+    expect(mac.launches.slice(launchesBefore + 1).map((launch) => [launch.slot, launch.argv[4]])).toEqual([
+      ["w1", ended.w1],
+      ["w3", ended.w3],
+    ]);
     expect(outcome.ok).toBe(true);
     expect(outcome.text.split("\n")).toEqual([
       expect.stringMatching(/^w1: restored\. /),
@@ -2503,6 +2521,9 @@ describe("the pool of a dispatcher session the desktop app started", () => {
     ["a task name with a line break", { name: "worker-01", task: "修复\n登录" }, 'The task name holds a line break or another control character; nothing was recorded for "worker-01".'],
     ["a task name with a tab", { name: "worker-01", task: "修复\t登录" }, 'The task name holds a line break or another control character; nothing was recorded for "worker-01".'],
     ["a task name with a line separator", { name: "worker-01", task: "修复\u2028登录" }, 'The task name holds a line break or another control character; nothing was recorded for "worker-01".'],
+    ["a task name with a paragraph separator", { name: "worker-01", task: "修复\u2029登录" }, 'The task name holds a line break or another control character; nothing was recorded for "worker-01".'],
+    ["a task name with a delete character", { name: "worker-01", task: "修复\u007f登录" }, 'The task name holds a line break or another control character; nothing was recorded for "worker-01".'],
+    ["a task name with a next-line character", { name: "worker-01", task: "修复\u0085登录" }, 'The task name holds a line break or another control character; nothing was recorded for "worker-01".'],
     ["a task name of 101 code points", { name: "worker-01", task: "修".repeat(101) }, 'The task name is longer than 100 characters; nothing was recorded for "worker-01".'],
   ])("refuses %s and leaves the roster as it was", async (_, args, text) => {
     const { poolIn, directory, rosterRoot } = setup();
@@ -2632,6 +2653,59 @@ describe("the pool of a dispatcher session the desktop app started", () => {
 });
 
 // docs/specs/claude-session-pool.md, "Which session is the dispatcher session"; claude-session-pool::REQ-006/AC-03
+describe("the plugin's server, as a process, for a dispatcher session the desktop app started", () => {
+  // claude-session-pool::REQ-010/AC-01, claude-session-pool::REQ-010/AC-02, claude-session-pool::REQ-010/AC-03, session-workspace::CON-003, session-workspace::CON-004; docs/specs/session-workspace.md, "A worker's tmux session"
+  it("opens a worker of a dispatcher the desktop app started in the app's tmux server, under its session name, marked as that dispatcher's, with the app's plugin and the stored option values", async () => {
+    const home = temporaryDirectory();
+    const project = join(home, "project");
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    mkdirSync(project);
+    writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ pluginConfigs: { "cc-session-pool@cc-session-pool": { options: { compact_self_min_input_tokens: 400000 } } } }));
+    // The stand-in tmux logs its arguments one to a line and, once it has opened a session, the stand-in claude lists it.
+    const tmuxLog = join(home, "tmux-args.log");
+    const opened = join(home, "opened");
+    const worker = { kind: "interactive", pid: 99_999, cwd: project, name: "atlas.d1.w1", sessionId: "s-1", status: "idle" };
+    const listing = join(home, "worker.json");
+    writeFileSync(listing, JSON.stringify([worker]));
+    const { path, directory } = standIns([], {
+      tmux: `printf '%s\\n' "$@" > '${tmuxLog}'\ntouch '${opened}'\necho '$7 /dev/ttys001'`,
+      claude: `if [ -f '${opened}' ]; then cat '${listing}'; else echo '[]'; fi`,
+    });
+
+    const result = await withServer({ cwd: project, env: { PATH: path, HOME: home, ...startedByStartupCommand, ...appVariables(join(directory, "tmux")) } }, (client) =>
+      callText(client, "open", { name: "w1" }),
+    );
+
+    expect(result).toEqual({ isError: false, text: 'Opened "w1" as "atlas.d1.w1": idle, session s-1.' });
+    const args = readFileSync(tmuxLog, "utf8").trimEnd().split("\n");
+    expect(args.slice(0, 5)).toEqual(["-u", "-L", "pool-test", "-f", "/dev/null"]);
+    expect(args.slice(args.indexOf("--") + 6)).toEqual([
+      project,
+      "claude",
+      "-n",
+      "atlas.d1.w1",
+      "--model",
+      "opus",
+      "--permission-mode",
+      "auto",
+      "--plugin-dir",
+      pluginDirectory,
+      "--settings",
+      '{"pluginConfigs":{"cc-session-pool@inline":{"options":{"compact_self_min_input_tokens":400000}}}}',
+      ";",
+      "set-option",
+      "@sw-worker-of",
+      "atlas.d1",
+      ";",
+      "set-option",
+      "@sw-slot",
+      "w1",
+    ]);
+    expect(readdirSync(join(home, ".claude-session-pool"))).toEqual(["groups"]);
+  });
+
+});
+
 describe("which kind of dispatcher session the attached session is", () => {
   const APP = {
     CLAUDE_SESSION_POOL_DISPATCHER_NAME: "atlas.dispatcher-qa",

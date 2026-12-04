@@ -10,8 +10,6 @@ use sha2::{Digest, Sha256};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Slot {
     pub name: String,
-    /// The process of the session the server opened for the slot, once Claude Code listed it.
-    pub pid: Option<u32>,
     /// The task name the dispatcher gave the slot (session-workspace::REQ-002/AC-04).
     pub task: Option<String>,
 }
@@ -27,7 +25,6 @@ struct RosterFile {
 #[derive(Deserialize)]
 struct SlotEntry {
     name: String,
-    pid: Option<u32>,
     task: Option<String>,
 }
 
@@ -68,7 +65,6 @@ pub fn roster(state: &Path, folder: &Path, session_name: &str) -> Vec<Slot> {
         .into_iter()
         .map(|slot| Slot {
             name: slot.name,
-            pid: slot.pid,
             task: slot.task,
         })
         .collect()

@@ -25,6 +25,8 @@ export interface PluginLister {
 export type Launch = {
   directory: string;
   argv: string[];
+  /** The slot the session is opened for. */
+  slot: string;
 };
 
 export type TabRef = {

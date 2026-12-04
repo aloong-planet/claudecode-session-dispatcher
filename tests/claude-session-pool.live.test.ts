@@ -41,7 +41,7 @@ describe.skipIf(process.env.CLAUDE_SESSION_POOL_LIVE !== "1")("Terminal, live", 
     const frontBefore = await frontWindowId();
     let windowId: number | undefined;
     try {
-      const opened = await terminal.open({ directory, argv: [process.execPath, keylogger, log] });
+      const opened = await terminal.open({ directory, argv: [process.execPath, keylogger, log], slot: "w1" });
       windowId = opened.windowId;
       expect(await frontWindowId()).toBe(frontBefore);
       expect(windowId).not.toBe(frontBefore);
@@ -92,11 +92,11 @@ describe.skipIf(process.env.CLAUDE_SESSION_POOL_LIVE !== "1")("Terminal, live", 
     const opened: { windowId: number; tty: string }[] = [];
     let keyloggerPid: number | undefined;
     try {
-      const ended = await terminal.open({ directory: home, argv: ["/usr/bin/true"] });
+      const ended = await terminal.open({ directory: home, argv: ["/usr/bin/true"], slot: "w1" });
       opened.push(ended);
       await eventuallyAsync(async () => ((await processes.onTty(ended.tty)).length === 0 ? true : undefined), "the first window's program to end");
 
-      const live = await terminal.open({ directory: home, argv: [process.execPath, keylogger, log] });
+      const live = await terminal.open({ directory: home, argv: [process.execPath, keylogger, log], slot: "w2" });
       opened.push(live);
       await eventually(() => lines()[0], "the program to start");
       keyloggerPid = (await processes.onTty(live.tty)).find((left) => left.command !== "login")?.pid;

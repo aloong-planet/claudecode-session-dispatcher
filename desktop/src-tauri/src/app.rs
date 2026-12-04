@@ -119,7 +119,7 @@ fn login_shell() -> PathBuf {
 pub fn workspace_snapshot(state: State<'_, AppState>) -> Result<Vec<SessionView>, String> {
     let tools = state.tools()?;
     let dispatchers = tools.workspace.dispatchers()?;
-    let panes = tools.workspace.panes()?;
+    let panes = tools.workspace.worker_panes()?;
     let agents = Agents::read(&tools.claude)?;
     Ok(session_views(
         dispatchers,
