@@ -21,6 +21,9 @@ const SERVER_OPTIONS: &[&[&str]] = &[
     &["set-option", "-g", "history-limit", "50000"],
     &["set-option", "-s", "escape-time", "0"],
     &["set-option", "-s", "extended-keys", "on"],
+    // Claude Code tracks focus through these, and without them tells the owner to set them in a configuration the
+    // server does not read.
+    &["set-option", "-s", "focus-events", "on"],
 ];
 
 /// `value` as one argument that tmux takes literally: an argument ending in `;` would otherwise end the command.

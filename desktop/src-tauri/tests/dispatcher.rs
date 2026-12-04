@@ -136,6 +136,25 @@ fn a_started_dispatcher_runs_claude_in_its_folder_and_is_listed_under_its_projec
     assert!(!folder.join(".git").exists());
 }
 
+// Claude Code asks the tmux it runs in, as the stand-in does here, whether focus events are on; when they are not, it
+// tells the owner to turn them on in a tmux configuration that the app's server never reads.
+#[test]
+fn claude_in_a_dispatcher_finds_its_tmux_reporting_focus_events() {
+    let test = TestWorkspace::new(
+        "#!/bin/sh\ntmux show -gv focus-events > ../focus.tmp 2>&1; mv ../focus.tmp ../focus\nexec cat\n",
+    );
+    let folder = test.folder("atlas");
+
+    test.workspace
+        .start_dispatcher(&folder, "dispatcher")
+        .unwrap();
+
+    let focus = wait_for(WAIT, "the stand-in to ask tmux", || {
+        read(&test.dir.path().join("focus"))
+    });
+    assert_eq!(focus, "on\n");
+}
+
 // session-workspace::US-002/AC-03
 #[test]
 fn typing_reaches_only_the_selected_dispatcher_and_switching_submits_nothing() {
