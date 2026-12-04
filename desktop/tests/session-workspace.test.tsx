@@ -1,6 +1,12 @@
 // The workspace window against a stand-in for the Rust side: every command and event crosses the real Tauri IPC
-// boundary of `@tauri-apps/api`, answered here instead of by `src-tauri`. The Rust side has tests of its own
-// (`src-tauri/tests`); together they meet at the command names and arguments checked below.
+// boundary of `@tauri-apps/api`, answered here instead of by `src-tauri`. The sessions the stand-in lists have the
+// shape `src-tauri/tests/snapshot.rs` checks on the Rust side.
+//
+// Gaps, each seen only in the running app:
+// - The command names and argument names the window sends are checked on neither side; checking them on the Rust
+//   side needs Tauri's mock runtime.
+// - The Return that commits an input method's text is dispatched here in the two shapes browsers are known to send
+//   (WebKit bug 165004); which one the app's WebKit sends needs a real input method in the running app.
 
 import { ThemeProvider } from "@aloong-planet/ui";
 import { emit } from "@tauri-apps/api/event";
@@ -90,8 +96,9 @@ const atlasQa: Session = {
   name: "dispatcher-qa",
   folder: "/wt/atlas/search-fix",
   created: 300,
-  state: "waiting",
-  title: "验收调度",
+  // Claude Code does not list it yet, so it has no state and no prompt.
+  state: null,
+  title: "search-fix",
 };
 const harborDispatcher: Session = {
   id: "$2",
@@ -195,10 +202,10 @@ async function cardForAtlas() {
 
 describe("the dispatcher name", () => {
   // session-workspace::US-001/AC-03
-  test.each(["", "   "])("refuses the name %j before anything starts", async (typed) => {
+  test("refuses an empty name before anything starts", async () => {
     const { rust, screen, name } = await cardForAtlas();
 
-    await name.fill(typed);
+    await name.fill("");
     await userEvent.keyboard("{Enter}");
 
     await expect.element(screen.getByText("请输入名称。")).toBeVisible();
@@ -219,8 +226,36 @@ describe("the dispatcher name", () => {
     expect(rust.calls("start_dispatcher")).toMatchObject([{ path: "/wt/atlas/search-fix", name: "lead" }]);
   });
 
+  // session-workspace::US-001/AC-06
+  test("starts one dispatcher however often Return is pressed while it starts", async () => {
+    const starts: unknown[] = [];
+    mockIPC(
+      (command, payload) => {
+        if (command === "workspace_snapshot") return [];
+        if (command === "plugin:dialog|open") return "/notes";
+        if (command === "resolve_folder") return { name: "notes", key: "/notes", kind: "plain" } satisfies Project;
+        if (command === "start_dispatcher") {
+          starts.push(payload);
+          // The dispatcher is still starting.
+          return new Promise(() => undefined);
+        }
+        return null;
+      },
+      { shouldMockEvents: true },
+    );
+    const screen = await showApp();
+    await screen.getByRole("button", { name: "选择…" }).click();
+    await expect.element(screen.getByRole("textbox", { name: "名称" })).toHaveFocus();
+
+    await userEvent.keyboard("{Enter}");
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(screen.getByRole("button", { name: "启动" })).toBeDisabled();
+    expect(starts).toHaveLength(1);
+  });
+
   // session-workspace::US-001/AC-06: Chromium marks the Return that commits an input method's text as composing;
-  // WebKit, the window's engine on macOS, sends it after the composition ends with key code 229.
+  // WebKit without the fix for its bug 165004 sends it after the composition ends, with key code 229.
   test.each([{ isComposing: true }, { keyCode: 229 }])(
     "leaves a Return that commits an input method's text to the input method: %o",
     async (composing) => {
@@ -307,7 +342,7 @@ describe("the roster", () => {
     await expect.element(idle.getByText("空闲")).not.toBeVisible();
     await expectShown(busy.getByText("工作中"), busyText);
     await expectShown(waiting.getByText("等你处理"), labelsAndTitles);
-    await expectShown(waiting.getByText("验收调度"), labelsAndTitles);
+    await expectShown(waiting.getByText("search-fix"), labelsAndTitles);
     // The header keeps the selected session's state at every width.
     await expect.element(screen.getByRole("main").getByText("空闲")).toBeVisible();
   });

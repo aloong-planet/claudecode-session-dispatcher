@@ -32,13 +32,20 @@ fn literal(value: &OsStr) -> OsString {
     }
 }
 
-/// Environment variables the server must not inherit from the app: a tmux client inside the server would take them
+/// Environment variables of the app that the server must not inherit: a tmux client inside the server would take them
 /// for an outer tmux, and Claude Code would take its own variables for a parent session.
-fn inherited_by_mistake(name: &OsStr) -> bool {
-    let name = name.as_bytes();
-    name.starts_with(b"TMUX")
-        || name.starts_with(b"CLAUDECODE")
-        || name.starts_with(b"CLAUDE_CODE_")
+fn inherited_by_mistake() -> impl Iterator<Item = OsString> {
+    std::env::vars_os().map(|(name, _)| name).filter(|name| {
+        let name = name.as_bytes();
+        name.starts_with(b"TMUX")
+            || name.starts_with(b"CLAUDECODE")
+            || name.starts_with(b"CLAUDE_CODE_")
+    })
+}
+
+/// Whether tmux failed because no server runs on the socket; such a server has no sessions and no clients.
+fn no_server(error: &str) -> bool {
+    error.contains("no server running") || error.contains("error connecting to")
 }
 
 #[derive(Debug, Clone)]
@@ -102,11 +109,7 @@ impl Tmux {
                 .lines()
                 .map(|line| line.split(FIELD_SEPARATOR).map(str::to_string).collect())
                 .collect()),
-            Err(error)
-                if error.contains("no server running") || error.contains("error connecting to") =>
-            {
-                Ok(Vec::new())
-            }
+            Err(error) if no_server(&error) => Ok(Vec::new()),
             Err(error) => Err(error),
         }
     }
@@ -127,11 +130,7 @@ impl Tmux {
     pub fn client_ttys(&self) -> Result<Vec<PathBuf>, String> {
         match self.run(["list-clients", "-F", "#{client_tty}"]) {
             Ok(output) => Ok(output.lines().map(PathBuf::from).collect()),
-            Err(error)
-                if error.contains("no server running") || error.contains("error connecting to") =>
-            {
-                Ok(Vec::new())
-            }
+            Err(error) if no_server(&error) => Ok(Vec::new()),
             Err(error) => Err(error),
         }
     }
@@ -141,10 +140,8 @@ impl Tmux {
         let mut command = CommandBuilder::new(&self.bin);
         command.args(self.global_args());
         command.args(["attach-session", "-t", session]);
-        for (name, _) in std::env::vars_os() {
-            if inherited_by_mistake(&name) {
-                command.env_remove(name);
-            }
+        for name in inherited_by_mistake() {
+            command.env_remove(name);
         }
         command.env("PATH", &self.path);
         command.env("TERM", "xterm-256color");
@@ -164,10 +161,8 @@ impl Tmux {
         let mut command = Command::new(&self.bin);
         command.args(self.global_args());
         command.args(args);
-        for (name, _) in std::env::vars_os() {
-            if inherited_by_mistake(&name) {
-                command.env_remove(name);
-            }
+        for name in inherited_by_mistake() {
+            command.env_remove(name);
         }
         command.env("PATH", &self.path);
         let output = command

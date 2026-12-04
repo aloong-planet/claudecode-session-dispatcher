@@ -3,7 +3,8 @@
 //! Claude Code keeps each conversation's transcript as `<session id>.jsonl` in one of the folders under
 //! `~/.claude/projects/`, one JSON record per line, and appends a `last-prompt` record holding the latest prompt as
 //! `lastPrompt` (cut to about 200 characters). Records written before the conversation's first prompt have no
-//! `lastPrompt`; once one has it, every later one has it too. Claude Code does not document this file as stable.
+//! `lastPrompt`, and neither do records marked `"explicit": true`, which also come after ones that have it. Claude Code
+//! does not document this file as stable.
 
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};

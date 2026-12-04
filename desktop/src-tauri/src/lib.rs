@@ -2,6 +2,7 @@ mod app;
 pub mod dispatcher;
 pub mod links;
 pub mod project;
+pub mod snapshot;
 pub mod status;
 pub mod terminal;
 pub mod tmux;

@@ -1,4 +1,7 @@
 //! Starting dispatchers in the app's tmux server and typing into the one that is selected.
+//!
+//! Gap: the variables the app's tmux server must not inherit (`TMUX`, Claude Code's own) are removed only when the
+//! test run has them, as one inside Claude Code does; no case sets them or checks that they are gone.
 
 mod common;
 
@@ -10,20 +13,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use common::{wait_for, write_executable};
-use session_workspace::dispatcher::{Workspace, claude_args};
+use session_workspace::dispatcher::Workspace;
 use session_workspace::terminal::Terminal;
 use session_workspace::tmux::Tmux;
 
 const WAIT: Duration = Duration::from_secs(10);
-
-// session-workspace::US-001/AC-04, session-workspace::REQ-002/AC-03
-#[test]
-fn claude_is_given_the_session_name_and_nothing_else() {
-    assert_eq!(
-        claude_args("我的 proj", "dispatcher"),
-        ["-n", "我的 proj.dispatcher"]
-    );
-}
 
 /// A workspace on a tmux server of its own, which is shut down when the test ends.
 struct TestWorkspace {
@@ -101,7 +95,17 @@ fn read(path: &Path) -> Option<String> {
     fs::read_to_string(path).ok()
 }
 
-// session-workspace::US-001/AC-01, session-workspace::REQ-001/AC-02, session-workspace::REQ-002/AC-03
+// session-workspace::US-001/AC-05
+#[test]
+fn before_its_first_dispatcher_the_workspace_has_no_server_and_lists_nothing() {
+    let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
+
+    assert_eq!(test.workspace.dispatchers().unwrap(), []);
+    assert_eq!(test.tmux.client_ttys().unwrap(), Vec::<PathBuf>::new());
+}
+
+// session-workspace::US-001/AC-01, session-workspace::US-001/AC-04, session-workspace::REQ-001/AC-02,
+// session-workspace::REQ-002/AC-03
 #[test]
 fn a_started_dispatcher_runs_claude_in_its_folder_and_is_listed_under_its_project() {
     let test = TestWorkspace::new(

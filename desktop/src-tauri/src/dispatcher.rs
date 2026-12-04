@@ -14,7 +14,7 @@ const FOLDER: &str = "@sw-folder";
 
 /// The arguments Claude Code is started with: the session name and nothing else, so that the owner's own defaults for
 /// the model and the permission mode apply.
-pub fn claude_args(project: &str, dispatcher: &str) -> [String; 2] {
+fn claude_args(project: &str, dispatcher: &str) -> [String; 2] {
     ["-n".to_string(), format!("{project}.{dispatcher}")]
 }
 

@@ -1,16 +1,16 @@
 //! The desktop app: the workspace's commands for the window, and the terminal's output as events.
 
 use std::ffi::CStr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::dispatcher::Workspace;
 use crate::project::{Project, resolve_project};
-use crate::status::{Agents, SessionState};
+use crate::snapshot::{SessionView, session_views};
+use crate::status::Agents;
 use crate::terminal::Terminal;
 use crate::tmux::Tmux;
 use crate::tools::SearchPath;
@@ -85,53 +85,12 @@ fn login_shell() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/bin/zsh"))
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SessionView {
-    id: String,
-    project: String,
-    project_key: PathBuf,
-    name: String,
-    folder: PathBuf,
-    created: u64,
-    /// Absent while Claude Code does not list the session.
-    state: Option<SessionState>,
-    title: String,
-}
-
 #[tauri::command(async)]
 pub fn workspace_snapshot(state: State<'_, AppState>) -> Result<Vec<SessionView>, String> {
     let tools = state.tools()?;
     let dispatchers = tools.workspace.dispatchers()?;
     let agents = Agents::read(&tools.claude)?;
-    Ok(dispatchers
-        .into_iter()
-        .map(|dispatcher| {
-            let listed = dispatcher.pid.and_then(|pid| agents.by_pid(pid));
-            // A dispatcher is titled by its latest prompt, and by its folder until it has one.
-            let title = listed
-                .as_ref()
-                .and_then(|listed| tools.transcripts.latest_prompt(&listed.session_id))
-                .unwrap_or_else(|| folder_name(&dispatcher.folder));
-            SessionView {
-                title,
-                state: listed.map(|listed| listed.state),
-                id: dispatcher.id,
-                project: dispatcher.project,
-                project_key: dispatcher.project_key,
-                name: dispatcher.name,
-                folder: dispatcher.folder,
-                created: dispatcher.created,
-            }
-        })
-        .collect())
-}
-
-fn folder_name(folder: &Path) -> String {
-    folder.file_name().map_or_else(
-        || folder.display().to_string(),
-        |name| name.to_string_lossy().into_owned(),
-    )
+    Ok(session_views(dispatchers, &agents, &tools.transcripts))
 }
 
 #[tauri::command(async)]

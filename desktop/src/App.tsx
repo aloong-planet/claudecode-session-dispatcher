@@ -17,6 +17,7 @@ import {
   type Session,
   type TerminalSize,
 } from "./backend.ts";
+import { checkName } from "./dispatcherName.ts";
 import { FolderIcon, SearchIcon, SettingsIcon, WorkspaceIcon } from "./icons.tsx";
 import { rosterProjects, shownState, stateLabels, workspaceCounts } from "./roster.ts";
 import { TerminalView } from "./TerminalView.tsx";
@@ -239,8 +240,7 @@ function CreateCard({
   const [starting, setStarting] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const nameField = useRef<HTMLInputElement>(null);
-  // session-workspace::US-001/AC-03
-  const nameError = name.trim() === "" ? "请输入名称。" : undefined;
+  const checked = checkName(name);
 
   // A chosen folder offers its prefilled name selected, to confirm with Return or type over.
   useEffect(() => {
@@ -258,11 +258,11 @@ function CreateCard({
   }
 
   async function start() {
-    if (!folder || nameError || starting) return;
+    if (!folder || checked.name === undefined || starting) return;
     setStarting(true);
     setFailure(null);
     try {
-      const id = await startDispatcher(folder.path, name.trim(), sizeRef.current);
+      const id = await startDispatcher(folder.path, checked.name, sizeRef.current);
       await onStarted(id);
     } catch (error) {
       setFailure(String(error));
@@ -271,8 +271,9 @@ function CreateCard({
   }
 
   function startOnReturn(event: KeyboardEvent<HTMLInputElement>) {
-    // The Return that commits an input method's text belongs to the input method: Chromium marks it as composing,
-    // and WebKit, the window's engine on macOS, sends it after the composition has ended with key code 229.
+    // The Return that commits an input method's text belongs to the input method: Chromium marks it as composing, and
+    // WebKit, the window's engine on macOS, sends it after the composition has ended, marked only by key code 229, in
+    // versions without the fix for its bug 165004.
     if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
     void start();
   }
@@ -307,7 +308,7 @@ function CreateCard({
             value={name}
             onValueChange={setName}
             onKeyDown={startOnReturn}
-            error={nameError}
+            error={checked.refusal}
             autoComplete="off"
             spellCheck={false}
             monospace
@@ -317,7 +318,7 @@ function CreateCard({
         <div className="swdesk-actions">
           <Button
             variant="primary"
-            disabled={!folder || nameError !== undefined || starting}
+            disabled={!folder || checked.name === undefined || starting}
             onClick={() => void start()}
           >
             启动
