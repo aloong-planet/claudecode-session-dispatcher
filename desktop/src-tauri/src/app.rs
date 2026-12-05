@@ -1,22 +1,27 @@
 //! The desktop app: the workspace's commands for the window, and the terminal's output as events.
 
+use std::collections::hash_map::DefaultHasher;
 use std::ffi::CStr;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::dispatcher::{Workspace, dispatchers, worker_panes};
+use crate::group::group_key;
+use crate::group_command::GroupCommand;
 use crate::plugin::PluginCopy;
 use crate::project::Placement;
-use crate::snapshot::{SessionView, session_views};
+use crate::snapshot::{Group, Judged, SessionView, Sources, session_views};
 use crate::status::Agents;
 use crate::terminal::Terminal;
 use crate::tmux::Tmux;
 use crate::tools::{Found, GIT_STAND_IN, SearchPath, Tool, developer_dir};
 use crate::transcript::Transcripts;
+use crate::workspace_file::WorkspaceFile;
 
 /// The app's tmux server; `tmux -L session-dispatcher attach` reaches it from a Terminal window.
 const SOCKET: &str = "session-dispatcher";
@@ -32,6 +37,8 @@ struct Tools {
     transcripts: Transcripts,
     /// `~/.claude-session-pool`, where the plugin's server keeps the dispatchers' rosters.
     pool_state: PathBuf,
+    /// The plugin's command that judges a dispatcher's slots, present while Node is found.
+    group_command: Option<GroupCommand>,
 }
 
 pub struct AppState {
@@ -42,16 +49,26 @@ pub struct AppState {
     /// The tools the latest check found, while it found tmux.
     tools: Mutex<Option<Arc<Tools>>>,
     terminal: Mutex<Option<Terminal>>,
+    /// `~/.claude-session-pool/workspace.json`.
+    saved: Arc<WorkspaceFile>,
+    /// Whether the app's tmux server ran when the app first listed the workspace; unknown until then.
+    absent_at_open: Mutex<Option<bool>>,
+    /// The plugin's latest judgement, with what it was made from.
+    judged: Mutex<Option<(u64, Judged)>>,
 }
 
 impl AppState {
-    pub fn new(plugin_dir: PathBuf, socket: String) -> AppState {
-        AppState {
+    pub fn new(plugin_dir: PathBuf, socket: String) -> Result<AppState, String> {
+        let home = std::env::home_dir().ok_or("the home folder is unknown")?;
+        Ok(AppState {
             plugin_dir,
             socket,
             tools: Mutex::new(None),
             terminal: Mutex::new(None),
-        }
+            saved: Arc::new(WorkspaceFile::new(&home.join(".claude-session-pool"))),
+            absent_at_open: Mutex::new(None),
+            judged: Mutex::new(None),
+        })
     }
 
     /// What `part` takes from the tools the latest check found, checking again first while it takes nothing, as when a
@@ -61,7 +78,7 @@ impl AppState {
         if let Some(taken) = held.as_ref().and_then(&part) {
             return Ok(taken);
         }
-        let missing = find_tools(&self.plugin_dir, &self.socket, &mut held)?;
+        let missing = find_tools(&self.plugin_dir, &self.socket, &self.saved, &mut held)?;
         held.as_ref().and_then(&part).ok_or_else(|| {
             let programs: Vec<&str> = missing.iter().map(|tool| tool.program()).collect();
             format!("找不到 {}", programs.join("、"))
@@ -104,6 +121,7 @@ pub fn socket() -> Result<String, String> {
 fn find_tools(
     plugin_dir: &Path,
     socket: &str,
+    saved: &Arc<WorkspaceFile>,
     held: &mut Option<Arc<Tools>>,
 ) -> Result<Vec<Tool>, String> {
     *held = None;
@@ -122,7 +140,10 @@ fn find_tools(
     };
     let tmux = Tmux::new(tmux, socket.to_string(), path.as_os_str().to_os_string());
     let home = std::env::home_dir().ok_or("the home folder is unknown")?;
-    // Node only runs the sessions' plugin; the app itself never runs it.
+    // Node runs the sessions' plugin, and the plugin's command with which the app judges and restores their slots.
+    let group_command = node
+        .as_ref()
+        .map(|node| GroupCommand::new(node.clone(), plugin_dir, path.as_os_str().to_os_string()));
     let workspace = match (&claude, node, git) {
         (Some(claude), Some(_), Some(git)) => Some(Arc::new(Workspace::new(
             tmux.clone(),
@@ -133,6 +154,7 @@ fn find_tools(
                 dir: plugin_dir.to_path_buf(),
                 user_settings: home.join(".claude").join("settings.json"),
             },
+            Arc::clone(saved),
         ))),
         _ => None,
     };
@@ -142,6 +164,7 @@ fn find_tools(
         workspace,
         transcripts: Transcripts::new(home.join(".claude").join("projects")),
         pool_state: home.join(".claude-session-pool"),
+        group_command,
     }));
     Ok(missing)
 }
@@ -170,7 +193,7 @@ fn login_shell() -> PathBuf {
 #[tauri::command(async)]
 pub fn check_tools(state: State<'_, AppState>) -> Result<Vec<ToolState>, String> {
     let mut held = state.tools.lock().map_err(|error| error.to_string())?;
-    let missing = find_tools(&state.plugin_dir, &state.socket, &mut held)?;
+    let missing = find_tools(&state.plugin_dir, &state.socket, &state.saved, &mut held)?;
     Ok(Tool::ALL
         .into_iter()
         .map(|tool| ToolState {
@@ -180,9 +203,29 @@ pub fn check_tools(state: State<'_, AppState>) -> Result<Vec<ToolState>, String>
         .collect())
 }
 
+/// The workspace as the window shows it.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    sessions: Vec<SessionView>,
+    /// Whether the app's tmux server was not running when the app first listed the workspace
+    /// (session-workspace::US-003/AC-10).
+    server_absent_at_open: bool,
+}
+
 #[tauri::command(async)]
-pub fn workspace_snapshot(state: State<'_, AppState>) -> Result<Vec<SessionView>, String> {
+pub fn workspace_snapshot(state: State<'_, AppState>) -> Result<Snapshot, String> {
     let tools = state.tools(|tools| Some(Arc::clone(tools)))?;
+    let server_absent_at_open = {
+        let mut absent = state
+            .absent_at_open
+            .lock()
+            .map_err(|error| error.to_string())?;
+        match *absent {
+            Some(known) => known,
+            None => *absent.insert(!tools.tmux.server_running()?),
+        }
+    };
     let running = dispatchers(&tools.tmux)?;
     let panes = worker_panes(&tools.tmux)?;
     // Without Claude Code no session has a state (session-workspace::US-001/AC-08).
@@ -190,13 +233,75 @@ pub fn workspace_snapshot(state: State<'_, AppState>) -> Result<Vec<SessionView>
         Some(claude) => Agents::read(claude)?,
         None => Agents::default(),
     };
-    Ok(session_views(
-        running,
-        &panes,
-        &agents,
-        &tools.transcripts,
-        &tools.pool_state,
-    ))
+    let saved = state.saved.record(
+        &running,
+        |dispatcher| Some(agents.by_pid(dispatcher.pid?)?.session_id),
+        SystemTime::now(),
+    );
+    let sources = Sources {
+        panes: &panes,
+        agents: &agents,
+        transcripts: &tools.transcripts,
+        state: &tools.pool_state,
+    };
+    let sessions = session_views(running, &saved, &sources, |groups| {
+        state.judge(&tools, &agents, groups)
+    });
+    Ok(Snapshot {
+        sessions,
+        server_absent_at_open,
+    })
+}
+
+/// How long the plugin's judgement of unchanged groups is reused: the transcripts it looks for are not among what it
+/// is made from.
+const JUDGED_FOR_SECONDS: u64 = 30;
+
+impl AppState {
+    /// How the plugin judges the slots of `groups` (session-workspace::US-003/AC-09), reused while the listing `agents`,
+    /// the groups' rosters and look records are as they were and less than `JUDGED_FOR_SECONDS` have passed. Without
+    /// Node or Claude Code nothing is judged, and neither is a group the plugin cannot judge.
+    fn judge(&self, tools: &Tools, agents: &Agents, groups: &[Group]) -> Judged {
+        let (Some(command), Some(_)) = (&tools.group_command, &tools.claude) else {
+            return Judged::new();
+        };
+        let mut made_from = DefaultHasher::new();
+        agents.text().hash(&mut made_from);
+        for (folder, session_name) in groups {
+            folder.hash(&mut made_from);
+            session_name.hash(&mut made_from);
+            let file = format!("{}.json", group_key(folder, session_name));
+            for kept in ["groups", "group-states"] {
+                std::fs::read(tools.pool_state.join(kept).join(&file))
+                    .ok()
+                    .hash(&mut made_from);
+            }
+        }
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        (now / JUDGED_FOR_SECONDS).hash(&mut made_from);
+        let made_from = made_from.finish();
+        let Ok(mut held) = self.judged.lock() else {
+            return Judged::new();
+        };
+        if let Some((from, judged)) = held.as_ref()
+            && *from == made_from
+        {
+            return judged.clone();
+        }
+        let judged: Judged = match command.judge(agents.text(), groups) {
+            Ok(results) => groups
+                .iter()
+                .cloned()
+                .zip(results)
+                .filter_map(|(group, result)| result.ok().map(|slots| (group, slots)))
+                .collect(),
+            Err(_) => Judged::new(),
+        };
+        *held = Some((made_from, judged.clone()));
+        judged
+    }
 }
 
 #[tauri::command(async)]

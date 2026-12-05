@@ -1,0 +1,241 @@
+//! The workspace file, `~/.claude-session-pool/workspace.json`, as the app reads and records it
+//! (docs/specs/session-workspace.md, "The workspace file").
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde_json::json;
+use session_workspace::dispatcher::Dispatcher;
+use session_workspace::workspace_file::{Saved, SavedDispatcher, SavedProject, WorkspaceFile};
+
+/// 2026-12-05 08:15:30 UTC.
+fn now() -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(1_796_458_530)
+}
+
+fn running(id: &str, (project, key): (&str, &str), name: &str, created: u64) -> Dispatcher {
+    Dispatcher {
+        id: id.into(),
+        project: project.into(),
+        project_key: PathBuf::from(key),
+        name: name.into(),
+        folder: PathBuf::from(format!("{key}/{name}-folder")),
+        pid: Some(created as u32),
+        created,
+    }
+}
+
+fn saved_dispatcher(
+    key: &str,
+    name: &str,
+    folder: &str,
+    session_id: Option<&str>,
+) -> SavedDispatcher {
+    SavedDispatcher {
+        project: key.into(),
+        name: name.into(),
+        folder: folder.into(),
+        session_id: session_id.map(str::to_string),
+    }
+}
+
+/// A workspace file in its form, written as compact JSON: two projects, the second of them numbered, and three
+/// dispatchers, one without a conversation.
+const IN_FORM: &str = r#"{"version":1,"projects":[{"name":"atlas","key":"/work/atlas"},{"name":"atlas-2","key":"/play/atlas"}],"dispatchers":[{"project":"/play/atlas","name":"dispatcher","folder":"/play/atlas","sessionId":"5848f792-6091-4f71-b52f-898b2cf6064e"},{"project":"/work/atlas","name":"qa","folder":"/wt/atlas-fix"},{"project":"/work/atlas","name":"dispatcher","folder":"/work/atlas","sessionId":"9a1f3c2e-5b7d-4e08-a6c4-1d2e3f405162"}]}"#;
+
+fn write(state: &Path, text: &str) {
+    fs::create_dir_all(state).unwrap();
+    fs::write(state.join("workspace.json"), text).unwrap();
+}
+
+// docs/specs/session-workspace.md, "The workspace file"; session-workspace::US-002/AC-01
+#[test]
+fn a_file_in_its_form_gives_its_projects_and_dispatchers_in_its_order_and_is_not_rewritten() {
+    let state = tempfile::tempdir().unwrap();
+    write(state.path(), IN_FORM);
+
+    let saved = WorkspaceFile::new(state.path()).record(&[], |_| None, now());
+
+    assert_eq!(
+        saved,
+        Saved {
+            projects: vec![
+                SavedProject {
+                    name: "atlas".into(),
+                    key: "/work/atlas".into()
+                },
+                SavedProject {
+                    name: "atlas-2".into(),
+                    key: "/play/atlas".into()
+                },
+            ],
+            dispatchers: vec![
+                saved_dispatcher(
+                    "/play/atlas",
+                    "dispatcher",
+                    "/play/atlas",
+                    Some("5848f792-6091-4f71-b52f-898b2cf6064e")
+                ),
+                saved_dispatcher("/work/atlas", "qa", "/wt/atlas-fix", None),
+                saved_dispatcher(
+                    "/work/atlas",
+                    "dispatcher",
+                    "/work/atlas",
+                    Some("9a1f3c2e-5b7d-4e08-a6c4-1d2e3f405162")
+                ),
+            ],
+        }
+    );
+    assert_eq!(
+        fs::read_to_string(state.path().join("workspace.json")).unwrap(),
+        IN_FORM
+    );
+}
+
+// docs/specs/session-workspace.md, "The workspace file"
+#[test]
+fn a_file_not_in_its_form_is_set_aside_and_a_new_one_started_from_the_dispatchers_running() {
+    for (what, text) in [
+        ("not JSON", "{\"version\":1,"),
+        (
+            "of another version",
+            &IN_FORM.replace("\"version\":1", "\"version\":2"),
+        ),
+        (
+            "with a project that is not text",
+            r#"{"version":1,"projects":[{"name":7,"key":"/work/atlas"}],"dispatchers":[]}"#,
+        ),
+        (
+            "with a dispatcher of no project it lists",
+            r#"{"version":1,"projects":[],"dispatchers":[{"project":"/work/atlas","name":"qa","folder":"/work/atlas"}]}"#,
+        ),
+        ("without its dispatchers", r#"{"version":1,"projects":[]}"#),
+    ] {
+        let state = tempfile::tempdir().unwrap();
+        write(state.path(), text);
+
+        let saved = WorkspaceFile::new(state.path()).record(
+            &[running(
+                "$4",
+                ("notes", "/work/notes"),
+                "dispatcher",
+                1_796_458_000,
+            )],
+            |_| Some("0c46968e-f033-4a32-bcc4-dcbcfe4040c6".to_string()),
+            now(),
+        );
+
+        let expected = json!({
+            "version": 1,
+            "projects": [{"name": "notes", "key": "/work/notes"}],
+            "dispatchers": [{"project": "/work/notes", "name": "dispatcher", "folder": "/work/notes/dispatcher-folder", "sessionId": "0c46968e-f033-4a32-bcc4-dcbcfe4040c6"}],
+        });
+        let file: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(state.path().join("workspace.json")).unwrap())
+                .unwrap();
+        assert_eq!(file, expected, "{what}");
+        assert_eq!(saved.dispatchers.len(), 1, "{what}");
+        assert_eq!(
+            fs::read_to_string(
+                state
+                    .path()
+                    .join("workspace.json.unreadable-20261205T081530Z")
+            )
+            .unwrap(),
+            text,
+            "{what}"
+        );
+    }
+}
+
+// docs/specs/session-workspace.md, "The workspace file"
+#[test]
+fn running_dispatchers_are_added_in_the_order_they_started_and_keep_the_conversation_last_listed() {
+    let state = tempfile::tempdir().unwrap();
+    write(state.path(), IN_FORM);
+    let file = WorkspaceFile::new(state.path());
+    let listed = |dispatcher: &Dispatcher| match dispatcher.name.as_str() {
+        "dispatcher" if dispatcher.project == "atlas" => {
+            Some("7b0f2c1e-0000-4000-8000-000000000001".to_string())
+        }
+        "lead" => Some("7b0f2c1e-0000-4000-8000-000000000002".to_string()),
+        _ => None,
+    };
+
+    let saved = file.record(
+        &[
+            // Listed with another conversation than the file holds.
+            running("$1", ("atlas", "/work/atlas"), "dispatcher", 1_796_458_000),
+            // Not listed: it keeps the conversation the file holds.
+            running(
+                "$2",
+                ("atlas-2", "/play/atlas"),
+                "dispatcher",
+                1_796_458_000,
+            ),
+            // New, in a new project, started after the next one.
+            running("$9", ("notes", "/work/notes"), "lead", 1_796_458_200),
+            // New, in a project the file holds, and unlisted.
+            running("$8", ("atlas", "/work/atlas"), "review", 1_796_458_100),
+        ],
+        listed,
+        now(),
+    );
+
+    let file_text: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(state.path().join("workspace.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        file_text,
+        json!({
+            "version": 1,
+            "projects": [
+                {"name": "atlas", "key": "/work/atlas"},
+                {"name": "atlas-2", "key": "/play/atlas"},
+                {"name": "notes", "key": "/work/notes"},
+            ],
+            "dispatchers": [
+                {"project": "/play/atlas", "name": "dispatcher", "folder": "/play/atlas", "sessionId": "5848f792-6091-4f71-b52f-898b2cf6064e"},
+                {"project": "/work/atlas", "name": "qa", "folder": "/wt/atlas-fix"},
+                {"project": "/work/atlas", "name": "dispatcher", "folder": "/work/atlas", "sessionId": "7b0f2c1e-0000-4000-8000-000000000001"},
+                {"project": "/work/atlas", "name": "review", "folder": "/work/atlas/review-folder"},
+                {"project": "/work/notes", "name": "lead", "folder": "/work/notes/lead-folder", "sessionId": "7b0f2c1e-0000-4000-8000-000000000002"},
+            ],
+        })
+    );
+    assert_eq!(saved.dispatchers.len(), 5);
+}
+
+// docs/specs/session-workspace.md, "The workspace file"
+#[test]
+fn a_missing_file_holds_no_projects_and_is_started_once_a_dispatcher_runs() {
+    let state = tempfile::tempdir().unwrap();
+    let folder = state.path().join("state");
+    let file = WorkspaceFile::new(&folder);
+
+    let empty = file.record(&[], |_| None, now());
+
+    assert_eq!(empty, Saved::default());
+    assert!(!folder.join("workspace.json").exists());
+
+    let started = file.record(
+        &[running("$1", ("notes", "/work/notes"), "dispatcher", 1)],
+        |_| None,
+        now(),
+    );
+
+    assert_eq!(
+        started.projects,
+        [SavedProject {
+            name: "notes".into(),
+            key: "/work/notes".into()
+        }]
+    );
+    let file_text: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(folder.join("workspace.json")).unwrap()).unwrap();
+    assert_eq!(
+        file_text["dispatchers"],
+        json!([{"project": "/work/notes", "name": "dispatcher", "folder": "/work/notes/dispatcher-folder"}])
+    );
+}

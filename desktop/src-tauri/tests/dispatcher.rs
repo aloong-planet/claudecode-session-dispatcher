@@ -357,45 +357,58 @@ fn a_name_another_dispatcher_of_the_project_has_is_refused_from_any_of_its_workt
     assert_eq!(dispatchers(&test.tmux).unwrap().len(), 2);
 }
 
-// session-workspace::REQ-001/AC-03
+// session-workspace::REQ-001/AC-03; docs/specs/session-workspace.md, "The workspace file"
 #[test]
-fn a_numbered_project_keeps_its_name_after_the_other_one_leaves_and_the_app_is_reopened() {
+fn a_numbered_project_keeps_its_name_from_the_workspace_file_once_its_sessions_and_the_server_have_ended()
+ {
     let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
     let [play, work, worktree] = test.two_atlases();
     let first = test
         .workspace
         .start_dispatcher(&play, "dispatcher", &no_sessions())
         .unwrap();
-    test.workspace
+    let second = test
+        .workspace
         .start_dispatcher(&work, "dispatcher", &no_sessions())
         .unwrap();
     test.end(&first);
+    test.end(&second);
 
     let reopened = test.reopened();
 
-    assert_eq!(
-        listed(&test.tmux),
-        [(
-            "atlas-2".to_string(),
-            work.clone(),
-            "dispatcher".to_string(),
-            work.clone()
-        )]
-    );
-    let joining = reopened.place(&worktree).unwrap();
-    assert_eq!(
-        (joining.project.name.as_str(), joining.joins),
-        ("atlas-2", true)
-    );
-    let returning = reopened.place(&play).unwrap();
-    assert_eq!(
+    assert_eq!(test.tmux.server_running(), Ok(false));
+    let placed = |folder: &Path| {
+        let placement = reopened.place(folder).unwrap();
         (
-            returning.project.name.as_str(),
-            returning.joins,
-            returning.renamed_from
-        ),
-        ("atlas", false, None)
+            placement.project.name,
+            placement.joins,
+            placement.renamed_from,
+        )
+    };
+    assert_eq!(placed(&worktree), ("atlas-2".to_string(), true, None));
+    assert_eq!(placed(&play), ("atlas".to_string(), true, None));
+}
+
+// session-workspace::US-001/AC-03
+#[test]
+fn the_name_of_a_dispatcher_that_has_ended_is_refused_and_nothing_starts() {
+    let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
+    let folder = test.folder("atlas");
+    let first = test
+        .workspace
+        .start_dispatcher(&folder, "dispatcher", &no_sessions())
+        .unwrap();
+    test.end(&first);
+
+    let refused = test
+        .reopened()
+        .start_dispatcher(&folder, "dispatcher", &no_sessions());
+
+    assert_eq!(
+        refused,
+        Err("atlas 已有名为 dispatcher 的主会话。".to_string())
     );
+    assert_eq!(dispatchers(&test.tmux).unwrap(), []);
 }
 
 // docs/specs/session-workspace.md, "A worker's tmux session"

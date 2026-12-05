@@ -1,0 +1,214 @@
+//! The workspace file, `~/.claude-session-pool/workspace.json`, in which the app keeps the projects and dispatchers it
+//! started or found, so that it can list and restore them once its tmux server has gone (docs/specs/session-workspace.md,
+//! "The workspace file").
+
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+use crate::dispatcher::Dispatcher;
+
+const VERSION: u32 = 1;
+
+/// What the workspace file holds: projects and dispatchers in the order the app first started or found them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Saved {
+    pub projects: Vec<SavedProject>,
+    pub dispatchers: Vec<SavedDispatcher>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedProject {
+    /// The project's sidebar name (session-workspace::REQ-001).
+    pub name: String,
+    /// The path of the project's main checkout, or of the folder outside Git.
+    pub key: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedDispatcher {
+    /// The key of its project.
+    pub project: PathBuf,
+    pub name: String,
+    /// The folder it was started in.
+    pub folder: PathBuf,
+    /// The conversation the app last saw Claude Code list for its process.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+}
+
+impl Saved {
+    /// The project with the key `key`.
+    pub fn project(&self, key: &Path) -> Option<&SavedProject> {
+        self.projects.iter().find(|project| project.key == key)
+    }
+
+    /// The dispatcher named `name` in the project with the key `key`.
+    pub fn dispatcher(&self, key: &Path, name: &str) -> Option<&SavedDispatcher> {
+        self.dispatchers
+            .iter()
+            .find(|dispatcher| dispatcher.project == key && dispatcher.name == name)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Form {
+    version: u32,
+    projects: Vec<SavedProject>,
+    dispatchers: Vec<SavedDispatcher>,
+}
+
+pub struct WorkspaceFile {
+    path: PathBuf,
+    /// Held while the file is read and written, as the window's refresh and a start may record at once.
+    lock: Mutex<()>,
+}
+
+impl WorkspaceFile {
+    /// The workspace file in the state folder `state` (`~/.claude-session-pool`).
+    pub fn new(state: &Path) -> WorkspaceFile {
+        WorkspaceFile {
+            path: state.join("workspace.json"),
+            lock: Mutex::new(()),
+        }
+    }
+
+    /// What the file holds once the dispatchers of `running` are recorded in it: each one it does not hold yet, with its
+    /// project when it does not hold that either, in the order they started, and for each one the conversation
+    /// `listed_conversation` gives, the one Claude Code lists for its process now, if it gives one. The file is
+    /// written only when that changes it. A file that cannot be used is renamed `workspace.json.unreadable-<now>` and a
+    /// new one started; one that cannot be read at all is left as it is and not written.
+    pub fn record(
+        &self,
+        running: &[Dispatcher],
+        listed_conversation: impl Fn(&Dispatcher) -> Option<String>,
+        now: SystemTime,
+    ) -> Saved {
+        let _held = self
+            .lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (mut saved, writable) = match std::fs::read_to_string(&self.path) {
+            Ok(text) => match parse(&text) {
+                Some(saved) => (saved, true),
+                None => {
+                    let aside = self
+                        .path
+                        .with_file_name(format!("workspace.json.unreadable-{}", utc_stamp(now)));
+                    (Saved::default(), std::fs::rename(&self.path, aside).is_ok())
+                }
+            },
+            Err(error) if error.kind() == ErrorKind::NotFound => (Saved::default(), true),
+            Err(_) => (Saved::default(), false),
+        };
+        let before = (writable && self.path.exists()).then(|| saved.clone());
+        let mut in_order: Vec<&Dispatcher> = running.iter().collect();
+        in_order.sort_by_key(|dispatcher| (dispatcher.created, tmux_number(&dispatcher.id)));
+        for dispatcher in in_order {
+            if saved.project(&dispatcher.project_key).is_none() {
+                saved.projects.push(SavedProject {
+                    name: dispatcher.project.clone(),
+                    key: dispatcher.project_key.clone(),
+                });
+            }
+            let listed = listed_conversation(dispatcher);
+            match saved.dispatchers.iter_mut().find(|saved| {
+                saved.project == dispatcher.project_key && saved.name == dispatcher.name
+            }) {
+                Some(held) => {
+                    if listed.is_some() {
+                        held.session_id = listed;
+                    }
+                }
+                None => saved.dispatchers.push(SavedDispatcher {
+                    project: dispatcher.project_key.clone(),
+                    name: dispatcher.name.clone(),
+                    folder: dispatcher.folder.clone(),
+                    session_id: listed,
+                }),
+            }
+        }
+        let changed = match &before {
+            Some(before) => *before != saved,
+            None => !saved.projects.is_empty(),
+        };
+        if writable && changed {
+            // A failed write leaves the file as it was; the next refresh records again.
+            let _ = self.write(&saved);
+        }
+        saved
+    }
+
+    fn write(&self, saved: &Saved) -> std::io::Result<()> {
+        if let Some(folder) = self.path.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        let form = Form {
+            version: VERSION,
+            projects: saved.projects.clone(),
+            dispatchers: saved.dispatchers.clone(),
+        };
+        let text = serde_json::to_string_pretty(&form).map_err(std::io::Error::other)? + "\n";
+        // Written beside it and renamed over it, so that a reader never finds half a file.
+        let partial = self
+            .path
+            .with_file_name(format!("workspace.json.{}.partial", std::process::id()));
+        std::fs::write(&partial, text)?;
+        std::fs::rename(&partial, &self.path)
+    }
+}
+
+/// The file's content, when it is in the file's form: version 1, and every dispatcher's project among its projects.
+fn parse(text: &str) -> Option<Saved> {
+    let form: Form = serde_json::from_str(text).ok()?;
+    if form.version != VERSION {
+        return None;
+    }
+    let saved = Saved {
+        projects: form.projects,
+        dispatchers: form.dispatchers,
+    };
+    saved
+        .dispatchers
+        .iter()
+        .all(|dispatcher| saved.project(&dispatcher.project).is_some())
+        .then_some(saved)
+}
+
+/// The number in a tmux session's id (`$<n>`), which tmux gives in the order the sessions were created.
+fn tmux_number(id: &str) -> u64 {
+    id.trim_start_matches('$').parse().unwrap_or(u64::MAX)
+}
+
+/// `now` in UTC as `YYYYMMDDTHHMMSSZ`.
+pub fn utc_stamp(now: SystemTime) -> String {
+    let seconds = now
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let (days, of_day) = (seconds / 86_400, seconds % 86_400);
+    // Days since 1970-01-01 to a civil date (Howard Hinnant's days_from_civil, inverted).
+    let z = days as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let day_of_era = z.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
+    let month = if month_index < 10 {
+        month_index + 3
+    } else {
+        month_index - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}{month:02}{day:02}T{:02}{:02}{:02}Z",
+        of_day / 3_600,
+        of_day % 3_600 / 60,
+        of_day % 60
+    )
+}

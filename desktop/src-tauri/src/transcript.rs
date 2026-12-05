@@ -1,17 +1,21 @@
-//! What a conversation's transcript says about it: the prompt it was given last.
+//! What a conversation's transcript says about it: the prompt it was given last, and the name of the session that holds
+//! it.
 //!
 //! Claude Code keeps each conversation's transcript as `<session id>.jsonl` in one of the folders under
 //! `~/.claude/projects/`, one JSON record per line, and appends a `last-prompt` record holding the latest prompt as
 //! `lastPrompt` (cut to about 200 characters). Records written before the conversation's first prompt have no
-//! `lastPrompt`, and neither do records marked `"explicit": true`, which also come after ones that have it. Claude Code
-//! does not document this file as stable.
+//! `lastPrompt`, and neither do records marked `"explicit": true`, which also come after ones that have it. In the
+//! transcript of a session started with a name it also writes, again and again, a record
+//! `{"type": "custom-title", "customTitle": <name>, "sessionId": <id>}`. Claude Code does not document this file as stable.
 
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 /// How much of a transcript's end is read. Transcripts reach hundreds of megabytes, and the latest `last-prompt`
-/// record was at most 150 KB from the end in the 186 named transcripts of the owner's last 14 days.
+/// record was at most 150 KB from the end in the 186 named transcripts of the owner's last 14 days, as was the latest
+/// `custom-title` record in the 173 of the following 14 days (2026-12-05).
 const TAIL: u64 = 512 * 1024;
 
 pub struct Transcripts {
@@ -26,14 +30,37 @@ impl Transcripts {
 
     /// The latest prompt of conversation `session_id`, or none while it has had none or has no transcript.
     pub fn latest_prompt(&self, session_id: &str) -> Option<String> {
-        let tail = read_tail(&self.find(session_id)?)?;
-        let text = String::from_utf8_lossy(&tail.bytes);
-        let mut lines = text.lines().rev().collect::<Vec<_>>();
-        // A tail that does not start the file starts in the middle of a record.
-        if !tail.from_start {
-            lines.pop();
-        }
-        lines.into_iter().find_map(prompt_of)
+        last_record(&self.find(session_id)?, prompt_of)
+    }
+
+    /// Whether conversation `session_id` has a transcript.
+    pub fn exists(&self, session_id: &str) -> bool {
+        self.find(session_id).is_some()
+    }
+
+    /// The conversation of the session named `session_name` that was started in `folder`: the most recently modified
+    /// transcript in the folder named after `folder`, its symbolic links resolved, whose last `custom-title` record names
+    /// `session_name` (docs/specs/session-workspace.md, "A dispatcher's conversation").
+    pub fn named_conversation(&self, folder: &Path, session_name: &str) -> Option<String> {
+        let folder = fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+        let mut candidates: Vec<(SystemTime, PathBuf)> =
+            fs::read_dir(self.root.join(folder_key(&folder)))
+                .ok()?
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| {
+                    path.extension()
+                        .is_some_and(|extension| extension == "jsonl")
+                })
+                .filter_map(|path| Some((fs::metadata(&path).ok()?.modified().ok()?, path)))
+                .collect();
+        candidates.sort_by_key(|candidate| std::cmp::Reverse(candidate.0));
+        candidates.into_iter().find_map(|(_, path)| {
+            let named = last_record(&path, title_of)?;
+            (named == session_name)
+                .then(|| path.file_stem()?.to_str().map(str::to_string))
+                .flatten()
+        })
     }
 
     fn find(&self, session_id: &str) -> Option<PathBuf> {
@@ -52,6 +79,28 @@ impl Transcripts {
             .map(|folder| folder.path().join(&file))
             .find(|path| path.is_file())
     }
+}
+
+/// The name of the folder under `~/.claude/projects/` in which Claude Code keeps the transcripts of sessions started in
+/// `folder`: its path with every character other than an ASCII letter or digit turned into `-`.
+fn folder_key(folder: &Path) -> String {
+    folder
+        .to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect()
+}
+
+/// What `read` finds in the last record of the transcript at `path` from which it reads anything.
+fn last_record(path: &Path, read: fn(&str) -> Option<String>) -> Option<String> {
+    let tail = read_tail(path)?;
+    let text = String::from_utf8_lossy(&tail.bytes);
+    let mut lines = text.lines().rev().collect::<Vec<_>>();
+    // A tail that does not start the file starts in the middle of a record.
+    if !tail.from_start {
+        lines.pop();
+    }
+    lines.into_iter().find_map(read)
 }
 
 struct Tail {
@@ -81,4 +130,16 @@ fn prompt_of(line: &str) -> Option<String> {
         return None;
     }
     record.get("lastPrompt")?.as_str().map(str::to_string)
+}
+
+/// The name a `custom-title` record holds; a line still being written is not valid JSON and holds none.
+fn title_of(line: &str) -> Option<String> {
+    if !line.contains("\"custom-title\"") {
+        return None;
+    }
+    let record: serde_json::Value = serde_json::from_str(line).ok()?;
+    if record.get("type")?.as_str()? != "custom-title" {
+        return None;
+    }
+    record.get("customTitle")?.as_str().map(str::to_string)
 }

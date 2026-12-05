@@ -3,7 +3,9 @@ pub mod dispatcher;
 #[cfg(any(test, feature = "e2e"))]
 mod e2e;
 pub mod group;
+pub mod group_command;
 pub mod links;
+pub mod offline;
 pub mod plugin;
 pub mod project;
 pub mod snapshot;
@@ -12,6 +14,7 @@ pub mod terminal;
 pub mod tmux;
 pub mod tools;
 pub mod transcript;
+pub mod workspace_file;
 
 pub fn run() {
     let builder = tauri::Builder::default();
@@ -26,7 +29,7 @@ pub fn run() {
             #[cfg(feature = "e2e")]
             e2e::start_quietly(app);
             let plugin_dir = app::plugin_dir(app.handle())?;
-            app.manage(app::AppState::new(plugin_dir, app::socket()?));
+            app.manage(app::AppState::new(plugin_dir, app::socket()?)?);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
