@@ -56,6 +56,51 @@ type StartedWith = { model?: string; effort?: string; permissionMode?: string };
 type OpenArgs = { name: string } & StartedWith;
 type RestoreArgs = { names?: string[] } & StartedWith;
 
+/** Why `restore` does not act on a slot: its judgement's verdict (claude-session-pool::US-008/AC-04), or that the conversation's transcript cannot be found. */
+export type RestoreRefusalReason = Exclude<RestoreJudgement["verdict"], "restore"> | "no transcript";
+
+/**
+ * How `restore` would judge a slot of the roster now (claude-session-pool::US-008/AC-04), from which the desktop app gives
+ * an offline worker its reason (session-workspace::US-003/AC-09).
+ */
+export type SlotJudgement = {
+  name: string;
+  /** The session name the slot's session answers to. */
+  sessionName: string;
+  verdict: RestoreJudgement["verdict"];
+  /** The conversation the look record names for the slot, where it has an entry for it. */
+  sessionId?: string;
+  /** For a slot `restore` would resume: whether the transcript of that conversation can be found. */
+  transcript?: boolean;
+};
+
+/** What `restore` did with one slot (claude-session-pool::US-008). */
+export type SlotRestore = {
+  name: string;
+  /**
+   * `named` for a slot that `restore` without names names only (claude-session-pool::US-008/AC-03); otherwise whether it
+   * brought the slot's conversation back.
+   */
+  outcome: "restored" | "not restored" | "named";
+  /** What the tool's result says of the slot after its name. */
+  text: string;
+  /** Why it did not act on the slot, where it judged so. */
+  refusal?: RestoreRefusalReason;
+};
+
+/** A slot that `restore` takes in its turn, with the reason it only names the slot where it does. */
+type Turn = { name: string; named?: { text: string; reason: RestoreRefusalReason } };
+
+/** A refusal of `restore` to act on a slot, with its reason. */
+class RestoreRefusal extends Refusal {
+  readonly reason: RestoreRefusalReason;
+
+  constructor(message: string, reason: RestoreRefusalReason) {
+    super(message);
+    this.reason = reason;
+  }
+}
+
 /** The slots registered for one directory, and the operations a dispatcher session performs on them. */
 export class Pool {
   private readonly deps: PoolDeps;
@@ -170,43 +215,72 @@ export class Pool {
 
   /** claude-session-pool::US-008. */
   async restore(args: RestoreArgs): Promise<Outcome> {
-    // Each name in turn, with the reason it is only named and not acted on where there is one.
-    let turns: { name: string; named?: string }[];
+    const lines: string[] = [];
+    let ok = true;
     try {
-      if (args.names !== undefined && args.names.length === 0) throw new Refusal("names lists no slot; nothing was restored.");
-      checkGiven(args);
-      turns = args.names === undefined ? await this.restoreCandidates() : args.names.map((name) => ({ name }));
+      for await (const { name, outcome, text } of this.restoreSlots(args)) {
+        ok &&= outcome !== "not restored";
+        lines.push(`${name}: ${outcome === "restored" ? "restored" : "not restored"}. ${text}`);
+      }
     } catch (error) {
       return { ok: false, text: messageOf(error) };
     }
-    if (turns.length === 0) return { ok: true, text: "No slot of the roster is gone; nothing was restored." };
-    const lines: string[] = [];
-    let ok = true;
+    if (lines.length === 0) return { ok: true, text: "No slot of the roster is gone; nothing was restored." };
+    return { ok, text: lines.join("\n") };
+  }
+
+  /**
+   * What `restore` does, slot by slot: each name in turn, or without names each gone slot of the roster in its order,
+   * given as soon as it is done with. Throws, before any slot, when it acts on none.
+   */
+  async *restoreSlots(args: RestoreArgs): AsyncGenerator<SlotRestore> {
+    if (args.names !== undefined && args.names.length === 0) throw new Refusal("names lists no slot; nothing was restored.");
+    checkGiven(args);
+    const turns: Turn[] = args.names === undefined ? await this.restoreCandidates() : args.names.map((name) => ({ name }));
     for (const { name, named } of turns) {
       if (named !== undefined) {
-        lines.push(`${name}: not restored. ${named}`);
+        yield { name, outcome: "named", text: named.text, refusal: named.reason };
         continue;
       }
-      const outcome = await attempt(() => this.restoreSlot(name, args));
-      ok &&= outcome.ok;
-      lines.push(`${name}: ${outcome.ok ? "restored" : "not restored"}. ${outcome.text}`);
+      let done: SlotRestore;
+      try {
+        done = { name, outcome: "restored", text: await this.restoreSlot(name, args) };
+      } catch (error) {
+        done = { name, outcome: "not restored", text: messageOf(error) };
+        if (error instanceof RestoreRefusal) done.refusal = error.reason;
+      }
+      yield done;
     }
-    return { ok, text: lines.join("\n") };
+  }
+
+  /** How `restore` would judge each slot of the roster now, in the roster's order. */
+  async judge(): Promise<SlotJudgement[]> {
+    const slots = this.roster.read();
+    const sessions = await this.deps.sessions.list();
+    const look = this.lookRecords.read();
+    return slots.map((slot) => {
+      const sessionName = this.sessionNameOf(slot.name);
+      const judgement = judgeRestore(slot, sessions, this.directory, canonical, look, sessionName);
+      const judged: SlotJudgement = { name: slot.name, sessionName, verdict: judgement.verdict };
+      if ("entry" in judgement) judged.sessionId = judgement.entry.sessionId;
+      if (judgement.verdict === "restore") judged.transcript = this.deps.transcripts.mark(judgement.entry.sessionId) !== undefined;
+      return judged;
+    });
   }
 
   /**
    * The `gone` slots of the roster, in its order, for a `restore` without names (claude-session-pool::US-008/AC-03). A
    * slot whose entry gives no conversation with work in it is only named, with the reason.
    */
-  private async restoreCandidates(): Promise<{ name: string; named?: string }[]> {
+  private async restoreCandidates(): Promise<Turn[]> {
     const slots = this.roster.read();
     const sessions = await this.deps.sessions.list();
     const look = this.lookRecords.read();
     return slots.flatMap((slot) => {
       const judgement = judgeRestore(slot, sessions, this.directory, canonical, look, this.sessionNameOf(slot.name));
       if (judgement.verdict === "not gone") return [];
-      const unfinished = judgement.verdict !== "no entry" && judgement.verdict !== "no work" && judgement.verdict !== "ended by recycle";
-      return [unfinished ? { name: slot.name } : { name: slot.name, named: this.describeRefusal(slot.name, judgement) }];
+      if (judgement.verdict !== "no entry" && judgement.verdict !== "no work" && judgement.verdict !== "ended by recycle") return [{ name: slot.name }];
+      return [{ name: slot.name, named: { text: this.describeRefusal(slot.name, judgement), reason: judgement.verdict } }];
     });
   }
 
@@ -217,10 +291,13 @@ export class Pool {
     this.opening.add(name);
     try {
       const judgement = judgeRestore(slot, await this.deps.sessions.list(), this.directory, canonical, this.lookRecords.read(), this.sessionNameOf(name));
-      if (judgement.verdict !== "restore") throw new Refusal(this.describeRefusal(name, judgement));
+      if (judgement.verdict !== "restore") throw new RestoreRefusal(this.describeRefusal(name, judgement), judgement.verdict);
       const { entry } = judgement;
       if (!this.deps.transcripts.mark(entry.sessionId)) {
-        throw new Refusal(`The transcript of session ${entry.sessionId}, which the look record names for "${name}", cannot be found; nothing was opened.`);
+        throw new RestoreRefusal(
+          `The transcript of session ${entry.sessionId}, which the look record names for "${name}", cannot be found; nothing was opened.`,
+          "no transcript",
+        );
       }
       const startedWith: StartedWith = {
         model: args.model ?? slot.model,
