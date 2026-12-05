@@ -18,6 +18,7 @@ Each record states one decision that is in force in this project, with the optio
 | [0005](0005-app-managed-sessions-in-the-apps-own-tmux-server.md) | App-managed sessions run in a tmux server of the desktop app's own | Accepted (2026-12-03) |
 | [0006](0006-a-pool-per-app-dispatcher.md) | A dispatcher the app started has a pool of its own, and its worker sessions answer to qualified session names | Accepted (2026-12-04) |
 | [0007](0007-the-app-ships-the-plugin.md) | The desktop app ships the plugin and starts its sessions with that copy and the owner's option values | Accepted (2026-12-04) |
+| [0008](0008-a-test-build-driven-over-webdriver-in-the-background.md) | The desktop app's end-to-end suite drives a test build of the app over WebDriver, with its window hidden | Accepted (2026-12-05) |
 
 ## Retired numbers
 

@@ -1,0 +1,81 @@
+//! What only the test build has (`--features e2e`), for the end-to-end suite in `desktop/e2e/` that drives the app with
+//! its window hidden: the tmux socket of the run's private server, a start that neither activates the app nor shows a
+//! Dock icon, and animation frames from a timer in a hidden window. The release build is compiled without this module.
+//!
+//! The socket guard is a unit test here rather than under `tests/`, as integration tests link the library without the
+//! `e2e` feature.
+
+/// The variable that names the tmux socket of a run's private server.
+#[cfg(feature = "e2e")]
+const SOCKET_VARIABLE: &str = "SESSION_WORKSPACE_E2E_SOCKET";
+
+/// The socket a test build runs its tmux server on: the one `given` to it, and never `owners`, the app's own server,
+/// which the owner's dispatchers run on.
+fn test_socket(given: Option<&str>, owners: &str) -> Result<String, String> {
+    match given {
+        None | Some("") => Err("a test build needs the name of a private tmux socket".to_string()),
+        Some(name) if name == owners => Err(format!(
+            "a test build never runs on the tmux socket {owners}"
+        )),
+        Some(name) => Ok(name.to_string()),
+    }
+}
+
+/// The socket a test build was started with, from the environment.
+#[cfg(feature = "e2e")]
+pub fn socket(owners: &str) -> Result<String, String> {
+    test_socket(std::env::var(SOCKET_VARIABLE).ok().as_deref(), owners)
+}
+
+/// In a hidden window WKWebView runs no `requestAnimationFrame` callbacks, and xterm draws on them; there, frames come
+/// from a 16 ms timer.
+#[cfg(feature = "e2e")]
+pub fn frames_from_a_timer() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    tauri::plugin::Builder::new("e2e-frames")
+        .js_init_script(
+            "if (document.visibilityState === 'hidden') {\n\
+             \x20 window.requestAnimationFrame = (callback) => setTimeout(() => callback(performance.now()), 16);\n\
+             \x20 window.cancelAnimationFrame = (id) => clearTimeout(id);\n\
+             }"
+            .to_string(),
+        )
+        .build()
+}
+
+/// A start that neither activates the app nor shows a Dock icon; the window itself is hidden and unfocused by the test
+/// build's configuration (`tauri.e2e.conf.json`).
+#[cfg(feature = "e2e")]
+pub fn start_quietly(app: &mut tauri::App) {
+    #[cfg(target_os = "macos")]
+    {
+        app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+        app.set_dock_visibility(false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_socket;
+
+    #[test]
+    fn a_test_build_runs_only_on_a_private_socket_it_was_given() {
+        let owners = "session-dispatcher";
+        for (given, expected) in [
+            (
+                None,
+                Err("a test build needs the name of a private tmux socket".to_string()),
+            ),
+            (
+                Some(""),
+                Err("a test build needs the name of a private tmux socket".to_string()),
+            ),
+            (
+                Some("session-dispatcher"),
+                Err("a test build never runs on the tmux socket session-dispatcher".to_string()),
+            ),
+            (Some("sw-e2e-41027"), Ok("sw-e2e-41027".to_string())),
+        ] {
+            assert_eq!(test_socket(given, owners), expected, "given {given:?}");
+        }
+    }
+}

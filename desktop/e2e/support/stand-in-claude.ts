@@ -1,0 +1,83 @@
+// The `claude` of an end-to-end run, so that the real Claude Code never runs in one. Run by node as
+// `stand-in-claude.ts <scenario.json> <claude's arguments>` from the run's `bin/claude`:
+//
+// - `-n <name> …`, as the app starts a dispatcher and the harness a worker: records the session (its process id, name
+//   and folder) in the scenario's registry, prints the scenario's screen for that name and runs until it is stopped;
+// - `agents --json`, as the app reads the sessions' states: lists the recorded sessions that still run, in the shape
+//   `claude agents --json` gives (desktop/src-tauri/tests/status.rs), each in the scenario's state for its name; or, when
+//   the scenario says the listing fails, prints its reason on stderr and exits with 1.
+
+import { randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+/** What a session of the scenario shows and in which state Claude Code lists it. */
+export type SessionScript = { status: "idle" | "busy" | "waiting"; screen: string };
+
+export type Scenario = {
+  /** The folder in which each started session records itself. */
+  registry: string;
+  /** By session name; a session without a script is idle and shows its name. */
+  sessions: Record<string, SessionScript>;
+  /** When given, `agents --json` fails with it as its reason. */
+  listingFails?: string | undefined;
+};
+
+type Recorded = { pid: number; name: string; cwd: string; startedAt: number; sessionId: string };
+
+function main(): void {
+  const [scenarioPath, ...args] = process.argv.slice(2);
+  if (scenarioPath === undefined) fail("the stand-in claude needs its scenario");
+  const scenario = JSON.parse(readFileSync(scenarioPath, "utf8")) as Scenario;
+  if (args.length === 2 && args[0] === "agents" && args[1] === "--json") {
+    if (scenario.listingFails !== undefined) fail(scenario.listingFails, 1);
+    process.stdout.write(JSON.stringify(listed(scenario)));
+    return;
+  }
+  const flag = args.indexOf("-n");
+  const name = flag >= 0 ? args[flag + 1] : undefined;
+  if (name === undefined) fail(`the stand-in claude does not take ${JSON.stringify(args)}`);
+  record(scenario, name);
+  process.stdout.write(`${scenario.sessions[name]?.screen ?? name}\n`);
+  // Runs until tmux closes its session.
+  setInterval(() => {}, 2 ** 30);
+}
+
+function record(scenario: Scenario, name: string): void {
+  mkdirSync(scenario.registry, { recursive: true });
+  const session: Recorded = { pid: process.pid, name, cwd: process.cwd(), startedAt: Date.now(), sessionId: randomUUID() };
+  writeFileSync(join(scenario.registry, `${process.pid}.json`), JSON.stringify(session));
+}
+
+function listed(scenario: Scenario): object[] {
+  let files: string[];
+  try {
+    files = readdirSync(scenario.registry);
+  } catch {
+    files = [];
+  }
+  return files
+    .map((file) => JSON.parse(readFileSync(join(scenario.registry, file), "utf8")) as Recorded)
+    .filter((session) => running(session.pid))
+    .map(({ pid, name, cwd, startedAt, sessionId }) => {
+      const status = scenario.sessions[name]?.status ?? "idle";
+      const waiting = status === "waiting" ? { waitingFor: "permission" } : {};
+      return { pid, cwd, kind: "interactive", startedAt, sessionId, name, status, ...waiting };
+    });
+}
+
+function running(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function fail(message: string, code = 2): never {
+  process.stderr.write(`${message}\n`);
+  process.exit(code);
+}
+
+main();

@@ -1,0 +1,17 @@
+{
+  "identifier": "io.github.aloong-planet.session-dispatcher.e2e",
+  "app": {
+    "windows": [
+      {
+        "title": "Session Dispatcher (e2e)",
+        "width": 1200,
+        "height": 780,
+        "minWidth": 400,
+        "minHeight": 420,
+        "visible": false,
+        "focus": false,
+        "backgroundThrottling": "disabled"
+      }
+    ]
+  }
+}

@@ -1,0 +1,307 @@
+// One run of the test app, kept away from the owner: a private tmux server, a home of its own, the stand-in `claude`,
+// the window hidden and never in front. Its end checks that the app never came to the front, that the owner's tmux
+// server is as it was, and that none of the run's processes still runs. Whichever way the run ends (its end, a failed
+// start, an interrupt or the process exiting), the app, the private tmux server and the run's folder go with it.
+//
+// Gaps:
+// - The frontmost app is sampled every 100 ms, so a shorter flash to the front is not seen.
+// - In the hidden window `document.hasFocus()` is false, so behaviour that depends on the window's focus is not what a
+//   visible window has.
+// - The owner's tmux server is compared by its server process, and the run's processes are looked for once it has
+//   ended: a session the run opened and closed again on that server before its end is not seen, nor one it closed.
+// - A suite killed with SIGKILL leaves what it started.
+
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir, userInfo } from "node:os";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import {
+  assertStandInFound,
+  frontmostFailure,
+  leftoverFailure,
+  ownerServer,
+  ownerServerFailure,
+  privateSocket,
+  processesNaming,
+} from "./guards.ts";
+import { APP, OUTPUT } from "./paths.ts";
+import type { Scenario, SessionScript } from "./stand-in-claude.ts";
+import { WebDriver } from "./webdriver.ts";
+
+export type { SessionScript };
+
+export type RunOptions = {
+  /** The program started as the app; the test build unless given. */
+  app?: string;
+  /** When given, the stand-in's `claude agents --json` fails with it as its reason. */
+  listingFails?: string;
+};
+
+export class Run {
+  /** The tmux socket of the run's private server. */
+  readonly socket: string;
+  /** The run's home folder. */
+  readonly home: string;
+  /** The stand-in `claude`, as the app finds it. */
+  readonly claude: string;
+  /** The tmux program, as the app finds it. */
+  readonly tmux: string;
+  /** The owner's login shell, through which the app and the plugin's pool start sessions. */
+  readonly shell: string;
+  /** The environment the app runs with. */
+  readonly env: NodeJS.ProcessEnv;
+  readonly driver: WebDriver;
+  private readonly root: string;
+  private readonly app: ChildProcess;
+  private readonly sampler: Sampler;
+  private readonly ending: Ending;
+  private readonly ownerBefore: string[];
+
+  private constructor(fields: {
+    socket: string;
+    root: string;
+    home: string;
+    claude: string;
+    tmux: string;
+    shell: string;
+    env: NodeJS.ProcessEnv;
+    driver: WebDriver;
+    app: ChildProcess;
+    sampler: Sampler;
+    ending: Ending;
+    ownerBefore: string[];
+  }) {
+    this.socket = fields.socket;
+    this.root = fields.root;
+    this.home = fields.home;
+    this.claude = fields.claude;
+    this.tmux = fields.tmux;
+    this.shell = fields.shell;
+    this.env = fields.env;
+    this.driver = fields.driver;
+    this.app = fields.app;
+    this.sampler = fields.sampler;
+    this.ending = fields.ending;
+    this.ownerBefore = fields.ownerBefore;
+  }
+
+  /** Starts the test app with sessions scripted by `sessions`, and returns once its page is up. */
+  static async start(sessions: Record<string, SessionScript>, options: RunOptions = {}): Promise<Run> {
+    const socket = privateSocket(`sw-e2e-${process.pid}-${Date.now()}`);
+    const installed = installedTmux();
+    const port = await freePort();
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "sw-e2e-")));
+    const home = join(root, "home");
+    const bin = join(root, "bin");
+    const tmux = join(bin, "tmux");
+    const claude = join(bin, "claude");
+    // No directory of the owner's: their PATH may lead to the real Claude Code.
+    const env: NodeJS.ProcessEnv = {
+      HOME: home,
+      PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`,
+      USER: userInfo().username,
+      LOGNAME: userInfo().username,
+      TMPDIR: tmpdir(),
+      LANG: "en_US.UTF-8",
+      SESSION_WORKSPACE_E2E_SOCKET: socket,
+      TAURI_WEBDRIVER_PORT: String(port),
+    };
+    const shell = userInfo().shell ?? "/bin/zsh";
+    const ending = new Ending(root, installed, socket, env);
+    try {
+      mkdirSync(join(home, ".claude-session-pool"), { recursive: true });
+      mkdirSync(bin);
+      symlinkSync(installed, tmux);
+      const scenario: Scenario = { registry: join(root, "registry"), sessions, listingFails: options.listingFails };
+      writeFileSync(join(root, "scenario.json"), JSON.stringify(scenario));
+      const standIn = join(import.meta.dirname, "stand-in-claude.ts");
+      writeFileSync(claude, `#!/bin/sh\nexec ${quoted(process.execPath)} ${quoted(standIn)} ${quoted(join(root, "scenario.json"))} "$@"\n`);
+      chmodSync(claude, 0o755);
+      assertStandInFound(shell, env, claude);
+
+      const ownerBefore = ownerServer();
+      const sampler = (ending.sampler = Sampler.start());
+      mkdirSync(OUTPUT, { recursive: true });
+      const log = openSync(join(OUTPUT, `app-${socket}.log`), "w");
+      // A process group of its own, so that stopping it stops whatever it started.
+      const app = (ending.app = spawn(options.app ?? APP, [], { env, detached: true, stdio: ["ignore", log, log] }));
+      const driver = await WebDriver.connect(port, () => app.exitCode !== null || app.signalCode !== null, 60_000);
+      await driver.waitFor<boolean>("return document.querySelector('.swdesk-app') !== null", (up) => up);
+      return new Run({ socket, root, home, claude, tmux, shell, env, driver, app, sampler, ending, ownerBefore });
+    } catch (error) {
+      ending.now();
+      throw error;
+    }
+  }
+
+  /** A new folder `name` for a project, its symbolic links resolved. */
+  folder(name: string): string {
+    const folder = join(this.root, "projects", name);
+    mkdirSync(folder, { recursive: true });
+    return folder;
+  }
+
+  /** Runs tmux on the run's private server and returns what it printed. */
+  tmuxCommand(...args: string[]): string {
+    return tmuxOn(this.tmux, this.socket, this.env, ...args);
+  }
+
+  /**
+   * Stops the app and the private tmux server, removes the run's folder, and fails when the app came to the front, the
+   * owner's tmux server changed or a process of the run still runs. What it watched is saved in the output folder.
+   */
+  async finish(): Promise<void> {
+    await this.driver.quit().catch(() => {});
+    await stopApp(this.app);
+    const samples = this.sampler.stop();
+    this.ending.now();
+    const ownerAfter = ownerServer();
+    const left = await processesLeft(this.root);
+    const watched = {
+      appPid: this.app.pid,
+      frontmostSamples: samples,
+      ownerServerBefore: this.ownerBefore,
+      ownerServerAfter: ownerAfter,
+      processesLeft: left,
+    };
+    writeFileSync(join(OUTPUT, `run-${this.socket}.json`), JSON.stringify(watched, null, 1));
+    const failures = [
+      frontmostFailure(samples, this.app.pid!),
+      ownerServerFailure(this.ownerBefore, ownerAfter),
+      leftoverFailure(left),
+    ].filter((failure) => failure !== undefined);
+    if (failures.length > 0) throw new Error(failures.join("\n"));
+  }
+}
+
+/** The signals that end the suite from outside: Ctrl-C, a closed terminal, and `kill`. */
+const SIGNALS: NodeJS.Signals[] = ["SIGINT", "SIGHUP", "SIGTERM"];
+
+/**
+ * What ends a run's app, sampling and private tmux server and removes its folder, at once and whichever way the run
+ * ends: called at its end or on a failed start, or on its own when the process gets one of `SIGNALS` or exits.
+ */
+class Ending {
+  app: ChildProcess | undefined;
+  sampler: Sampler | undefined;
+  private readonly root: string;
+  private readonly tmux: string;
+  private readonly socket: string;
+  private readonly env: NodeJS.ProcessEnv;
+  private readonly onSignal = (signal: NodeJS.Signals) => {
+    this.now();
+    // Ends the process as the signal would have, unless something else handles it.
+    if (process.listenerCount(signal) === 0) process.kill(process.pid, signal);
+  };
+  private readonly onExit = () => this.now();
+
+  constructor(root: string, tmux: string, socket: string, env: NodeJS.ProcessEnv) {
+    this.root = root;
+    this.tmux = tmux;
+    this.socket = socket;
+    this.env = env;
+    for (const signal of SIGNALS) process.once(signal, this.onSignal);
+    process.once("exit", this.onExit);
+  }
+
+  now(): void {
+    for (const signal of SIGNALS) process.off(signal, this.onSignal);
+    process.off("exit", this.onExit);
+    if (this.app !== undefined) killGroup(this.app, "SIGKILL");
+    this.sampler?.stop();
+    try {
+      tmuxOn(this.tmux, this.socket, this.env, "kill-server");
+    } catch {
+      // No server runs: no session was started, or the last one has ended.
+    }
+    rmSync(this.root, { recursive: true, force: true });
+  }
+}
+
+/** Samples the process id of the frontmost app every 100 ms. */
+class Sampler {
+  private readonly process: ChildProcess;
+  private readonly samples: number[] = [];
+
+  private constructor(sampling: ChildProcess) {
+    this.process = sampling;
+    let rest = "";
+    sampling.stdout!.setEncoding("utf8").on("data", (chunk: string) => {
+      const lines = (rest + chunk).split("\n");
+      rest = lines.pop() ?? "";
+      for (const line of lines) {
+        const pid = /^"pid"=(\d+)$/.exec(line.trim());
+        if (pid) this.samples.push(Number(pid[1]));
+      }
+    });
+  }
+
+  static start(): Sampler {
+    const loop = 'while :; do /usr/bin/lsappinfo info -only pid "$(/usr/bin/lsappinfo front)"; /bin/sleep 0.1; done';
+    return new Sampler(spawn("/bin/sh", ["-c", loop], { stdio: ["ignore", "pipe", "ignore"] }));
+  }
+
+  stop(): number[] {
+    this.process.kill("SIGKILL");
+    return [...this.samples];
+  }
+}
+
+/** The processes naming the run's folder `root` that still run once they were given 5 s to end. */
+async function processesLeft(root: string): Promise<string[]> {
+  const deadline = Date.now() + 5_000;
+  for (;;) {
+    const left = processesNaming(root);
+    if (left.length === 0 || Date.now() > deadline) return left;
+    await sleep(100);
+  }
+}
+
+function tmuxOn(tmux: string, socket: string, env: NodeJS.ProcessEnv, ...args: string[]): string {
+  const result = spawnSync(tmux, ["-u", "-L", privateSocket(socket), "-f", "/dev/null", ...args], { env, encoding: "utf8" });
+  if (result.status !== 0) throw new Error(`tmux ${args.join(" ")} failed: ${result.stderr.trim()}`);
+  return result.stdout;
+}
+
+/** The tmux program on the PATH the suite runs with. */
+function installedTmux(): string {
+  const found = spawnSync("/bin/sh", ["-c", "command -v tmux"], { encoding: "utf8" }).stdout.trim();
+  if (found === "") throw new Error("tmux is not on the PATH.");
+  return realpathSync(found);
+}
+
+async function stopApp(app: ChildProcess): Promise<void> {
+  if (app.exitCode !== null || app.signalCode !== null) return;
+  const exited = new Promise((resolve) => app.once("exit", resolve));
+  killGroup(app, "SIGTERM");
+  if ((await Promise.race([exited, sleep(10_000).then(() => "late")])) === "late") {
+    killGroup(app, "SIGKILL");
+    await exited;
+  }
+}
+
+function killGroup(app: ChildProcess, signal: NodeJS.Signals): void {
+  try {
+    process.kill(-app.pid!, signal);
+  } catch {
+    // The group has ended.
+  }
+}
+
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      server.close(() => (typeof address === "object" && address !== null ? resolve(address.port) : reject(new Error("no port"))));
+    });
+  });
+}
+
+/** `text` as one word of a POSIX shell. */
+function quoted(text: string): string {
+  return `'${text.replaceAll("'", `'\\''`)}'`;
+}

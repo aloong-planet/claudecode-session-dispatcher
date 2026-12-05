@@ -13,7 +13,9 @@ source = ["eslint.config.js", "desktop/eslint.config.js"]
 enforced-by = ["pnpm lint", "pnpm --filter ./desktop lint", "pnpm --filter ./desktop lint:rust"]
 
 [e2e-suite]
-enabled = false
+enabled = true
+source = "desktop/e2e/vitest.config.ts"
+enforced-by = ["pnpm --filter ./desktop test:e2e"]
 
 [mutation-testing]
 enabled = false
