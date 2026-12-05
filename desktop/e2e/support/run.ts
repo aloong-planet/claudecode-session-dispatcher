@@ -12,7 +12,19 @@
 // - A suite killed with SIGKILL leaves what it started.
 
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -173,14 +185,46 @@ export class Run {
     assertClaudeFound(this.shell, this.env, null);
   }
 
-  /** Quits the app and opens it again on the same tmux server, as the owner does; returns once its page is up. */
-  async restartApp(): Promise<void> {
-    await this.driver.quit().catch(() => {});
-    await stopApp(this.app);
+  /**
+   * Closes the app's window, as the owner does with its close button, and returns once the app has quit on its own; fails
+   * when it has not quit within 10 s.
+   */
+  async closeApp(): Promise<void> {
+    const app = this.app;
+    const exited = new Promise((resolve) => app.once("exit", resolve));
+    if (app.exitCode !== null || app.signalCode !== null) throw new Error("The app had ended before its window was closed.");
+    // The app may quit before WebDriver has answered.
+    const closing = this.driver.closeWindow().then(
+      () => "",
+      (error: unknown) => ` Closing it answered: ${error instanceof Error ? error.message : JSON.stringify(error)}`,
+    );
+    if ((await Promise.race([exited, sleep(10_000).then(() => "late")])) === "late") {
+      throw new Error(`The app did not quit within 10 s of its window closing.${await closing}`);
+    }
+  }
+
+  /** Opens the app again on the run's tmux server, as the owner does; returns once its page is up. */
+  async openApp(): Promise<void> {
     const { app, driver } = await launch(this.program, this.env, this.socket, this.ending);
     this.app = app;
     this.driver = driver;
     this.appPids.push(app.pid!);
+  }
+
+  /** Closes the app as `closeApp` does and opens it again as `openApp` does. */
+  async restartApp(): Promise<void> {
+    await this.closeApp();
+    await this.openApp();
+  }
+
+  /** Each Claude Code session the stand-in `claude` was started for in this run, ended or not, as `<name> <process id>`. */
+  sessionsStarted(): string[] {
+    const registry = join(this.root, "registry");
+    const files = existsSync(registry) ? readdirSync(registry) : [];
+    return files
+      .map((file) => JSON.parse(readFileSync(join(registry, file), "utf8")) as { name: string; pid: number })
+      .map(({ name, pid }) => `${name} ${pid}`)
+      .sort();
   }
 
   /**

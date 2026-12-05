@@ -1,11 +1,16 @@
 // The session workspace in the running app (docs/specs/session-workspace.md), driven over WebDriver with its window
-// hidden: dispatchers the app started, the workers their pools opened, the terminal of the selected session, a start
-// refused when Claude Code's sessions cannot be listed, the tools the app looks for on a Mac without tmux, and the
-// sessions it lists and shows on a Mac without Claude Code. The screenshots are saved in e2e/output/.
+// hidden: dispatchers the app started, the workers their pools opened, the terminal of the selected session, the
+// sessions kept when the app closes and shown again when it opens, a start refused when Claude Code's sessions cannot be
+// listed, the tools the app looks for on a Mac without tmux, and the sessions it lists and shows on a Mac without Claude
+// Code. The screenshots are saved in e2e/output/.
 //
-// Gap: no case copies an install command, as that would replace what the owner copied on the Mac's clipboard; the case
-// on a Mac without tmux checks only that the window may write to the clipboard.
+// Gaps:
+// - No case copies an install command, as that would replace what the owner copied on the Mac's clipboard; the case on
+//   a Mac without tmux checks only that the window may write to the clipboard.
+// - The app is closed by closing its window, after which it quits on its own; no case quits it with ⌘Q or its menu,
+//   which would bring it to the front.
 
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TmuxTerminal } from "../../src/adapters/tmux.ts";
@@ -40,6 +45,24 @@ async function startDispatcher(run: Run, folder: string, name: string): Promise<
   );
 }
 
+/**
+ * Opens workers of `dispatcher` as its pool does: their tmux sessions, and its roster with their task names. Returns the
+ * id of each worker's tmux session by its slot.
+ */
+async function openWorkers(run: Run, folder: string, dispatcher: string, slots: [string, string][]): Promise<Record<string, string>> {
+  const terminal = new TmuxTerminal(runWith({ env: run.env }), { tmux: run.tmux, socket: run.socket, shell: run.shell }, dispatcher);
+  const roster = [];
+  const ids: Record<string, string> = {};
+  for (const [slot, task] of slots) {
+    const { windowId } = await terminal.open({ directory: folder, argv: [run.claude, "-n", `${dispatcher}.${slot}`], slot });
+    ids[slot] = `$${windowId}`;
+    const pid = Number(run.tmuxCommand("display-message", "-p", "-t", `$${windowId}`, "#{pane_pid}").trim());
+    roster.push({ name: slot, origin: "opened" as const, pid, task });
+  }
+  new RosterStore(join(run.home, ".claude-session-pool"), folder, dispatcher).write(roster);
+  return ids;
+}
+
 describe("the session workspace", () => {
   let run: Run;
 
@@ -50,28 +73,16 @@ describe("the session workspace", () => {
     await startDispatcher(run, atlas, "dispatcher");
     await startDispatcher(run, atlas, "dispatcher-qa");
     await startDispatcher(run, beacon, "dispatcher");
-    await openWorkers(atlas, "atlas.dispatcher", [
+    await openWorkers(run, atlas, "atlas.dispatcher", [
       ["worker-01", "搜索回归"],
       ["worker-02", "发布说明"],
     ]);
-    await openWorkers(atlas, "atlas.dispatcher-qa", [["worker-01", "键盘验收"]]);
+    await openWorkers(run, atlas, "atlas.dispatcher-qa", [["worker-01", "键盘验收"]]);
   });
 
   afterAll(async () => {
     await run?.finish();
   });
-
-  /** Opens workers of `dispatcher` as its pool does: their tmux sessions, and its roster with their task names. */
-  async function openWorkers(folder: string, dispatcher: string, slots: [string, string][]): Promise<void> {
-    const terminal = new TmuxTerminal(runWith({ env: run.env }), { tmux: run.tmux, socket: run.socket, shell: run.shell }, dispatcher);
-    const roster = [];
-    for (const [slot, task] of slots) {
-      const { windowId } = await terminal.open({ directory: folder, argv: [run.claude, "-n", `${dispatcher}.${slot}`], slot });
-      const pid = Number(run.tmuxCommand("display-message", "-p", "-t", `$${windowId}`, "#{pane_pid}").trim());
-      roster.push({ name: slot, origin: "opened" as const, pid, task });
-    }
-    new RosterStore(join(run.home, ".claude-session-pool"), folder, dispatcher).write(roster);
-  }
 
   async function showAt(width: number): Promise<void> {
     await run.driver.resize(width, 780);
@@ -135,6 +146,100 @@ describe("the session workspace", () => {
       expect(detail.terminal).toContain(screen);
       await run.driver.screenshot(join(OUTPUT, `us-002-${shot}.png`));
     }
+  });
+});
+
+// session-workspace::US-003/AC-01, with every session still running and with a worker that ended while its dispatcher
+// runs, a case of the failure-mode row "The UI returns, but only some original processes still run".
+describe("the session workspace when the owner closes the app and opens it again", () => {
+  let run: Run;
+  let workers: Record<string, string>;
+
+  beforeAll(async () => {
+    run = await Run.start({
+      "atlas.dispatcher": { status: "idle", screen: "atlas.dispatcher is waiting for the next task" },
+      "atlas.dispatcher.worker-01": { status: "busy", screen: "worker-01 of dispatcher is running the search regression" },
+      "atlas.dispatcher.worker-02": { status: "idle", screen: "worker-02 of dispatcher finished the release notes" },
+      "beacon.dispatcher": { status: "idle", screen: "beacon.dispatcher is waiting for the next task" },
+    });
+    const atlas = run.folder("atlas");
+    await startDispatcher(run, atlas, "dispatcher");
+    await startDispatcher(run, run.folder("beacon"), "dispatcher");
+    workers = await openWorkers(run, atlas, "atlas.dispatcher", [
+      ["worker-01", "搜索回归"],
+      ["worker-02", "发布说明"],
+    ]);
+  });
+
+  afterAll(async () => {
+    await run?.finish();
+  });
+
+  /** Every pane of the run's tmux server: its session, the pane and the process running in it. */
+  const panes = () => run.tmuxCommand("list-panes", "-a", "-F", "#{session_id} #{pane_id} #{pane_pid}").trim().split("\n").sort();
+
+  it("keeps its sessions running when the app closes, and shows them again and starts none when it opens", async () => {
+    // Once each session is listed with its state, Claude Code runs in each.
+    await run.driver.resize(1200, 780);
+    const listed = [
+      "atlas / dispatcher · atlas · 空闲",
+      "atlas / dispatcher / worker-01 · 搜索回归 · 工作中",
+      "atlas / dispatcher / worker-02 · 发布说明 · 空闲",
+      "beacon / dispatcher · beacon · 空闲",
+    ];
+    expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(listed))).toEqual(listed);
+    const before = panes();
+    const started = run.sessionsStarted();
+    expect(before).toHaveLength(4);
+    expect(started).toHaveLength(4);
+
+    await run.closeApp();
+    const closed = panes();
+    expect(closed).toEqual(before);
+
+    // A worker ends while the app is closed; its slot stays in its dispatcher's roster.
+    run.tmuxCommand("kill-session", "-t", workers["worker-02"]!);
+    const running = before.filter((pane) => !pane.startsWith(`${workers["worker-02"]} `));
+    expect(running).toHaveLength(3);
+
+    await run.openApp();
+    await run.driver.resize(1200, 780);
+    const expected = ["atlas / dispatcher · atlas · 空闲", "atlas / dispatcher / worker-01 · 搜索回归 · 工作中", "beacon / dispatcher · beacon · 空闲"];
+    expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(expected))).toEqual(expected);
+    const first = await run.driver.waitFor<{ kicker: string | null; name: string | null; terminal: string | null }>(
+      DETAIL,
+      (shown) => (shown.terminal ?? "").includes("atlas.dispatcher is waiting for the next task"),
+    );
+    expect(first.terminal).toContain("atlas.dispatcher is waiting for the next task");
+    await run.driver.click('button.swdesk-row[aria-label^="atlas / dispatcher / worker-01 · "]');
+    const worker = await run.driver.waitFor<{ kicker: string | null; name: string | null; terminal: string | null }>(
+      DETAIL,
+      (shown) => shown.name === "worker-01" && (shown.terminal ?? "").includes("worker-01 of dispatcher is running the search regression"),
+    );
+    expect(worker).toMatchObject({ kicker: "atlas / dispatcher /", name: "worker-01" });
+    expect(worker.terminal).toContain("worker-01 of dispatcher is running the search regression");
+    await run.driver.screenshot(join(OUTPUT, "us-003-reopened.png"));
+
+    const after = panes();
+    writeFileSync(
+      join(OUTPUT, "us-003-sessions.txt"),
+      [
+        "# tmux list-panes -a -F '#{session_id} #{pane_id} #{pane_pid}', sorted",
+        "## before the app closed",
+        ...before,
+        "## after it closed",
+        ...closed,
+        `## after worker-02's session (${workers["worker-02"]}) ended and the app opened again`,
+        ...after,
+        "## Claude Code sessions the stand-in was started for, before the app closed",
+        ...started,
+        "## and after it opened again",
+        ...run.sessionsStarted(),
+        "",
+      ].join("\n"),
+    );
+    expect(after).toEqual(running);
+    expect(run.sessionsStarted()).toEqual(started);
   });
 });
 

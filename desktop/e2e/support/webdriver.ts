@@ -71,6 +71,11 @@ export class WebDriver {
     }
   }
 
+  /** Closes the window as its close button does: the app's handlers of a close request run first. */
+  async closeWindow(): Promise<void> {
+    await this.command("DELETE", "/window");
+  }
+
   async quit(): Promise<void> {
     await command(this.base, "DELETE", `/session/${this.session}`);
   }
