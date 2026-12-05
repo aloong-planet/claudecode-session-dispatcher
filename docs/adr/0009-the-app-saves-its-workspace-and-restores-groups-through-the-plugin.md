@@ -26,7 +26,7 @@ We adopt option 1, as [session-workspace::US-003](../specs/session-workspace.md)
 - Positive: a dispatcher resumes the conversation it last held, also when that changed while the app was closed, wherever Claude Code wrote the session's name.
 - Negative: judging and restoring workers needs Node and starts a Node process for each group, as the app's sessions already need Node ([ADR-0007](0007-the-app-ships-the-plugin.md)).
 - Negative: relies on the `custom-title` records Claude Code writes into a named session's transcript (seen on 2.1.327, not documented). Not yet verified: whether the conversation that `/clear` starts has them; where it has none, the app resumes the conversation it recorded, which can be an earlier one.
-- Negative: a workspace file the app cannot read is set aside and a new one started, so the ended dispatchers it held leave the roster until the owner puts them back by hand.
+- Negative: a workspace file that is not in the file's form is set aside and a new one started, so the ended dispatchers it held leave the roster until the owner puts them back by hand.
 - Neutral: the app writes one file into the plugin's state folder, which the plugin never reads.
 
 ## Sources
