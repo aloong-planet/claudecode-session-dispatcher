@@ -2,8 +2,10 @@
 //! counts (session-workspace::US-003/AC-03 to AC-07), with its steps on tmux, Claude Code and the plugin stood in for;
 //! and how long it waits for a restored dispatcher (session-workspace::US-003/AC-05).
 //!
-//! The steps themselves are covered elsewhere: starting a dispatcher by `tests/dispatcher.rs`, the plugin's restore by
-//! the plugin's own tests, and Restore all on the app's own tmux server by the end-to-end suite.
+//! What it is given and its steps are covered elsewhere: the groups it sets out from by `tests/snapshot.rs`, starting a
+//! dispatcher by `tests/dispatcher.rs`, the plugin's restore by the plugin's own tests, and Restore all on the app's own
+//! tmux server by the end-to-end suite, in two cases: two offline dispatchers, one restored with a worker and one whose
+//! conversation cannot be found, and one dispatcher not idle in time.
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};

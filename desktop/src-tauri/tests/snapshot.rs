@@ -17,7 +17,9 @@ use serde_json::json;
 use session_workspace::dispatcher::{Dispatcher, WorkerPane};
 use session_workspace::group::group_key;
 use session_workspace::group_command::SlotJudgement;
-use session_workspace::snapshot::{Group, Judged, SessionView, Sources, session_views};
+use session_workspace::offline::Reason;
+use session_workspace::restore::{GroupPlan, OfflineDispatcher, OfflineWorker};
+use session_workspace::snapshot::{Group, Judged, SessionView, Sources, plan, session_views};
 use session_workspace::status::Agents;
 use session_workspace::transcript::Transcripts;
 use session_workspace::workspace_file::{Saved, SavedDispatcher, SavedProject};
@@ -450,16 +452,20 @@ fn a_roster_that_names_another_dispatcher_gives_its_workers_no_task_names() {
     );
 }
 
-// session-workspace::US-002/AC-01, session-workspace::US-002/AC-02, session-workspace::US-003/AC-08,
-// session-workspace::US-003/AC-09; docs/specs/session-workspace.md, "A dispatcher's conversation"
-#[test]
-fn the_dispatchers_of_the_workspace_file_are_listed_in_its_order_running_or_offline_with_every_slot_of_their_rosters()
- {
-    const NAMED: &str = "11111111-1111-4111-8111-111111111111";
+/// The conversation of the offline dispatcher qa in `listed_from_a_workspace_file`, named for it in its transcript.
+const NAMED: &str = "11111111-1111-4111-8111-111111111111";
+/// The conversation the workspace file recorded for the offline dispatcher scribe, which has no transcript.
+const GONE: &str = "44444444-4444-4444-8444-444444444444";
+/// The conversation the workspace file recorded for the offline dispatcher review.
+const REVIEWED: &str = "55555555-5555-4555-8555-555555555555";
+
+/// The sessions listed from a workspace file of the projects atlas, whose dispatchers ran in /work/atlas_app.v2, and
+/// notes: atlas's offline qa, whose worker-01 still runs, with its ended worker-02; atlas's running dispatcher with its
+/// ended worker-01; notes's offline lead, scribe and review, and its running draft, which the file does not hold. With
+/// the groups the plugin was asked to judge.
+fn listed_from_a_workspace_file() -> (Vec<SessionView>, Vec<Group>) {
     const RECORDED: &str = "22222222-2222-4222-8222-222222222222";
     const WORKER: &str = "33333333-3333-4333-8333-333333333333";
-    const GONE: &str = "44444444-4444-4444-8444-444444444444";
-    const REVIEWED: &str = "55555555-5555-4555-8555-555555555555";
     let state = tempfile::tempdir().unwrap();
     let root = tempfile::tempdir().unwrap();
     // The dispatchers ran in /work/atlas_app.v2, which no longer exists; Claude Code kept their transcripts in the
@@ -619,9 +625,19 @@ fn the_dispatchers_of_the_workspace_file_are_listed_in_its_order_running_or_offl
             ])
         },
     );
+    (views, asked.into_inner())
+}
 
+// session-workspace::US-002/AC-01, session-workspace::US-002/AC-02, session-workspace::US-003/AC-08,
+// session-workspace::US-003/AC-09; docs/specs/session-workspace.md, "A dispatcher's conversation"
+#[test]
+fn the_dispatchers_of_the_workspace_file_are_listed_in_its_order_running_or_offline_with_every_slot_of_their_rosters()
+ {
+    let (views, asked) = listed_from_a_workspace_file();
+
+    let atlas = Path::new("/work/atlas_app.v2");
     assert_eq!(
-        *asked.borrow(),
+        asked,
         [
             (atlas.to_path_buf(), "atlas.qa".to_string()),
             (atlas.to_path_buf(), "atlas.dispatcher".to_string())
@@ -661,6 +677,102 @@ fn the_dispatchers_of_the_workspace_file_are_listed_in_its_order_running_or_offl
 }
 
 // docs/specs/session-workspace.md, "A dispatcher's roster"
+// session-workspace::US-003/AC-03, session-workspace::US-003/AC-05, session-workspace::REQ-001/AC-03
+#[test]
+fn restore_all_sets_out_from_every_group_with_an_offline_session_with_each_dispatcher_under_its_project_name()
+ {
+    let (views, _) = listed_from_a_workspace_file();
+
+    let atlas = PathBuf::from("/work/atlas_app.v2");
+    let offline =
+        |project: &str, key: &str, name: &str, folder: &str, conversation: Option<&str>, reason| {
+            Some(OfflineDispatcher {
+                id: format!("offline\u{1f}{key}\u{1f}{name}"),
+                project: project.to_string(),
+                key: key.into(),
+                name: name.to_string(),
+                folder: folder.into(),
+                conversation: conversation.map(str::to_string),
+                reason,
+            })
+        };
+    let worker = |id: &str, slot: &str| OfflineWorker {
+        id: id.to_string(),
+        slot: slot.to_string(),
+        reason: Reason::Restorable,
+    };
+    assert_eq!(
+        plan(&views),
+        [
+            GroupPlan {
+                folder: atlas.clone(),
+                session_name: "atlas.qa".into(),
+                dispatcher: offline(
+                    "atlas",
+                    "/work/atlas",
+                    "qa",
+                    "/work/atlas_app.v2",
+                    Some(NAMED),
+                    Reason::Restorable
+                ),
+                workers: vec![worker(
+                    "offline\u{1f}/work/atlas\u{1f}qa\u{1f}worker-02",
+                    "worker-02"
+                )],
+            },
+            // A running dispatcher's group, for its ended worker.
+            GroupPlan {
+                folder: atlas.clone(),
+                session_name: "atlas.dispatcher".into(),
+                dispatcher: None,
+                workers: vec![worker(
+                    "offline\u{1f}/work/atlas\u{1f}dispatcher\u{1f}worker-01",
+                    "worker-01"
+                )],
+            },
+            GroupPlan {
+                folder: "/work/notes".into(),
+                session_name: "notes.lead".into(),
+                dispatcher: offline(
+                    "notes",
+                    "/work/notes",
+                    "lead",
+                    "/work/notes",
+                    None,
+                    Reason::NoConversation
+                ),
+                workers: vec![],
+            },
+            GroupPlan {
+                folder: "/work/notes".into(),
+                session_name: "notes.scribe".into(),
+                dispatcher: offline(
+                    "notes",
+                    "/work/notes",
+                    "scribe",
+                    "/work/notes",
+                    Some(GONE),
+                    Reason::NoTranscript
+                ),
+                workers: vec![],
+            },
+            GroupPlan {
+                folder: "/work/notes".into(),
+                session_name: "notes.review".into(),
+                dispatcher: offline(
+                    "notes",
+                    "/work/notes",
+                    "review",
+                    "/work/notes",
+                    Some(REVIEWED),
+                    Reason::Restorable
+                ),
+                workers: vec![],
+            },
+        ]
+    );
+}
+
 #[test]
 fn the_key_of_a_dispatcher_roster_is_the_one_the_plugin_computes() {
     // sha256("/pools/fixture/project\natlas.dispatcher-qa") starts with c2af200679e99ac0; computed with

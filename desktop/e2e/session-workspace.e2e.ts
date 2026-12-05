@@ -1,8 +1,9 @@
 // The session workspace in the running app (docs/specs/session-workspace.md), driven over WebDriver with its window
 // hidden: dispatchers the app started, the workers their pools opened, the terminal of the selected session, the
 // sessions kept when the app closes and shown again when it opens, the saved workspace after a host restart and Restore
-// all, a start refused when Claude Code's sessions cannot be listed, the tools the app looks for on a Mac without tmux,
-// and the sessions it lists and shows on a Mac without Claude Code. The screenshots are saved in e2e/output/.
+// all, also with a restored dispatcher that is not ready in time, a start refused when Claude Code's sessions cannot be
+// listed, the tools the app looks for on a Mac without tmux, and the sessions it lists and shows on a Mac without Claude
+// Code. The screenshots are saved in e2e/output/.
 //
 // Gaps:
 // - A host restart is stood in for by ending the run's tmux server while the app is closed; the plugin's mod and Claude
@@ -296,6 +297,36 @@ async function waitUntil(holds: () => boolean): Promise<boolean> {
   return true;
 }
 
+/** Writes a transcript of conversation `sessionId` of the session named `name` started in `folder`, as Claude Code 2.1.327
+ * writes one, in the folder under `~/.claude/projects/` in which it keeps the transcripts of sessions started there. */
+function writeTranscript(run: Run, folder: string, sessionId: string, name: string, prompt: string): void {
+  const transcripts = join(run.home, ".claude", "projects", folder.replace(/[^A-Za-z0-9]/g, "-"));
+  mkdirSync(transcripts, { recursive: true });
+  const records = [
+    { type: "custom-title", customTitle: name, sessionId },
+    { type: "agent-name", agentName: name, sessionId },
+    { type: "user", message: { role: "user", content: prompt }, uuid: "u1", sessionId },
+    { type: "last-prompt", lastPrompt: prompt, leafUuid: "u1", sessionId },
+    { type: "custom-title", customTitle: name, sessionId },
+    { type: "agent-name", agentName: name, sessionId },
+  ];
+  writeFileSync(join(transcripts, `${sessionId}.jsonl`), records.map((record) => `${JSON.stringify(record)}\n`).join(""));
+}
+
+/** Writes the look record of the pool of `dispatcher`, as the plugin's mod in it would have written it. */
+function writeLookRecord(run: Run, folder: string, dispatcher: string, slots: [string, string, boolean][]): void {
+  const states = join(run.home, ".claude-session-pool", "group-states");
+  mkdirSync(states, { recursive: true });
+  const entries = slots.map(([name, sessionId, worked]) => ({ name, sessionId, state: "idle", seenAt: "2026-12-05T08:00:00.000Z", worked }));
+  writeFileSync(join(states, `${groupKey(folder, dispatcher)}.json`), JSON.stringify({ version: 1, directory: folder, dispatcher, slots: entries }));
+}
+
+/** The workspace notice: its explanation or result, and its buttons with whether each is disabled. */
+const NOTICE =
+  "return { message: document.querySelector('.swdesk-banner .swdesk-message')?.textContent ?? null, buttons: [...document.querySelectorAll('.swdesk-banner button')].map((button) => [button.getAttribute('aria-label') ?? button.textContent, button.disabled]) }";
+/** The label and reason an offline selection shows in place of its terminal. */
+const REASON = "return document.querySelector('.swdesk-offline')?.innerText ?? null";
+
 // session-workspace::US-003/AC-02 to AC-07, AC-09 and AC-10, session-workspace::REQ-001/AC-03 and
 // session-workspace::CON-002.
 describe("the session workspace after a host restart", () => {
@@ -317,31 +348,6 @@ describe("the session workspace after a host restart", () => {
   let terminalPool: { path: string; text: string };
   let startedBefore: string[];
 
-  /** The folder under `~/.claude/projects/` in which Claude Code keeps the transcripts of sessions started in `folder`. */
-  const transcriptFolder = (folder: string) => join(run.home, ".claude", "projects", folder.replace(/[^A-Za-z0-9]/g, "-"));
-
-  /** Writes a transcript of conversation `sessionId` of the session named `name`, as Claude Code 2.1.327 writes one. */
-  function writeTranscript(folder: string, sessionId: string, name: string, prompt: string): void {
-    mkdirSync(transcriptFolder(folder), { recursive: true });
-    const records = [
-      { type: "custom-title", customTitle: name, sessionId },
-      { type: "agent-name", agentName: name, sessionId },
-      { type: "user", message: { role: "user", content: prompt }, uuid: "u1", sessionId },
-      { type: "last-prompt", lastPrompt: prompt, leafUuid: "u1", sessionId },
-      { type: "custom-title", customTitle: name, sessionId },
-      { type: "agent-name", agentName: name, sessionId },
-    ];
-    writeFileSync(join(transcriptFolder(folder), `${sessionId}.jsonl`), records.map((record) => `${JSON.stringify(record)}\n`).join(""));
-  }
-
-  /** Writes the look record of the pool of `dispatcher`, as the plugin's mod in it would have written it. */
-  function writeLookRecord(folder: string, dispatcher: string, slots: [string, string, boolean][]): void {
-    const states = join(run.home, ".claude-session-pool", "group-states");
-    mkdirSync(states, { recursive: true });
-    const entries = slots.map(([name, sessionId, worked]) => ({ name, sessionId, state: "idle", seenAt: "2026-12-05T08:00:00.000Z", worked }));
-    writeFileSync(join(states, `${groupKey(folder, dispatcher)}.json`), JSON.stringify({ version: 1, directory: folder, dispatcher, slots: entries }));
-  }
-
   beforeAll(async () => {
     run = await Run.start(SCREENS);
     atlas = run.folder("atlas");
@@ -360,16 +366,16 @@ describe("the session workspace after a host restart", () => {
     // What the plugin's mods and Claude Code wrote while the sessions ran: atlas's dispatcher has a conversation named for
     // it, worker-02's had no work, worker-03's transcript is gone, and atlas-2's dispatcher has no conversation the app
     // can find.
-    writeTranscript(atlas, DISPATCHER, "atlas.dispatcher", "启动 3 个 worker");
-    writeTranscript(atlas, WORKER_01, "atlas.dispatcher.worker-01", "跑搜索回归");
-    writeTranscript(atlas, WORKER_02, "atlas.dispatcher.worker-02", "看一下");
-    writeTranscript(other, OTHER_WORKER, "atlas-2.dispatcher.worker-01", "键盘验收");
-    writeLookRecord(atlas, "atlas.dispatcher", [
+    writeTranscript(run, atlas, DISPATCHER, "atlas.dispatcher", "启动 3 个 worker");
+    writeTranscript(run, atlas, WORKER_01, "atlas.dispatcher.worker-01", "跑搜索回归");
+    writeTranscript(run, atlas, WORKER_02, "atlas.dispatcher.worker-02", "看一下");
+    writeTranscript(run, other, OTHER_WORKER, "atlas-2.dispatcher.worker-01", "键盘验收");
+    writeLookRecord(run, atlas, "atlas.dispatcher", [
       ["worker-01", WORKER_01, true],
       ["worker-02", WORKER_02, false],
       ["worker-03", WORKER_03, true],
     ]);
-    writeLookRecord(other, "atlas-2.dispatcher", [["worker-01", OTHER_WORKER, true]]);
+    writeLookRecord(run, other, "atlas-2.dispatcher", [["worker-01", OTHER_WORKER, true]]);
     // A Terminal.app pool of the same folder, which nothing may touch (session-workspace::CON-002).
     const path = join(run.home, ".claude-session-pool", "pools", `${poolKey(atlas)}.json`);
     mkdirSync(join(run.home, ".claude-session-pool", "pools"), { recursive: true });
@@ -386,9 +392,6 @@ describe("the session workspace after a host restart", () => {
   afterAll(async () => {
     await run?.finish();
   });
-
-  const NOTICE = "return { message: document.querySelector('.swdesk-banner .swdesk-message')?.textContent ?? null, buttons: [...document.querySelectorAll('.swdesk-banner button')].map((button) => [button.getAttribute('aria-label') ?? button.textContent, button.disabled]) }";
-  const REASON = "return document.querySelector('.swdesk-offline')?.innerText ?? null";
 
   it("lists every saved session offline with its reason before any starts, and offers Restore all", async () => {
     const expected = [
@@ -473,6 +476,63 @@ describe("the session workspace after a host restart", () => {
     await run.driver.click('button.swdesk-row[aria-label^="atlas / dispatcher / worker-03 · "]');
     await run.driver.screenshot(join(OUTPUT, "us-003-restored.png"));
     expect(readFileSync(terminalPool.path, "utf8")).toBe(terminalPool.text);
+  });
+});
+
+// session-workspace::US-003/AC-05: a restored dispatcher that Claude Code does not list as idle within 60 seconds.
+describe("the session workspace when a restored dispatcher is not ready in time", () => {
+  const DISPATCHER = "6a1f3c2e-5b7d-4e08-a6c4-1d2e3f405163";
+  const WORKER_01 = "7a1f3c2e-5b7d-4e08-a6c4-1d2e3f405164";
+  // The dispatcher is listed as busy once it runs, resumed too, as one whose conversation goes on working would be.
+  const SCREENS: Record<string, SessionScript> = {
+    "atlas.dispatcher": { status: "busy", screen: "atlas.dispatcher is still working through its queue" },
+    "atlas.dispatcher.worker-01": { status: "idle", screen: "worker-01 of dispatcher finished the search regression" },
+  };
+  let run: Run;
+
+  beforeAll(async () => {
+    run = await Run.start(SCREENS);
+    const atlas = run.folder("atlas");
+    await startDispatcher(run, atlas, "dispatcher");
+    await openWorkers(run, atlas, "atlas.dispatcher", [["worker-01", "搜索回归"]]);
+    await run.driver.resize(1200, 780);
+    await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => labels.length === 2);
+    writeTranscript(run, atlas, DISPATCHER, "atlas.dispatcher", "启动 1 个 worker");
+    writeTranscript(run, atlas, WORKER_01, "atlas.dispatcher.worker-01", "跑搜索回归");
+    writeLookRecord(run, atlas, "atlas.dispatcher", [["worker-01", WORKER_01, true]]);
+    // The Mac restarts: the app closes and every session ends with the app's tmux server.
+    await run.closeApp();
+    run.tmuxCommand("kill-server");
+    await run.openApp();
+    await run.driver.resize(1200, 780);
+  });
+
+  afterAll(async () => {
+    await run?.finish();
+  });
+
+  it("counts the dispatcher as not restored, leaves its tmux session running and defers its workers", async () => {
+    await run.driver.waitFor<{ message: string | null; buttons: [string, boolean][] }>(NOTICE, (shown) =>
+      shown.buttons.some(([label, disabled]) => label === "恢复所有项目" && !disabled),
+    );
+
+    await run.driver.click(".swdesk-banner button:not(.swdesk-x)");
+
+    const result = await run.driver.waitFor<{ message: string | null; buttons: [string, boolean][] }>(
+      NOTICE,
+      (shown) => (shown.message ?? "").startsWith("已恢复"),
+      90_000,
+    );
+    expect(result).toEqual({
+      message: "已恢复 0 个主会话和 0 个 worker · 0 个空工位跳过 · 0 个缺少记录 · 2 个恢复失败。",
+      buttons: [["关闭提示", false]],
+    });
+    const expected = ["atlas / dispatcher · 启动 1 个 worker · 工作中", "atlas / dispatcher / worker-01 · 搜索回归 · 恢复失败"];
+    expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(expected))).toEqual(expected);
+    expect(run.tmuxCommand("list-sessions", "-F", "#{@sw-project}.#{@sw-dispatcher}").trim().split("\n")).toEqual(["atlas.dispatcher"]);
+    expect(run.sessionsResumed()).toEqual([`atlas.dispatcher ${DISPATCHER}`]);
+    await run.driver.click('button.swdesk-row[aria-label^="atlas / dispatcher / worker-01 · "]');
+    expect(await run.driver.waitFor<string | null>(REASON, (shown) => shown !== null)).toBe("恢复失败\n主会话未能恢复，这个 worker 暂不恢复。");
   });
 });
 
