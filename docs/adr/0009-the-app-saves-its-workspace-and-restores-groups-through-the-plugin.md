@@ -26,7 +26,8 @@ We adopt option 1, as [session-workspace::US-003](../specs/session-workspace.md)
 - Positive: a dispatcher resumes the conversation it last held, also when that changed while the app was closed, wherever Claude Code wrote the session's name.
 - Negative: judging and restoring workers needs Node and starts a Node process for each group, as the app's sessions already need Node ([ADR-0007](0007-the-app-ships-the-plugin.md)).
 - Negative: relies on the `custom-title` records Claude Code writes into a named session's transcript (seen on 2.1.327, not documented). Not yet verified: whether the conversation that `/clear` starts has them; where it has none, the app resumes the conversation it recorded, which can be an earlier one.
-- Negative: a workspace file that is not in the file's form is set aside and a new one started, so the ended dispatchers it held leave the roster until the owner puts them back by hand.
+- Negative: a workspace file the app cannot read, or that is not in the file's form, is set aside and a new one started, so the ended dispatchers it held leave the roster until the owner puts them back by hand.
+- Negative: the plugin's command that the app runs is a second writer of a dispatcher's roster, and nothing keeps it apart from the dispatcher's own plugin, so a roster update the dispatcher makes at the same moment can be lost without a report, and a slot the dispatcher restores or opens while Restore all starts it can get a second session under its name ([session-workspace](../specs/session-workspace.md), "Failure modes and boundaries"). The pool's own exclusion holds within each process, so only a dispatcher acting on its roster while Restore all brings back its workers meets it.
 - Neutral: the app writes one file into the plugin's state folder, which the plugin never reads.
 
 ## Sources
