@@ -6,13 +6,15 @@ pnpm --filter ./desktop test:e2e    # from the repository root; `pnpm test:e2e` 
 
 It builds the app's test build, then runs each case against it with the window hidden: the app never comes to the front and shows no Dock icon, so the Mac stays usable while it runs. It saves screenshots, the app's log and what each run watched in `desktop/e2e/output/`, and exits non-zero when the build, a case or a run's checks fail. It needs macOS, tmux on the PATH and the Rust toolchain.
 
+Whichever way a run ends, at its end, on a failed start or when the suite is interrupted (Ctrl-C), it ends the app and its private tmux server and removes its folder; only a suite killed with SIGKILL leaves them running.
+
 ## Never the owner's tmux server
 
 A run must never use the tmux socket `session-dispatcher`: the owner's own dispatchers run on it, and closing its sessions or restarting its server ends their work. Every run has a private tmux server and a home folder of its own. The suite checks this on three levels:
 
 - The test build refuses to start without a socket name in `SESSION_WORKSPACE_E2E_SOCKET`, or with `session-dispatcher` (`src-tauri/src/e2e.rs`).
 - The harness refuses such a name for any tmux command it runs (`support/guards.ts`).
-- At the end of a run, the owner's tmux server must be the same process as before, found in the process table without a command sent to it. The app must also never have been the frontmost app in the samples taken every 100 ms. Either change fails the run.
+- At the end of a run, the owner's tmux server must be the same process as before, found in the process table without a command sent to it, and no process of the run may still run, such as a session the run opened on that server. The app must also never have been the frontmost app in the samples taken every 100 ms. Any of these fails the run.
 
 ## No real Claude Code
 
@@ -24,9 +26,9 @@ The app runs `claude` from the PATH its owner's login shell sets up, so a run st
 
 ## Writing a case
 
-- Start dispatchers through the app's own command, from the page: `window.__TAURI_INTERNALS__.invoke('start_dispatcher', …)`. The tmux server then has the server options the app gives its own.
+- Start dispatchers through the app's own command, from the page: `window.__TAURI_INTERNALS__.invoke('start_dispatcher', …)`. The tmux server then has the server options the app gives its own. The command shows the dispatcher it started in the app's terminal without the window selecting it: select a session in the window before reading the detail area or the terminal.
 - Open workers as the plugin's pool does: `TmuxTerminal` and `RosterStore` from the repository's `src/`.
-- Script each session's screen and state in the scenario given to `Run.start`.
+- Script each session's screen and state in the scenario given to `Run.start`, or make `claude agents --json` fail with `listingFails`.
 
 What the hidden window changes:
 

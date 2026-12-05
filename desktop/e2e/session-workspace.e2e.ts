@@ -1,6 +1,6 @@
 // The session workspace in the running app (docs/specs/session-workspace.md), driven over WebDriver with its window
-// hidden: dispatchers the app started, the workers their pools opened, and the terminal of the selected session. The
-// screenshots are saved in e2e/output/.
+// hidden: dispatchers the app started, the workers their pools opened, the terminal of the selected session, and a start
+// refused when Claude Code's sessions cannot be listed. The screenshots are saved in e2e/output/.
 
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -72,7 +72,7 @@ describe("the session workspace", () => {
     expect(shown).toBe(width);
   }
 
-  // session-workspace::US-002/AC-01, AC-02 and REQ-002/AC-02: ticket 04's screenshots.
+  // session-workspace::US-002/AC-01, session-workspace::US-002/AC-02 and session-workspace::REQ-002/AC-02.
   it("lists each dispatcher the app started with the workers its pool opened, their task names and states", async () => {
     await showAt(1200);
     const expected = [
@@ -85,6 +85,15 @@ describe("the session workspace", () => {
     ];
     expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(expected))).toEqual(expected);
     expect(await run.driver.execute<string[]>(COUNTS)).toEqual(["6", "1"]);
+    // The app's own start shows the dispatcher it started in the terminal without the window selecting it: the
+    // screenshots show a session selected in the window, with its own terminal.
+    await run.driver.click('button.swdesk-row[aria-label^="atlas / dispatcher-qa · "]');
+    const selected = await run.driver.waitFor<{ kicker: string | null; name: string | null; terminal: string | null }>(
+      DETAIL,
+      (shown) => shown.name === "dispatcher-qa" && (shown.terminal ?? "").includes("atlas.dispatcher-qa is waiting for the next task"),
+    );
+    expect(selected).toMatchObject({ kicker: "atlas /", name: "dispatcher-qa" });
+    expect(selected.terminal).toContain("atlas.dispatcher-qa is waiting for the next task");
     await run.driver.screenshot(join(OUTPUT, "us-002-roster-1200.png"));
     for (const width of [720, 410]) {
       await showAt(width);
@@ -102,7 +111,7 @@ describe("the session workspace", () => {
     await run.driver.screenshot(join(OUTPUT, "us-002-roster-collapsed.png"));
   });
 
-  // session-workspace::US-002/AC-03, AC-04: ticket 04's screenshots.
+  // session-workspace::US-002/AC-03 and session-workspace::US-002/AC-04.
   it("shows the conversation of each selected worker, also of a same-named worker of another dispatcher", async () => {
     await showAt(1200);
     for (const [row, kicker, name, screen, shot] of [
@@ -119,5 +128,29 @@ describe("the session workspace", () => {
       expect(detail.terminal).toContain(screen);
       await run.driver.screenshot(join(OUTPUT, `us-002-${shot}.png`));
     }
+  });
+});
+
+// The failure-mode row "Claude Code's sessions cannot be listed when the owner starts a dispatcher" of
+// docs/specs/session-workspace.md, whose failed start is session-workspace::US-001/AC-07.
+describe("the session workspace when Claude Code's sessions cannot be listed", () => {
+  let run: Run;
+
+  beforeAll(async () => {
+    run = await Run.start({}, { listingFails: "agents: no session list in this scenario" });
+  });
+
+  afterAll(async () => {
+    await run?.finish();
+  });
+
+  it("starts no dispatcher, and says that the sessions could not be listed and why", async () => {
+    const outcome = await run.driver.execute<{ started?: string; refused?: string }>(
+      "return window.__TAURI_INTERNALS__.invoke('start_dispatcher', { path: arguments[0], name: 'dispatcher', cols: 100, rows: 30 }).then((id) => ({ started: id }), (reason) => ({ refused: String(reason) }))",
+      run.folder("atlas"),
+    );
+    expect(outcome).toEqual({ refused: "无法列出 Claude Code 的会话：agents: no session list in this scenario" });
+    // The private server was never started: its socket does not exist.
+    expect(() => run.tmuxCommand("list-sessions")).toThrow(/error connecting to .*\(No such file or directory\)/);
   });
 });

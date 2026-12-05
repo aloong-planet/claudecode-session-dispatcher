@@ -37,19 +37,44 @@ export function ownerServerFailure(before: readonly string[], after: readonly st
   return `The owner's tmux server changed during the run: gone ${JSON.stringify(gone)}, new ${JSON.stringify(added)}.`;
 }
 
-/**
- * The owner's tmux server processes `tmux -L session-dispatcher`, from the process table only: nothing is sent to that
- * server. The server is the one whose parent is launchd; each line holds its process id, start time and command.
- */
+/** The owner's tmux server processes `tmux -L session-dispatcher`, as `serverProcesses` finds them. */
 export function ownerServer(): string[] {
-  const table = spawnSync("/bin/ps", ["-axo", "pid=,ppid=,lstart=,command="], { encoding: "utf8" });
+  return serverProcesses(OWNERS_SOCKET);
+}
+
+/**
+ * The processes of the tmux server on `socket`, from the process table only: nothing is sent to that server. The
+ * server is the one whose parent is launchd; each line holds its process id, start time and command.
+ */
+export function serverProcesses(socket: string): string[] {
+  // The C locale writes the start time in five words, whatever the suite's own locale.
+  const table = spawnSync("/bin/ps", ["-axo", "pid=,ppid=,lstart=,command="], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" } });
   if (table.status !== 0) throw new Error(`ps failed: ${table.stderr}`);
-  const owners = new RegExp(`(^|\\s)-L\\s*${OWNERS_SOCKET}(\\s|$)`);
+  const named = new RegExp(`(^|\\s)-L\\s*${socket}(\\s|$)`);
   return table.stdout
     .split("\n")
     .map((line) => line.trim().split(/\s+/))
-    .filter(([, ppid, , , , , , command, ...args]) => ppid === "1" && command?.endsWith("tmux") && owners.test(args.join(" ")))
+    .filter(([, ppid, , , , , , command, ...args]) => ppid === "1" && command?.endsWith("tmux") && named.test(args.join(" ")))
     .map(([pid, , ...rest]) => [pid, ...rest].join(" "));
+}
+
+/**
+ * The processes whose command line names `folder`, each as its process id and command line: those of a run name its
+ * folder, as its stand-in `claude` and its tmux program do.
+ */
+export function processesNaming(folder: string): string[] {
+  const table = spawnSync("/bin/ps", ["-axwwo", "pid=,command="], { encoding: "utf8" });
+  if (table.status !== 0) throw new Error(`ps failed: ${table.stderr}`);
+  return table.stdout
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.includes(folder));
+}
+
+/** Why processes of a run that still run after its end, `left`, fail it. Undefined when there are none. */
+export function leftoverFailure(left: readonly string[]): string | undefined {
+  if (left.length === 0) return undefined;
+  return `Processes of the run still run after its end: ${JSON.stringify(left)}.`;
 }
 
 const PATH_START = "__SESSION_WORKSPACE_PATH_START__";

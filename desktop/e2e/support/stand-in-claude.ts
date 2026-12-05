@@ -4,7 +4,8 @@
 // - `-n <name> …`, as the app starts a dispatcher and the harness a worker: records the session (its process id, name
 //   and folder) in the scenario's registry, prints the scenario's screen for that name and runs until it is stopped;
 // - `agents --json`, as the app reads the sessions' states: lists the recorded sessions that still run, in the shape
-//   `claude agents --json` gives (desktop/src-tauri/tests/status.rs), each in the scenario's state for its name.
+//   `claude agents --json` gives (desktop/src-tauri/tests/status.rs), each in the scenario's state for its name; or, when
+//   the scenario says the listing fails, prints its reason on stderr and exits with 1.
 
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -18,6 +19,8 @@ export type Scenario = {
   registry: string;
   /** By session name; a session without a script is idle and shows its name. */
   sessions: Record<string, SessionScript>;
+  /** When given, `agents --json` fails with it as its reason. */
+  listingFails?: string | undefined;
 };
 
 type Recorded = { pid: number; name: string; cwd: string; startedAt: number; sessionId: string };
@@ -27,6 +30,7 @@ function main(): void {
   if (scenarioPath === undefined) fail("the stand-in claude needs its scenario");
   const scenario = JSON.parse(readFileSync(scenarioPath, "utf8")) as Scenario;
   if (args.length === 2 && args[0] === "agents" && args[1] === "--json") {
+    if (scenario.listingFails !== undefined) fail(scenario.listingFails, 1);
     process.stdout.write(JSON.stringify(listed(scenario)));
     return;
   }
@@ -71,9 +75,9 @@ function running(pid: number): boolean {
   }
 }
 
-function fail(message: string): never {
+function fail(message: string, code = 2): never {
   process.stderr.write(`${message}\n`);
-  process.exit(2);
+  process.exit(code);
 }
 
 main();

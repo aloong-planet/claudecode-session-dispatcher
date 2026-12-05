@@ -3,10 +3,9 @@
 //! Gap: the variables the app's tmux server must not inherit (`TMUX`, Claude Code's own) are removed only when the
 //! test run has them, as one inside Claude Code does; no case sets them or checks that they are gone.
 //!
-//! Gap: that the app starts no dispatcher when `claude agents --json` cannot be read (the failure-mode row "Claude
-//! Code's sessions cannot be listed when the owner starts a dispatcher" of docs/specs/session-workspace.md). The app's
-//! command reads the list and hands it to `Workspace::start_dispatcher`, and no case drives the commands; covering it
-//! needs the reading moved into the workspace, with a stand-in `claude` that fails to list.
+//! That the app starts no dispatcher when `claude agents --json` cannot be read (the failure-mode row "Claude Code's
+//! sessions cannot be listed when the owner starts a dispatcher" of docs/specs/session-workspace.md) is a case of the
+//! end-to-end suite (desktop/e2e/session-workspace.e2e.ts), which drives the app's commands.
 
 mod common;
 

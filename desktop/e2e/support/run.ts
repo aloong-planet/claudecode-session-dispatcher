@@ -1,9 +1,15 @@
 // One run of the test app, kept away from the owner: a private tmux server, a home of its own, the stand-in `claude`,
-// the window hidden and never in front. Its end checks that the app never came to the front and that the owner's
-// tmux server is as it was.
+// the window hidden and never in front. Its end checks that the app never came to the front, that the owner's tmux
+// server is as it was, and that none of the run's processes still runs. Whichever way the run ends (its end, a failed
+// start, an interrupt or the process exiting), the app, the private tmux server and the run's folder go with it.
 //
-// Gaps: the frontmost app is sampled every 100 ms, so a shorter flash to the front is not seen; and in the hidden window
-// `document.hasFocus()` is false, so behaviour that depends on the window's focus is not what a visible window has.
+// Gaps:
+// - The frontmost app is sampled every 100 ms, so a shorter flash to the front is not seen.
+// - In the hidden window `document.hasFocus()` is false, so behaviour that depends on the window's focus is not what a
+//   visible window has.
+// - The owner's tmux server is compared by its server process, and the run's processes are looked for once it has
+//   ended: a session the run opened and closed again on that server before its end is not seen, nor one it closed.
+// - A suite killed with SIGKILL leaves what it started.
 
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -11,12 +17,27 @@ import { createServer } from "node:net";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { assertStandInFound, frontmostFailure, ownerServer, ownerServerFailure, privateSocket } from "./guards.ts";
+import {
+  assertStandInFound,
+  frontmostFailure,
+  leftoverFailure,
+  ownerServer,
+  ownerServerFailure,
+  privateSocket,
+  processesNaming,
+} from "./guards.ts";
 import { APP, OUTPUT } from "./paths.ts";
 import type { Scenario, SessionScript } from "./stand-in-claude.ts";
 import { WebDriver } from "./webdriver.ts";
 
 export type { SessionScript };
+
+export type RunOptions = {
+  /** The program started as the app; the test build unless given. */
+  app?: string;
+  /** When given, the stand-in's `claude agents --json` fails with it as its reason. */
+  listingFails?: string;
+};
 
 export class Run {
   /** The tmux socket of the run's private server. */
@@ -35,6 +56,7 @@ export class Run {
   private readonly root: string;
   private readonly app: ChildProcess;
   private readonly sampler: Sampler;
+  private readonly ending: Ending;
   private readonly ownerBefore: string[];
 
   private constructor(fields: {
@@ -48,6 +70,7 @@ export class Run {
     driver: WebDriver;
     app: ChildProcess;
     sampler: Sampler;
+    ending: Ending;
     ownerBefore: string[];
   }) {
     this.socket = fields.socket;
@@ -60,26 +83,20 @@ export class Run {
     this.driver = fields.driver;
     this.app = fields.app;
     this.sampler = fields.sampler;
+    this.ending = fields.ending;
     this.ownerBefore = fields.ownerBefore;
   }
 
   /** Starts the test app with sessions scripted by `sessions`, and returns once its page is up. */
-  static async start(sessions: Record<string, SessionScript>): Promise<Run> {
+  static async start(sessions: Record<string, SessionScript>, options: RunOptions = {}): Promise<Run> {
     const socket = privateSocket(`sw-e2e-${process.pid}-${Date.now()}`);
+    const installed = installedTmux();
+    const port = await freePort();
     const root = realpathSync(mkdtempSync(join(tmpdir(), "sw-e2e-")));
     const home = join(root, "home");
     const bin = join(root, "bin");
-    mkdirSync(join(home, ".claude-session-pool"), { recursive: true });
-    mkdirSync(bin);
     const tmux = join(bin, "tmux");
-    symlinkSync(installedTmux(), tmux);
-    const scenario: Scenario = { registry: join(root, "registry"), sessions };
-    writeFileSync(join(root, "scenario.json"), JSON.stringify(scenario));
     const claude = join(bin, "claude");
-    const standIn = join(import.meta.dirname, "stand-in-claude.ts");
-    writeFileSync(claude, `#!/bin/sh\nexec ${quoted(process.execPath)} ${quoted(standIn)} ${quoted(join(root, "scenario.json"))} "$@"\n`);
-    chmodSync(claude, 0o755);
-    const port = await freePort();
     // No directory of the owner's: their PATH may lead to the real Claude Code.
     const env: NodeJS.ProcessEnv = {
       HOME: home,
@@ -92,24 +109,29 @@ export class Run {
       TAURI_WEBDRIVER_PORT: String(port),
     };
     const shell = userInfo().shell ?? "/bin/zsh";
-    assertStandInFound(shell, env, claude);
-
-    const ownerBefore = ownerServer();
-    const sampler = Sampler.start();
-    const log = openSync(join(OUTPUT, `app-${socket}.log`), "w");
-    // A process group of its own, so that stopping it stops whatever it started.
-    const app = spawn(APP, [], { env, detached: true, stdio: ["ignore", log, log] });
-    const stop = () => killGroup(app, "SIGKILL");
-    process.once("exit", stop);
-    app.once("exit", () => process.off("exit", stop));
+    const ending = new Ending(root, installed, socket, env);
     try {
+      mkdirSync(join(home, ".claude-session-pool"), { recursive: true });
+      mkdirSync(bin);
+      symlinkSync(installed, tmux);
+      const scenario: Scenario = { registry: join(root, "registry"), sessions, listingFails: options.listingFails };
+      writeFileSync(join(root, "scenario.json"), JSON.stringify(scenario));
+      const standIn = join(import.meta.dirname, "stand-in-claude.ts");
+      writeFileSync(claude, `#!/bin/sh\nexec ${quoted(process.execPath)} ${quoted(standIn)} ${quoted(join(root, "scenario.json"))} "$@"\n`);
+      chmodSync(claude, 0o755);
+      assertStandInFound(shell, env, claude);
+
+      const ownerBefore = ownerServer();
+      const sampler = (ending.sampler = Sampler.start());
+      mkdirSync(OUTPUT, { recursive: true });
+      const log = openSync(join(OUTPUT, `app-${socket}.log`), "w");
+      // A process group of its own, so that stopping it stops whatever it started.
+      const app = (ending.app = spawn(options.app ?? APP, [], { env, detached: true, stdio: ["ignore", log, log] }));
       const driver = await WebDriver.connect(port, () => app.exitCode !== null || app.signalCode !== null, 60_000);
       await driver.waitFor<boolean>("return document.querySelector('.swdesk-app') !== null", (up) => up);
-      return new Run({ socket, root, home, claude, tmux, shell, env, driver, app, sampler, ownerBefore });
+      return new Run({ socket, root, home, claude, tmux, shell, env, driver, app, sampler, ending, ownerBefore });
     } catch (error) {
-      await stopApp(app);
-      sampler.stop();
-      tmuxOn(tmux, socket, env, "kill-server");
+      ending.now();
       throw error;
     }
   }
@@ -127,26 +149,74 @@ export class Run {
   }
 
   /**
-   * Stops the app and the private tmux server, and fails when the app came to the front or the owner's tmux server
-   * changed. What it watched is saved in the output folder.
+   * Stops the app and the private tmux server, removes the run's folder, and fails when the app came to the front, the
+   * owner's tmux server changed or a process of the run still runs. What it watched is saved in the output folder.
    */
   async finish(): Promise<void> {
     await this.driver.quit().catch(() => {});
     await stopApp(this.app);
-    try {
-      this.tmuxCommand("kill-server");
-    } catch {
-      // A server without sessions has ended already.
-    }
     const samples = this.sampler.stop();
+    this.ending.now();
     const ownerAfter = ownerServer();
-    const watched = { appPid: this.app.pid, frontmostSamples: samples, ownerServerBefore: this.ownerBefore, ownerServerAfter: ownerAfter };
+    const left = await processesLeft(this.root);
+    const watched = {
+      appPid: this.app.pid,
+      frontmostSamples: samples,
+      ownerServerBefore: this.ownerBefore,
+      ownerServerAfter: ownerAfter,
+      processesLeft: left,
+    };
     writeFileSync(join(OUTPUT, `run-${this.socket}.json`), JSON.stringify(watched, null, 1));
-    rmSync(this.root, { recursive: true, force: true });
-    const failures = [frontmostFailure(samples, this.app.pid!), ownerServerFailure(this.ownerBefore, ownerAfter)].filter(
-      (failure) => failure !== undefined,
-    );
+    const failures = [
+      frontmostFailure(samples, this.app.pid!),
+      ownerServerFailure(this.ownerBefore, ownerAfter),
+      leftoverFailure(left),
+    ].filter((failure) => failure !== undefined);
     if (failures.length > 0) throw new Error(failures.join("\n"));
+  }
+}
+
+/** The signals that end the suite from outside: Ctrl-C, a closed terminal, and `kill`. */
+const SIGNALS: NodeJS.Signals[] = ["SIGINT", "SIGHUP", "SIGTERM"];
+
+/**
+ * What ends a run's app, sampling and private tmux server and removes its folder, at once and whichever way the run
+ * ends: called at its end or on a failed start, or on its own when the process gets one of `SIGNALS` or exits.
+ */
+class Ending {
+  app: ChildProcess | undefined;
+  sampler: Sampler | undefined;
+  private readonly root: string;
+  private readonly tmux: string;
+  private readonly socket: string;
+  private readonly env: NodeJS.ProcessEnv;
+  private readonly onSignal = (signal: NodeJS.Signals) => {
+    this.now();
+    // Ends the process as the signal would have, unless something else handles it.
+    if (process.listenerCount(signal) === 0) process.kill(process.pid, signal);
+  };
+  private readonly onExit = () => this.now();
+
+  constructor(root: string, tmux: string, socket: string, env: NodeJS.ProcessEnv) {
+    this.root = root;
+    this.tmux = tmux;
+    this.socket = socket;
+    this.env = env;
+    for (const signal of SIGNALS) process.once(signal, this.onSignal);
+    process.once("exit", this.onExit);
+  }
+
+  now(): void {
+    for (const signal of SIGNALS) process.off(signal, this.onSignal);
+    process.off("exit", this.onExit);
+    if (this.app !== undefined) killGroup(this.app, "SIGKILL");
+    this.sampler?.stop();
+    try {
+      tmuxOn(this.tmux, this.socket, this.env, "kill-server");
+    } catch {
+      // No server runs: no session was started, or the last one has ended.
+    }
+    rmSync(this.root, { recursive: true, force: true });
   }
 }
 
@@ -176,6 +246,16 @@ class Sampler {
   stop(): number[] {
     this.process.kill("SIGKILL");
     return [...this.samples];
+  }
+}
+
+/** The processes naming the run's folder `root` that still run once they were given 5 s to end. */
+async function processesLeft(root: string): Promise<string[]> {
+  const deadline = Date.now() + 5_000;
+  for (;;) {
+    const left = processesNaming(root);
+    if (left.length === 0 || Date.now() > deadline) return left;
+    await sleep(100);
   }
 }
 
