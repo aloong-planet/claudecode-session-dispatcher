@@ -4,18 +4,22 @@ use std::collections::hash_map::DefaultHasher;
 use std::ffi::CStr;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::dispatcher::{Workspace, dispatchers, worker_panes};
 use crate::group::group_key;
-use crate::group_command::GroupCommand;
+use crate::group_command::{GroupCommand, Restoring};
 use crate::plugin::PluginCopy;
 use crate::project::Placement;
-use crate::snapshot::{Group, Judged, SessionView, Sources, session_views};
+use crate::restore::{
+    Failure, OfflineDispatcher, Progress, RestoreResult, Steps, wait_until_ready,
+};
+use crate::snapshot::{Group, Judged, SessionView, Sources, plan, session_views};
 use crate::status::Agents;
 use crate::terminal::Terminal;
 use crate::tmux::Tmux;
@@ -55,6 +59,10 @@ pub struct AppState {
     absent_at_open: Mutex<Option<bool>>,
     /// The plugin's latest judgement, with what it was made from.
     judged: Mutex<Option<(u64, Judged)>>,
+    /// Whether Restore all runs.
+    restoring: AtomicBool,
+    /// The plugin's command while Restore all has it restore slots.
+    restore_command: Restoring,
 }
 
 impl AppState {
@@ -68,7 +76,20 @@ impl AppState {
             saved: Arc::new(WorkspaceFile::new(&home.join(".claude-session-pool"))),
             absent_at_open: Mutex::new(None),
             judged: Mutex::new(None),
+            restoring: AtomicBool::new(false),
+            restore_command: Restoring::default(),
         })
+    }
+
+    /// Stops Restore all as the app ends: the plugin's command, which would otherwise go on bringing workers back, is
+    /// ended; a dispatcher being waited for ends its wait with the app.
+    pub fn stop_restoring(&self) {
+        if let Ok(mut held) = self.restore_command.lock()
+            && let Some(mut command) = held.take()
+        {
+            let _ = command.kill();
+            let _ = command.wait();
+        }
     }
 
     /// What `part` takes from the tools the latest check found, checking again first while it takes nothing, as when a
@@ -226,6 +247,14 @@ pub fn workspace_snapshot(state: State<'_, AppState>) -> Result<Snapshot, String
             None => *absent.insert(!tools.tmux.server_running()?),
         }
     };
+    Ok(Snapshot {
+        sessions: listing(&state, &tools)?,
+        server_absent_at_open,
+    })
+}
+
+/// The workspace's sessions, once the running dispatchers are recorded in the workspace file.
+fn listing(state: &AppState, tools: &Tools) -> Result<Vec<SessionView>, String> {
     let running = dispatchers(&tools.tmux)?;
     let panes = worker_panes(&tools.tmux)?;
     // Without Claude Code no session has a state (session-workspace::US-001/AC-08).
@@ -244,13 +273,106 @@ pub fn workspace_snapshot(state: State<'_, AppState>) -> Result<Snapshot, String
         transcripts: &tools.transcripts,
         state: &tools.pool_state,
     };
-    let sessions = session_views(running, &saved, &sources, |groups| {
-        state.judge(&tools, &agents, groups)
-    });
-    Ok(Snapshot {
-        sessions,
-        server_absent_at_open,
-    })
+    Ok(session_views(running, &saved, &sources, |groups| {
+        state.judge(tools, &agents, groups)
+    }))
+}
+
+/// Restore all (session-workspace::US-003/AC-03 to AC-07): brings back the offline sessions it would, telling the
+/// window how far it has got with `restore-progress` events, and gives the result.
+#[tauri::command(async)]
+pub fn restore_all(app: AppHandle, state: State<'_, AppState>) -> Result<RestoreResult, String> {
+    if state.restoring.swap(true, Ordering::SeqCst) {
+        return Err("Restore all already runs".to_string());
+    }
+    let result = restore_all_once(&app, &state);
+    state.restoring.store(false, Ordering::SeqCst);
+    result
+}
+
+fn restore_all_once(app: &AppHandle, state: &AppState) -> Result<RestoreResult, String> {
+    let tools = state.tools(|tools| Some(Arc::clone(tools)))?;
+    let (Some(workspace), Some(claude), Some(command)) =
+        (&tools.workspace, &tools.claude, &tools.group_command)
+    else {
+        return Err("Restore all needs every tool the workspace needs".to_string());
+    };
+    let plan = plan(&listing(state, &tools)?);
+    let mut steps = AppSteps {
+        workspace,
+        claude,
+        command,
+        tmux: &tools.tmux,
+        restoring: &state.restore_command,
+    };
+    Ok(crate::restore::restore_all(
+        &plan,
+        &mut steps,
+        &mut |progress: Progress| {
+            let _ = app.emit("restore-progress", progress);
+        },
+    ))
+}
+
+/// The steps of Restore all on the owner's Mac.
+struct AppSteps<'a> {
+    workspace: &'a Workspace,
+    claude: &'a Path,
+    command: &'a GroupCommand,
+    tmux: &'a Tmux,
+    restoring: &'a Restoring,
+}
+
+impl Steps for AppSteps<'_> {
+    fn restore_dispatcher(&mut self, dispatcher: &OfflineDispatcher) -> Result<(), Failure> {
+        let Some(conversation) = dispatcher.conversation.as_deref() else {
+            return Err(Failure::Refused {
+                reason: crate::offline::Reason::NoConversation,
+            });
+        };
+        let id = self
+            .workspace
+            .restore_dispatcher(
+                (&dispatcher.project, &dispatcher.key),
+                &dispatcher.name,
+                &dispatcher.folder,
+                conversation,
+            )
+            .map_err(|text| Failure::Error { text })?;
+        let started = Instant::now();
+        let listed = || {
+            let pid = dispatchers(self.tmux)
+                .ok()?
+                .into_iter()
+                .find(|running| running.id == id)?
+                .pid?;
+            let listed = Agents::read(self.claude).ok()?.by_pid(pid)?;
+            Some((listed.state, listed.session_id))
+        };
+        // A dispatcher not ready in time is left running (session-workspace::US-003/AC-05).
+        wait_until_ready(
+            conversation,
+            listed,
+            || started.elapsed(),
+            std::thread::sleep,
+        )
+    }
+
+    fn restore_workers(
+        &mut self,
+        folder: &Path,
+        session_name: &str,
+        slots: &[String],
+        each: &mut dyn FnMut(&str, Result<(), Failure>),
+    ) -> Result<(), String> {
+        self.command.restore(
+            (folder, session_name),
+            (self.tmux.bin(), self.tmux.socket()),
+            slots,
+            self.restoring,
+            |slot| each(&slot.name, slot.outcome(session_name)),
+        )
+    }
 }
 
 /// How long the plugin's judgement of unchanged groups is reused: the transcripts it looks for are not among what it

@@ -125,13 +125,40 @@ impl Workspace {
         if saved.dispatcher(&project.key, name).is_some() {
             return Err(format!("{} 已有名为 {name} 的主会话。", project.name));
         }
-        // session-workspace::REQ-002/AC-03
         let session_name = format!("{}.{name}", project.name);
         if let Some((pid, cwd)) = listed.live_named(&session_name) {
             return Err(format!(
                 "已有会话使用名称 {session_name}（进程 {pid}，在 {cwd}）。"
             ));
         }
+        self.launch(folder, &project.name, &project.key, name, None)
+    }
+
+    /// Starts the offline dispatcher `name` of the project `project`, whose key is `key`, in its folder `folder`,
+    /// resuming its conversation `conversation`, as a dispatcher is started (docs/specs/session-workspace.md, "Judging
+    /// and restoring workers"), and returns its id.
+    pub fn restore_dispatcher(
+        &self,
+        (project, key): (&str, &Path),
+        name: &str,
+        folder: &Path,
+        conversation: &str,
+    ) -> Result<String, String> {
+        self.launch(folder, project, key, name, Some(conversation))
+    }
+
+    /// Starts the dispatcher `name` of the project `project` in `folder` in a new tmux session, resuming `resume` where
+    /// it is given, records it in the workspace file and returns its id.
+    fn launch(
+        &self,
+        folder: &Path,
+        project: &str,
+        key: &Path,
+        name: &str,
+        resume: Option<&str>,
+    ) -> Result<String, String> {
+        // session-workspace::REQ-002/AC-03
+        let session_name = format!("{project}.{name}");
         let mut command: Vec<OsString> = vec![
             // Through the owner's login shell, so that Claude Code sees the environment a Terminal window would give it;
             // the shell then replaces itself with Claude Code.
@@ -144,9 +171,12 @@ impl Workspace {
             "-n".into(),
             session_name.clone().into(),
         ];
+        if let Some(conversation) = resume {
+            command.extend(["--resume".into(), conversation.into()]);
+        }
         // No model and no permission mode, so that the owner's own defaults apply (session-workspace::US-001/AC-04).
         command.extend(self.plugin.arguments());
-        let key = project.key.to_string_lossy();
+        let key = key.to_string_lossy();
         let folder_text = folder.to_string_lossy();
         let id = self.tmux.new_session(
             folder,
@@ -156,7 +186,7 @@ impl Workspace {
                 (TMUX_SOCKET, OsStr::new(self.tmux.socket())),
             ],
             &[
-                (PROJECT, &project.name),
+                (PROJECT, project),
                 (PROJECT_KEY, &key),
                 (DISPATCHER, name),
                 (FOLDER, &folder_text),

@@ -129,6 +129,60 @@ fn a_started_dispatcher_is_marked_for_a_pool_of_its_own_in_the_app_server_and_lo
     );
 }
 
+// session-workspace::US-003/AC-03, session-workspace::US-001/AC-04, claude-session-pool::REQ-010
+#[test]
+fn a_restored_dispatcher_resumes_its_conversation_under_its_names_with_its_role_and_the_app_plugin()
+{
+    let test = TestWorkspace::new(
+        "#!/bin/sh\n{ echo $$; for name in PID NAME; do printenv CLAUDE_SESSION_POOL_DISPATCHER_$name; done; printenv CLAUDE_SESSION_POOL_TMUX; printenv CLAUDE_SESSION_POOL_TMUX_SOCKET; for arg; do echo \"$arg\"; done; } > .launch.tmp && mv .launch.tmp .launch\nexec cat\n",
+    );
+    let folder = test.folder("atlas-fix");
+    let key = test.dir.path().join("work").join("atlas");
+
+    let id = test
+        .workspace
+        .restore_dispatcher(
+            ("atlas-2", &key),
+            "dispatcher",
+            &folder,
+            "5848f792-6091-4f71-b52f-898b2cf6064e",
+        )
+        .unwrap();
+
+    let launch = wait_for(WAIT, "the stand-in to start", || {
+        read(&folder.join(".launch"))
+    });
+    let launch: Vec<&str> = launch.lines().collect();
+    assert_eq!(
+        launch[1], launch[0],
+        "the mark names the session's own process"
+    );
+    assert_eq!(
+        launch[2..],
+        [
+            "atlas-2.dispatcher",
+            test.tmux_bin.to_str().unwrap(),
+            test.socket.as_str(),
+            "-n",
+            "atlas-2.dispatcher",
+            "--resume",
+            "5848f792-6091-4f71-b52f-898b2cf6064e",
+            "--plugin-dir",
+            test.plugin.dir.to_str().unwrap()
+        ]
+    );
+    assert_eq!(
+        listed(&test.tmux),
+        [(
+            "atlas-2".to_string(),
+            key.clone(),
+            "dispatcher".to_string(),
+            folder.clone()
+        )]
+    );
+    assert_eq!(dispatchers(&test.tmux).unwrap()[0].id, id);
+}
+
 // session-workspace::CON-004
 #[test]
 fn a_started_dispatcher_gets_the_option_values_the_owner_stored_for_the_installed_plugin() {

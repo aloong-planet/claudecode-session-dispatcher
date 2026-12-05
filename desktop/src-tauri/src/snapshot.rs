@@ -10,6 +10,7 @@ use crate::group::{Slot, roster};
 use crate::group_command::SlotJudgement;
 use crate::offline::{Reason, dispatcher_reason, worker_reason};
 use crate::project::folder_name;
+use crate::restore::{GroupPlan, OfflineDispatcher, OfflineWorker};
 use crate::status::{Agents, SessionState};
 use crate::transcript::Transcripts;
 use crate::workspace_file::Saved;
@@ -40,6 +41,12 @@ pub struct SessionView {
     title: String,
     /// Why the session is offline, while no tmux session of the app's server runs it (session-workspace::US-003/AC-08).
     offline: Option<Reason>,
+    /// The group of the dispatcher, or of the worker's dispatcher.
+    #[serde(skip)]
+    group: Group,
+    /// For an offline dispatcher, its conversation ("A dispatcher's conversation").
+    #[serde(skip)]
+    conversation: Option<String>,
 }
 
 /// What the listing reads beside the dispatchers.
@@ -116,6 +123,8 @@ pub fn session_views(
                 state: None,
                 title,
                 offline: Some(reason),
+                group: Group::default(),
+                conversation,
             };
             listed.push(listed_dispatcher(
                 view,
@@ -181,19 +190,23 @@ fn running_dispatcher(dispatcher: Dispatcher, sources: &Sources) -> Listed {
         folder: dispatcher.folder,
         created: dispatcher.created,
         offline: None,
+        group: Group::default(),
+        conversation: None,
     };
     listed_dispatcher(view, session_name, &folder, sources.state)
 }
 
 fn listed_dispatcher(
-    view: SessionView,
+    mut view: SessionView,
     session_name: String,
     folder: &Path,
     state: &Path,
 ) -> Listed {
+    let resolved = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+    view.group = (resolved.clone(), session_name.clone());
     Listed {
         slots: roster(state, folder, &session_name),
-        folder: std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf()),
+        folder: resolved,
         session_name,
         view,
     }
@@ -236,6 +249,8 @@ fn workers(dispatcher: &Listed, sources: &Sources, judged: &Judged) -> Vec<Sessi
         state,
         title,
         offline,
+        group: base.group.clone(),
+        conversation: None,
     };
     let running = |pane: &WorkerPane| {
         let listed = pane.pid.and_then(|pid| sources.agents.by_pid(pid));
@@ -288,4 +303,52 @@ fn workers(dispatcher: &Listed, sources: &Sources, judged: &Judged) -> Vec<Sessi
             .map(running),
     );
     views
+}
+
+/// What Restore all sets out from: each group with an offline session, in the listing's order of `views`, with its
+/// offline dispatcher and workers and their reasons.
+pub fn plan(views: &[SessionView]) -> Vec<GroupPlan> {
+    let mut groups: Vec<(String, GroupPlan)> = Vec::new();
+    for view in views {
+        match view.kind {
+            SessionKind::Dispatcher => {
+                let dispatcher = view.offline.as_ref().map(|reason| OfflineDispatcher {
+                    id: view.id.clone(),
+                    project: view.project.clone(),
+                    key: view.project_key.clone(),
+                    name: view.name.clone(),
+                    folder: view.folder.clone(),
+                    conversation: view.conversation.clone(),
+                    reason: reason.clone(),
+                });
+                let (folder, session_name) = view.group.clone();
+                groups.push((
+                    view.id.clone(),
+                    GroupPlan {
+                        folder,
+                        session_name,
+                        dispatcher,
+                        workers: Vec::new(),
+                    },
+                ));
+            }
+            SessionKind::Worker => {
+                let (Some(reason), Some(dispatcher)) = (&view.offline, &view.dispatcher_id) else {
+                    continue;
+                };
+                if let Some((_, group)) = groups.iter_mut().find(|(id, _)| id == dispatcher) {
+                    group.workers.push(OfflineWorker {
+                        id: view.id.clone(),
+                        slot: view.name.clone(),
+                        reason: reason.clone(),
+                    });
+                }
+            }
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(_, group)| group)
+        .filter(|group| group.dispatcher.is_some() || !group.workers.is_empty())
+        .collect()
 }

@@ -8,6 +8,7 @@ pub mod links;
 pub mod offline;
 pub mod plugin;
 pub mod project;
+pub mod restore;
 pub mod snapshot;
 pub mod status;
 pub mod terminal;
@@ -41,7 +42,17 @@ pub fn run() {
             app::terminal_input,
             app::terminal_resize,
             app::open_link,
+            app::restore_all,
         ])
-        .run(tauri::generate_context!())
-        .expect("the workspace window could not start");
+        .build(tauri::generate_context!())
+        .expect("the workspace window could not start")
+        .run(|handle, event| {
+            // session-workspace.md, the failure-mode row "The app is closed while Restore all runs"
+            if let tauri::RunEvent::Exit = event {
+                use tauri::Manager;
+                if let Some(state) = handle.try_state::<app::AppState>() {
+                    state.stop_restoring();
+                }
+            }
+        });
 }

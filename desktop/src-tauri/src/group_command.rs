@@ -3,13 +3,16 @@
 //! beside the app's copy of the plugin, run with Node.
 
 use std::ffi::OsString;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
 
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::offline::Reason;
+use crate::restore::Failure;
 use crate::tmux::inherited_by_mistake;
 
 /// How the pool's `restore` would judge a slot now (claude-session-pool::US-008/AC-04).
@@ -49,6 +52,45 @@ pub struct SlotJudgement {
     /// For a slot `restore` would resume: whether the transcript of its conversation can be found.
     pub transcript: Option<bool>,
 }
+
+/// What the plugin did with a slot it was asked to restore.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct SlotRestore {
+    pub name: String,
+    /// `restored`, `not restored`, or `named` for one it only names.
+    pub outcome: String,
+    /// What the pool's `restore` says of the slot.
+    pub text: String,
+    /// Why it was refused, where the pool judged so: a verdict of `restore`, or `no transcript`.
+    pub refusal: Option<String>,
+}
+
+impl SlotRestore {
+    /// The outcome for Restore all of the slot of the group whose dispatcher's session name is `session_name`: a refusal
+    /// whose reason the app words (session-workspace::US-003/AC-09), and otherwise the pool's own text.
+    pub fn outcome(&self, session_name: &str) -> Result<(), Failure> {
+        if self.outcome == "restored" {
+            return Ok(());
+        }
+        let reason = match self.refusal.as_deref() {
+            Some("not gone" | "name taken") => Reason::NameTaken {
+                session_name: format!("{session_name}.{}", self.name),
+            },
+            Some("conversation held") => Reason::ConversationHeld,
+            Some("no look record" | "no transcript") => Reason::NoTranscript,
+            Some("no entry" | "no work" | "ended by recycle") => Reason::EmptySlot,
+            _ => {
+                return Err(Failure::Error {
+                    text: self.text.clone(),
+                });
+            }
+        };
+        Err(Failure::Refused { reason })
+    }
+}
+
+/// The plugin's command while it restores slots, so that it can be stopped when the app ends.
+pub type Restoring = Arc<Mutex<Option<Child>>>;
 
 /// The plugin's command, run with `node`, the PATH the app's sessions get.
 #[derive(Debug, Clone)]
@@ -113,6 +155,45 @@ impl GroupCommand {
                 (None, error) => Err(error.unwrap_or_default()),
             })
             .collect())
+    }
+
+    /// Has the plugin restore the slots `slots` of the group of the dispatcher that runs in `folder` under
+    /// `session_name`, in the app's tmux server, run by `tmux` on `socket`, handing `each` what it did with each slot as
+    /// soon as it says. The command is held in `restoring` while it runs; errs when it acted on none or was stopped.
+    pub fn restore(
+        &self,
+        (folder, session_name): (&Path, &str),
+        (tmux, socket): (&Path, &str),
+        slots: &[String],
+        restoring: &Restoring,
+        mut each: impl FnMut(SlotRestore),
+    ) -> Result<(), String> {
+        let request = json!({"folder": folder, "dispatcher": session_name, "tmux": tmux, "socket": socket, "names": slots});
+        let mut child = self.spawn("restore", &request)?;
+        let output = child.stdout.take();
+        let mut errors = child.stderr.take();
+        *restoring.lock().map_err(|error| error.to_string())? = Some(child);
+        if let Some(output) = output {
+            for line in BufReader::new(output).lines().map_while(Result::ok) {
+                if let Ok(slot) = serde_json::from_str::<SlotRestore>(&line) {
+                    each(slot);
+                }
+            }
+        }
+        let held = restoring.lock().map_err(|error| error.to_string())?.take();
+        let Some(mut child) = held else {
+            return Err("Restore all was stopped".to_string());
+        };
+        let mut said = String::new();
+        if let Some(errors) = errors.as_mut() {
+            let _ = errors.read_to_string(&mut said);
+        }
+        let status = child.wait().map_err(|error| error.to_string())?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(failure(&said, status.code()))
+        }
     }
 
     /// Starts the command in `mode` with `request` on its standard input.
