@@ -654,8 +654,12 @@ function CreateCard({
   const [starting, setStarting] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const nameField = useRef<HTMLInputElement>(null);
+  // The names of the project's dispatchers, running or offline; a worker's slot name is not a dispatcher name
+  // (session-workspace::US-001/AC-03).
   const taken = (project: Project) =>
-    sessions.filter((session) => session.projectKey === project.key).map((session) => session.name);
+    sessions
+      .filter((session) => session.kind === "dispatcher" && session.projectKey === project.key)
+      .map((session) => session.name);
   const checked = folder ? checkName(name, folder.project.name, taken(folder.project)) : checkName(name, "", []);
   // The roster's projects, which decide the project a folder is placed in (session-workspace::REQ-001/AC-03).
   const roster = [...new Set(sessions.map((session) => `${session.projectKey}\t${session.project}`))].sort().join("\n");

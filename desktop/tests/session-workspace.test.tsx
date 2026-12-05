@@ -619,6 +619,21 @@ describe("a dispatcher created beside others", () => {
     expect(rust.calls("start_dispatcher")).toEqual([]);
   });
 
+  // session-workspace::US-001/AC-01, session-workspace::US-001/AC-03
+  test("takes only the names of the project's dispatchers as taken, not the slot names of their workers", async () => {
+    // A slot may be named anything the dispatcher's pool opened it under.
+    const slot = workerOf(atlasDispatcher, { id: "$8", name: "dispatcher-2", state: "idle", title: "复查" });
+    const rust = backend({ sessions: [...workspaceWithWorkers, slot], chosen: "/wt/atlas/release", project: atlasJoined });
+    const screen = await showApp();
+    await plus(screen).click();
+
+    await screen.getByRole("button", { name: "选择…" }).click();
+
+    await expect.element(screen.getByRole("textbox", { name: "名称" })).toHaveValue("dispatcher-2");
+    await screen.getByRole("button", { name: "启动" }).click();
+    await expect.poll(() => rust.calls("start_dispatcher")).toMatchObject([{ path: "/wt/atlas/release", name: "dispatcher-2" }]);
+  });
+
   // session-workspace::US-001/AC-06, session-workspace::REQ-001/AC-03
   test("shows a project numbered for another of the same name, offering the first name of its own", async () => {
     backend({ sessions: workspace, chosen: "/play/atlas", project: atlasNumbered });
