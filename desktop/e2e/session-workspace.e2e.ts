@@ -620,6 +620,8 @@ describe("the session workspace on a Mac without Claude Code", () => {
     });
     await startDispatcher(run, run.folder("atlas"), "dispatcher");
     await startDispatcher(run, run.folder("beacon"), "dispatcher");
+    // A started session's login shell runs `claude` a moment later; Claude Code goes only once it runs in both.
+    expect(await waitUntil(() => run.sessionsStarted().length === 2)).toBe(true);
   });
 
   afterAll(async () => {
