@@ -327,8 +327,8 @@ const NOTICE =
 /** The label and reason an offline selection shows in place of its terminal. */
 const REASON = "return document.querySelector('.swdesk-offline')?.innerText ?? null";
 
-// session-workspace::US-003/AC-02 to AC-07, AC-09 and AC-10, session-workspace::REQ-001/AC-03 and
-// session-workspace::CON-002.
+// session-workspace::US-003/AC-02 to AC-07, AC-09 and AC-10, session-workspace::US-002/AC-05,
+// session-workspace::REQ-001/AC-03 and session-workspace::CON-002.
 describe("the session workspace after a host restart", () => {
   const DISPATCHER = "5848f792-6091-4f71-b52f-898b2cf6064e";
   const WORKER_01 = "0b6f4c1e-3d2a-4f5b-9c8d-7e6f5a4b3c21";
@@ -440,6 +440,8 @@ describe("the session workspace after a host restart", () => {
   });
 
   it("restores the dispatcher before its workers, resuming their own conversations and sending them nothing, and gives the result", async () => {
+    // Selected while offline, and not the first dispatcher, to which the window would fall back.
+    await run.driver.click('button.swdesk-row[aria-label^="atlas / dispatcher / worker-01 · "]');
     await run.driver.click(".swdesk-banner button:not(.swdesk-x)");
 
     const result = await run.driver.waitFor<{ message: string | null; buttons: [string, boolean][] }>(
@@ -461,6 +463,10 @@ describe("the session workspace after a host restart", () => {
       "atlas-2 / dispatcher / worker-01 · 键盘验收 · 恢复失败",
     ];
     expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(expected))).toEqual(expected);
+    // The worker selected while offline is still selected, now with its terminal (session-workspace::US-002/AC-05).
+    const shown = await run.driver.waitFor<{ kicker: string | null; name: string | null; terminal: string | null }>(DETAIL, (detail) => detail.terminal !== null);
+    expect([shown.kicker, shown.name]).toEqual(["atlas / dispatcher /", "worker-01"]);
+    await run.driver.screenshot(join(OUTPUT, "us-002-selection-kept.png"));
     expect(run.sessionsResumed()).toEqual([`atlas.dispatcher ${DISPATCHER}`, `atlas.dispatcher.worker-01 ${WORKER_01}`]);
     // Each restored session shows its own screen alone: nothing was typed into it (session-workspace::US-003/AC-06).
     const restored = run
