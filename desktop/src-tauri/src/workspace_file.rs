@@ -92,8 +92,9 @@ impl WorkspaceFile {
             .lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let (mut saved, writable) = match std::fs::read_to_string(&self.path) {
-            Ok(text) => match parse(&text) {
+        // Read as bytes, so that a file that is not UTF-8 is one not in the file's form rather than one that cannot be read.
+        let (mut saved, writable) = match std::fs::read(&self.path) {
+            Ok(bytes) => match std::str::from_utf8(&bytes).ok().and_then(parse) {
                 Some(saved) => (saved, true),
                 None => {
                     let aside = self

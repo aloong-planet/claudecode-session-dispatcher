@@ -1,5 +1,8 @@
 //! The workspace file, `~/.claude-session-pool/workspace.json`, as the app reads and records it
 //! (docs/specs/session-workspace.md, "The workspace file").
+//!
+//! Gap: a file the app may not read, and one it cannot rename aside, are left as they are and not written; no case
+//! covers either, as a test run cannot be denied a file in its own temporary folder reliably (it may run as root).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -44,7 +47,7 @@ fn saved_dispatcher(
 /// dispatchers, one without a conversation.
 const IN_FORM: &str = r#"{"version":1,"projects":[{"name":"atlas","key":"/work/atlas"},{"name":"atlas-2","key":"/play/atlas"}],"dispatchers":[{"project":"/play/atlas","name":"dispatcher","folder":"/play/atlas","sessionId":"5848f792-6091-4f71-b52f-898b2cf6064e"},{"project":"/work/atlas","name":"qa","folder":"/wt/atlas-fix"},{"project":"/work/atlas","name":"dispatcher","folder":"/work/atlas","sessionId":"9a1f3c2e-5b7d-4e08-a6c4-1d2e3f405162"}]}"#;
 
-fn write(state: &Path, text: &str) {
+fn write(state: &Path, text: impl AsRef<[u8]>) {
     fs::create_dir_all(state).unwrap();
     fs::write(state.join("workspace.json"), text).unwrap();
 }
@@ -97,23 +100,27 @@ fn a_file_in_its_form_gives_its_projects_and_dispatchers_in_its_order_and_is_not
 #[test]
 fn a_file_not_in_its_form_is_set_aside_and_a_new_one_started_from_the_dispatchers_running() {
     for (what, text) in [
-        ("not JSON", "{\"version\":1,"),
+        ("not JSON", b"{\"version\":1,".to_vec()),
+        // A byte that is not UTF-8, as an editor saving in another encoding leaves it.
+        ("not UTF-8", b"{\"version\":1,\"projects\":[{\"name\":\"caf\xe9\"".to_vec()),
         (
             "of another version",
-            &IN_FORM.replace("\"version\":1", "\"version\":2"),
+            IN_FORM
+                .replace("\"version\":1", "\"version\":2")
+                .into_bytes(),
         ),
         (
             "with a project that is not text",
-            r#"{"version":1,"projects":[{"name":7,"key":"/work/atlas"}],"dispatchers":[]}"#,
+            br#"{"version":1,"projects":[{"name":7,"key":"/work/atlas"}],"dispatchers":[]}"#.to_vec(),
         ),
         (
             "with a dispatcher of no project it lists",
-            r#"{"version":1,"projects":[],"dispatchers":[{"project":"/work/atlas","name":"qa","folder":"/work/atlas"}]}"#,
+            br#"{"version":1,"projects":[],"dispatchers":[{"project":"/work/atlas","name":"qa","folder":"/work/atlas"}]}"#.to_vec(),
         ),
-        ("without its dispatchers", r#"{"version":1,"projects":[]}"#),
+        ("without its dispatchers", br#"{"version":1,"projects":[]}"#.to_vec()),
     ] {
         let state = tempfile::tempdir().unwrap();
-        write(state.path(), text);
+        write(state.path(), &text);
 
         let saved = WorkspaceFile::new(state.path()).record(
             &[running(
@@ -137,7 +144,7 @@ fn a_file_not_in_its_form_is_set_aside_and_a_new_one_started_from_the_dispatcher
         assert_eq!(file, expected, "{what}");
         assert_eq!(saved.dispatchers.len(), 1, "{what}");
         assert_eq!(
-            fs::read_to_string(
+            fs::read(
                 state
                     .path()
                     .join("workspace.json.unreadable-20261205T081530Z")
