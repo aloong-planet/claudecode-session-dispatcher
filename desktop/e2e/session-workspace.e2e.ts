@@ -181,6 +181,7 @@ describe("the session workspace on a Mac without tmux", () => {
     const rows = await run.driver.waitFor<string[]>(TOOL_ROWS, (shown) => shown.length === 4);
     expect(rows).toEqual(["tmux未找到brew install tmux复制", "Claude Code已安装", "Node已安装", "Git已安装"]);
     expect(await run.driver.execute<string | null>(EMPTY_ROSTER)).toBe("找不到 tmux无法列出会话。");
+    expect(await run.driver.execute<string | null>(SUMMARY)).toBe("");
     // The copy buttons can write to the clipboard: the page is a secure context, which has the clipboard's API.
     expect(await run.driver.execute<unknown[]>("return [window.isSecureContext, typeof navigator.clipboard?.writeText]")).toEqual([
       true,
@@ -204,6 +205,7 @@ describe("the session workspace on a Mac without tmux", () => {
     );
     expect(card).toEqual({ title: "新建主会话", buttons: ["选择…", "启动"] });
     expect(await run.driver.execute<string | null>(EMPTY_ROSTER)).toBe("还没有项目新建的主会话会按项目列在这里。");
+    expect(await run.driver.execute<string | null>(SUMMARY)).toBe("0 在线0 等待处理");
     await run.driver.screenshot(join(OUTPUT, "us-001-tools-rechecked.png"));
   });
 });

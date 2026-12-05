@@ -108,11 +108,14 @@ export function App() {
             <PlusIcon size={14} />
           </Button>
         </div>
+        {/* Without tmux nothing is listed, and nothing is counted (session-workspace::US-001/AC-08). */}
         <span className="swdesk-summary">
-          <span data-alert="false">
-            <b>{counts.online}</b> 在线
-          </span>
-          {statesKnown && (
+          {listable && (
+            <span data-alert="false">
+              <b>{counts.online}</b> 在线
+            </span>
+          )}
+          {listable && statesKnown && (
             <span data-alert={String(counts.waiting > 0)}>
               <b>{counts.waiting}</b> 等待处理
             </span>

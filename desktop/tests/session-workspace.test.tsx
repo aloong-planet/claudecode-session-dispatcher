@@ -245,15 +245,17 @@ describe("a Mac missing a tool the workspace needs", () => {
       missing: ["tmux", "node"],
       rows: ["tmux未找到brew install tmux复制", "Claude Code已安装", "Node未找到按 Node 官方安装说明安装，确认终端里能运行 node。", "Git已安装"],
       roster: ["找不到 tmux", "无法列出会话。"],
+      summary: "",
     },
     {
       missing: ["claude", "git"],
       rows: ["tmux已安装", "Claude Code未找到按 Claude Code 官方安装说明安装，确认终端里能运行 claude。", "Node已安装", "Git未找到xcode-select --install复制"],
       roster: ["还没有项目", "新建的主会话会按项目列在这里。"],
+      summary: "0 在线",
     },
-  ] satisfies { missing: Tool[]; rows: string[]; roster: string[] }[])(
+  ] satisfies { missing: Tool[]; rows: string[]; roster: string[]; summary: string }[])(
     "with $missing missing, the card lists each tool's state and how to install the missing ones, and offers only Recheck",
-    async ({ missing, rows, roster }) => {
+    async ({ missing, rows, roster, summary }) => {
       backend({ missing: [missing] });
       const screen = await showApp();
 
@@ -264,6 +266,8 @@ describe("a Mac missing a tool the workspace needs", () => {
       expect(screen.getByRole("button", { name: "选择…" }).query()).toBeNull();
       expect(screen.getByText("已重新检测", { exact: false }).query()).toBeNull();
       for (const line of roster) await expect.element(screen.getByText(line, { exact: true })).toBeVisible();
+      // Without tmux nothing is listed, so the roster header counts nothing either.
+      expect(screen.container.querySelector(".swdesk-summary")?.textContent).toBe(summary);
     },
   );
 
