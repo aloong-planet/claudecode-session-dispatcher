@@ -9,3 +9,5 @@ desktop/src-tauri/target/
 desktop/src-tauri/gen/
 # Screenshots vitest's browser mode takes of failing frontend tests.
 desktop/.vitest/
+# What a run of the end-to-end suite saves: screenshots, the app's log and what the run watched.
+desktop/e2e/output/

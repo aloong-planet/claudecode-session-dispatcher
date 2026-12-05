@@ -1,0 +1,35 @@
+# The desktop app's end-to-end suite
+
+```sh
+pnpm --filter ./desktop test:e2e    # from the repository root; `pnpm test:e2e` in desktop/
+```
+
+It builds the app's test build, then runs each case against it with the window hidden: the app never comes to the front and shows no Dock icon, so the Mac stays usable while it runs. It saves screenshots, the app's log and what each run watched in `desktop/e2e/output/`, and exits non-zero when the build, a case or a run's checks fail. It needs macOS, tmux on the PATH and the Rust toolchain.
+
+## Never the owner's tmux server
+
+A run must never use the tmux socket `session-dispatcher`: the owner's own dispatchers run on it, and closing its sessions or restarting its server ends their work. Every run has a private tmux server and a home folder of its own. The suite checks this on three levels:
+
+- The test build refuses to start without a socket name in `SESSION_WORKSPACE_E2E_SOCKET`, or with `session-dispatcher` (`src-tauri/src/e2e.rs`).
+- The harness refuses such a name for any tmux command it runs (`support/guards.ts`).
+- At the end of a run, the owner's tmux server must be the same process as before, found in the process table without a command sent to it. The app must also never have been the frontmost app in the samples taken every 100 ms. Either change fails the run.
+
+## No real Claude Code
+
+The app runs `claude` from the PATH its owner's login shell sets up, so a run starts the app with a PATH of its own whose `claude` is a stand-in (`support/stand-in-claude.ts`). The stand-in prints a scripted screen for each session and lists the sessions in scripted states, as `claude agents --json` does. Before the app starts, the run checks that the `claude` the app would find is the stand-in. Keep the owner's directories, such as Homebrew's or nvm's, out of a run's PATH.
+
+## The test build
+
+`pnpm tauri build --debug --no-bundle --features e2e --config src-tauri/tauri.e2e.conf.json`, into `src-tauri/target/e2e/`. Only the `e2e` feature adds the WebDriver plugin (`tauri-plugin-wdio-webdriver`), the socket from the environment, the quiet start and animation frames from a timer: a hidden window's web view runs no `requestAnimationFrame` callbacks, on which the terminal draws. The release build has none of them. The WebDriver server listens only when the app is started with `TAURI_WEBDRIVER_PORT`, only on 127.0.0.1, and refuses requests with an `Origin` header or a foreign `Host`.
+
+## Writing a case
+
+- Start dispatchers through the app's own command, from the page: `window.__TAURI_INTERNALS__.invoke('start_dispatcher', …)`. The tmux server then has the server options the app gives its own.
+- Open workers as the plugin's pool does: `TmuxTerminal` and `RosterStore` from the repository's `src/`.
+- Script each session's screen and state in the scenario given to `Run.start`.
+
+What the hidden window changes:
+
+- Its document timeline does not advance, so CSS transitions and animations stay where they started. `WebDriver.screenshot` finishes those that end before it takes the picture; a looping one shows its first frame.
+- A screenshot is the whole web view, which is taller than the page by the window's title bar: the strip below the page is the web view's background, not the app.
+- A case cannot show a flash to the front shorter than the 100 ms sampling, nor behaviour that depends on the window's focus (`document.hasFocus()` is false).

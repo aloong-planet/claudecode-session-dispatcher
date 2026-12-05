@@ -1,5 +1,7 @@
 mod app;
 pub mod dispatcher;
+#[cfg(any(test, feature = "e2e"))]
+mod e2e;
 pub mod group;
 pub mod links;
 pub mod plugin;
@@ -12,12 +14,19 @@ pub mod tools;
 pub mod transcript;
 
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(feature = "e2e")]
+    let builder = builder
+        .plugin(tauri_plugin_wdio_webdriver::init())
+        .plugin(e2e::frames_from_a_timer());
+    builder
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             use tauri::Manager;
+            #[cfg(feature = "e2e")]
+            e2e::start_quietly(app);
             let plugin_dir = app::plugin_dir(app.handle())?;
-            app.manage(app::AppState::new(plugin_dir));
+            app.manage(app::AppState::new(plugin_dir, app::socket()?));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

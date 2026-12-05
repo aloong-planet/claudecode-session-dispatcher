@@ -248,6 +248,7 @@ One user's measurements over 30 days found that a compaction below 200,000 token
 ```sh
 pnpm install
 pnpm verify    # typecheck, lint and tests, then the same checks for the desktop app, its Rust side included
+pnpm --filter ./desktop test:e2e    # the desktop app's end-to-end suite, with its window hidden (desktop/e2e/README.md)
 ```
 
 Three test files run only with `CLAUDE_SESSION_POOL_LIVE=1` set:

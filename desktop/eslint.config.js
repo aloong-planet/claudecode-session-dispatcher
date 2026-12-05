@@ -15,6 +15,8 @@ export default defineConfig(
       parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
     },
   },
+  // The end-to-end suite runs in node, not in the window.
+  { files: ["e2e/**/*.ts"], languageOptions: { globals: globals.node } },
   // This file belongs to no tsconfig, so it has no type information.
   { files: ["eslint.config.js"], extends: [tseslint.configs.disableTypeChecked] },
 );

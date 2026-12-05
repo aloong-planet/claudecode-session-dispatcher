@@ -32,14 +32,17 @@ struct Tools {
 pub struct AppState {
     /// The app's copy of the plugin.
     plugin_dir: PathBuf,
+    /// The tmux socket of the app's server.
+    socket: String,
     tools: OnceLock<Result<Tools, String>>,
     terminal: Mutex<Option<Terminal>>,
 }
 
 impl AppState {
-    pub fn new(plugin_dir: PathBuf) -> AppState {
+    pub fn new(plugin_dir: PathBuf, socket: String) -> AppState {
         AppState {
             plugin_dir,
+            socket,
             tools: OnceLock::new(),
             terminal: Mutex::new(None),
         }
@@ -47,7 +50,7 @@ impl AppState {
 
     fn tools(&self) -> Result<&Tools, String> {
         self.tools
-            .get_or_init(|| find_tools(&self.plugin_dir))
+            .get_or_init(|| find_tools(&self.plugin_dir, &self.socket))
             .as_ref()
             .map_err(Clone::clone)
     }
@@ -68,7 +71,15 @@ pub fn plugin_dir(app: &AppHandle) -> Result<PathBuf, String> {
         .map_err(|error| error.to_string())
 }
 
-fn find_tools(plugin_dir: &std::path::Path) -> Result<Tools, String> {
+/// The tmux socket of the app's server: `SOCKET`, or in a test build the private one the run gives it.
+pub fn socket() -> Result<String, String> {
+    #[cfg(feature = "e2e")]
+    return crate::e2e::socket(SOCKET);
+    #[cfg(not(feature = "e2e"))]
+    Ok(SOCKET.to_string())
+}
+
+fn find_tools(plugin_dir: &std::path::Path, socket: &str) -> Result<Tools, String> {
     let process_path = std::env::var_os("PATH").unwrap_or_default();
     let path = SearchPath::discover(&login_shell(), &process_path, Duration::from_secs(10));
     let found = ["tmux", "claude", "git"].map(|name| (name, path.find(name)));
@@ -80,7 +91,7 @@ fn find_tools(plugin_dir: &std::path::Path) -> Result<Tools, String> {
     let [Some(tmux), Some(claude), Some(git)] = found.map(|(_, bin)| bin) else {
         return Err(format!("找不到 {}", missing.join("、")));
     };
-    let tmux = Tmux::new(tmux, SOCKET.to_string(), path.as_os_str().to_os_string());
+    let tmux = Tmux::new(tmux, socket.to_string(), path.as_os_str().to_os_string());
     let home = std::env::home_dir().ok_or("the home folder is unknown")?;
     let plugin = PluginCopy {
         dir: plugin_dir.to_path_buf(),
