@@ -43,10 +43,10 @@ export function App() {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const sizeRef = useRef<TerminalSize>({ cols: 80, rows: 24 });
 
-  // A dispatcher can be started once every tool is found (session-workspace::US-001/AC-02).
+  // A dispatcher can be started once every tool is found (session-workspace::US-001/AC-08).
   const ready = tools?.every((tool) => tool.found) ?? false;
   // The sessions running are listed and shown while tmux is found, whatever else is missing; without Claude Code they
-  // have no state.
+  // have no state (session-workspace::US-001/AC-08).
   const listable = tools?.some((tool) => tool.tool === "tmux" && tool.found) ?? false;
   const statesKnown = tools?.some((tool) => tool.tool === "claude" && tool.found) ?? false;
 
@@ -203,7 +203,12 @@ export function App() {
         }}
       />
     ) : (
-      <ToolsCard tools={tools} rechecked={rechecked} onRecheck={recheck} />
+      <ToolsCard
+        tools={tools}
+        rechecked={rechecked}
+        onRecheck={recheck}
+        onCancel={active ? () => setCreating(false) : undefined}
+      />
     )
   ) : (
     <>
@@ -346,11 +351,14 @@ function ToolsCard({
   tools,
   rechecked,
   onRecheck,
+  onCancel,
 }: {
   tools: readonly ToolState[];
   /** Whether the owner chose Recheck since the window opened. */
   rechecked: boolean;
   onRecheck: () => Promise<void>;
+  /** Returns to the selected session; absent when no session is listed (session-workspace::US-001/AC-05). */
+  onCancel: (() => void) | undefined;
 }) {
   const [checking, setChecking] = useState(false);
   const missing = tools.filter((tool) => !tool.found).map((tool) => toolNames[tool.tool]);
@@ -402,6 +410,7 @@ function ToolsCard({
           {note}
         </p>
         <div className="swdesk-actions">
+          {onCancel && <Button onClick={onCancel}>取消</Button>}
           <Button variant="primary" disabled={checking} onClick={() => void recheck()}>
             重新检测
           </Button>

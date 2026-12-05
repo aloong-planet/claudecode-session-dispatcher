@@ -54,11 +54,16 @@ export class Run {
   private readonly installed: string;
   /** The owner's login shell, through which the app and the plugin's pool start sessions. */
   readonly shell: string;
-  /** The environment the app runs with. */
+  /** The environment the app runs with, beside its WebDriver port. */
   readonly env: NodeJS.ProcessEnv;
-  readonly driver: WebDriver;
+  /** The WebDriver session of the app's latest start. */
+  driver: WebDriver;
   private readonly root: string;
-  private readonly app: ChildProcess;
+  /** The program started as the app. */
+  private readonly program: string;
+  private app: ChildProcess;
+  /** The process id of each start of the app. */
+  private readonly appPids: number[];
   private readonly sampler: Sampler;
   private readonly ending: Ending;
   private readonly ownerBefore: string[];
@@ -72,6 +77,7 @@ export class Run {
     installed: string;
     shell: string;
     env: NodeJS.ProcessEnv;
+    program: string;
     driver: WebDriver;
     app: ChildProcess;
     sampler: Sampler;
@@ -87,7 +93,9 @@ export class Run {
     this.shell = fields.shell;
     this.env = fields.env;
     this.driver = fields.driver;
+    this.program = fields.program;
     this.app = fields.app;
+    this.appPids = [fields.app.pid!];
     this.sampler = fields.sampler;
     this.ending = fields.ending;
     this.ownerBefore = fields.ownerBefore;
@@ -97,7 +105,6 @@ export class Run {
   static async start(sessions: Record<string, SessionScript>, options: RunOptions = {}): Promise<Run> {
     const socket = privateSocket(`sw-e2e-${process.pid}-${Date.now()}`);
     const installed = installedTmux();
-    const port = await freePort();
     const root = realpathSync(mkdtempSync(join(tmpdir(), "sw-e2e-")));
     const home = join(root, "home");
     const bin = join(root, "bin");
@@ -112,7 +119,6 @@ export class Run {
       TMPDIR: tmpdir(),
       LANG: "en_US.UTF-8",
       SESSION_WORKSPACE_E2E_SOCKET: socket,
-      TAURI_WEBDRIVER_PORT: String(port),
     };
     const shell = userInfo().shell ?? "/bin/zsh";
     const ending = new Ending(root, installed, socket, env);
@@ -132,12 +138,9 @@ export class Run {
       const ownerBefore = ownerServer();
       const sampler = (ending.sampler = Sampler.start());
       mkdirSync(OUTPUT, { recursive: true });
-      const log = openSync(join(OUTPUT, `app-${socket}.log`), "w");
-      // A process group of its own, so that stopping it stops whatever it started.
-      const app = (ending.app = spawn(options.app ?? APP, [], { env, detached: true, stdio: ["ignore", log, log] }));
-      const driver = await WebDriver.connect(port, () => app.exitCode !== null || app.signalCode !== null, 60_000);
-      await driver.waitFor<boolean>("return document.querySelector('.swdesk-app') !== null", (up) => up);
-      return new Run({ socket, root, home, claude, tmux, installed, shell, env, driver, app, sampler, ending, ownerBefore });
+      const program = options.app ?? APP;
+      const { app, driver } = await launch(program, env, socket, ending);
+      return new Run({ socket, root, home, claude, tmux, installed, shell, env, program, driver, app, sampler, ending, ownerBefore });
     } catch (error) {
       ending.now();
       throw error;
@@ -170,6 +173,16 @@ export class Run {
     assertClaudeFound(this.shell, this.env, null);
   }
 
+  /** Quits the app and opens it again on the same tmux server, as the owner does; returns once its page is up. */
+  async restartApp(): Promise<void> {
+    await this.driver.quit().catch(() => {});
+    await stopApp(this.app);
+    const { app, driver } = await launch(this.program, this.env, this.socket, this.ending);
+    this.app = app;
+    this.driver = driver;
+    this.appPids.push(app.pid!);
+  }
+
   /**
    * Stops the app and the private tmux server, removes the run's folder, and fails when the app came to the front, the
    * owner's tmux server changed or a process of the run still runs. What it watched is saved in the output folder.
@@ -182,7 +195,7 @@ export class Run {
     const ownerAfter = ownerServer();
     const left = await processesLeft(this.root);
     const watched = {
-      appPid: this.app.pid,
+      appPids: this.appPids,
       frontmostSamples: samples,
       ownerServerBefore: this.ownerBefore,
       ownerServerAfter: ownerAfter,
@@ -190,11 +203,43 @@ export class Run {
     };
     writeFileSync(join(OUTPUT, `run-${this.socket}.json`), JSON.stringify(watched, null, 1));
     const failures = [
-      frontmostFailure(samples, this.app.pid!),
+      ...new Set(this.appPids.map((pid) => frontmostFailure(samples, pid))),
       ownerServerFailure(this.ownerBefore, ownerAfter),
       leftoverFailure(left),
     ].filter((failure) => failure !== undefined);
     if (failures.length > 0) throw new Error(failures.join("\n"));
+  }
+}
+
+/**
+ * Starts the app `program` with `env` and a WebDriver port of its own, its output added to the run's log, and returns it
+ * with a WebDriver session once its page is up; `ending` stops it whichever way the run ends.
+ */
+async function launch(
+  program: string,
+  env: NodeJS.ProcessEnv,
+  socket: string,
+  ending: Ending,
+): Promise<{ app: ChildProcess; driver: WebDriver }> {
+  const port = await freePort();
+  const log = openSync(join(OUTPUT, `app-${socket}.log`), "a");
+  // A process group of its own, so that stopping it stops whatever it started.
+  const app = (ending.app = spawn(program, [], {
+    env: { ...env, TAURI_WEBDRIVER_PORT: String(port) },
+    detached: true,
+    stdio: ["ignore", log, log],
+  }));
+  const driver = await WebDriver.connect(port, () => app.exitCode !== null || app.signalCode !== null, 60_000);
+  // Now and then the first script of a new session gets no answer: WebDriver reports a script timeout after 30 s, and
+  // the next script is answered at once. A timed-out script is therefore sent again.
+  const deadline = Date.now() + 90_000;
+  for (;;) {
+    try {
+      await driver.waitFor<boolean>("return document.querySelector('.swdesk-app') !== null", (up) => up);
+      return { app, driver };
+    } catch (error) {
+      if (!String(error).includes('"script timeout"') || Date.now() > deadline) throw error;
+    }
   }
 }
 

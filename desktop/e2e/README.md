@@ -29,7 +29,7 @@ The app runs `claude` from the PATH its owner's login shell sets up, so a run st
 - Start dispatchers through the app's own command, from the page: `window.__TAURI_INTERNALS__.invoke('start_dispatcher', …)`. The tmux server then has the server options the app gives its own. The command shows the dispatcher it started in the app's terminal without the window selecting it: select a session in the window before reading the detail area or the terminal.
 - Open workers as the plugin's pool does: `TmuxTerminal` and `RosterStore` from the repository's `src/`.
 - Script each session's screen and state in the scenario given to `Run.start`, or make `claude agents --json` fail with `listingFails`.
-- Start a run with `tmuxHidden` for an app that finds no tmux; `revealTmux()` puts tmux on its PATH. `hideClaude()` takes the stand-in `claude` off the app's PATH, and stops the run if the app would then find another `claude`.
+- Start a run with `tmuxHidden` for an app that finds no tmux; `revealTmux()` puts tmux on its PATH. `hideClaude()` takes the stand-in `claude` off the app's PATH, and stops the run if the app would then find another `claude`. `restartApp()` quits the app and opens it again on the run's tmux server, as the owner does; the run's check of the frontmost app covers each start.
 
 What the hidden window changes:
 

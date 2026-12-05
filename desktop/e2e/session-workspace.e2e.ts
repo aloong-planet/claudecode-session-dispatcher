@@ -227,17 +227,11 @@ describe("the session workspace on a Mac without Claude Code", () => {
   });
 
   it("lists and shows the sessions running without their states, and asks for Claude Code before a new dispatcher", async () => {
-    await run.driver.resize(1200, 780);
-    // As when the app opens on a Mac whose Claude Code has gone: no client of the app's tmux server, the window new.
+    // As when the owner opens the app again on a Mac whose Claude Code has gone.
     run.hideClaude();
-    for (const tty of run.tmuxCommand("list-clients", "-F", "#{client_tty}").split("\n").filter((line) => line !== "")) {
-      run.tmuxCommand("detach-client", "-t", tty);
-    }
-    await run.driver.execute("window.__swBeforeReload = true; setTimeout(() => location.reload(), 0)");
-    const rows = await run.driver.waitFor<string[] | null>(
-      `if (window.__swBeforeReload) return null; ${ROW_LABELS}`,
-      (shown) => shown !== null && shown.length === 2,
-    );
+    await run.restartApp();
+    await run.driver.resize(1200, 780);
+    const rows = await run.driver.waitFor<string[]>(ROW_LABELS, (shown) => shown.length === 2);
     expect(rows).toEqual(["atlas / dispatcher · atlas", "beacon / dispatcher · beacon"]);
     expect(await run.driver.execute<string | null>(SUMMARY)).toBe("2 在线");
     const first = await run.driver.waitFor<{ kicker: string | null; name: string | null; terminal: string | null }>(

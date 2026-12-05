@@ -27,7 +27,7 @@ struct Tools {
     /// Absent while Claude Code is not found: the sessions are then listed without their states.
     claude: Option<PathBuf>,
     /// Present while every tool is found, as placing and starting a dispatcher need them all
-    /// (session-workspace::US-001/AC-02).
+    /// (session-workspace::US-001/AC-08).
     workspace: Option<Arc<Workspace>>,
     transcripts: Transcripts,
     /// `~/.claude-session-pool`, where the plugin's server keeps the dispatchers' rosters.
@@ -185,7 +185,7 @@ pub fn workspace_snapshot(state: State<'_, AppState>) -> Result<Vec<SessionView>
     let tools = state.tools(|tools| Some(Arc::clone(tools)))?;
     let running = dispatchers(&tools.tmux)?;
     let panes = worker_panes(&tools.tmux)?;
-    // Without Claude Code no session has a state (session-workspace::US-001/AC-02).
+    // Without Claude Code no session has a state (session-workspace::US-001/AC-08).
     let agents = match &tools.claude {
         Some(claude) => Agents::read(claude)?,
         None => Agents::default(),

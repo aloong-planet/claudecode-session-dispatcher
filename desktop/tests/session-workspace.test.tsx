@@ -285,7 +285,7 @@ describe("a Mac missing a tool the workspace needs", () => {
       header: "harbor /dispatcherharbor",
     },
   ] satisfies { missing: Tool[]; sessions: Session[]; rows: string[]; summary: string; header: string }[])(
-    "with $missing missing, the roster lists the sessions running, and a new dispatcher waits for the tools",
+    "with $missing missing, the roster lists the sessions running, and a new dispatcher waits for the tools until Cancel",
     async ({ missing, sessions, rows, summary, header }) => {
       backend({ sessions, missing: [missing] });
       const screen = await showApp();
@@ -300,6 +300,11 @@ describe("a Mac missing a tool the workspace needs", () => {
 
       await expect.element(screen.getByRole("heading", { name: "启动前需要安装" })).toBeVisible();
       expect(screen.getByRole("button", { name: "启动" }).query()).toBeNull();
+
+      await screen.getByRole("button", { name: "取消" }).click();
+
+      expect(screen.getByRole("list", { name: "所需工具" }).query()).toBeNull();
+      await expect.element(screen.getByLabelText("当前会话位置")).toHaveTextContent("harbor /");
     },
   );
 
