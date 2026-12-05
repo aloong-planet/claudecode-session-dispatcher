@@ -34,9 +34,29 @@ pub enum Verdict {
     EndedByRecycle,
     #[serde(rename = "conversation held")]
     ConversationHeld,
+    /// Why `restore` refused a slot it would resume whose conversation's transcript cannot be found; no judgement.
+    #[serde(rename = "no transcript")]
+    NoTranscript,
     /// One a later plugin gives that this app does not know.
     #[serde(other)]
     Other,
+}
+
+impl Verdict {
+    /// Why the pool's `restore` does not bring back a slot judged so, whose session name is `session_name`, as the app
+    /// words it (session-workspace::US-003/AC-09); none for a slot it would restore and for a verdict this app does
+    /// not know.
+    pub fn refusal(self, session_name: &str) -> Option<Reason> {
+        match self {
+            Verdict::NotGone | Verdict::NameTaken => Some(Reason::NameTaken {
+                session_name: session_name.to_string(),
+            }),
+            Verdict::NoEntry | Verdict::NoWork | Verdict::EndedByRecycle => Some(Reason::EmptySlot),
+            Verdict::ConversationHeld => Some(Reason::ConversationHeld),
+            Verdict::NoLookRecord | Verdict::NoTranscript => Some(Reason::NoTranscript),
+            Verdict::Restore | Verdict::Other => None,
+        }
+    }
 }
 
 /// A slot of a dispatcher's roster, as the plugin judges it.
@@ -62,7 +82,7 @@ pub struct SlotRestore {
     /// What the pool's `restore` says of the slot.
     pub text: String,
     /// Why it was refused, where the pool judged so: a verdict of `restore`, or `no transcript`.
-    pub refusal: Option<String>,
+    pub refusal: Option<Verdict>,
 }
 
 impl SlotRestore {
@@ -72,20 +92,16 @@ impl SlotRestore {
         if self.outcome == "restored" {
             return Ok(());
         }
-        let reason = match self.refusal.as_deref() {
-            Some("not gone" | "name taken") => Reason::NameTaken {
-                session_name: format!("{session_name}.{}", self.name),
-            },
-            Some("conversation held") => Reason::ConversationHeld,
-            Some("no look record" | "no transcript") => Reason::NoTranscript,
-            Some("no entry" | "no work" | "ended by recycle") => Reason::EmptySlot,
-            _ => {
-                return Err(Failure::Error {
-                    text: self.text.clone(),
-                });
-            }
-        };
-        Err(Failure::Refused { reason })
+        let session_name = format!("{session_name}.{}", self.name);
+        match self
+            .refusal
+            .and_then(|verdict| verdict.refusal(&session_name))
+        {
+            Some(reason) => Err(Failure::Refused { reason }),
+            None => Err(Failure::Error {
+                text: self.text.clone(),
+            }),
+        }
     }
 }
 

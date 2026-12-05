@@ -37,7 +37,7 @@ import {
   progressText,
   resultText,
 } from "./offline.ts";
-import { ancestorsOf, rosterProjects, shownState, stateLabels, workspaceCounts } from "./roster.ts";
+import { ancestorsOf, rosterProjects, sessionKey, shownState, stateLabels, workspaceCounts } from "./roster.ts";
 import { TerminalView } from "./TerminalView.tsx";
 
 /** How often the window asks for the workspace's sessions and their states. */
@@ -62,6 +62,8 @@ export function App() {
   // Whether the notice holds that result, until the owner dismisses it.
   const [resultShown, setResultShown] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
+  // What the session shown last is known by, so that the selection follows it when its id changes.
+  const [shownKey, setShownKey] = useState<string | undefined>(undefined);
   // Whether the owner opened the creation card over the selected session.
   const [creating, setCreating] = useState(false);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
@@ -168,9 +170,15 @@ export function App() {
   };
 
   const projects = rosterProjects(sessions);
-  // The selected session, or the first in the roster when none is selected or the selected one has gone.
-  const active =
-    sessions.find((session) => session.id === selected) ?? projects[0]?.dispatchers[0]?.session ?? null;
+  // The selected session; the one shown before, when its id has changed as it went offline or came back
+  // (session-workspace::US-002/AC-03); or the first in the roster when none is selected or the selected one has gone.
+  const byId = sessions.find((session) => session.id === selected);
+  const followed = byId ? undefined : sessions.find((session) => sessionKey(session, sessions) === shownKey);
+  const active = byId ?? followed ?? projects[0]?.dispatchers[0]?.session ?? null;
+  const activeKey = active ? sessionKey(active, sessions) : undefined;
+  if (activeKey !== shownKey) setShownKey(activeKey);
+  // Selected by its new id, as a tmux server started anew gives its sessions ids an earlier one gave others.
+  if (followed && selected !== null) setSelected(followed.id);
 
   // The card takes the terminal area while the owner creates a dispatcher, and always in a workspace without sessions
   // (session-workspace::US-001/AC-05).

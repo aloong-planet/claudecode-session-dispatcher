@@ -46,6 +46,16 @@ export function ancestorsOf(session: Session, sessions: readonly Session[]): str
 }
 
 /**
+ * What a session is known by whatever its id, which is its tmux session's while it runs and names its project,
+ * dispatcher and slot while it is offline: a dispatcher by its project and name, a worker by its dispatcher and its
+ * slot's name (session-workspace::US-002/AC-03).
+ */
+export function sessionKey(session: Session, sessions: readonly Session[]): string {
+  const owner = session.kind === "worker" ? sessions.find((candidate) => candidate.id === session.dispatcherId) : undefined;
+  return [session.kind, session.projectKey, owner?.name ?? "", session.name].join("\u001f");
+}
+
+/**
  * The state a row shows. A session Claude Code does not list yet is starting or asking whether to trust its folder,
  * and is shown as waiting for the owner.
  */

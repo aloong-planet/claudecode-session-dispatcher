@@ -80,8 +80,9 @@ impl WorkspaceFile {
     /// What the file holds once the dispatchers of `running` are recorded in it: each one it does not hold yet, with its
     /// project when it does not hold that either, in the order they started, and for each one the conversation
     /// `listed_conversation` gives, the one Claude Code lists for its process now, if it gives one. The file is
-    /// written only when that changes it. A file that cannot be used is renamed `workspace.json.unreadable-<now>` and a
-    /// new one started; one that cannot be read at all is left as it is and not written.
+    /// written only when that changes it. A file that cannot be read or used is renamed
+    /// `workspace.json.unreadable-<now>` and a new one started; one that cannot be renamed is left as it is and not
+    /// written.
     pub fn record(
         &self,
         running: &[Dispatcher],
@@ -92,9 +93,14 @@ impl WorkspaceFile {
             .lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        // Read as bytes, so that a file that is not UTF-8 is one not in the file's form rather than one that cannot be read.
         let (mut saved, writable) = match std::fs::read(&self.path) {
-            Ok(bytes) => match std::str::from_utf8(&bytes).ok().and_then(parse) {
+            Err(error) if error.kind() == ErrorKind::NotFound => (Saved::default(), true),
+            read => match read
+                .ok()
+                .as_deref()
+                .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                .and_then(parse)
+            {
                 Some(saved) => (saved, true),
                 None => {
                     let aside = self
@@ -103,8 +109,6 @@ impl WorkspaceFile {
                     (Saved::default(), std::fs::rename(&self.path, aside).is_ok())
                 }
             },
-            Err(error) if error.kind() == ErrorKind::NotFound => (Saved::default(), true),
-            Err(_) => (Saved::default(), false),
         };
         let before = (writable && self.path.exists()).then(|| saved.clone());
         let mut in_order: Vec<&Dispatcher> = running.iter().collect();

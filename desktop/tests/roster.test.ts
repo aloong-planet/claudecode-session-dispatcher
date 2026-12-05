@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Session } from "../src/backend.ts";
-import { rosterProjects, workspaceCounts } from "../src/roster.ts";
+import { rosterProjects, sessionKey, workspaceCounts } from "../src/roster.ts";
 
 function session(fields: Pick<Session, "id" | "project" | "projectKey" | "name" | "created"> & Partial<Session>): Session {
   return { kind: "dispatcher", dispatcherId: null, folder: fields.projectKey, state: "idle", title: "notes", offline: null, ...fields };
@@ -65,5 +65,33 @@ describe("the roster", () => {
     ];
 
     expect(workspaceCounts(sessions)).toEqual({ online: 6, waiting: 3 });
+  });
+
+  // session-workspace::US-002/AC-03
+  test("knows a dispatcher by its project and name and a worker by its dispatcher and slot, whatever their ids", () => {
+    const atlas = { project: "atlas", projectKey: "/work/atlas" };
+    const harbor = { project: "harbor", projectKey: "/work/harbor" };
+    const ended = { created: 0, state: null, offline: { code: "restorable" } } as const;
+    // Running, a session has its tmux session's id; offline, one that names its project, dispatcher and slot. Each of
+    // atlas's two dispatchers has a worker-01, and harbor's dispatcher has atlas's first dispatcher's name.
+    const running = [
+      session({ id: "$8", ...atlas, name: "dispatcher", created: 800 }),
+      worker({ id: "$9", ...atlas, name: "worker-01", dispatcherId: "$8" }),
+      session({ id: "$3", ...atlas, name: "dispatcher-qa", created: 300 }),
+      worker({ id: "$7", ...atlas, name: "worker-01", dispatcherId: "$3" }),
+      session({ id: "$2", ...harbor, name: "dispatcher", created: 200 }),
+    ];
+    const offlineAtlas = "offline\u001f/work/atlas\u001fdispatcher";
+    const offline = [
+      session({ id: offlineAtlas, ...atlas, name: "dispatcher", ...ended }),
+      worker({ id: `${offlineAtlas}\u001fworker-01`, ...atlas, name: "worker-01", dispatcherId: offlineAtlas, ...ended }),
+      running[2]!,
+      worker({ id: "offline\u001f/work/atlas\u001fdispatcher-qa\u001fworker-01", ...atlas, name: "worker-01", dispatcherId: "$3", ...ended }),
+      running[4]!,
+    ];
+    const keys = (sessions: Session[]) => sessions.map((each) => sessionKey(each, sessions));
+
+    expect(keys(offline)).toEqual(keys(running));
+    expect(new Set(keys(running)).size).toBe(5);
   });
 });

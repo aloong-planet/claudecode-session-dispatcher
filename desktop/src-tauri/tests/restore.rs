@@ -228,13 +228,13 @@ fn restore_all_brings_back_each_group_dispatcher_first_defers_the_workers_of_one
 // session-workspace::US-003/AC-09
 #[test]
 fn a_slot_the_plugin_refuses_has_the_reason_the_app_words_and_otherwise_the_plugin_text() {
-    let slot = |outcome: &str, refusal: Option<&str>| SlotRestore {
-        name: "worker-01".into(),
-        outcome: outcome.into(),
-        text:
-            "A window was opened for \"worker-01\", but its session was not idle after 60 seconds."
-                .into(),
-        refusal: refusal.map(str::to_string),
+    // As the plugin's command prints it.
+    let slot = |outcome: &str, refusal: Option<&str>| -> SlotRestore {
+        serde_json::from_value(json!({
+            "name": "worker-01", "outcome": outcome, "refusal": refusal,
+            "text": "A window was opened for \"worker-01\", but its session was not idle after 60 seconds.",
+        }))
+        .unwrap()
     };
     let refused = |reason: Reason| Err(Failure::Refused { reason });
     for (outcome, refusal, expected) in [
@@ -245,6 +245,13 @@ fn a_slot_the_plugin_refuses_has_the_reason_the_app_words_and_otherwise_the_plug
         ("not restored", Some("no transcript"), refused(Reason::NoTranscript)),
         ("not restored", Some("no look record"), refused(Reason::NoTranscript)),
         ("not restored", Some("no work"), refused(Reason::EmptySlot)),
+        (
+            "not restored",
+            Some("a verdict of a later plugin"),
+            Err(Failure::Error {
+                text: "A window was opened for \"worker-01\", but its session was not idle after 60 seconds.".into(),
+            }),
+        ),
         (
             "not restored",
             None,

@@ -1028,6 +1028,31 @@ describe("a workspace with offline sessions", () => {
     await expect.element(screen.getByRole("button", { name: /^atlas \/ dispatcher \/ worker-02 · .* · 已离线$/ })).toBeVisible();
   });
 
+  // session-workspace::US-002/AC-03
+  test("keeps a selected session selected while its id changes: brought back by Restore all, and ended again", async () => {
+    const rust = backend({ sessions: restarted });
+    const screen = await showApp();
+    const place = screen.getByLabelText("当前会话位置");
+    const heading = screen.getByRole("heading", { name: "worker-01", exact: true });
+    // Not the first dispatcher's, and a worker-01 of atlas's dispatcher comes back with it.
+    await screen.getByRole("button", { name: /^harbor \/ dispatcher \/ worker-01 · / }).click();
+    await expect.element(place).toHaveTextContent("harbor / dispatcher /");
+
+    const atlasBack = [{ ...atlasDispatcher, id: "$8" }, { ...atlasWorkers[0]!, id: "$9", dispatcherId: "$8", state: "idle" as const }];
+    rust.list([...atlasBack, harborDispatcher, { ...harborWorker, id: "$10", state: "idle", offline: null }]);
+
+    await expect.element(screen.getByRole("region", { name: "终端" })).toBeVisible();
+    await expect.element(place).toHaveTextContent("harbor / dispatcher /");
+    await expect.element(heading).toBeVisible();
+    await expect.poll(() => rust.calls("select_session").at(-1)?.id).toBe("$10");
+
+    rust.list([...atlasBack, harborDispatcher, harborWorker]);
+
+    await expect.element(screen.getByRole("region", { name: "离线会话" }).getByText("已离线", { exact: true })).toBeVisible();
+    await expect.element(place).toHaveTextContent("harbor / dispatcher /");
+    await expect.element(heading).toBeVisible();
+  });
+
   // session-workspace::US-003/AC-07
   test.each([
     { width: 1200, overlays: false },

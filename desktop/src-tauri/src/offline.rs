@@ -62,16 +62,13 @@ pub fn dispatcher_reason(
 pub fn worker_reason(judged: Option<&SlotJudgement>, dispatcher: Option<&Reason>) -> Reason {
     let own = match judged {
         None => Reason::Restorable,
-        Some(judged) => match judged.verdict {
-            Verdict::NotGone | Verdict::NameTaken => Reason::NameTaken {
-                session_name: judged.session_name.clone(),
-            },
-            Verdict::NoEntry | Verdict::NoWork | Verdict::EndedByRecycle => Reason::EmptySlot,
-            Verdict::ConversationHeld => Reason::ConversationHeld,
-            Verdict::NoLookRecord => Reason::NoTranscript,
-            Verdict::Restore if judged.transcript != Some(true) => Reason::NoTranscript,
-            Verdict::Restore | Verdict::Other => Reason::Restorable,
-        },
+        Some(judged) if judged.verdict == Verdict::Restore && judged.transcript != Some(true) => {
+            Reason::NoTranscript
+        }
+        Some(judged) => judged
+            .verdict
+            .refusal(&judged.session_name)
+            .unwrap_or(Reason::Restorable),
     };
     match dispatcher {
         Some(reason) if own == Reason::Restorable && *reason != Reason::Restorable => {

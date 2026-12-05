@@ -1,8 +1,11 @@
 //! The workspace file, `~/.claude-session-pool/workspace.json`, as the app reads and records it
 //! (docs/specs/session-workspace.md, "The workspace file").
 //!
-//! Gap: a file the app may not read, and one it cannot rename aside, are left as they are and not written; no case
-//! covers either, as a test run cannot be denied a file in its own temporary folder reliably (it may run as root).
+//! A file the app is denied fails to be read as a folder in its place does, which a case drives; it is not denied one,
+//! as a run as root may read any file.
+//!
+//! Gap: a file the app cannot rename aside is left as it is and not written; no case covers it, as a run as root may
+//! rename anything in its temporary folder.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -154,6 +157,45 @@ fn a_file_not_in_its_form_is_set_aside_and_a_new_one_started_from_the_dispatcher
             "{what}"
         );
     }
+}
+
+// docs/specs/session-workspace.md, "The workspace file"
+#[test]
+fn a_file_the_app_cannot_read_is_set_aside_and_a_new_one_started_from_the_dispatchers_running() {
+    // A folder where the file should be cannot be read as one, also by a run as root, which a file it is denied can.
+    let state = tempfile::tempdir().unwrap();
+    fs::create_dir_all(state.path().join("workspace.json").join("kept")).unwrap();
+
+    let saved = WorkspaceFile::new(state.path()).record(
+        &[running(
+            "$4",
+            ("notes", "/work/notes"),
+            "dispatcher",
+            1_796_458_000,
+        )],
+        |_| None,
+        now(),
+    );
+
+    let file: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(state.path().join("workspace.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        file,
+        json!({
+            "version": 1,
+            "projects": [{"name": "notes", "key": "/work/notes"}],
+            "dispatchers": [{"project": "/work/notes", "name": "dispatcher", "folder": "/work/notes/dispatcher-folder"}],
+        })
+    );
+    assert_eq!(saved.dispatchers.len(), 1);
+    assert!(
+        state
+            .path()
+            .join("workspace.json.unreadable-20261205T081530Z")
+            .join("kept")
+            .is_dir()
+    );
 }
 
 // docs/specs/session-workspace.md, "The workspace file"
