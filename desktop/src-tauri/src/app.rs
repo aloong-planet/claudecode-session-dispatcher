@@ -412,14 +412,27 @@ impl AppState {
         {
             return judged.clone();
         }
+        // What the plugin could not judge is logged: its sessions are then taken as ones Restore all would bring back.
         let judged: Judged = match command.judge(agents.text(), groups) {
             Ok(results) => groups
                 .iter()
                 .cloned()
                 .zip(results)
-                .filter_map(|(group, result)| result.ok().map(|slots| (group, slots)))
+                .filter_map(|(group, result)| match result {
+                    Ok(slots) => Some((group, slots)),
+                    Err(error) => {
+                        eprintln!(
+                            "The plugin could not judge the slots of {}: {error}",
+                            group.1
+                        );
+                        None
+                    }
+                })
                 .collect(),
-            Err(_) => Judged::new(),
+            Err(error) => {
+                eprintln!("The plugin's command could not judge the dispatchers' slots: {error}");
+                Judged::new()
+            }
         };
         *held = Some((made_from, judged.clone()));
         judged

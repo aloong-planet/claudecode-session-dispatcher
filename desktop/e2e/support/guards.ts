@@ -81,12 +81,11 @@ const PATH_START = "__SESSION_WORKSPACE_PATH_START__";
 const PATH_END = "__SESSION_WORKSPACE_PATH_END__";
 
 /**
- * Refuses the run unless the `claude` the app would find with the environment `env` is `standIn`, or, when it is null,
- * unless the app would find none. The app searches the PATH that `shell`, the owner's login shell, sets up as an
- * interactive login shell, then its own PATH (desktop/src-tauri/src/tools.rs), and a login shell puts the system's
- * directories first.
+ * The program `name` that the app would find with the environment `env`: it searches the PATH that `shell`, the owner's
+ * login shell, sets up as an interactive login shell, then its own PATH (desktop/src-tauri/src/tools.rs), and a login
+ * shell puts the system's directories first.
  */
-export function assertClaudeFound(shell: string, env: NodeJS.ProcessEnv, standIn: string | null): void {
+function foundByApp(shell: string, env: NodeJS.ProcessEnv, name: string): string | undefined {
   const script = `printf '%s%s%s\\n' '${PATH_START}' "$PATH" '${PATH_END}'`;
   const login = spawnSync(shell, ["-l", "-i", "-c", script], { env, encoding: "utf8", timeout: 10_000, stdio: ["ignore", "pipe", "ignore"] });
   const output = login.stdout ?? "";
@@ -94,10 +93,28 @@ export function assertClaudeFound(shell: string, env: NodeJS.ProcessEnv, standIn
   const end = output.indexOf(PATH_END, start);
   const loginPath = start >= 0 && end >= 0 ? output.slice(start + PATH_START.length, end) : "";
   const searched = [loginPath, env.PATH ?? ""].join(delimiter).split(delimiter).filter((dir) => dir !== "");
-  const found = searched.map((dir) => join(dir, "claude")).find(isExecutable);
+  return searched.map((dir) => join(dir, name)).find(isExecutable);
+}
+
+/**
+ * Refuses the run unless the `claude` the app would find with the environment `env` is `standIn`, or, when it is null,
+ * unless the app would find none.
+ */
+export function assertClaudeFound(shell: string, env: NodeJS.ProcessEnv, standIn: string | null): void {
+  const found = foundByApp(shell, env, "claude");
   if (standIn === null) {
     if (found !== undefined) throw new Error(`The app would run ${found} though the run hid Claude Code.`);
   } else if (found !== standIn) throw new Error(`The app would run ${found ?? "no claude"} instead of the stand-in ${standIn}.`);
+}
+
+/**
+ * Refuses the run unless the `node` the app would find with the environment `env` is `own`, the run's link to the
+ * suite's own Node: the app runs the plugin's command with it, which another Node, such as one of the owner's, may not
+ * run.
+ */
+export function assertNodeFound(shell: string, env: NodeJS.ProcessEnv, own: string): void {
+  const found = foundByApp(shell, env, "node");
+  if (found !== own) throw new Error(`The app would run ${found ?? "no node"} instead of the run's own ${own}.`);
 }
 
 function isExecutable(path: string): boolean {
