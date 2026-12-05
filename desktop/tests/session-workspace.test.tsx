@@ -13,6 +13,7 @@
 import { ThemeProvider } from "@aloong-planet/ui";
 import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { act } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { page, userEvent, type Locator } from "vitest/browser";
 import { cleanup, render } from "vitest-browser-react";
@@ -349,27 +350,55 @@ describe("a Mac missing a tool the workspace needs", () => {
     { missing: ["tmux"], command: "brew install tmux", refused: false, shown: "已复制" },
     { missing: ["git"], command: "xcode-select --install", refused: true, shown: "复制失败" },
   ] satisfies { missing: Tool[]; command: string; refused: boolean; shown: string }[])(
-    "copying $command says whether the clipboard took it",
+    "copying $command says for 1.5 s whether the clipboard took it",
     async ({ missing, command, refused, shown }) => {
       const written: string[] = [];
       vi.spyOn(navigator.clipboard, "writeText").mockImplementation((text) => {
         written.push(text);
         return refused ? Promise.reject(new DOMException("refused", "NotAllowedError")) : Promise.resolve();
       });
+      // A locator's click and expect.element move a faked clock on while they wait, so once the clock is faked this case
+      // clicks through the DOM, lets React render and run its effects within act, and reads the page once.
+      const frame = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
       try {
         backend({ missing: [missing] });
         const screen = await showApp();
+        const label = () => screen.getByRole("button", { name: /复制/ }).element().textContent;
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
-        await screen.getByRole("button", { name: "复制" }).click();
-
-        await expect.element(screen.getByRole("button", { name: shown })).toBeVisible();
+        await acted(async () => {
+          screen.getByRole("button", { name: "复制" }).element().click();
+          await frame();
+        });
+        expect(label()).toBe(shown);
         expect(written).toEqual([command]);
+
+        await acted(() => vi.advanceTimersByTime(1499));
+        expect(label()).toBe(shown);
+
+        await acted(() => vi.advanceTimersByTime(1));
+        expect(label()).toBe("复制");
       } finally {
+        vi.useRealTimers();
         vi.restoreAllMocks();
       }
     },
   );
 });
+
+/** Runs `change` within React's act: when this returns, the page shows what it changed and its effects have run. */
+async function acted(change: () => unknown) {
+  const scope = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const before = scope.IS_REACT_ACT_ENVIRONMENT;
+  scope.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => {
+      await change();
+    });
+  } finally {
+    scope.IS_REACT_ACT_ENVIRONMENT = before;
+  }
+}
 
 /** The creation card after choosing a folder of `atlas`, with its name field focused. */
 async function cardForAtlas() {
