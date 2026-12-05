@@ -1,18 +1,27 @@
 //! Restore all: the order in which it brings sessions back, how far it tells the window it has got, and the result it
 //! counts (session-workspace::US-003/AC-03 to AC-07), with its steps on tmux, Claude Code and the plugin stood in for;
-//! and how long it waits for a restored dispatcher (session-workspace::US-003/AC-05).
+//! and how long it waits for a restored dispatcher (session-workspace::US-003/AC-05); and that stopping it, as the app
+//! does when it ends, ends the plugin's command before it brings back further slots.
 //!
 //! What it is given and its steps are covered elsewhere: the groups it sets out from by `tests/snapshot.rs`, starting a
 //! dispatcher by `tests/dispatcher.rs`, the plugin's restore by the plugin's own tests, and Restore all on the app's own
 //! tmux server by the end-to-end suite, in two cases: two offline dispatchers, one restored with a worker and one whose
 //! conversation cannot be found, and one dispatcher not idle in time.
+//!
+//! Not covered: that the app's end reaches that stop, and that the sessions brought back before it keep running. Both
+//! need the app closed while the plugin restores, which the end-to-end suite does not do.
+
+mod common;
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::{Arc, mpsc};
+use std::thread;
+use std::time::{Duration, Instant};
 
+use common::write_executable;
 use serde_json::json;
-use session_workspace::group_command::SlotRestore;
+use session_workspace::group_command::{GroupCommand, Restoring, SlotRestore, stop};
 use session_workspace::offline::Reason;
 use session_workspace::restore::{
     Failure, GroupPlan, OfflineDispatcher, OfflineWorker, Progress, Steps, restore_all,
@@ -297,4 +306,59 @@ fn a_restored_dispatcher_is_ready_once_listed_idle_in_its_conversation_within_60
         );
         assert_eq!(outcome, expected, "{what}");
     }
+}
+
+// session-workspace.md, the failure-mode row "The app is closed while Restore all runs"
+#[test]
+fn stopping_restore_all_ends_the_plugins_command_before_it_brings_back_further_slots() {
+    let folder = tempfile::tempdir().unwrap();
+    let node = folder.path().join("node");
+    let slot = |name: &str| {
+        json!({"name": name, "outcome": "restored", "text": format!("Restored {name}."), "refusal": null}).to_string()
+    };
+    // Says it restored worker-01, then takes 30 s before it says worker-02; its wait holds none of its output.
+    write_executable(
+        &node,
+        &format!(
+            "#!/bin/sh\ncat > /dev/null\nprintf '%s\\n' '{}'\nsleep 30 < /dev/null > /dev/null 2>&1\nprintf '%s\\n' '{}'\n",
+            slot("worker-01"),
+            slot("worker-02")
+        ),
+    );
+    let command = GroupCommand::new(node, &folder.path().join("plugin"), "/usr/bin:/bin".into());
+    let restoring = Restoring::default();
+    let (handed, received) = mpsc::channel();
+    let began = Instant::now();
+    let running = {
+        let restoring = Arc::clone(&restoring);
+        thread::spawn(move || {
+            command.restore(
+                (Path::new("/work/atlas"), "atlas.dispatcher"),
+                (Path::new("tmux"), "session-workspace-test"),
+                &["worker-01".to_string(), "worker-02".to_string()],
+                &restoring,
+                |slot| handed.send(slot.name).unwrap(),
+            )
+        })
+    };
+    assert_eq!(
+        received.recv_timeout(Duration::from_secs(10)).unwrap(),
+        "worker-01"
+    );
+
+    stop(&restoring);
+
+    assert_eq!(
+        running.join().unwrap(),
+        Err("Restore all was stopped".to_string())
+    );
+    assert_eq!(
+        received.try_iter().collect::<Vec<_>>(),
+        Vec::<String>::new()
+    );
+    assert!(
+        began.elapsed() < Duration::from_secs(20),
+        "it waited {:?}",
+        began.elapsed()
+    );
 }

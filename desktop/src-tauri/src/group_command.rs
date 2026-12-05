@@ -92,6 +92,16 @@ impl SlotRestore {
 /// The plugin's command while it restores slots, so that it can be stopped when the app ends.
 pub type Restoring = Arc<Mutex<Option<Child>>>;
 
+/// Ends the plugin's command held in `restoring`, if one is, so that it brings back no more slots; `restore` then errs.
+pub fn stop(restoring: &Restoring) {
+    if let Ok(mut held) = restoring.lock()
+        && let Some(mut command) = held.take()
+    {
+        let _ = command.kill();
+        let _ = command.wait();
+    }
+}
+
 /// The plugin's command, run with `node`, the PATH the app's sessions get.
 #[derive(Debug, Clone)]
 pub struct GroupCommand {

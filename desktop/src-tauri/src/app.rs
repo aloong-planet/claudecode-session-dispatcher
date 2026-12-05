@@ -13,7 +13,7 @@ use tauri::{AppHandle, Emitter, State};
 
 use crate::dispatcher::{Workspace, dispatchers, worker_panes};
 use crate::group::group_key;
-use crate::group_command::{GroupCommand, Restoring};
+use crate::group_command::{self, GroupCommand, Restoring};
 use crate::plugin::PluginCopy;
 use crate::project::Placement;
 use crate::restore::{
@@ -84,12 +84,7 @@ impl AppState {
     /// Stops Restore all as the app ends: the plugin's command, which would otherwise go on bringing workers back, is
     /// ended; a dispatcher being waited for ends its wait with the app.
     pub fn stop_restoring(&self) {
-        if let Ok(mut held) = self.restore_command.lock()
-            && let Some(mut command) = held.take()
-        {
-            let _ = command.kill();
-            let _ = command.wait();
-        }
+        group_command::stop(&self.restore_command);
     }
 
     /// What `part` takes from the tools the latest check found, checking again first while it takes nothing, as when a
