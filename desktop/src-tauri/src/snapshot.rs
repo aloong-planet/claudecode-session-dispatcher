@@ -112,7 +112,7 @@ pub fn session_views(
                 .and_then(|conversation| sources.transcripts.latest_prompt(conversation))
                 .unwrap_or_else(|| folder_name(&held.folder));
             let view = SessionView {
-                id: format!("offline\u{1f}{}\u{1f}{}", held.project.display(), held.name),
+                id: offline_id(&held.project, &held.name, None),
                 kind: SessionKind::Dispatcher,
                 dispatcher_id: None,
                 project: project.name.clone(),
@@ -167,6 +167,17 @@ pub fn session_views(
         views.extend(workers);
     }
     views
+}
+
+/// The id of the offline dispatcher `name` of the project with the key `key`, or of the offline worker of its slot
+/// `slot`. It names the session whether or not its dispatcher runs, so that the window knows it again once Restore all
+/// has brought its dispatcher back.
+fn offline_id(key: &Path, name: &str, slot: Option<&str>) -> String {
+    let id = format!("offline\u{1f}{}\u{1f}{name}", key.display());
+    match slot {
+        Some(slot) => format!("{id}\u{1f}{slot}"),
+        None => id,
+    }
 }
 
 /// A dispatcher that runs in a tmux session of the app's server.
@@ -289,7 +300,7 @@ fn workers(dispatcher: &Listed, sources: &Sources, judged: &Judged) -> Vec<Sessi
             })
             .unwrap_or_else(|| folder_name(&base.folder));
         views.push(view(
-            format!("{}\u{1f}{}", base.id, slot.name),
+            offline_id(&base.project_key, &base.name, Some(&slot.name)),
             &slot.name,
             0,
             None,

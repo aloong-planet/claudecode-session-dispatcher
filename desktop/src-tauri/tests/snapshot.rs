@@ -293,7 +293,7 @@ fn each_dispatcher_is_followed_by_the_workers_its_pool_opened_in_the_app_server(
             ]),
             json!(["$5", "worker", "$1", "worker-01", "busy", "修复登录", null]),
             json!(["$6", "worker", "$1", "worker-02", "idle", folder_name, null]),
-            json!(["$1\u{1f}worker-03", "worker", "$1", "worker-03", null, "已结束", {"code": "restorable"}]),
+            json!(["offline\u{1f}/work/atlas\u{1f}dispatcher\u{1f}worker-03", "worker", "$1", "worker-03", null, "已结束", {"code": "restorable"}]),
             json!(["$11", "worker", "$1", "worker-05", null, folder_name, null]),
             json!(["$8", "worker", "$1", "worker-04", null, folder_name, null]),
             json!([
@@ -390,7 +390,7 @@ fn a_slot_whose_session_ended_is_offline_and_not_shown_with_the_session_that_too
         rows(views),
         [
             json!(["$1", "dispatcher", null, "d1", null, folder_name, null]),
-            json!(["$1\u{1f}worker-01", "worker", "$1", "worker-01", null, "fix login", {"code": "emptySlot"}]),
+            json!(["offline\u{1f}/work/atlas\u{1f}d1\u{1f}worker-01", "worker", "$1", "worker-01", null, "fix login", {"code": "emptySlot"}]),
             json!(["$2", "dispatcher", null, "d2", null, folder_name, null]),
             json!([
                 "$9",
@@ -638,7 +638,7 @@ fn the_dispatchers_of_the_workspace_file_are_listed_in_its_order_running_or_offl
                 "atlas_app.v2",
                 null
             ]),
-            json!(["$1\u{1f}worker-01", "worker", "$1", "worker-01", null, "修复登录", {"code": "restorable"}]),
+            json!(["offline\u{1f}/work/atlas\u{1f}dispatcher\u{1f}worker-01", "worker", "$1", "worker-01", null, "修复登录", {"code": "restorable"}]),
             json!(["offline\u{1f}/work/notes\u{1f}lead", "dispatcher", null, "lead", null, "notes", {"code": "noConversation"}]),
             json!(["offline\u{1f}/work/notes\u{1f}scribe", "dispatcher", null, "scribe", null, "notes", {"code": "noTranscript"}]),
             json!(["$9", "dispatcher", null, "draft", null, "notes", null]),
