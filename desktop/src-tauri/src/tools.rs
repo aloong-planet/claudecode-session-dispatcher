@@ -5,6 +5,7 @@
 //! shell profile adds. The PATH the owner's login shell sets up is therefore searched first, then the app's own PATH.
 
 use std::ffi::{OsStr, OsString};
+use std::fs;
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
@@ -94,16 +95,21 @@ pub struct Found {
 }
 
 impl Found {
-    /// Looks for each tool on `path`. Git's `stand_in` counts only while `developer_dir`, the developer folder
-    /// `xcode-select` has selected, holds Git; otherwise a Git later on the path is taken, if there is one.
-    pub fn look(path: &SearchPath, stand_in: &Path, developer_dir: Option<&Path>) -> Found {
+    /// Looks for each tool on `path`. Git's `stand_in`, reached by whatever path, counts only while `developer_dir`,
+    /// the developer folder `xcode-select` has selected, holds Git; otherwise a Git later on the path is taken, if there
+    /// is one.
+    pub fn search(path: &SearchPath, stand_in: &Path, developer_dir: Option<&Path>) -> Found {
         let tools_hold_git = developer_dir
             .is_some_and(|dir| is_executable(&dir.join("usr").join("bin").join("git")));
+        let stand_in = fs::canonicalize(stand_in).unwrap_or_else(|_| stand_in.to_path_buf());
+        let usable_git = |git: &Path| {
+            tools_hold_git || !matches!(fs::canonicalize(git), Ok(real) if real == stand_in)
+        };
         Found {
             tmux: path.find(Tool::Tmux.program()),
             claude: path.find(Tool::Claude.program()),
             node: path.find(Tool::Node.program()),
-            git: path.find_where(Tool::Git.program(), |git| git != stand_in || tools_hold_git),
+            git: path.find_where(Tool::Git.program(), usable_git),
         }
     }
 
@@ -122,8 +128,8 @@ impl Found {
     }
 }
 
-/// The developer folder `xcode-select -p` prints, Xcode's or the Command Line Tools'; none when it fails, as it does
-/// on a Mac that has neither. `xcode-select` is a program of its own, not a stand-in for the developer tools.
+/// The developer folder `xcode-select -p` prints, Xcode's or the Command Line Tools'; none when it fails or prints
+/// nothing. `xcode-select` is a program of its own, not a stand-in for the developer tools.
 pub fn developer_dir() -> Option<PathBuf> {
     let output = Command::new("/usr/bin/xcode-select")
         .arg("-p")

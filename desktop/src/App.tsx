@@ -29,7 +29,7 @@ import { TerminalView } from "./TerminalView.tsx";
 const REFRESH_MS = 2000;
 
 export function App() {
-  // Undefined until the first look for the tools answers (session-workspace::US-001/AC-02).
+  // Undefined until the first check of the tools answers (session-workspace::US-001/AC-02).
   const [tools, setTools] = useState<ToolState[]>();
   // Undefined until the first snapshot arrives, so that a workspace with sessions never flashes the creation card.
   const [snapshot, setSnapshot] = useState<Session[]>();
@@ -52,7 +52,7 @@ export function App() {
   const recheck = useCallback(() => checkTools().then(setTools), []);
 
   useEffect(() => {
-    checkTools().then(setTools, (error: unknown) => console.error("Looking for the tools failed:", error));
+    checkTools().then(setTools, (error: unknown) => console.error("Checking the tools failed:", error));
   }, []);
 
   useEffect(() => {
@@ -313,7 +313,7 @@ function ToolsCard({ tools, onRecheck }: { tools: readonly ToolState[]; onRechec
       await onRecheck();
       setRechecked(true);
     } catch (error) {
-      console.error("Looking for the tools again failed:", error);
+      console.error("Checking the tools again failed:", error);
     } finally {
       setChecking(false);
     }

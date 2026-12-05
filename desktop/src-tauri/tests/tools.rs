@@ -106,7 +106,7 @@ fn each_tool_missing_from_the_search_path_is_named_missing() {
         }
         let at = |name: &str| present.contains(&name).then(|| bin.join(name));
 
-        let found = Found::look(
+        let found = Found::search(
             &search_path_of(dir.path(), &[&bin]),
             &dir.path().join("no-stand-in"),
             None,
@@ -143,16 +143,21 @@ fn the_macos_stand_in_for_git_counts_only_while_the_developer_folder_holds_git()
     let homebrew = dir.path().join("homebrew-bin");
     fs::create_dir(&homebrew).unwrap();
     write_executable(&homebrew.join("git"), "#!/bin/sh\n");
+    // Another path to the stand-in, as a link in /usr/local/bin would be.
+    let linked = dir.path().join("local-bin");
+    fs::create_dir(&linked).unwrap();
+    std::os::unix::fs::symlink(&stand_in, linked.join("git")).unwrap();
 
-    let cases: [(&[&Path], Option<&Path>, Option<PathBuf>); 5] = [
+    let cases: [(&[&Path], Option<&Path>, Option<PathBuf>); 6] = [
         (&[&system], Some(&tools), Some(stand_in.clone())),
         (&[&system], Some(&removed), None),
         (&[&system], None, None),
         (&[&system, &homebrew], None, Some(homebrew.join("git"))),
         (&[&system, &homebrew], Some(&tools), Some(stand_in.clone())),
+        (&[&linked, &system], Some(&removed), None),
     ];
     for (dirs, developer_dir, git) in cases {
-        let found = Found::look(&search_path_of(dir.path(), dirs), &stand_in, developer_dir);
+        let found = Found::search(&search_path_of(dir.path(), dirs), &stand_in, developer_dir);
 
         assert_eq!(found.git, git, "on {dirs:?} with {developer_dir:?}");
     }

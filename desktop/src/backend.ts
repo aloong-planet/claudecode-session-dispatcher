@@ -43,7 +43,7 @@ export interface Project {
 /** A tool the workspace needs on the Mac, as `check_tools` names it. */
 export type Tool = "tmux" | "claude" | "node" | "git";
 
-/** A tool and whether the latest look found it. */
+/** A tool and whether the latest check found it. */
 export interface ToolState {
   tool: Tool;
   found: boolean;

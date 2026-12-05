@@ -28,7 +28,7 @@ function toolsWithout(missing: Tool[]) {
 }
 
 /**
- * A Rust side holding `sessions`, whose folder picker returns `chosen`, resolved to `project`, and whose looks for the
+ * A Rust side holding `sessions`, whose folder picker returns `chosen`, resolved to `project`, and whose checks of the
  * tools find all but `missing[0]`, then all but `missing[1]` and so on, the last one again once each was given. A test
  * can end a session and change what the folder resolves to, which a failure makes the resolution fail with.
  */
@@ -44,7 +44,7 @@ function backend({
   missing?: Tool[][];
 }) {
   const listed = [...sessions];
-  let looks = 0;
+  let checks = 0;
   let resolved: Project | Error | undefined = project;
   const calls: Call[] = [];
   mockIPC(
@@ -53,7 +53,7 @@ function backend({
       calls.push({ command, args });
       switch (command) {
         case "check_tools":
-          return toolsWithout(missing[Math.min(looks++, missing.length - 1)]!);
+          return toolsWithout(missing[Math.min(checks++, missing.length - 1)]!);
         case "workspace_snapshot":
           // A new list each time, as from the Rust side.
           return [...listed];

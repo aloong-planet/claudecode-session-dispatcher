@@ -35,7 +35,7 @@ pub struct AppState {
     plugin_dir: PathBuf,
     /// The tmux socket of the app's server.
     socket: String,
-    /// The tools the latest look found, while it found every one.
+    /// The tools the latest check found, while it found every one.
     tools: Mutex<Option<Arc<Tools>>>,
     terminal: Mutex<Option<Terminal>>,
 }
@@ -50,14 +50,14 @@ impl AppState {
         }
     }
 
-    /// The tools the latest look found, looking again while one was missing or none has looked yet, as when a command
-    /// comes before the window's own look.
+    /// The tools the latest check found, checking again while one was missing or none has been checked yet, as when a
+    /// command comes before the window's own check.
     fn tools(&self) -> Result<Arc<Tools>, String> {
         let mut held = self.tools.lock().map_err(|error| error.to_string())?;
         if let Some(tools) = held.as_ref() {
             return Ok(Arc::clone(tools));
         }
-        let missing = look_for_tools(&self.plugin_dir, &self.socket, &mut held)?;
+        let missing = find_tools(&self.plugin_dir, &self.socket, &mut held)?;
         held.clone().ok_or_else(|| {
             let programs: Vec<&str> = missing.iter().map(|tool| tool.program()).collect();
             format!("找不到 {}", programs.join("、"))
@@ -65,7 +65,7 @@ impl AppState {
     }
 }
 
-/// A tool the workspace needs and whether the latest look found it.
+/// A tool the workspace needs and whether the latest check found it.
 #[derive(Debug, Serialize)]
 pub struct ToolState {
     tool: Tool,
@@ -97,7 +97,7 @@ pub fn socket() -> Result<String, String> {
 
 /// Looks for every tool the workspace needs on the owner's Mac (session-workspace::US-001/AC-02): `held` keeps them
 /// once each is found, and holds none while one is missing. Returns the tools missing.
-fn look_for_tools(
+fn find_tools(
     plugin_dir: &Path,
     socket: &str,
     held: &mut Option<Arc<Tools>>,
@@ -105,7 +105,7 @@ fn look_for_tools(
     *held = None;
     let process_path = std::env::var_os("PATH").unwrap_or_default();
     let path = SearchPath::discover(&login_shell(), &process_path, Duration::from_secs(10));
-    let found = Found::look(&path, Path::new(GIT_STAND_IN), developer_dir().as_deref());
+    let found = Found::search(&path, Path::new(GIT_STAND_IN), developer_dir().as_deref());
     let missing = found.missing();
     // Node only runs the sessions' plugin; the app itself never runs it.
     let Found {
@@ -158,7 +158,7 @@ fn login_shell() -> PathBuf {
 #[tauri::command(async)]
 pub fn check_tools(state: State<'_, AppState>) -> Result<Vec<ToolState>, String> {
     let mut held = state.tools.lock().map_err(|error| error.to_string())?;
-    let missing = look_for_tools(&state.plugin_dir, &state.socket, &mut held)?;
+    let missing = find_tools(&state.plugin_dir, &state.socket, &mut held)?;
     Ok(Tool::ALL
         .into_iter()
         .map(|tool| ToolState {
