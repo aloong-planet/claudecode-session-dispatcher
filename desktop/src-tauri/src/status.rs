@@ -31,7 +31,8 @@ struct Entry {
     cwd: Option<String>,
 }
 
-/// The sessions `claude agents --json` lists.
+/// The sessions `claude agents --json` lists; by default none, as while Claude Code is not found.
+#[derive(Default)]
 pub struct Agents(Vec<Entry>);
 
 impl Agents {

@@ -18,7 +18,7 @@ A run must never use the tmux socket `session-dispatcher`: the owner's own dispa
 
 ## No real Claude Code
 
-The app runs `claude` from the PATH its owner's login shell sets up, so a run starts the app with a PATH of its own whose `claude` is a stand-in (`support/stand-in-claude.ts`). The stand-in prints a scripted screen for each session and lists the sessions in scripted states, as `claude agents --json` does. Before the app starts, the run checks that the `claude` the app would find is the stand-in. Keep the owner's directories, such as Homebrew's or nvm's, out of a run's PATH.
+The app runs `claude` from the PATH its owner's login shell sets up, so a run starts the app with a PATH of its own whose `claude` is a stand-in (`support/stand-in-claude.ts`). The stand-in prints a scripted screen for each session and lists the sessions in scripted states, as `claude agents --json` does. Before the app starts, the run checks that the `claude` the app would find is the stand-in. The PATH also holds a link to the suite's own `node` program alone, as the app looks for Node. Keep the owner's directories, such as Homebrew's or nvm's, out of a run's PATH.
 
 ## The test build
 
@@ -29,6 +29,7 @@ The app runs `claude` from the PATH its owner's login shell sets up, so a run st
 - Start dispatchers through the app's own command, from the page: `window.__TAURI_INTERNALS__.invoke('start_dispatcher', …)`. The tmux server then has the server options the app gives its own. The command shows the dispatcher it started in the app's terminal without the window selecting it: select a session in the window before reading the detail area or the terminal.
 - Open workers as the plugin's pool does: `TmuxTerminal` and `RosterStore` from the repository's `src/`.
 - Script each session's screen and state in the scenario given to `Run.start`, or make `claude agents --json` fail with `listingFails`.
+- Start a run with `tmuxHidden` for an app that finds no tmux; `revealTmux()` puts tmux on its PATH. `hideClaude()` takes the stand-in `claude` off the app's PATH, and stops the run if the app would then find another `claude`. `restartApp()` quits the app and opens it again on the run's tmux server, as the owner does; the run's check of the frontmost app covers each start.
 
 What the hidden window changes:
 

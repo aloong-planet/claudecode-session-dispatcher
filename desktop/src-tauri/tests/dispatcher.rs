@@ -16,9 +16,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use common::{TestWorkspace, no_sessions, wait_for};
-use session_workspace::dispatcher::Workspace;
+use session_workspace::dispatcher::{dispatchers, worker_panes};
 use session_workspace::status::Agents;
 use session_workspace::terminal::Terminal;
+use session_workspace::tmux::Tmux;
 
 const WAIT: Duration = Duration::from_secs(10);
 
@@ -27,9 +28,8 @@ fn read(path: &Path) -> Option<String> {
 }
 
 /// Each listed dispatcher as its project's name and key, its own name and its folder.
-fn listed(workspace: &Workspace) -> Vec<(String, PathBuf, String, PathBuf)> {
-    let mut listed: Vec<_> = workspace
-        .dispatchers()
+fn listed(tmux: &Tmux) -> Vec<(String, PathBuf, String, PathBuf)> {
+    let mut listed: Vec<_> = dispatchers(tmux)
         .unwrap()
         .into_iter()
         .map(|dispatcher| {
@@ -53,7 +53,7 @@ const RECORDS_ITS_ARGUMENTS: &str = "#!/bin/sh\n{ for arg; do echo \"$arg\"; don
 fn before_its_first_dispatcher_the_workspace_has_no_server_and_lists_nothing() {
     let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
 
-    assert_eq!(test.workspace.dispatchers().unwrap(), []);
+    assert_eq!(dispatchers(&test.tmux).unwrap(), []);
     assert_eq!(test.tmux.client_ttys().unwrap(), Vec::<PathBuf>::new());
 }
 
@@ -76,7 +76,7 @@ fn a_started_dispatcher_runs_claude_in_its_folder_and_is_listed_under_its_projec
     let launch: Vec<&str> = launch.lines().collect();
     assert_eq!(launch[0], folder.to_str().unwrap());
     assert_eq!(launch[2..4], ["-n", "我的 notes.dispatcher"]);
-    let listed = test.workspace.dispatchers().unwrap();
+    let listed = dispatchers(&test.tmux).unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].project, "我的 notes");
     assert_eq!(listed[0].project_key, folder);
@@ -185,9 +185,7 @@ fn a_session_name_a_live_session_answers_to_is_refused_with_that_session_and_not
         )
     );
     assert!(started.is_ok());
-    let names: Vec<String> = test
-        .workspace
-        .dispatchers()
+    let names: Vec<String> = dispatchers(&test.tmux)
         .unwrap()
         .into_iter()
         .map(|dispatcher| dispatcher.name)
@@ -333,7 +331,7 @@ fn a_project_named_like_another_is_numbered_and_its_worktrees_join_it_under_that
         ),
     ];
     expected.sort();
-    assert_eq!(listed(&test.workspace), expected);
+    assert_eq!(listed(&test.tmux), expected);
 }
 
 // session-workspace::US-001/AC-03
@@ -356,7 +354,7 @@ fn a_name_another_dispatcher_of_the_project_has_is_refused_from_any_of_its_workt
         refused,
         Err("atlas-2 已有名为 dispatcher 的主会话。".to_string())
     );
-    assert_eq!(test.workspace.dispatchers().unwrap().len(), 2);
+    assert_eq!(dispatchers(&test.tmux).unwrap().len(), 2);
 }
 
 // session-workspace::REQ-001/AC-03
@@ -376,7 +374,7 @@ fn a_numbered_project_keeps_its_name_after_the_other_one_leaves_and_the_app_is_r
     let reopened = test.reopened();
 
     assert_eq!(
-        listed(&reopened),
+        listed(&test.tmux),
         [(
             "atlas-2".to_string(),
             work.clone(),
@@ -446,7 +444,7 @@ fn a_tmux_session_marked_with_a_dispatcher_and_a_slot_is_listed_as_that_worker()
         read(&folder.join("worker-pid"))
     });
 
-    let workers = test.workspace.worker_panes().unwrap();
+    let workers = worker_panes(&test.tmux).unwrap();
 
     // What tmux itself reports for the marked session's creation.
     let created: u64 = test

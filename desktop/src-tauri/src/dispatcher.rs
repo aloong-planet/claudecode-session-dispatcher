@@ -84,7 +84,7 @@ impl Workspace {
 
     /// Where a dispatcher started in `folder` would go on the roster of the running dispatchers.
     pub fn place(&self, folder: &Path) -> Result<Placement, String> {
-        Ok(self.place_among(folder, &self.dispatchers()?))
+        Ok(self.place_among(folder, &dispatchers(&self.tmux)?))
     }
 
     fn place_among(&self, folder: &Path, running: &[Dispatcher]) -> Placement {
@@ -104,7 +104,7 @@ impl Workspace {
         name: &str,
         listed: &Agents,
     ) -> Result<String, String> {
-        let running = self.dispatchers()?;
+        let running = dispatchers(&self.tmux)?;
         let project = self.place_among(folder, &running).project;
         if running
             .iter()
@@ -151,68 +151,68 @@ impl Workspace {
             &command,
         )
     }
+}
 
-    /// Every tmux session of the app's server that the plugin's server marked as a worker's: with the user options
-    /// `@sw-worker-of`, the dispatcher's session name, `@sw-worker-folder`, its pool's folder, and `@sw-slot`, the
-    /// slot's name (docs/specs/session-workspace.md, "A worker's tmux session").
-    pub fn worker_panes(&self) -> Result<Vec<WorkerPane>, String> {
-        let fields = [
-            "#{session_id}",
-            "#{pane_pid}",
-            "#{session_created}",
-            "#{@sw-worker-of}",
-            "#{@sw-worker-folder}",
-            "#{@sw-slot}",
-        ];
-        let rows = self.tmux.list_sessions(&fields)?;
-        Ok(rows
-            .into_iter()
-            .filter_map(|row| match row.as_slice() {
-                [id, pid, created, dispatcher, folder, slot]
-                    if !dispatcher.is_empty() && !folder.is_empty() && !slot.is_empty() =>
-                {
-                    Some(WorkerPane {
-                        id: id.clone(),
-                        pid: pid.parse().ok(),
-                        created: created.parse().unwrap_or(0),
-                        dispatcher: dispatcher.clone(),
-                        folder: PathBuf::from(folder),
-                        slot: slot.clone(),
-                    })
-                }
-                _ => None,
-            })
-            .collect())
-    }
+/// Every tmux session of the app's server that the plugin's server marked as a worker's: with the user options
+/// `@sw-worker-of`, the dispatcher's session name, `@sw-worker-folder`, its pool's folder, and `@sw-slot`, the
+/// slot's name (docs/specs/session-workspace.md, "A worker's tmux session").
+pub fn worker_panes(tmux: &Tmux) -> Result<Vec<WorkerPane>, String> {
+    let fields = [
+        "#{session_id}",
+        "#{pane_pid}",
+        "#{session_created}",
+        "#{@sw-worker-of}",
+        "#{@sw-worker-folder}",
+        "#{@sw-slot}",
+    ];
+    let rows = tmux.list_sessions(&fields)?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| match row.as_slice() {
+            [id, pid, created, dispatcher, folder, slot]
+                if !dispatcher.is_empty() && !folder.is_empty() && !slot.is_empty() =>
+            {
+                Some(WorkerPane {
+                    id: id.clone(),
+                    pid: pid.parse().ok(),
+                    created: created.parse().unwrap_or(0),
+                    dispatcher: dispatcher.clone(),
+                    folder: PathBuf::from(folder),
+                    slot: slot.clone(),
+                })
+            }
+            _ => None,
+        })
+        .collect())
+}
 
-    /// Every dispatcher the app's server is running.
-    pub fn dispatchers(&self) -> Result<Vec<Dispatcher>, String> {
-        let fields = [
-            "#{session_id}",
-            "#{@sw-project}",
-            "#{@sw-project-key}",
-            "#{@sw-dispatcher}",
-            "#{@sw-folder}",
-            "#{pane_pid}",
-            "#{session_created}",
-        ];
-        let rows = self.tmux.list_sessions(&fields)?;
-        Ok(rows
-            .into_iter()
-            .filter_map(|row| match row.as_slice() {
-                [id, project, key, name, folder, pid, created] if !name.is_empty() => {
-                    Some(Dispatcher {
-                        id: id.clone(),
-                        project: project.clone(),
-                        project_key: PathBuf::from(key),
-                        name: name.clone(),
-                        folder: PathBuf::from(folder),
-                        pid: pid.parse().ok(),
-                        created: created.parse().unwrap_or(0),
-                    })
-                }
-                _ => None,
-            })
-            .collect())
-    }
+/// Every dispatcher the app's server `tmux` is running; listing them needs no other tool.
+pub fn dispatchers(tmux: &Tmux) -> Result<Vec<Dispatcher>, String> {
+    let fields = [
+        "#{session_id}",
+        "#{@sw-project}",
+        "#{@sw-project-key}",
+        "#{@sw-dispatcher}",
+        "#{@sw-folder}",
+        "#{pane_pid}",
+        "#{session_created}",
+    ];
+    let rows = tmux.list_sessions(&fields)?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| match row.as_slice() {
+            [id, project, key, name, folder, pid, created] if !name.is_empty() => {
+                Some(Dispatcher {
+                    id: id.clone(),
+                    project: project.clone(),
+                    project_key: PathBuf::from(key),
+                    name: name.clone(),
+                    folder: PathBuf::from(folder),
+                    pid: pid.parse().ok(),
+                    created: created.parse().unwrap_or(0),
+                })
+            }
+            _ => None,
+        })
+        .collect())
 }

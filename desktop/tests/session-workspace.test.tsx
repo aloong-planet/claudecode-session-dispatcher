@@ -13,29 +13,39 @@
 import { ThemeProvider } from "@aloong-planet/ui";
 import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { act } from "react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { page, userEvent, type Locator } from "vitest/browser";
 import { cleanup, render } from "vitest-browser-react";
 import { App } from "../src/App.tsx";
-import type { Project, Session } from "../src/backend.ts";
+import type { Project, Session, Tool } from "../src/backend.ts";
 import "../src/styles.css";
 
 type Call = { command: string; args: Record<string, unknown> };
 
+/** What `check_tools` answers when it finds every tool but `missing`. */
+function toolsWithout(missing: Tool[]) {
+  return (["tmux", "claude", "node", "git"] as const).map((tool) => ({ tool, found: !missing.includes(tool) }));
+}
+
 /**
- * A Rust side holding `sessions`, whose folder picker returns `chosen`, resolved to `project`. A test can end a session
- * and change what the folder resolves to, which a failure makes the resolution fail with.
+ * A Rust side holding `sessions`, whose folder picker returns `chosen`, resolved to `project`, and whose checks of the
+ * tools find all but `missing[0]`, then all but `missing[1]` and so on, the last one again once each was given. A test
+ * can end a session and change what the folder resolves to, which a failure makes the resolution fail with.
  */
 function backend({
   sessions = [],
   chosen = null,
   project,
+  missing = [[]],
 }: {
   sessions?: Session[];
   chosen?: string | null;
   project?: Project;
+  missing?: Tool[][];
 }) {
   const listed = [...sessions];
+  let checks = 0;
   let resolved: Project | Error | undefined = project;
   const calls: Call[] = [];
   mockIPC(
@@ -43,6 +53,8 @@ function backend({
       const args = (payload ?? {}) as Record<string, unknown>;
       calls.push({ command, args });
       switch (command) {
+        case "check_tools":
+          return toolsWithout(missing[Math.min(checks++, missing.length - 1)]!);
         case "workspace_snapshot":
           // A new list each time, as from the Rust side.
           return [...listed];
@@ -220,6 +232,174 @@ describe("an empty workspace", () => {
   });
 });
 
+describe("a Mac missing a tool the workspace needs", () => {
+  /** The text of each row of the card's tool list. */
+  async function toolRows(screen: Awaited<ReturnType<typeof showApp>>): Promise<string[]> {
+    const list = screen.getByRole("list", { name: "所需工具" });
+    await expect.element(list).toBeVisible();
+    return list.getByRole("listitem").elements().map((row) => row.textContent);
+  }
+
+  // session-workspace::US-001/AC-02, session-workspace::REQ-004
+  test.each([
+    {
+      missing: ["tmux", "node"],
+      rows: ["tmux未找到brew install tmux复制", "Claude Code已安装", "Node未找到按 Node 官方安装说明安装，确认终端里能运行 node。", "Git已安装"],
+      roster: ["找不到 tmux", "无法列出会话。"],
+      summary: "",
+    },
+    {
+      missing: ["claude", "git"],
+      rows: ["tmux已安装", "Claude Code未找到按 Claude Code 官方安装说明安装，确认终端里能运行 claude。", "Node已安装", "Git未找到xcode-select --install复制"],
+      roster: ["还没有项目", "新建的主会话会按项目列在这里。"],
+      summary: "0 在线",
+    },
+  ] satisfies { missing: Tool[]; rows: string[]; roster: string[]; summary: string }[])(
+    "with $missing missing, the card lists each tool's state and how to install the missing ones, and offers only Recheck",
+    async ({ missing, rows, roster, summary }) => {
+      backend({ missing: [missing] });
+      const screen = await showApp();
+
+      expect(await toolRows(screen)).toEqual(rows);
+      await expect.element(screen.getByRole("heading", { name: "启动前需要安装" })).toBeVisible();
+      await expect.element(screen.getByRole("button", { name: "重新检测" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "启动" }).query()).toBeNull();
+      expect(screen.getByRole("button", { name: "选择…" }).query()).toBeNull();
+      expect(screen.getByText("已重新检测", { exact: false }).query()).toBeNull();
+      for (const line of roster) await expect.element(screen.getByText(line, { exact: true })).toBeVisible();
+      // Without tmux nothing is listed, so the roster header counts nothing either.
+      expect(screen.container.querySelector(".swdesk-summary")?.textContent).toBe(summary);
+    },
+  );
+
+  // session-workspace::US-001/AC-02, session-workspace::US-002/AC-02. With Claude Code missing, the Rust side lists
+  // every session without a state, and titles a dispatcher by its folder.
+  test.each([
+    {
+      missing: ["git"],
+      sessions: [harborDispatcher, atlasQa],
+      rows: ["harbor / dispatcher · 发布调度 · 工作中", "atlas / dispatcher-qa · search-fix · 等你处理"],
+      summary: "2 在线1 等待处理",
+      header: "harbor /dispatcher发布调度工作中",
+    },
+    {
+      missing: ["claude"],
+      sessions: [{ ...harborDispatcher, state: null, title: "harbor" }, atlasQa],
+      rows: ["harbor / dispatcher · harbor", "atlas / dispatcher-qa · search-fix"],
+      summary: "2 在线",
+      header: "harbor /dispatcherharbor",
+    },
+  ] satisfies { missing: Tool[]; sessions: Session[]; rows: string[]; summary: string; header: string }[])(
+    "with $missing missing, the roster lists the sessions running, and a new dispatcher waits for the tools until Cancel",
+    async ({ missing, sessions, rows, summary, header }) => {
+      backend({ sessions, missing: [missing] });
+      const screen = await showApp();
+
+      await expect.element(screen.getByLabelText("当前会话位置")).toBeVisible();
+      const shown = screen.getByRole("navigation", { name: "会话" });
+      expect(shown.getByRole("button", { name: / · / }).elements().map((row) => row.getAttribute("aria-label"))).toEqual(rows);
+      expect(shown.element().querySelector(".swdesk-summary")?.textContent).toBe(summary);
+      expect(screen.container.querySelector(".swdesk-head")?.textContent).toBe(header);
+
+      await screen.getByRole("button", { name: "新建主会话" }).click();
+
+      await expect.element(screen.getByRole("heading", { name: "启动前需要安装" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "启动" }).query()).toBeNull();
+
+      await screen.getByRole("button", { name: "取消" }).click();
+
+      expect(screen.getByRole("list", { name: "所需工具" }).query()).toBeNull();
+      await expect.element(screen.getByLabelText("当前会话位置")).toHaveTextContent("harbor /");
+    },
+  );
+
+  // session-workspace::US-001/AC-02
+  test("a recheck that still finds a tool missing names the tools still missing", async () => {
+    backend({ missing: [["tmux", "node"], ["node"]] });
+    const screen = await showApp();
+    await toolRows(screen);
+
+    await screen.getByRole("button", { name: "重新检测" }).click();
+
+    await expect.element(screen.getByText("已重新检测：仍未找到 Node。")).toBeVisible();
+    expect(await toolRows(screen)).toEqual([
+      "tmux已安装",
+      "Claude Code已安装",
+      "Node未找到按 Node 官方安装说明安装，确认终端里能运行 node。",
+      "Git已安装",
+    ]);
+  });
+
+  // session-workspace::US-001/AC-02, session-workspace::US-001/AC-05
+  test("a recheck that finds every tool offers the folder and Start", async () => {
+    backend({ missing: [["tmux"], []] });
+    const screen = await showApp();
+    await toolRows(screen);
+
+    await screen.getByRole("button", { name: "重新检测" }).click();
+
+    await expect.element(screen.getByRole("heading", { name: "新建主会话" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "选择…" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "启动" })).toBeDisabled();
+    expect(screen.getByRole("list", { name: "所需工具" }).query()).toBeNull();
+  });
+
+  // session-workspace::US-001/AC-02. The clipboard is the Mac's own: a test that wrote to it would replace what the
+  // owner copied, so the page's clipboard is a stand-in that takes or refuses the text.
+  test.each([
+    { missing: ["tmux"], command: "brew install tmux", refused: false, shown: "已复制" },
+    { missing: ["git"], command: "xcode-select --install", refused: true, shown: "复制失败" },
+  ] satisfies { missing: Tool[]; command: string; refused: boolean; shown: string }[])(
+    "copying $command says for 1.5 s whether the clipboard took it",
+    async ({ missing, command, refused, shown }) => {
+      const written: string[] = [];
+      vi.spyOn(navigator.clipboard, "writeText").mockImplementation((text) => {
+        written.push(text);
+        return refused ? Promise.reject(new DOMException("refused", "NotAllowedError")) : Promise.resolve();
+      });
+      // A locator's click and expect.element move a faked clock on while they wait, so once the clock is faked this case
+      // clicks through the DOM, lets React render and run its effects within act, and reads the page once.
+      const frame = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
+      try {
+        backend({ missing: [missing] });
+        const screen = await showApp();
+        const label = () => screen.getByRole("button", { name: /复制/ }).element().textContent;
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+        await acted(async () => {
+          screen.getByRole("button", { name: "复制" }).element().dispatchEvent(new MouseEvent("click", { bubbles: true }));
+          await frame();
+        });
+        expect(label()).toBe(shown);
+        expect(written).toEqual([command]);
+
+        await acted(() => vi.advanceTimersByTime(1499));
+        expect(label()).toBe(shown);
+
+        await acted(() => vi.advanceTimersByTime(1));
+        expect(label()).toBe("复制");
+      } finally {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+      }
+    },
+  );
+});
+
+/** Runs `change` within React's act: when this returns, the page shows what it changed and its effects have run. */
+async function acted(change: () => unknown) {
+  const scope = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const before = scope.IS_REACT_ACT_ENVIRONMENT;
+  scope.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => {
+      await change();
+    });
+  } finally {
+    scope.IS_REACT_ACT_ENVIRONMENT = before;
+  }
+}
+
 /** The creation card after choosing a folder of `atlas`, with its name field focused. */
 async function cardForAtlas() {
   const rust = backend({
@@ -264,6 +444,7 @@ describe("the dispatcher name", () => {
     const starts: unknown[] = [];
     mockIPC(
       (command, payload) => {
+        if (command === "check_tools") return toolsWithout([]);
         if (command === "workspace_snapshot") return [];
         if (command === "plugin:dialog|open") return "/notes";
         if (command === "resolve_folder") return { name: "notes", key: "/notes", kind: "plain", joins: false, renamedFrom: null } satisfies Project;
@@ -312,6 +493,7 @@ describe("a failed start", () => {
   test("keeps the card with the reason and lets the owner start again", async () => {
     mockIPC(
       (command) => {
+        if (command === "check_tools") return toolsWithout([]);
         if (command === "workspace_snapshot") return [];
         if (command === "plugin:dialog|open") return "/notes";
         if (command === "resolve_folder") return { name: "notes", key: "/notes", kind: "plain", joins: false, renamedFrom: null } satisfies Project;

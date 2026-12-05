@@ -1,9 +1,11 @@
-//! Finding the executables the workspace runs: tmux, claude, git and the owner's login shell.
+//! Finding the executables the workspace runs: tmux, claude, git and the owner's login shell, and Node, which the
+//! sessions need for the plugin.
 //!
 //! An app launched from Finder inherits launchd's PATH, which lacks Homebrew's directories and whatever the owner's
 //! shell profile adds. The PATH the owner's login shell sets up is therefore searched first, then the app's own PATH.
 
 use std::ffi::{OsStr, OsString};
+use std::fs;
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
@@ -12,6 +14,8 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
+
+use serde::Serialize;
 
 const START: &str = "__SESSION_WORKSPACE_PATH_START__";
 const END: &str = "__SESSION_WORKSPACE_PATH_END__";
@@ -35,15 +39,106 @@ impl SearchPath {
 
     /// The first executable file named `name` in the searched directories.
     pub fn find(&self, name: &str) -> Option<PathBuf> {
+        self.find_where(name, |_| true)
+    }
+
+    /// The first executable file named `name` in the searched directories that `usable` accepts.
+    fn find_where(&self, name: &str, usable: impl Fn(&Path) -> bool) -> Option<PathBuf> {
         std::env::split_paths(&self.0)
             .map(|dir| dir.join(name))
-            .find(|candidate| is_executable(candidate))
+            .find(|candidate| is_executable(candidate) && usable(candidate))
     }
 
     /// The directories as a PATH value.
     pub fn as_os_str(&self) -> &OsStr {
         &self.0
     }
+}
+
+/// A tool the workspace needs on the owner's Mac (session-workspace::US-001/AC-02), in the order the creation card
+/// lists them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tool {
+    Tmux,
+    Claude,
+    Node,
+    Git,
+}
+
+impl Tool {
+    pub const ALL: [Tool; 4] = [Tool::Tmux, Tool::Claude, Tool::Node, Tool::Git];
+
+    /// The program it is run as.
+    pub fn program(self) -> &'static str {
+        match self {
+            Tool::Tmux => "tmux",
+            Tool::Claude => "claude",
+            Tool::Node => "node",
+            Tool::Git => "git",
+        }
+    }
+}
+
+/// macOS's `/usr/bin/git`: the same file as `/usr/bin/make` and `/usr/bin/clang`, a stand-in for the Command Line
+/// Tools that runs no Git while those tools are not installed (docs/specs/session-workspace.md, "Git on macOS").
+/// Running it then may open the system's dialog to install them, so it is not run to find out.
+pub const GIT_STAND_IN: &str = "/usr/bin/git";
+
+/// Where each tool was found; none for a missing one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    pub tmux: Option<PathBuf>,
+    pub claude: Option<PathBuf>,
+    pub node: Option<PathBuf>,
+    pub git: Option<PathBuf>,
+}
+
+impl Found {
+    /// Looks for each tool on `path`. Git's `stand_in`, reached by whatever path, counts only while `developer_dir`,
+    /// the developer folder `xcode-select` has selected, holds Git; otherwise a Git later on the path is taken, if there
+    /// is one.
+    pub fn search(path: &SearchPath, stand_in: &Path, developer_dir: Option<&Path>) -> Found {
+        let tools_hold_git = developer_dir
+            .is_some_and(|dir| is_executable(&dir.join("usr").join("bin").join("git")));
+        let stand_in = fs::canonicalize(stand_in).unwrap_or_else(|_| stand_in.to_path_buf());
+        let usable_git = |git: &Path| {
+            tools_hold_git || !matches!(fs::canonicalize(git), Ok(real) if real == stand_in)
+        };
+        Found {
+            tmux: path.find(Tool::Tmux.program()),
+            claude: path.find(Tool::Claude.program()),
+            node: path.find(Tool::Node.program()),
+            git: path.find_where(Tool::Git.program(), usable_git),
+        }
+    }
+
+    /// The tools not found, in the order the creation card lists them.
+    pub fn missing(&self) -> Vec<Tool> {
+        [
+            (Tool::Tmux, &self.tmux),
+            (Tool::Claude, &self.claude),
+            (Tool::Node, &self.node),
+            (Tool::Git, &self.git),
+        ]
+        .into_iter()
+        .filter(|(_, found)| found.is_none())
+        .map(|(tool, _)| tool)
+        .collect()
+    }
+}
+
+/// The developer folder `xcode-select -p` prints, Xcode's or the Command Line Tools'; none when it fails or prints
+/// nothing. `xcode-select` is a program of its own, not a stand-in for the developer tools.
+pub fn developer_dir() -> Option<PathBuf> {
+    let output = Command::new("/usr/bin/xcode-select")
+        .arg("-p")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let printed = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (output.status.success() && !printed.is_empty()).then(|| PathBuf::from(printed))
 }
 
 fn is_executable(path: &Path) -> bool {

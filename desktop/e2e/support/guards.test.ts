@@ -7,7 +7,7 @@ import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  assertStandInFound,
+  assertClaudeFound,
   frontmostFailure,
   leftoverFailure,
   ownerServerFailure,
@@ -135,13 +135,26 @@ describe("the claude a run's app finds", () => {
   it("refuses the run when the owner's login shell puts another claude before the stand-in", () => {
     const { home, standIn, other, standInDir, otherDir, env } = directories();
     for (const profile of [".zprofile", ".bash_profile"]) writeFileSync(join(home, profile), `export PATH='${otherDir}':"$PATH"\n`);
-    expect(() => assertStandInFound(userInfo().shell!, env(`${standInDir}:/usr/bin:/bin`), standIn)).toThrow(
+    expect(() => assertClaudeFound(userInfo().shell!, env(`${standInDir}:/usr/bin:/bin`), standIn)).toThrow(
       `The app would run ${other} instead of the stand-in ${standIn}.`,
     );
   });
 
   it("lets the run start when the stand-in is the claude found", () => {
     const { standIn, standInDir, env } = directories();
-    expect(() => assertStandInFound(userInfo().shell!, env(`${standInDir}:/usr/bin:/bin`), standIn)).not.toThrow();
+    expect(() => assertClaudeFound(userInfo().shell!, env(`${standInDir}:/usr/bin:/bin`), standIn)).not.toThrow();
+  });
+
+  it("refuses a run that hid the stand-in when the owner's login shell still leads to another claude", () => {
+    const { home, other, otherDir, env } = directories();
+    for (const profile of [".zprofile", ".bash_profile"]) writeFileSync(join(home, profile), `export PATH='${otherDir}':"$PATH"\n`);
+    expect(() => assertClaudeFound(userInfo().shell!, env("/usr/bin:/bin"), null)).toThrow(
+      `The app would run ${other} though the run hid Claude Code.`,
+    );
+  });
+
+  it("lets a run that hid the stand-in go on when the app would find no claude", () => {
+    const { env } = directories();
+    expect(() => assertClaudeFound(userInfo().shell!, env("/usr/bin:/bin"), null)).not.toThrow();
   });
 });

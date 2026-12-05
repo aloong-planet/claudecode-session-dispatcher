@@ -40,10 +40,24 @@ export interface Project {
   renamedFrom: string | null;
 }
 
+/** A tool the workspace needs on the Mac, as `check_tools` names it. */
+export type Tool = "tmux" | "claude" | "node" | "git";
+
+/** A tool and whether the latest check found it. */
+export interface ToolState {
+  tool: Tool;
+  found: boolean;
+}
+
 /** The terminal's size in character cells. */
 export interface TerminalSize {
   cols: number;
   rows: number;
+}
+
+/** Looks for the tools the workspace needs; resolves to each one, in the order the creation card lists them. */
+export function checkTools(): Promise<ToolState[]> {
+  return invoke<ToolState[]>("check_tools");
 }
 
 export function workspaceSnapshot(): Promise<Session[]> {
