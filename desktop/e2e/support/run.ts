@@ -18,7 +18,7 @@ import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
-  assertStandInFound,
+  assertClaudeFound,
   frontmostFailure,
   leftoverFailure,
   ownerServer,
@@ -127,7 +127,7 @@ export class Run {
       const standIn = join(import.meta.dirname, "stand-in-claude.ts");
       writeFileSync(claude, `#!/bin/sh\nexec ${quoted(process.execPath)} ${quoted(standIn)} ${quoted(join(root, "scenario.json"))} "$@"\n`);
       chmodSync(claude, 0o755);
-      assertStandInFound(shell, env, claude);
+      assertClaudeFound(shell, env, claude);
 
       const ownerBefore = ownerServer();
       const sampler = (ending.sampler = Sampler.start());
@@ -159,6 +159,15 @@ export class Run {
   /** Puts tmux on the app's PATH, for a run started with it hidden. */
   revealTmux(): void {
     symlinkSync(this.installed, this.tmux);
+  }
+
+  /**
+   * Takes the stand-in `claude` off the app's PATH, as when Claude Code is gone from the Mac; the sessions it runs go
+   * on. Refuses to go on when the app would then find another `claude`, which may be the real Claude Code.
+   */
+  hideClaude(): void {
+    rmSync(this.claude);
+    assertClaudeFound(this.shell, this.env, null);
   }
 
   /**

@@ -244,15 +244,17 @@ describe("a Mac missing a tool the workspace needs", () => {
     {
       missing: ["tmux", "node"],
       rows: ["tmux未找到brew install tmux复制", "Claude Code已安装", "Node未找到按 Node 官方安装说明安装，确认终端里能运行 node。", "Git已安装"],
+      roster: ["找不到 tmux", "无法列出会话。"],
     },
     {
       missing: ["claude", "git"],
       rows: ["tmux已安装", "Claude Code未找到按 Claude Code 官方安装说明安装，确认终端里能运行 claude。", "Node已安装", "Git未找到xcode-select --install复制"],
+      roster: ["还没有项目", "新建的主会话会按项目列在这里。"],
     },
-  ] satisfies { missing: Tool[]; rows: string[] }[])(
+  ] satisfies { missing: Tool[]; rows: string[]; roster: string[] }[])(
     "with $missing missing, the card lists each tool's state and how to install the missing ones, and offers only Recheck",
-    async ({ missing, rows }) => {
-      backend({ sessions: workspace, missing: [missing] });
+    async ({ missing, rows, roster }) => {
+      backend({ missing: [missing] });
       const screen = await showApp();
 
       expect(await toolRows(screen)).toEqual(rows);
@@ -261,8 +263,43 @@ describe("a Mac missing a tool the workspace needs", () => {
       expect(screen.getByRole("button", { name: "启动" }).query()).toBeNull();
       expect(screen.getByRole("button", { name: "选择…" }).query()).toBeNull();
       expect(screen.getByText("已重新检测", { exact: false }).query()).toBeNull();
-      // The window does not list the workspace while a tool is missing, even when its tmux server holds sessions.
-      await expect.element(screen.getByText("还没有项目")).toBeVisible();
+      for (const line of roster) await expect.element(screen.getByText(line, { exact: true })).toBeVisible();
+    },
+  );
+
+  // session-workspace::US-001/AC-02, session-workspace::US-002/AC-02. With Claude Code missing, the Rust side lists
+  // every session without a state, and titles a dispatcher by its folder.
+  test.each([
+    {
+      missing: ["git"],
+      sessions: [harborDispatcher, atlasQa],
+      rows: ["harbor / dispatcher · 发布调度 · 工作中", "atlas / dispatcher-qa · search-fix · 等你处理"],
+      summary: "2 在线1 等待处理",
+      header: "harbor /dispatcher发布调度工作中",
+    },
+    {
+      missing: ["claude"],
+      sessions: [{ ...harborDispatcher, state: null, title: "harbor" }, atlasQa],
+      rows: ["harbor / dispatcher · harbor", "atlas / dispatcher-qa · search-fix"],
+      summary: "2 在线",
+      header: "harbor /dispatcherharbor",
+    },
+  ] satisfies { missing: Tool[]; sessions: Session[]; rows: string[]; summary: string; header: string }[])(
+    "with $missing missing, the roster lists the sessions running, and a new dispatcher waits for the tools",
+    async ({ missing, sessions, rows, summary, header }) => {
+      backend({ sessions, missing: [missing] });
+      const screen = await showApp();
+
+      await expect.element(screen.getByLabelText("当前会话位置")).toBeVisible();
+      const shown = screen.getByRole("navigation", { name: "会话" });
+      expect(shown.getByRole("button", { name: / · / }).elements().map((row) => row.getAttribute("aria-label"))).toEqual(rows);
+      expect(shown.element().querySelector(".swdesk-summary")?.textContent).toBe(summary);
+      expect(screen.container.querySelector(".swdesk-head")?.textContent).toBe(header);
+
+      await screen.getByRole("button", { name: "新建主会话" }).click();
+
+      await expect.element(screen.getByRole("heading", { name: "启动前需要安装" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "启动" }).query()).toBeNull();
     },
   );
 

@@ -16,6 +16,7 @@ import {
   workspaceSnapshot,
   type Project,
   type Session,
+  type SessionState,
   type TerminalSize,
   type Tool,
   type ToolState,
@@ -31,6 +32,9 @@ const REFRESH_MS = 2000;
 export function App() {
   // Undefined until the first check of the tools answers (session-workspace::US-001/AC-02).
   const [tools, setTools] = useState<ToolState[]>();
+  // Whether the owner chose Recheck. Kept here, not in the card: a recheck that finds tmux takes the card away until the
+  // first snapshot answers, and the card shown then still says what the recheck found.
+  const [rechecked, setRechecked] = useState(false);
   // Undefined until the first snapshot arrives, so that a workspace with sessions never flashes the creation card.
   const [snapshot, setSnapshot] = useState<Session[]>();
   const [selected, setSelected] = useState<string | null>(null);
@@ -39,8 +43,12 @@ export function App() {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const sizeRef = useRef<TerminalSize>({ cols: 80, rows: 24 });
 
-  // The workspace is listed once every tool is found: until then nothing can run in it.
+  // A dispatcher can be started once every tool is found (session-workspace::US-001/AC-02).
   const ready = tools?.every((tool) => tool.found) ?? false;
+  // The sessions running are listed and shown while tmux is found, whatever else is missing; without Claude Code they
+  // have no state.
+  const listable = tools?.some((tool) => tool.tool === "tmux" && tool.found) ?? false;
+  const statesKnown = tools?.some((tool) => tool.tool === "claude" && tool.found) ?? false;
 
   const refresh = useCallback(
     () =>
@@ -49,21 +57,29 @@ export function App() {
       ),
     [],
   );
-  const recheck = useCallback(() => checkTools().then(setTools), []);
+  const recheck = useCallback(
+    () =>
+      checkTools().then((found) => {
+        setTools(found);
+        setRechecked(true);
+      }),
+    [],
+  );
 
   useEffect(() => {
     checkTools().then(setTools, (error: unknown) => console.error("Checking the tools failed:", error));
   }, []);
 
   useEffect(() => {
-    if (!ready) return;
+    if (!listable) return;
     void refresh();
     const timer = setInterval(() => void refresh(), REFRESH_MS);
     return () => clearInterval(timer);
-  }, [ready, refresh]);
+  }, [listable, refresh]);
 
-  if (!tools || (ready && !snapshot)) return <Shell roster={null} detail={null} />;
-  const sessions = (ready && snapshot) || [];
+  if (!tools || (listable && !snapshot)) return <Shell roster={null} detail={null} />;
+  const sessions = (listable && snapshot) || [];
+  const stateOf = (session: Session) => (statesKnown ? shownState(session.state) : null);
 
   const projects = rosterProjects(sessions);
   // The selected session, or the first in the roster when none is selected or the selected one has gone.
@@ -96,13 +112,20 @@ export function App() {
           <span data-alert="false">
             <b>{counts.online}</b> 在线
           </span>
-          <span data-alert={String(counts.waiting > 0)}>
-            <b>{counts.waiting}</b> 等待处理
-          </span>
+          {statesKnown && (
+            <span data-alert={String(counts.waiting > 0)}>
+              <b>{counts.waiting}</b> 等待处理
+            </span>
+          )}
         </span>
       </header>
       <div className="swdesk-projects">
-        {projects.length === 0 ? (
+        {!listable ? (
+          <div className="swdesk-emptyroster">
+            <strong>找不到 tmux</strong>
+            <span>无法列出会话。</span>
+          </div>
+        ) : projects.length === 0 ? (
           <div className="swdesk-emptyroster">
             <strong>还没有项目</strong>
             <span>新建的主会话会按项目列在这里。</span>
@@ -133,6 +156,7 @@ export function App() {
                   <SessionRow
                     ancestors={ancestorsOf(session, sessions)}
                     session={session}
+                    state={stateOf(session)}
                     selected={!showCard && session.id === active?.id}
                     onSelect={() => {
                       setSelected(session.id);
@@ -146,6 +170,7 @@ export function App() {
                           key={worker.id}
                           ancestors={ancestorsOf(worker, sessions)}
                           session={worker}
+                          state={stateOf(worker)}
                           selected={!showCard && worker.id === active?.id}
                           onSelect={() => {
                             setSelected(worker.id);
@@ -178,11 +203,11 @@ export function App() {
         }}
       />
     ) : (
-      <ToolsCard tools={tools} onRecheck={recheck} />
+      <ToolsCard tools={tools} rechecked={rechecked} onRecheck={recheck} />
     )
   ) : (
     <>
-      <SessionHeader session={active} ancestors={ancestorsOf(active, sessions)} />
+      <SessionHeader session={active} ancestors={ancestorsOf(active, sessions)} state={stateOf(active)} />
       <TerminalView sessionId={active.id} sizeRef={sizeRef} />
     </>
   );
@@ -217,47 +242,61 @@ function Shell({ roster, detail }: { roster: ReactNode; detail: ReactNode }) {
   );
 }
 
-function StateDot({ state }: { state: Session["state"] }) {
-  return <span className="swdesk-dot" data-s={shownState(state)} />;
+function StateDot({ state }: { state: SessionState }) {
+  return <span className="swdesk-dot" data-s={state} />;
 }
 
 function SessionRow({
   ancestors,
   session,
+  state,
   selected,
   onSelect,
 }: {
   /** The project, and for a worker its dispatcher's name. */
   ancestors: string[];
   session: Session;
+  /** The state the row shows, or null while none is known. */
+  state: SessionState | null;
   selected: boolean;
   onSelect: () => void;
 }) {
-  const state = shownState(session.state);
+  const path = [...ancestors, session.name].join(" / ");
   return (
     <button
       type="button"
       className="swdesk-row"
-      data-s={state}
+      data-s={state ?? undefined}
       title={`${session.name} · ${session.title}`}
       aria-pressed={selected}
-      aria-label={`${[...ancestors, session.name].join(" / ")} · ${session.title} · ${stateLabels[state]}`}
+      aria-label={[path, session.title, ...(state ? [stateLabels[state]] : [])].join(" · ")}
       onClick={onSelect}
     >
-      <StateDot state={session.state} />
+      {/* Without a state the dot's column stays, so that the names line up with those of rows that have one. */}
+      {state ? <StateDot state={state} /> : <span aria-hidden="true" />}
       <span className="swdesk-rowtext">
         <strong>{session.name}</strong>
         <small>{session.title}</small>
       </span>
-      <span className="swdesk-pill" data-s={state}>
-        {stateLabels[state]}
-      </span>
+      {state && (
+        <span className="swdesk-pill" data-s={state}>
+          {stateLabels[state]}
+        </span>
+      )}
     </button>
   );
 }
 
-function SessionHeader({ session, ancestors }: { session: Session; ancestors: string[] }) {
-  const state = shownState(session.state);
+function SessionHeader({
+  session,
+  ancestors,
+  state,
+}: {
+  session: Session;
+  ancestors: string[];
+  /** The state the header shows, or null while none is known. */
+  state: SessionState | null;
+}) {
   return (
     <header className="swdesk-head">
       <div>
@@ -269,10 +308,12 @@ function SessionHeader({ session, ancestors }: { session: Session; ancestors: st
           <span className="swdesk-task">{session.title}</span>
         </div>
       </div>
-      <span className="swdesk-pill" data-s={state}>
-        <StateDot state={session.state} />
-        {stateLabels[state]}
-      </span>
+      {state && (
+        <span className="swdesk-pill" data-s={state}>
+          <StateDot state={state} />
+          {stateLabels[state]}
+        </span>
+      )}
     </header>
   );
 }
@@ -301,8 +342,16 @@ const installs: Record<Tool, { command: string } | { help: string }> = {
  * and name, each tool with its state and how to install a missing one, and Recheck in place of Start. The app installs
  * nothing.
  */
-function ToolsCard({ tools, onRecheck }: { tools: readonly ToolState[]; onRecheck: () => Promise<void> }) {
-  const [rechecked, setRechecked] = useState(false);
+function ToolsCard({
+  tools,
+  rechecked,
+  onRecheck,
+}: {
+  tools: readonly ToolState[];
+  /** Whether the owner chose Recheck since the window opened. */
+  rechecked: boolean;
+  onRecheck: () => Promise<void>;
+}) {
   const [checking, setChecking] = useState(false);
   const missing = tools.filter((tool) => !tool.found).map((tool) => toolNames[tool.tool]);
   const note = rechecked && missing.length > 0 ? `已重新检测：仍未找到 ${missing.join("、")}。` : "";
@@ -311,7 +360,6 @@ function ToolsCard({ tools, onRecheck }: { tools: readonly ToolState[]; onRechec
     setChecking(true);
     try {
       await onRecheck();
-      setRechecked(true);
     } catch (error) {
       console.error("Checking the tools again failed:", error);
     } finally {
