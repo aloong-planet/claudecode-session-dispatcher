@@ -171,7 +171,7 @@ export function App() {
 
   const projects = rosterProjects(sessions);
   // The selected session; the one shown before, when its id has changed as it went offline or came back
-  // (session-workspace::US-002/AC-03); or the first in the roster when none is selected or the selected one has gone.
+  // (session-workspace::US-002/AC-05); or the first in the roster when none is selected or the selected one has gone.
   const byId = sessions.find((session) => session.id === selected);
   const followed = byId ? undefined : sessions.find((session) => sessionKey(session, sessions) === shownKey);
   const active = byId ?? followed ?? projects[0]?.dispatchers[0]?.session ?? null;

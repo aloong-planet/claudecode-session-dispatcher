@@ -67,7 +67,7 @@ describe("the roster", () => {
     expect(workspaceCounts(sessions)).toEqual({ online: 6, waiting: 3 });
   });
 
-  // session-workspace::US-002/AC-03
+  // session-workspace::US-002/AC-05
   test("knows a dispatcher by its project and name and a worker by its dispatcher and slot, whatever their ids", () => {
     const atlas = { project: "atlas", projectKey: "/work/atlas" };
     const harbor = { project: "harbor", projectKey: "/work/harbor" };

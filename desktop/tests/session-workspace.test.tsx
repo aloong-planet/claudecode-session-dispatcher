@@ -1028,7 +1028,7 @@ describe("a workspace with offline sessions", () => {
     await expect.element(screen.getByRole("button", { name: /^atlas \/ dispatcher \/ worker-02 · .* · 已离线$/ })).toBeVisible();
   });
 
-  // session-workspace::US-002/AC-03
+  // session-workspace::US-002/AC-05
   test("keeps a selected session selected while its id changes: brought back by Restore all, and ended again", async () => {
     const rust = backend({ sessions: restarted });
     const screen = await showApp();

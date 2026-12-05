@@ -9,7 +9,9 @@
 //! conversation cannot be found, and one dispatcher not idle in time.
 //!
 //! Not covered: that the app's end reaches that stop, and that the sessions brought back before it keep running. Both
-//! need the app closed while the plugin restores, which the end-to-end suite does not do.
+//! need the app closed while the plugin restores, which the end-to-end suite does not do. Nor a dispatcher changing its
+//! roster while Restore all brings back its workers (the spec's failure modes): it needs the dispatcher's own plugin and
+//! the plugin's command acting on one roster at the same moment, which no case can arrange.
 
 mod common;
 
