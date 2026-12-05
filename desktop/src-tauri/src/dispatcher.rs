@@ -5,8 +5,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use crate::offline::Reason;
 use crate::plugin::PluginCopy;
 use crate::project::{Placement, place, resolve_project};
+use crate::restore::Failure;
 use crate::status::Agents;
 use crate::tmux::Tmux;
 use crate::workspace_file::{Saved, WorkspaceFile};
@@ -136,15 +138,25 @@ impl Workspace {
 
     /// Starts the offline dispatcher `name` of the project `project`, whose key is `key`, in its folder `folder`,
     /// resuming its conversation `conversation`, as a dispatcher is started (docs/specs/session-workspace.md, "Judging
-    /// and restoring workers"), and returns its id.
+    /// and restoring workers"), and returns its id. As at a start, a session name that a session of `listed` answers to
+    /// is refused before anything starts (session-workspace::REQ-002/AC-05): Restore all judged the dispatcher when it
+    /// began, and the groups before it may have taken minutes since.
     pub fn restore_dispatcher(
         &self,
         (project, key): (&str, &Path),
         name: &str,
         folder: &Path,
         conversation: &str,
-    ) -> Result<String, String> {
+        listed: &Agents,
+    ) -> Result<String, Failure> {
+        let session_name = format!("{project}.{name}");
+        if listed.live_named(&session_name).is_some() {
+            return Err(Failure::Refused {
+                reason: Reason::NameTaken { session_name },
+            });
+        }
         self.launch(folder, project, key, name, Some(conversation))
+            .map_err(|text| Failure::Error { text })
     }
 
     /// Starts the dispatcher `name` of the project `project` in `folder` in a new tmux session, resuming `resume` where

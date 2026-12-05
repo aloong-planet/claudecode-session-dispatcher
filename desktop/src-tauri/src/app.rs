@@ -330,15 +330,14 @@ impl Steps for AppSteps<'_> {
                 reason: crate::offline::Reason::NoConversation,
             });
         };
-        let id = self
-            .workspace
-            .restore_dispatcher(
-                (&dispatcher.project, &dispatcher.key),
-                &dispatcher.name,
-                &dispatcher.folder,
-                conversation,
-            )
-            .map_err(|text| Failure::Error { text })?;
+        let listed = Agents::read(self.claude).map_err(|text| Failure::Error { text })?;
+        let id = self.workspace.restore_dispatcher(
+            (&dispatcher.project, &dispatcher.key),
+            &dispatcher.name,
+            &dispatcher.folder,
+            conversation,
+            &listed,
+        )?;
         let started = Instant::now();
         let listed = || {
             let pid = dispatchers(self.tmux)

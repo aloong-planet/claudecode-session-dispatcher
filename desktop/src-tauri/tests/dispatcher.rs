@@ -6,6 +6,9 @@
 //! That the app starts no dispatcher when `claude agents --json` cannot be read (the failure-mode row "Claude Code's
 //! sessions cannot be listed when the owner starts a dispatcher" of docs/specs/session-workspace.md) is a case of the
 //! end-to-end suite (desktop/e2e/session-workspace.e2e.ts), which drives the app's commands.
+//!
+//! Gap: a restored dispatcher whose tmux session cannot be created, or restored while `claude agents --json` cannot be
+//! read, fails with the error's own text; no case covers either.
 
 mod common;
 
@@ -17,6 +20,8 @@ use std::time::Duration;
 
 use common::{TestWorkspace, no_sessions, wait_for};
 use session_workspace::dispatcher::{dispatchers, worker_panes};
+use session_workspace::offline::Reason;
+use session_workspace::restore::Failure;
 use session_workspace::status::Agents;
 use session_workspace::terminal::Terminal;
 use session_workspace::tmux::Tmux;
@@ -146,6 +151,7 @@ fn a_restored_dispatcher_resumes_its_conversation_under_its_names_with_its_role_
             "dispatcher",
             &folder,
             "5848f792-6091-4f71-b52f-898b2cf6064e",
+            &no_sessions(),
         )
         .unwrap();
 
@@ -245,6 +251,40 @@ fn a_session_name_a_live_session_answers_to_is_refused_with_that_session_and_not
         .map(|dispatcher| dispatcher.name)
         .collect();
     assert_eq!(names, ["lead"]);
+}
+
+// session-workspace::REQ-002/AC-05, session-workspace::US-003/AC-09
+#[test]
+fn a_dispatcher_is_not_restored_under_a_session_name_a_live_session_answers_to_and_nothing_starts()
+{
+    let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
+    let folder = test.folder("atlas-fix");
+    let key = test.dir.path().join("work").join("atlas");
+    // Shaped like the output of `claude agents --json`: a session started in Terminal.app after Restore all began.
+    let listed = Agents::parse(
+        r#"[
+          {"pid":37993,"cwd":"/Users/owner/elsewhere","kind":"interactive","startedAt":1796263449647,"sessionId":"0c46968e-f033-4a32-bcc4-dcbcfe4040c6","name":"atlas-2.dispatcher","status":"idle"}
+        ]"#,
+    )
+    .unwrap();
+
+    let restored = test.workspace.restore_dispatcher(
+        ("atlas-2", &key),
+        "dispatcher",
+        &folder,
+        "5848f792-6091-4f71-b52f-898b2cf6064e",
+        &listed,
+    );
+
+    assert_eq!(
+        restored,
+        Err(Failure::Refused {
+            reason: Reason::NameTaken {
+                session_name: "atlas-2.dispatcher".to_string()
+            }
+        })
+    );
+    assert_eq!(dispatchers(&test.tmux).unwrap(), []);
 }
 
 // Claude Code asks the tmux it runs in, as the stand-in does here, whether focus events are on; when they are not, it
