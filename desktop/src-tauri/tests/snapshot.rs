@@ -459,6 +459,7 @@ fn the_dispatchers_of_the_workspace_file_are_listed_in_its_order_running_or_offl
     const RECORDED: &str = "22222222-2222-4222-8222-222222222222";
     const WORKER: &str = "33333333-3333-4333-8333-333333333333";
     const GONE: &str = "44444444-4444-4444-8444-444444444444";
+    const REVIEWED: &str = "55555555-5555-4555-8555-555555555555";
     let state = tempfile::tempdir().unwrap();
     let root = tempfile::tempdir().unwrap();
     // The dispatchers ran in /work/atlas_app.v2, which no longer exists; Claude Code kept their transcripts in the
@@ -493,6 +494,12 @@ fn the_dispatchers_of_the_workspace_file_are_listed_in_its_order_running_or_offl
         "-elsewhere",
         RECORDED,
         json!([{"type": "last-prompt", "lastPrompt": "旧的提示", "leafUuid": "u0", "sessionId": RECORDED}]),
+    );
+    // The conversation the workspace file recorded for review, whose transcript bears no name.
+    write(
+        "-elsewhere",
+        REVIEWED,
+        json!([{"type": "last-prompt", "lastPrompt": "复查发布", "leafUuid": "u3", "sessionId": REVIEWED}]),
     );
     // The conversation of the dispatcher's ended worker-01, newest in the folder but named for the worker.
     write(
@@ -539,6 +546,12 @@ fn the_dispatchers_of_the_workspace_file_are_listed_in_its_order_running_or_offl
                 name: "scribe".into(),
                 folder: notes.into(),
                 session_id: Some(GONE.into()),
+            },
+            SavedDispatcher {
+                project: "/work/notes".into(),
+                name: "review".into(),
+                folder: notes.into(),
+                session_id: Some(REVIEWED.into()),
             },
         ],
     };
@@ -641,6 +654,7 @@ fn the_dispatchers_of_the_workspace_file_are_listed_in_its_order_running_or_offl
             json!(["offline\u{1f}/work/atlas\u{1f}dispatcher\u{1f}worker-01", "worker", "$1", "worker-01", null, "修复登录", {"code": "restorable"}]),
             json!(["offline\u{1f}/work/notes\u{1f}lead", "dispatcher", null, "lead", null, "notes", {"code": "noConversation"}]),
             json!(["offline\u{1f}/work/notes\u{1f}scribe", "dispatcher", null, "scribe", null, "notes", {"code": "noTranscript"}]),
+            json!(["offline\u{1f}/work/notes\u{1f}review", "dispatcher", null, "review", null, "复查发布", {"code": "restorable"}]),
             json!(["$9", "dispatcher", null, "draft", null, "notes", null]),
         ]
     );
