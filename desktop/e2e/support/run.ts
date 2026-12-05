@@ -37,6 +37,8 @@ export type RunOptions = {
   app?: string;
   /** When given, the stand-in's `claude agents --json` fails with it as its reason. */
   listingFails?: string;
+  /** When true, the app's PATH has no tmux until `revealTmux` puts it there. */
+  tmuxHidden?: boolean;
 };
 
 export class Run {
@@ -48,6 +50,8 @@ export class Run {
   readonly claude: string;
   /** The tmux program, as the app finds it. */
   readonly tmux: string;
+  /** The tmux program the suite runs with, which `tmux` links to. */
+  private readonly installed: string;
   /** The owner's login shell, through which the app and the plugin's pool start sessions. */
   readonly shell: string;
   /** The environment the app runs with. */
@@ -65,6 +69,7 @@ export class Run {
     home: string;
     claude: string;
     tmux: string;
+    installed: string;
     shell: string;
     env: NodeJS.ProcessEnv;
     driver: WebDriver;
@@ -78,6 +83,7 @@ export class Run {
     this.home = fields.home;
     this.claude = fields.claude;
     this.tmux = fields.tmux;
+    this.installed = fields.installed;
     this.shell = fields.shell;
     this.env = fields.env;
     this.driver = fields.driver;
@@ -113,7 +119,9 @@ export class Run {
     try {
       mkdirSync(join(home, ".claude-session-pool"), { recursive: true });
       mkdirSync(bin);
-      symlinkSync(installed, tmux);
+      if (!options.tmuxHidden) symlinkSync(installed, tmux);
+      // Node, which the app looks for: its program alone, as the folder that holds it may hold the real Claude Code.
+      symlinkSync(process.execPath, join(bin, "node"));
       const scenario: Scenario = { registry: join(root, "registry"), sessions, listingFails: options.listingFails };
       writeFileSync(join(root, "scenario.json"), JSON.stringify(scenario));
       const standIn = join(import.meta.dirname, "stand-in-claude.ts");
@@ -129,7 +137,7 @@ export class Run {
       const app = (ending.app = spawn(options.app ?? APP, [], { env, detached: true, stdio: ["ignore", log, log] }));
       const driver = await WebDriver.connect(port, () => app.exitCode !== null || app.signalCode !== null, 60_000);
       await driver.waitFor<boolean>("return document.querySelector('.swdesk-app') !== null", (up) => up);
-      return new Run({ socket, root, home, claude, tmux, shell, env, driver, app, sampler, ending, ownerBefore });
+      return new Run({ socket, root, home, claude, tmux, installed, shell, env, driver, app, sampler, ending, ownerBefore });
     } catch (error) {
       ending.now();
       throw error;
@@ -145,7 +153,12 @@ export class Run {
 
   /** Runs tmux on the run's private server and returns what it printed. */
   tmuxCommand(...args: string[]): string {
-    return tmuxOn(this.tmux, this.socket, this.env, ...args);
+    return tmuxOn(this.installed, this.socket, this.env, ...args);
+  }
+
+  /** Puts tmux on the app's PATH, for a run started with it hidden. */
+  revealTmux(): void {
+    symlinkSync(this.installed, this.tmux);
   }
 
   /**

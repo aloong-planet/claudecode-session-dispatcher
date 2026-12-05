@@ -30,6 +30,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            app::check_tools,
             app::workspace_snapshot,
             app::resolve_folder,
             app::start_dispatcher,

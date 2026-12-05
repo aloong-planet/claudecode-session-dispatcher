@@ -1,6 +1,10 @@
 // The session workspace in the running app (docs/specs/session-workspace.md), driven over WebDriver with its window
-// hidden: dispatchers the app started, the workers their pools opened, the terminal of the selected session, and a start
-// refused when Claude Code's sessions cannot be listed. The screenshots are saved in e2e/output/.
+// hidden: dispatchers the app started, the workers their pools opened, the terminal of the selected session, a start
+// refused when Claude Code's sessions cannot be listed, and the tools the app looks for on a Mac without tmux. The
+// screenshots are saved in e2e/output/.
+//
+// Gap: no case copies an install command, as that would replace what the owner copied on the Mac's clipboard; the case
+// on a Mac without tmux checks only that the window may write to the clipboard.
 
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -152,5 +156,50 @@ describe("the session workspace when Claude Code's sessions cannot be listed", (
     expect(outcome).toEqual({ refused: "无法列出 Claude Code 的会话：agents: no session list in this scenario" });
     // The private server was never started: its socket does not exist.
     expect(() => run.tmuxCommand("list-sessions")).toThrow(/error connecting to .*\(No such file or directory\)/);
+  });
+});
+
+// session-workspace::US-001/AC-02: the app looks for the tools it needs when it opens and when the owner chooses Recheck.
+describe("the session workspace on a Mac without tmux", () => {
+  let run: Run;
+
+  beforeAll(async () => {
+    run = await Run.start({}, { tmuxHidden: true });
+  });
+
+  afterAll(async () => {
+    await run?.finish();
+  });
+
+  const TOOL_ROWS = "return [...document.querySelectorAll('.swdesk-tool')].map((row) => row.textContent)";
+  const RECHECK = ".swdesk-card .swdesk-actions button";
+
+  it("shows how to install tmux until a recheck finds it, then offers the folder and Start", async () => {
+    await run.driver.resize(1200, 780);
+    const rows = await run.driver.waitFor<string[]>(TOOL_ROWS, (shown) => shown.length === 4);
+    expect(rows).toEqual(["tmux未找到brew install tmux复制", "Claude Code已安装", "Node已安装", "Git已安装"]);
+    // The copy buttons can write to the clipboard: the page is a secure context, which has the clipboard's API.
+    expect(await run.driver.execute<unknown[]>("return [window.isSecureContext, typeof navigator.clipboard?.writeText]")).toEqual([
+      true,
+      "function",
+    ]);
+    await run.driver.screenshot(join(OUTPUT, "us-001-tools-missing.png"));
+
+    await run.driver.click(RECHECK);
+    const note = await run.driver.waitFor<string | null>(
+      "return document.querySelector('.swdesk-recheck:not([hidden])')?.textContent ?? null",
+      (shown) => shown !== null,
+    );
+    expect(note).toBe("已重新检测：仍未找到 tmux。");
+    await run.driver.screenshot(join(OUTPUT, "us-001-tools-recheck-missing.png"));
+
+    run.revealTmux();
+    await run.driver.click(RECHECK);
+    const card = await run.driver.waitFor<{ title: string | null; buttons: string[] }>(
+      "return { title: document.querySelector('.swdesk-cardtitle')?.textContent ?? null, buttons: [...document.querySelectorAll('.swdesk-card button')].map((button) => button.textContent) }",
+      (shown) => shown.title === "新建主会话",
+    );
+    expect(card).toEqual({ title: "新建主会话", buttons: ["选择…", "启动"] });
+    await run.driver.screenshot(join(OUTPUT, "us-001-tools-rechecked.png"));
   });
 });

@@ -1,10 +1,11 @@
 //! The desktop app: the workspace's commands for the window, and the terminal's output as events.
 
 use std::ffi::CStr;
-use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::dispatcher::Workspace;
@@ -14,7 +15,7 @@ use crate::snapshot::{SessionView, session_views};
 use crate::status::Agents;
 use crate::terminal::Terminal;
 use crate::tmux::Tmux;
-use crate::tools::SearchPath;
+use crate::tools::{Found, GIT_STAND_IN, SearchPath, Tool, developer_dir};
 use crate::transcript::Transcripts;
 
 /// The app's tmux server; `tmux -L session-dispatcher attach` reaches it from a Terminal window.
@@ -34,7 +35,8 @@ pub struct AppState {
     plugin_dir: PathBuf,
     /// The tmux socket of the app's server.
     socket: String,
-    tools: OnceLock<Result<Tools, String>>,
+    /// The tools the latest look found, while it found every one.
+    tools: Mutex<Option<Arc<Tools>>>,
     terminal: Mutex<Option<Terminal>>,
 }
 
@@ -43,17 +45,31 @@ impl AppState {
         AppState {
             plugin_dir,
             socket,
-            tools: OnceLock::new(),
+            tools: Mutex::new(None),
             terminal: Mutex::new(None),
         }
     }
 
-    fn tools(&self) -> Result<&Tools, String> {
-        self.tools
-            .get_or_init(|| find_tools(&self.plugin_dir, &self.socket))
-            .as_ref()
-            .map_err(Clone::clone)
+    /// The tools the latest look found, looking again while one was missing or none has looked yet, as when a command
+    /// comes before the window's own look.
+    fn tools(&self) -> Result<Arc<Tools>, String> {
+        let mut held = self.tools.lock().map_err(|error| error.to_string())?;
+        if let Some(tools) = held.as_ref() {
+            return Ok(Arc::clone(tools));
+        }
+        let missing = look_for_tools(&self.plugin_dir, &self.socket, &mut held)?;
+        held.clone().ok_or_else(|| {
+            let programs: Vec<&str> = missing.iter().map(|tool| tool.program()).collect();
+            format!("找不到 {}", programs.join("、"))
+        })
     }
+}
+
+/// A tool the workspace needs and whether the latest look found it.
+#[derive(Debug, Serialize)]
+pub struct ToolState {
+    tool: Tool,
+    found: bool,
 }
 
 /// The plugin the app ships: in a build for development, the repository's own, so that a change to it holds at once.
@@ -79,17 +95,27 @@ pub fn socket() -> Result<String, String> {
     Ok(SOCKET.to_string())
 }
 
-fn find_tools(plugin_dir: &std::path::Path, socket: &str) -> Result<Tools, String> {
+/// Looks for every tool the workspace needs on the owner's Mac (session-workspace::US-001/AC-02): `held` keeps them
+/// once each is found, and holds none while one is missing. Returns the tools missing.
+fn look_for_tools(
+    plugin_dir: &Path,
+    socket: &str,
+    held: &mut Option<Arc<Tools>>,
+) -> Result<Vec<Tool>, String> {
+    *held = None;
     let process_path = std::env::var_os("PATH").unwrap_or_default();
     let path = SearchPath::discover(&login_shell(), &process_path, Duration::from_secs(10));
-    let found = ["tmux", "claude", "git"].map(|name| (name, path.find(name)));
-    let missing: Vec<&str> = found
-        .iter()
-        .filter(|(_, bin)| bin.is_none())
-        .map(|(name, _)| *name)
-        .collect();
-    let [Some(tmux), Some(claude), Some(git)] = found.map(|(_, bin)| bin) else {
-        return Err(format!("找不到 {}", missing.join("、")));
+    let found = Found::look(&path, Path::new(GIT_STAND_IN), developer_dir().as_deref());
+    let missing = found.missing();
+    // Node only runs the sessions' plugin; the app itself never runs it.
+    let Found {
+        tmux: Some(tmux),
+        claude: Some(claude),
+        node: Some(_),
+        git: Some(git),
+    } = found
+    else {
+        return Ok(missing);
     };
     let tmux = Tmux::new(tmux, socket.to_string(), path.as_os_str().to_os_string());
     let home = std::env::home_dir().ok_or("the home folder is unknown")?;
@@ -98,13 +124,14 @@ fn find_tools(plugin_dir: &std::path::Path, socket: &str) -> Result<Tools, Strin
         user_settings: home.join(".claude").join("settings.json"),
     };
     let workspace = Workspace::new(tmux.clone(), login_shell(), claude.clone(), git, plugin);
-    Ok(Tools {
+    *held = Some(Arc::new(Tools {
         workspace,
         tmux,
         claude,
         transcripts: Transcripts::new(home.join(".claude").join("projects")),
         pool_state: home.join(".claude-session-pool"),
-    })
+    }));
+    Ok(missing)
 }
 
 /// The owner's login shell as the user database records it; an app launched from Finder may have no SHELL.
@@ -124,6 +151,21 @@ fn login_shell() -> PathBuf {
         .filter(|shell| shell.is_file())
         .or_else(|| std::env::var_os("SHELL").map(PathBuf::from))
         .unwrap_or_else(|| PathBuf::from("/bin/zsh"))
+}
+
+/// Looks for the tools the workspace needs, as the window does when it opens and when the owner chooses Recheck
+/// (session-workspace::US-001/AC-02): each tool, in the order the creation card lists them, with whether it was found.
+#[tauri::command(async)]
+pub fn check_tools(state: State<'_, AppState>) -> Result<Vec<ToolState>, String> {
+    let mut held = state.tools.lock().map_err(|error| error.to_string())?;
+    let missing = look_for_tools(&state.plugin_dir, &state.socket, &mut held)?;
+    Ok(Tool::ALL
+        .into_iter()
+        .map(|tool| ToolState {
+            tool,
+            found: !missing.contains(&tool),
+        })
+        .collect())
 }
 
 #[tauri::command(async)]

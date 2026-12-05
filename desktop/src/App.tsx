@@ -9,6 +9,7 @@ import {
   type RefObject,
 } from "react";
 import {
+  checkTools,
   chooseFolder,
   resolveFolder,
   startDispatcher,
@@ -16,6 +17,8 @@ import {
   type Project,
   type Session,
   type TerminalSize,
+  type Tool,
+  type ToolState,
 } from "./backend.ts";
 import { checkName, prefilledName } from "./dispatcherName.ts";
 import { FolderIcon, PlusIcon, SearchIcon, SettingsIcon, WorkspaceIcon } from "./icons.tsx";
@@ -26,29 +29,41 @@ import { TerminalView } from "./TerminalView.tsx";
 const REFRESH_MS = 2000;
 
 export function App() {
+  // Undefined until the first look for the tools answers (session-workspace::US-001/AC-02).
+  const [tools, setTools] = useState<ToolState[]>();
   // Undefined until the first snapshot arrives, so that a workspace with sessions never flashes the creation card.
-  const [sessions, setSessions] = useState<Session[]>();
+  const [snapshot, setSnapshot] = useState<Session[]>();
   const [selected, setSelected] = useState<string | null>(null);
   // Whether the owner opened the creation card over the selected session.
   const [creating, setCreating] = useState(false);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const sizeRef = useRef<TerminalSize>({ cols: 80, rows: 24 });
 
+  // The workspace is listed once every tool is found: until then nothing can run in it.
+  const ready = tools?.every((tool) => tool.found) ?? false;
+
   const refresh = useCallback(
     () =>
-      workspaceSnapshot().then(setSessions, (error: unknown) =>
+      workspaceSnapshot().then(setSnapshot, (error: unknown) =>
         console.error("Listing the workspace failed:", error),
       ),
     [],
   );
+  const recheck = useCallback(() => checkTools().then(setTools), []);
 
   useEffect(() => {
+    checkTools().then(setTools, (error: unknown) => console.error("Looking for the tools failed:", error));
+  }, []);
+
+  useEffect(() => {
+    if (!ready) return;
     void refresh();
     const timer = setInterval(() => void refresh(), REFRESH_MS);
     return () => clearInterval(timer);
-  }, [refresh]);
+  }, [ready, refresh]);
 
-  if (!sessions) return <Shell roster={null} detail={null} />;
+  if (!tools || (ready && !snapshot)) return <Shell roster={null} detail={null} />;
+  const sessions = (ready && snapshot) || [];
 
   const projects = rosterProjects(sessions);
   // The selected session, or the first in the roster when none is selected or the selected one has gone.
@@ -149,17 +164,22 @@ export function App() {
     </>
   );
 
+  // While a tool is missing the card shows the tools in place of folder and name (session-workspace::US-001/AC-02).
   const detail = showCard ? (
-    <CreateCard
-      sessions={sessions}
-      sizeRef={sizeRef}
-      onCancel={active ? () => setCreating(false) : undefined}
-      onStarted={async (id) => {
-        await refresh();
-        setSelected(id);
-        setCreating(false);
-      }}
-    />
+    ready ? (
+      <CreateCard
+        sessions={sessions}
+        sizeRef={sizeRef}
+        onCancel={active ? () => setCreating(false) : undefined}
+        onStarted={async (id) => {
+          await refresh();
+          setSelected(id);
+          setCreating(false);
+        }}
+      />
+    ) : (
+      <ToolsCard tools={tools} onRecheck={recheck} />
+    )
   ) : (
     <>
       <SessionHeader session={active} ancestors={ancestorsOf(active, sessions)} />
@@ -264,6 +284,115 @@ function projectKind(project: Project): string {
   if (project.joins) return project.kind === "git" ? "加入已有项目（同一 Git 仓库）" : "加入已有项目";
   if (project.renamedFrom !== null) return `已有另一个 ${project.renamedFrom}，自动编号`;
   return projectKinds[project.kind];
+}
+
+const toolNames: Record<Tool, string> = { tmux: "tmux", claude: "Claude Code", node: "Node", git: "Git" };
+
+/** How the owner installs a missing tool: a command to copy, or a pointer to its official instructions. */
+const installs: Record<Tool, { command: string } | { help: string }> = {
+  tmux: { command: "brew install tmux" },
+  claude: { help: "按 Claude Code 官方安装说明安装，确认终端里能运行 claude。" },
+  node: { help: "按 Node 官方安装说明安装，确认终端里能运行 node。" },
+  git: { command: "xcode-select --install" },
+};
+
+/**
+ * The creation card while a tool the workspace needs is missing (session-workspace::US-001/AC-02): in place of folder
+ * and name, each tool with its state and how to install a missing one, and Recheck in place of Start. The app installs
+ * nothing.
+ */
+function ToolsCard({ tools, onRecheck }: { tools: readonly ToolState[]; onRecheck: () => Promise<void> }) {
+  const [rechecked, setRechecked] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const missing = tools.filter((tool) => !tool.found).map((tool) => toolNames[tool.tool]);
+  const note = rechecked && missing.length > 0 ? `已重新检测：仍未找到 ${missing.join("、")}。` : "";
+
+  async function recheck() {
+    setChecking(true);
+    try {
+      await onRecheck();
+      setRechecked(true);
+    } catch (error) {
+      console.error("Looking for the tools again failed:", error);
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  return (
+    <section className="swdesk-create" aria-label="新建主会话">
+      <Card className="swdesk-card">
+        <div>
+          <h2 className="swdesk-cardtitle">启动前需要安装</h2>
+          <p className="swdesk-cardhint">新建主会话需要本机装有下列工具。App 不会替你安装。</p>
+        </div>
+        <ul className="swdesk-tools" aria-label="所需工具">
+          {tools.map(({ tool, found }) => {
+            const install = installs[tool];
+            return (
+              <li key={tool} className="swdesk-tool" data-ok={String(found)}>
+                <span className="swdesk-tooldot" />
+                <b>{toolNames[tool]}</b>
+                <span className="swdesk-toolstate">{found ? "已安装" : "未找到"}</span>
+                {!found && (
+                  <div className="swdesk-toolfix">
+                    {"command" in install ? (
+                      <>
+                        <code>{install.command}</code>
+                        <CopyButton text={install.command} />
+                      </>
+                    ) : (
+                      <span className="swdesk-help">{install.help}</span>
+                    )}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+        <p className="swdesk-recheck" aria-live="polite" hidden={!note}>
+          {note}
+        </p>
+        <div className="swdesk-actions">
+          <Button variant="primary" disabled={checking} onClick={() => void recheck()}>
+            重新检测
+          </Button>
+        </div>
+      </Card>
+    </section>
+  );
+}
+
+/** Copies `text` to the clipboard, and says for a moment whether that worked. */
+function CopyButton({ text }: { text: string }) {
+  const [outcome, setOutcome] = useState<"copied" | "failed" | null>(null);
+
+  useEffect(() => {
+    if (outcome === null) return;
+    const timer = setTimeout(() => setOutcome(null), 1500);
+    return () => clearTimeout(timer);
+  }, [outcome]);
+
+  function copy() {
+    // Written within the click, which is what lets the page write to the clipboard.
+    let written: Promise<void>;
+    try {
+      written = navigator.clipboard.writeText(text);
+    } catch (error) {
+      // A page without the clipboard, as one outside a secure context is.
+      written = Promise.reject(error instanceof Error ? error : new Error(String(error)));
+    }
+    written.then(
+      () => setOutcome("copied"),
+      () => setOutcome("failed"),
+    );
+  }
+
+  return (
+    <Button size="sm" onClick={copy}>
+      {outcome === "copied" ? "已复制" : outcome === "failed" ? "复制失败" : "复制"}
+    </Button>
+  );
 }
 
 /**
