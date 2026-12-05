@@ -367,7 +367,7 @@ describe("a Mac missing a tool the workspace needs", () => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
         await acted(async () => {
-          screen.getByRole("button", { name: "复制" }).element().click();
+          screen.getByRole("button", { name: "复制" }).element().dispatchEvent(new MouseEvent("click", { bubbles: true }));
           await frame();
         });
         expect(label()).toBe(shown);
