@@ -11,19 +11,33 @@ import {
 import {
   checkTools,
   chooseFolder,
+  onRestoreProgress,
   resolveFolder,
+  restoreAll,
   startDispatcher,
   workspaceSnapshot,
   type Project,
+  type RestoreProgress,
+  type RestoreResult,
   type Session,
   type SessionState,
+  type Snapshot,
   type TerminalSize,
   type Tool,
   type ToolState,
 } from "./backend.ts";
 import { checkName, prefilledName } from "./dispatcherName.ts";
-import { FolderIcon, PlusIcon, SearchIcon, SettingsIcon, WorkspaceIcon } from "./icons.tsx";
-import { ancestorsOf, rosterProjects, shownState, stateLabels, workspaceCounts } from "./roster.ts";
+import { CloseIcon, FolderIcon, PlusIcon, SearchIcon, SettingsIcon, WorkspaceIcon } from "./icons.tsx";
+import {
+  failureText,
+  missingToolsReason,
+  noticeText,
+  offlineLabels,
+  offlineReason,
+  progressText,
+  resultText,
+} from "./offline.ts";
+import { ancestorsOf, rosterProjects, sessionKey, shownState, stateLabels, workspaceCounts } from "./roster.ts";
 import { TerminalView } from "./TerminalView.tsx";
 
 /** How often the window asks for the workspace's sessions and their states. */
@@ -36,8 +50,20 @@ export function App() {
   // first snapshot answers, and the card shown then still says what the recheck found.
   const [rechecked, setRechecked] = useState(false);
   // Undefined until the first snapshot arrives, so that a workspace with sessions never flashes the creation card.
-  const [snapshot, setSnapshot] = useState<Session[]>();
+  const [snapshot, setSnapshot] = useState<Snapshot>();
+  // The notice that offers Restore all while an offline session is one it would bring back (session-workspace::US-003/AC-10):
+  // whether it arose as the app opened without its tmux server, and whether the owner dismissed its explanation.
+  const [notice, setNotice] = useState<{ aroseWithoutServer: boolean; dismissed: boolean } | null>(null);
+  const seenSnapshot = useRef(false);
+  // How far Restore all has got while it runs (session-workspace::US-003/AC-07).
+  const [progress, setProgress] = useState<RestoreProgress | null>(null);
+  // The latest result of Restore all, which labels the sessions it left offline until it is chosen again.
+  const [outcome, setOutcome] = useState<RestoreResult | null>(null);
+  // Whether the notice holds that result, until the owner dismisses it.
+  const [resultShown, setResultShown] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
+  // What the session shown last is known by, so that the selection follows it when its id changes.
+  const [shownKey, setShownKey] = useState<string | undefined>(undefined);
   // Whether the owner opened the creation card over the selected session.
   const [creating, setCreating] = useState(false);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
@@ -49,6 +75,11 @@ export function App() {
   // have no state (session-workspace::US-001/AC-08).
   const listable = tools?.some((tool) => tool.tool === "tmux" && tool.found) ?? false;
   const statesKnown = tools?.some((tool) => tool.tool === "claude" && tool.found) ?? false;
+  // The tools Restore all needs that are missing (session-workspace::US-001/AC-08), as the creation card names them.
+  const missingForRestore = (tools ?? [])
+    .filter((tool) => (tool.tool === "claude" || tool.tool === "node") && !tool.found)
+    .map((tool) => toolNames[tool.tool]);
+  const restoreReady = tools !== undefined && missingForRestore.length === 0;
 
   const refresh = useCallback(
     () =>
@@ -77,14 +108,77 @@ export function App() {
     return () => clearInterval(timer);
   }, [listable, refresh]);
 
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    let stopped = false;
+    onRestoreProgress((got) => setProgress((running) => (running ? got : running))).then(
+      (unlisten) => (stopped ? unlisten() : (stop = unlisten)),
+      (error: unknown) => console.error("Listening to Restore all failed:", error),
+    );
+    return () => {
+      stopped = true;
+      stop?.();
+    };
+  }, []);
+
+  // At every refresh: the notice arises once an offline session is one Restore all would bring back, and ends once none
+  // is (session-workspace::US-003/AC-10).
+  const restorable = snapshot && restoreReady ? snapshot.sessions.filter((session) => session.offline?.code === "restorable").length : 0;
+  useEffect(() => {
+    if (!snapshot) return;
+    const first = !seenSnapshot.current;
+    seenSnapshot.current = true;
+    setNotice((was) => {
+      if (restorable === 0) return null;
+      return was ?? { aroseWithoutServer: first && snapshot.serverAbsentAtOpen, dismissed: false };
+    });
+  }, [snapshot, restorable]);
+
+  async function restoreEverything() {
+    // Choosing Restore all ends the notice, and with it the labels of the one before (session-workspace::US-003/AC-07).
+    setNotice(null);
+    setOutcome(null);
+    setResultShown(false);
+    setProgress({ done: 0, total: restorable });
+    try {
+      const result = await restoreAll();
+      setOutcome(result);
+      setResultShown(true);
+    } catch (error) {
+      console.error("Restore all failed:", error);
+    } finally {
+      setProgress(null);
+      void refresh();
+    }
+  }
+
   if (!tools || (listable && !snapshot)) return <Shell roster={null} detail={null} />;
-  const sessions = (listable && snapshot) || [];
+  const sessions = (listable && snapshot?.sessions) || [];
   const stateOf = (session: Session) => (statesKnown ? shownState(session.state) : null);
+  // An offline session's label and reason (session-workspace::US-002/AC-02, session-workspace::US-003/AC-09); after a
+  // Restore all, those of a session it left offline.
+  const offlineOf = (session: Session) => {
+    if (!session.offline) return null;
+    const left = outcome?.left.find((each) => each.id === session.id);
+    const reason =
+      missingForRestore.length > 0
+        ? missingToolsReason(missingForRestore)
+        : left?.failure
+          ? failureText(left.failure)
+          : offlineReason(session.offline);
+    return { label: left ? offlineLabels[left.label] : offlineLabels.offline, reason };
+  };
 
   const projects = rosterProjects(sessions);
-  // The selected session, or the first in the roster when none is selected or the selected one has gone.
-  const active =
-    sessions.find((session) => session.id === selected) ?? projects[0]?.dispatchers[0]?.session ?? null;
+  // The selected session; the one shown before, when its id has changed as it went offline or came back
+  // (session-workspace::US-002/AC-05); or the first in the roster when none is selected or the selected one has gone.
+  const byId = sessions.find((session) => session.id === selected);
+  const followed = byId ? undefined : sessions.find((session) => sessionKey(session, sessions) === shownKey);
+  const active = byId ?? followed ?? projects[0]?.dispatchers[0]?.session ?? null;
+  const activeKey = active ? sessionKey(active, sessions) : undefined;
+  if (activeKey !== shownKey) setShownKey(activeKey);
+  // Selected by its new id, as a tmux server started anew gives its sessions ids an earlier one gave others.
+  if (followed && selected !== null) setSelected(followed.id);
 
   // The card takes the terminal area while the owner creates a dispatcher, and always in a workspace without sessions
   // (session-workspace::US-001/AC-05).
@@ -160,6 +254,7 @@ export function App() {
                     ancestors={ancestorsOf(session, sessions)}
                     session={session}
                     state={stateOf(session)}
+                    offline={offlineOf(session)}
                     selected={!showCard && session.id === active?.id}
                     onSelect={() => {
                       setSelected(session.id);
@@ -174,6 +269,7 @@ export function App() {
                           ancestors={ancestorsOf(worker, sessions)}
                           session={worker}
                           state={stateOf(worker)}
+                          offline={offlineOf(worker)}
                           selected={!showCard && worker.id === active?.id}
                           onSelect={() => {
                             setSelected(worker.id);
@@ -215,8 +311,30 @@ export function App() {
     )
   ) : (
     <>
-      <SessionHeader session={active} ancestors={ancestorsOf(active, sessions)} state={stateOf(active)} />
-      <TerminalView sessionId={active.id} sizeRef={sizeRef} />
+      <SessionHeader
+        session={active}
+        ancestors={ancestorsOf(active, sessions)}
+        state={stateOf(active)}
+        offline={offlineOf(active)}
+        notice={
+          progress ? (
+            <WorkspaceNotice message={progressText(progress)} restoring onRestore={() => undefined} />
+          ) : resultShown && outcome ? (
+            <WorkspaceNotice message={resultText(outcome)} onDismiss={() => setResultShown(false)} />
+          ) : notice ? (
+            <WorkspaceNotice
+              message={notice.dismissed ? null : noticeText(notice.aroseWithoutServer, restorable)}
+              onRestore={() => void restoreEverything()}
+              onDismiss={() => setNotice({ ...notice, dismissed: true })}
+            />
+          ) : null
+        }
+      />
+      {active.offline ? (
+        <OfflineView offline={offlineOf(active)!} />
+      ) : (
+        <TerminalView sessionId={active.id} sizeRef={sizeRef} />
+      )}
     </>
   );
 
@@ -250,14 +368,18 @@ function Shell({ roster, detail }: { roster: ReactNode; detail: ReactNode }) {
   );
 }
 
-function StateDot({ state }: { state: SessionState }) {
+function StateDot({ state }: { state: SessionState | "offline" }) {
   return <span className="swdesk-dot" data-s={state} />;
 }
+
+/** How an offline session is shown: its label and why it is offline. */
+type Offline = { label: string; reason: string };
 
 function SessionRow({
   ancestors,
   session,
   state,
+  offline,
   selected,
   onSelect,
 }: {
@@ -266,29 +388,33 @@ function SessionRow({
   session: Session;
   /** The state the row shows, or null while none is known. */
   state: SessionState | null;
+  /** How the row shows an offline session; null while it runs. */
+  offline: Offline | null;
   selected: boolean;
   onSelect: () => void;
 }) {
   const path = [...ancestors, session.name].join(" / ");
+  const shown = offline ? "offline" : state;
+  const label = offline ? offline.label : state ? stateLabels[state] : null;
   return (
     <button
       type="button"
       className="swdesk-row"
-      data-s={state ?? undefined}
+      data-s={shown ?? undefined}
       title={`${session.name} · ${session.title}`}
       aria-pressed={selected}
-      aria-label={[path, session.title, ...(state ? [stateLabels[state]] : [])].join(" · ")}
+      aria-label={[path, session.title, ...(label ? [label] : [])].join(" · ")}
       onClick={onSelect}
     >
       {/* Without a state the dot's column stays, so that the names line up with those of rows that have one. */}
-      {state ? <StateDot state={state} /> : <span aria-hidden="true" />}
+      {shown ? <StateDot state={shown} /> : <span aria-hidden="true" />}
       <span className="swdesk-rowtext">
         <strong>{session.name}</strong>
         <small>{session.title}</small>
       </span>
-      {state && (
-        <span className="swdesk-pill" data-s={state}>
-          {stateLabels[state]}
+      {shown && (
+        <span className="swdesk-pill" data-s={shown}>
+          {label}
         </span>
       )}
     </button>
@@ -299,12 +425,19 @@ function SessionHeader({
   session,
   ancestors,
   state,
+  offline,
+  notice,
 }: {
   session: Session;
   ancestors: string[];
   /** The state the header shows, or null while none is known. */
   state: SessionState | null;
+  /** How the header shows an offline session; null while it runs. */
+  offline: Offline | null;
+  /** The workspace notice, which shares the header at desktop width (session-workspace::US-003/AC-07). */
+  notice: ReactNode;
 }) {
+  const shown = offline ? "offline" : state;
   return (
     <header className="swdesk-head">
       <div>
@@ -316,13 +449,63 @@ function SessionHeader({
           <span className="swdesk-task">{session.title}</span>
         </div>
       </div>
-      {state && (
-        <span className="swdesk-pill" data-s={state}>
-          <StateDot state={state} />
-          {stateLabels[state]}
+      {notice}
+      {shown && (
+        <span className="swdesk-pill" data-s={shown}>
+          <StateDot state={shown} />
+          {offline ? offline.label : stateLabels[shown as SessionState]}
         </span>
       )}
     </header>
+  );
+}
+
+/**
+ * The workspace notice (session-workspace::US-003/AC-07, AC-10): an explanation, Restore all, and a button that dismisses
+ * the explanation, or the whole notice when it holds a result. Each part is left out where its handler or text is.
+ */
+function WorkspaceNotice({
+  message,
+  restoring = false,
+  onRestore,
+  onDismiss,
+}: {
+  message: string | null;
+  /** Whether Restore all runs, so that it cannot be chosen again. */
+  restoring?: boolean;
+  onRestore?: () => void;
+  onDismiss?: () => void;
+}) {
+  return (
+    <div className="swdesk-banner" role="status">
+      {message !== null && (
+        <span className="swdesk-message" title={message}>
+          {message}
+        </span>
+      )}
+      {onRestore && (
+        <Button variant="primary" size="sm" disabled={restoring} onClick={onRestore}>
+          恢复所有项目
+        </Button>
+      )}
+      {onDismiss && message !== null && (
+        <Button variant="ghost" size="icon-sm" className="swdesk-x" aria-label="关闭提示" title="关闭提示" onClick={onDismiss}>
+          <CloseIcon size={14} />
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** An offline selection: its label and its reason in place of the terminal; it takes no input (session-workspace::US-002/AC-04). */
+function OfflineView({ offline }: { offline: Offline }) {
+  return (
+    <section className="swdesk-terminal" aria-label="离线会话">
+      <div className="swdesk-offline">
+        <strong>{offline.label}</strong>
+        <span>{offline.reason}</span>
+      </div>
+    </section>
   );
 }
 
@@ -479,8 +662,12 @@ function CreateCard({
   const [starting, setStarting] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const nameField = useRef<HTMLInputElement>(null);
+  // The names of the project's dispatchers, running or offline; a worker's slot name is not a dispatcher name
+  // (session-workspace::US-001/AC-03).
   const taken = (project: Project) =>
-    sessions.filter((session) => session.projectKey === project.key).map((session) => session.name);
+    sessions
+      .filter((session) => session.kind === "dispatcher" && session.projectKey === project.key)
+      .map((session) => session.name);
   const checked = folder ? checkName(name, folder.project.name, taken(folder.project)) : checkName(name, "", []);
   // The roster's projects, which decide the project a folder is placed in (session-workspace::REQ-001/AC-03).
   const roster = [...new Set(sessions.map((session) => `${session.projectKey}\t${session.project}`))].sort().join("\n");

@@ -69,7 +69,7 @@ The file in which the plugin's mod in a dispatcher session states, for each slot
 _Avoid_: pool state (a slot's state is what `status` finds now), snapshot
 
 **Workspace**:
-The sessions that the desktop app hosts in its tmux server, grouped by project, and the window that shows them. It is not a pool: the Terminal-window sessions of the plugin's server are never part of it.
+The projects, with the dispatcher sessions and slots under them, that the desktop app hosts in its tmux server or has saved in order to restore them, and the window that shows them. It is not a pool: the Terminal-window sessions of the plugin's server are never part of it.
 _Avoid_: pool (the plugin's sessions of one directory), session list
 
 **Project**:

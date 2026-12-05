@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   assertClaudeFound,
+  assertNodeFound,
   frontmostFailure,
   leftoverFailure,
   ownerServerFailure,
@@ -156,5 +157,39 @@ describe("the claude a run's app finds", () => {
   it("lets a run that hid the stand-in go on when the app would find no claude", () => {
     const { env } = directories();
     expect(() => assertClaudeFound(userInfo().shell!, env("/usr/bin:/bin"), null)).not.toThrow();
+  });
+});
+
+describe("the node a run's app finds", () => {
+  let root: string | undefined;
+  afterEach(() => {
+    if (root !== undefined) rmSync(root, { recursive: true, force: true });
+  });
+
+  /** A run's home and two directories each holding a `node`: the run's own and another. */
+  function directories() {
+    root = mkdtempSync(join(tmpdir(), "sw-e2e-guard-"));
+    const home = join(root, "home");
+    const ownDir = join(root, "own");
+    const otherDir = join(root, "other");
+    for (const dir of [home, ownDir, otherDir]) mkdirSync(dir);
+    for (const dir of [ownDir, otherDir]) {
+      writeFileSync(join(dir, "node"), "#!/bin/sh\nexit 0\n");
+      chmodSync(join(dir, "node"), 0o755);
+    }
+    const env = { HOME: home, PATH: `${ownDir}:/usr/bin:/bin`, USER: userInfo().username, TMPDIR: tmpdir() };
+    return { home, own: join(ownDir, "node"), other: join(otherDir, "node"), ownDir, otherDir, env };
+  }
+
+  it("refuses the run when the owner's login shell puts another node before the run's own", () => {
+    const { home, own, other, otherDir, env } = directories();
+    for (const profile of [".zprofile", ".bash_profile"]) writeFileSync(join(home, profile), `export PATH='${otherDir}':"$PATH"\n`);
+    expect(() => assertNodeFound(userInfo().shell!, env, own)).toThrow(`The app would run ${other} instead of the run's own ${own}.`);
+  });
+
+  it("lets the run start when its own node is found first", () => {
+    const { home, own, ownDir, env } = directories();
+    for (const profile of [".zprofile", ".bash_profile"]) writeFileSync(join(home, profile), `export PATH='${ownDir}':"$PATH"\n`);
+    expect(() => assertNodeFound(userInfo().shell!, env, own)).not.toThrow();
   });
 });

@@ -9,11 +9,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use std::sync::Arc;
+
 use session_workspace::dispatcher::Workspace;
 use session_workspace::plugin::PluginCopy;
 use session_workspace::status::Agents;
 use session_workspace::tmux::Tmux;
 use session_workspace::transcript::Transcripts;
+use session_workspace::workspace_file::WorkspaceFile;
 
 /// A projects folder like `~/.claude/projects`, with one folder per working directory, holding conversation
 /// `session`'s transcript of `records`, one per line.
@@ -94,7 +97,8 @@ pub fn no_sessions() -> Agents {
 }
 
 /// A workspace on a tmux server of its own, which is shut down when the test ends. Its copy of the plugin is the folder
-/// `plugin-copy`, and the owner's user settings are `settings.json`, which is missing until a test writes it.
+/// `plugin-copy`, the owner's user settings are `settings.json`, which is missing until a test writes it, and its state
+/// folder, which holds the workspace file, is `state`.
 pub struct TestWorkspace {
     pub workspace: Workspace,
     pub tmux: Tmux,
@@ -102,6 +106,7 @@ pub struct TestWorkspace {
     pub socket: String,
     pub dir: tempfile::TempDir,
     pub plugin: PluginCopy,
+    pub saved: Arc<WorkspaceFile>,
 }
 
 impl TestWorkspace {
@@ -133,12 +138,14 @@ impl TestWorkspace {
             user_settings: dir.path().join("settings.json"),
         };
         fs::create_dir(&plugin.dir).unwrap();
+        let saved = Arc::new(WorkspaceFile::new(&dir.path().join("state")));
         let workspace = Workspace::new(
             tmux.clone(),
             bin.join("login-shell"),
             bin.join("claude"),
             PathBuf::from(GIT),
             plugin.clone(),
+            Arc::clone(&saved),
         );
         TestWorkspace {
             workspace,
@@ -147,10 +154,11 @@ impl TestWorkspace {
             socket,
             dir,
             plugin,
+            saved,
         }
     }
 
-    /// A workspace on the same server, as the app has after it is opened again.
+    /// A workspace on the same server and with the same workspace file, as the app has after it is opened again.
     pub fn reopened(&self) -> Workspace {
         let bin = self.dir.path().join("bin");
         Workspace::new(
@@ -159,6 +167,7 @@ impl TestWorkspace {
             bin.join("claude"),
             PathBuf::from(GIT),
             self.plugin.clone(),
+            Arc::new(WorkspaceFile::new(&self.dir.path().join("state"))),
         )
     }
 

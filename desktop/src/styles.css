@@ -42,6 +42,16 @@
   --edge: #35333c;
   --term-shadow: rgba(30, 20, 50, 0.45);
   --output: #e9e7ee;
+  --dim: #928e9c;
+  --offline-ring: #aaa5b1;
+  --offline-mark: #6a6674;
+  --wash: #ece5f4;
+  --notice-line: #d9cde8;
+  --notice-ink: #4a3962;
+  --notice-x: #7a6a90;
+  --notice-x-hover: #dccfeb;
+  --notice-float: #f6f1fb;
+  --notice-shadow: rgba(0, 0, 0, 0.55);
   --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
 
@@ -101,6 +111,9 @@
 
 .swdesk-row { width: 100%; min-width: 0; display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: center; gap: 0 9px; padding: 6px 8px 6px 9px; border: 0; border-radius: 7px; background: transparent; color: var(--ink); text-align: left; cursor: pointer; }
 .swdesk-row:hover { background: var(--hover); }
+/* An offline session's row is muted; selecting it still marks its name (session-workspace::US-002/AC-02). */
+.swdesk-row[data-s="offline"] strong { color: var(--muted); }
+.swdesk-row[data-s="offline"] small { color: var(--faint); }
 .swdesk-row[aria-pressed="true"] { background: var(--card); box-shadow: 0 0 0 1px var(--line), 0 1px 2px var(--lift-soft); }
 .swdesk-row[aria-pressed="true"] strong { color: var(--purple-deep); }
 .swdesk-rowtext { min-width: 0; display: grid; }
@@ -112,6 +125,8 @@
 .swdesk-dot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--idle-ring); background: transparent; }
 .swdesk-dot[data-s="busy"] { border-color: var(--green); background: var(--green); animation: swdesk-pulse 1.8s ease-out infinite; }
 .swdesk-dot[data-s="waiting"] { border-color: var(--amber-dot); background: var(--amber-dot); }
+/* An offline session has a dotted hollow dot. */
+.swdesk-dot[data-s="offline"] { border-style: dotted; border-color: var(--offline-ring); }
 @keyframes swdesk-pulse { 0% { box-shadow: 0 0 0 0 var(--green-pulse); } 100% { box-shadow: 0 0 0 6px var(--green-pulse-end); } }
 @media (prefers-reduced-motion: reduce) { .swdesk-dot { animation: none !important; } }
 
@@ -124,19 +139,31 @@
 
 /* ---------- Detail ---------- */
 .swdesk-content { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 16px clamp(12px, 2vw, 26px) 18px; }
-.swdesk-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.swdesk-head { position: relative; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 .swdesk-head > div:first-child { min-width: 0; flex: 0 0 auto; max-width: 60%; }
 .swdesk-kicker { font: 11.5px/1.5 var(--mono); color: var(--faint); overflow-wrap: anywhere; }
 .swdesk-titleline { display: flex; align-items: baseline; gap: 4px 12px; flex-wrap: wrap; margin-top: 1px; }
 .swdesk-head h2 { font: 650 21px/1.3 var(--mono); letter-spacing: -0.02em; overflow-wrap: anywhere; }
 .swdesk-task { font-size: 14px; color: var(--muted); }
 .swdesk-head .swdesk-pill { flex: none; font-size: 12px; padding: 3px 11px 3px 9px; }
+/* The workspace notice shares the detail header at desktop width (session-workspace::US-003/AC-07). Its dismiss button
+   is the kit's 22 px ghost icon button, in the notice's colours. */
+.swdesk-banner { flex: 0 1 auto; min-width: 0; margin-left: auto; display: flex; align-items: center; gap: 10px; padding: 4px 5px 4px 12px; border: 1px solid var(--notice-line); border-radius: 9px; background: var(--wash); color: var(--notice-ink); font-size: 13px; animation: swdesk-drop 0.2s ease-out; }
+.swdesk-message { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.swdesk-x { flex: none; color: var(--notice-x); }
+.swdesk-x:hover { background: var(--notice-x-hover); color: var(--notice-ink); }
+@keyframes swdesk-drop { from { opacity: 0; transform: translateY(-4px); } }
+@media (prefers-reduced-motion: reduce) { .swdesk-banner { animation: none; } }
 
 .swdesk-terminal { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--term); border-radius: 12px; overflow: hidden; box-shadow: 0 0 0 1px var(--edge), 0 10px 28px -14px var(--term-shadow); }
 .swdesk-screen { flex: 1; min-height: 0; padding: 14px 16px 10px; }
 /* xterm's fit takes the rows and columns from the height and width of the element it is opened in, padding included,
    so that element has none of its own and the padding is on the one around it. */
 .swdesk-xterm { height: 100%; }
+/* An offline selection: its label and its reason where the terminal would be (session-workspace::US-002/AC-04). */
+.swdesk-offline { flex: 1; display: grid; place-content: center; justify-items: center; gap: 10px; padding: 20px; text-align: center; color: var(--dim); font: 13px/1.6 var(--sans); }
+.swdesk-offline::before { content: ""; width: 34px; height: 34px; border-radius: 50%; border: 1.5px dotted var(--offline-mark); }
+.swdesk-offline strong { color: var(--output); font-size: 14px; font-weight: 600; }
 
 /* ---------- Creation card ---------- */
 .swdesk-create { flex: 1; min-height: 0; overflow: auto; display: grid; place-items: center; padding: 24px 16px; border: 1px dashed var(--dash); border-radius: 12px; background: var(--side); }
@@ -180,6 +207,9 @@
   .swdesk-content { padding: 12px 10px; gap: 10px; }
   .swdesk-head h2 { font-size: 17px; }
   .swdesk-head > div:first-child { flex: 1 1 auto; max-width: none; }
+  /* The notice overlays the top of the terminal (session-workspace::US-003/AC-07). */
+  .swdesk-banner { position: absolute; z-index: 2; top: calc(100% + 18px); left: 8px; right: 8px; background: var(--notice-float); box-shadow: 0 8px 24px -6px var(--notice-shadow); }
+  .swdesk-message { white-space: normal; }
   .swdesk-screen { padding: 10px 10px 6px; }
   .swdesk-create { padding: 12px 8px; }
   .swdesk-card { padding: 16px; }

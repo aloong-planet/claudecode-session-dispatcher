@@ -2,11 +2,16 @@
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::SystemTime;
 
+use crate::offline::Reason;
 use crate::plugin::PluginCopy;
 use crate::project::{Placement, place, resolve_project};
+use crate::restore::Failure;
 use crate::status::Agents;
 use crate::tmux::Tmux;
+use crate::workspace_file::{Saved, WorkspaceFile};
 
 /// tmux user options holding what the app knows about a session.
 const PROJECT: &str = "@sw-project";
@@ -63,6 +68,7 @@ pub struct Workspace {
     claude: PathBuf,
     git: PathBuf,
     plugin: PluginCopy,
+    saved: Arc<WorkspaceFile>,
 }
 
 impl Workspace {
@@ -72,6 +78,7 @@ impl Workspace {
         claude: PathBuf,
         git: PathBuf,
         plugin: PluginCopy,
+        saved: Arc<WorkspaceFile>,
     ) -> Workspace {
         Workspace {
             tmux,
@@ -79,46 +86,91 @@ impl Workspace {
             claude,
             git,
             plugin,
+            saved,
         }
     }
 
-    /// Where a dispatcher started in `folder` would go on the roster of the running dispatchers.
+    /// Where a dispatcher started in `folder` would go on the roster: among the projects of the workspace file, once
+    /// the running dispatchers are recorded in it.
     pub fn place(&self, folder: &Path) -> Result<Placement, String> {
-        Ok(self.place_among(folder, &dispatchers(&self.tmux)?))
+        let saved = self
+            .saved
+            .record(&dispatchers(&self.tmux)?, |_| None, SystemTime::now());
+        Ok(self.place_among(folder, &saved))
     }
 
-    fn place_among(&self, folder: &Path, running: &[Dispatcher]) -> Placement {
-        let roster: Vec<(PathBuf, String)> = running
+    fn place_among(&self, folder: &Path, saved: &Saved) -> Placement {
+        let roster: Vec<(PathBuf, String)> = saved
+            .projects
             .iter()
-            .map(|dispatcher| (dispatcher.project_key.clone(), dispatcher.project.clone()))
+            .map(|project| (project.key.clone(), project.name.clone()))
             .collect();
         place(resolve_project(&self.git, folder), &roster)
     }
 
-    /// Starts a dispatcher named `name` in `folder` and returns its id. A name another dispatcher of the same project
-    /// has is refused before anything starts (session-workspace::US-001/AC-03), and so is a session name that a session
-    /// of `listed`, the sessions Claude Code lists, answers to (session-workspace::REQ-002/AC-05).
+    /// Starts a dispatcher named `name` in `folder`, records it in the workspace file and returns its id. A name another
+    /// dispatcher of the same project has, running or offline, is refused before anything starts
+    /// (session-workspace::US-001/AC-03), and so is a session name that a session of `listed`, the sessions Claude Code
+    /// lists, answers to (session-workspace::REQ-002/AC-05).
     pub fn start_dispatcher(
         &self,
         folder: &Path,
         name: &str,
         listed: &Agents,
     ) -> Result<String, String> {
-        let running = dispatchers(&self.tmux)?;
-        let project = self.place_among(folder, &running).project;
-        if running
-            .iter()
-            .any(|dispatcher| dispatcher.project_key == project.key && dispatcher.name == name)
-        {
+        let conversation =
+            |dispatcher: &Dispatcher| Some(listed.by_pid(dispatcher.pid?)?.session_id);
+        let saved = self
+            .saved
+            .record(&dispatchers(&self.tmux)?, conversation, SystemTime::now());
+        let project = self.place_among(folder, &saved).project;
+        if saved.dispatcher(&project.key, name).is_some() {
             return Err(format!("{} 已有名为 {name} 的主会话。", project.name));
         }
-        // session-workspace::REQ-002/AC-03
         let session_name = format!("{}.{name}", project.name);
         if let Some((pid, cwd)) = listed.live_named(&session_name) {
             return Err(format!(
                 "已有会话使用名称 {session_name}（进程 {pid}，在 {cwd}）。"
             ));
         }
+        self.launch(folder, &project.name, &project.key, name, None)
+    }
+
+    /// Starts the offline dispatcher `name` of the project `project`, whose key is `key`, in its folder `folder`,
+    /// resuming its conversation `conversation`, as a dispatcher is started (docs/specs/session-workspace.md, "Judging
+    /// and restoring workers"), and returns its id. As at a start, a session name that a session of `listed` answers to
+    /// is refused before anything starts (session-workspace::REQ-002/AC-05): Restore all judged the dispatcher when it
+    /// began, and the groups before it may have taken minutes since.
+    pub fn restore_dispatcher(
+        &self,
+        (project, key): (&str, &Path),
+        name: &str,
+        folder: &Path,
+        conversation: &str,
+        listed: &Agents,
+    ) -> Result<String, Failure> {
+        let session_name = format!("{project}.{name}");
+        if listed.live_named(&session_name).is_some() {
+            return Err(Failure::Refused {
+                reason: Reason::NameTaken { session_name },
+            });
+        }
+        self.launch(folder, project, key, name, Some(conversation))
+            .map_err(|text| Failure::Error { text })
+    }
+
+    /// Starts the dispatcher `name` of the project `project` in `folder` in a new tmux session, resuming `resume` where
+    /// it is given, records it in the workspace file and returns its id.
+    fn launch(
+        &self,
+        folder: &Path,
+        project: &str,
+        key: &Path,
+        name: &str,
+        resume: Option<&str>,
+    ) -> Result<String, String> {
+        // session-workspace::REQ-002/AC-03
+        let session_name = format!("{project}.{name}");
         let mut command: Vec<OsString> = vec![
             // Through the owner's login shell, so that Claude Code sees the environment a Terminal window would give it;
             // the shell then replaces itself with Claude Code.
@@ -131,11 +183,14 @@ impl Workspace {
             "-n".into(),
             session_name.clone().into(),
         ];
+        if let Some(conversation) = resume {
+            command.extend(["--resume".into(), conversation.into()]);
+        }
         // No model and no permission mode, so that the owner's own defaults apply (session-workspace::US-001/AC-04).
         command.extend(self.plugin.arguments());
-        let key = project.key.to_string_lossy();
+        let key = key.to_string_lossy();
         let folder_text = folder.to_string_lossy();
-        self.tmux.new_session(
+        let id = self.tmux.new_session(
             folder,
             &[
                 (SESSION_NAME, OsStr::new(&session_name)),
@@ -143,13 +198,18 @@ impl Workspace {
                 (TMUX_SOCKET, OsStr::new(self.tmux.socket())),
             ],
             &[
-                (PROJECT, &project.name),
+                (PROJECT, project),
                 (PROJECT_KEY, &key),
                 (DISPATCHER, name),
                 (FOLDER, &folder_text),
             ],
             &command,
-        )
+        )?;
+        // The dispatcher is recorded at once, so that it is on the roster even if it ends before the next refresh.
+        if let Ok(running) = dispatchers(&self.tmux) {
+            self.saved.record(&running, |_| None, SystemTime::now());
+        }
+        Ok(id)
     }
 }
 

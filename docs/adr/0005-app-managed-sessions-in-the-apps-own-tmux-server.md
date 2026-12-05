@@ -22,7 +22,7 @@ We adopt option 1: app-managed sessions run in one tmux server under the socket 
 - Positive: app-managed sessions keep running when the app quits or crashes, and the app finds them again in the same server.
 - Positive: the owner's own tmux sessions and configuration are neither read nor changed, and `tmux -L session-dispatcher attach` in a Terminal window reaches the app's sessions without the app.
 - Negative: tmux is a dependency the Mac may lack; while it is missing no session can start ([session-workspace::US-001/AC-02](../specs/session-workspace.md)).
-- Negative: the server does not outlive a host restart, so after one the sessions come back only from the saved roster ([session-workspace::US-003/AC-02](../specs/session-workspace.md)); a session host of the app's own shares this.
+- Negative: the server does not outlive a host restart, so after one the sessions come back only from the saved workspace ([session-workspace::US-003/AC-02](../specs/session-workspace.md)); a session host of the app's own shares this.
 - Negative: anyone who stops that server, for example with `tmux -L session-dispatcher kill-server`, ends every app-managed session at once, and the app then shows them gone.
 - Neutral: the window shows one session at a time; a second session on screen would need a second tmux client.
 

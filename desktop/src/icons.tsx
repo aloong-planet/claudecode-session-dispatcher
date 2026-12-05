@@ -81,3 +81,13 @@ export function PlusIcon({ size }: IconProps) {
     </Icon>
   );
 }
+
+/** Lucide `x`. */
+export function CloseIcon({ size }: IconProps) {
+  return (
+    <Icon size={size}>
+      <path d="M18 6 6 18" />
+      <path d="m6 6 12 12" />
+    </Icon>
+  );
+}

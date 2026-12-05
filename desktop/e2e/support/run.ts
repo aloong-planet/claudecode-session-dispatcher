@@ -31,6 +31,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   assertClaudeFound,
+  assertNodeFound,
   frontmostFailure,
   leftoverFailure,
   ownerServer,
@@ -145,7 +146,11 @@ export class Run {
       const standIn = join(import.meta.dirname, "stand-in-claude.ts");
       writeFileSync(claude, `#!/bin/sh\nexec ${quoted(process.execPath)} ${quoted(standIn)} ${quoted(join(root, "scenario.json"))} "$@"\n`);
       chmodSync(claude, 0o755);
+      // A login shell puts the system's directories, where another node may be, before the run's; the run's home has
+      // the profiles that put its own first again.
+      for (const profile of [".zprofile", ".bash_profile"]) writeFileSync(join(home, profile), `export PATH=${quoted(bin)}:"$PATH"\n`);
       assertClaudeFound(shell, env, claude);
+      assertNodeFound(shell, env, join(bin, "node"));
 
       const ownerBefore = ownerServer();
       const sampler = (ending.sampler = Sampler.start());
@@ -224,6 +229,17 @@ export class Run {
     return files
       .map((file) => JSON.parse(readFileSync(join(registry, file), "utf8")) as { name: string; pid: number })
       .map(({ name, pid }) => `${name} ${pid}`)
+      .sort();
+  }
+
+  /** Each session the stand-in `claude` was started for with `--resume`, ended or not, as `<name> <session id>`. */
+  sessionsResumed(): string[] {
+    const registry = join(this.root, "registry");
+    const files = existsSync(registry) ? readdirSync(registry) : [];
+    return files
+      .map((file) => JSON.parse(readFileSync(join(registry, file), "utf8")) as { name: string; sessionId: string; resumed: boolean })
+      .filter(({ resumed }) => resumed)
+      .map(({ name, sessionId }) => `${name} ${sessionId}`)
       .sort();
   }
 

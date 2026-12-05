@@ -7,7 +7,17 @@ import { open } from "@tauri-apps/plugin-dialog";
 
 export type SessionState = "idle" | "busy" | "waiting";
 
-/** A session the app's tmux server runs, as `workspace_snapshot` lists it. */
+/** Why an offline session is offline, and so whether Restore all would bring it back (session-workspace::US-003/AC-09). */
+export type OfflineReason =
+  | { code: "emptySlot" }
+  | { code: "noConversation" }
+  | { code: "nameTaken"; sessionName: string }
+  | { code: "conversationHeld" }
+  | { code: "noTranscript" }
+  | { code: "dispatcherNotRestorable" }
+  | { code: "restorable" };
+
+/** A session of the workspace, running in the app's tmux server or offline, as `workspace_snapshot` lists it. */
 export interface Session {
   id: string;
   /** A dispatcher, or a worker that a dispatcher's pool opened. */
@@ -20,12 +30,46 @@ export interface Session {
   /** The dispatcher's name, or the worker's slot name. */
   name: string;
   folder: string;
-  /** When tmux created the session, in seconds. */
+  /** When tmux created the session, in seconds; 0 for an offline one. */
   created: number;
   /** Absent while Claude Code does not list the session. */
   state: SessionState | null;
   /** A worker's task name; otherwise the latest prompt of the session's conversation, or its folder's name. */
   title: string;
+  /** Why the session is offline; null while a tmux session of the app's server runs it (session-workspace::US-003/AC-08). */
+  offline: OfflineReason | null;
+}
+
+/** The workspace as `workspace_snapshot` gives it. */
+export interface Snapshot {
+  /** The dispatchers in the order the app first started or found them, each followed by its workers. */
+  sessions: Session[];
+  /** Whether the app's tmux server was not running when the app first listed the workspace. */
+  serverAbsentAtOpen: boolean;
+}
+
+/** Why Restore all did not bring back a session it set out to. */
+export type RestoreFailure =
+  | { code: "deferred" }
+  | { code: "refused"; reason: OfflineReason }
+  | { code: "notReady" }
+  | { code: "error"; text: string };
+
+/** The result of Restore all, over the sessions that were offline when it was chosen (session-workspace::US-003/AC-07). */
+export interface RestoreResult {
+  dispatchersRestored: number;
+  workersRestored: number;
+  skipped: number;
+  missing: number;
+  failed: number;
+  /** Each of those sessions still offline, with its label and, where Restore all set out to bring it back, why it did not. */
+  left: { id: string; label: "skipped" | "failed"; failure: RestoreFailure | null }[];
+}
+
+/** How far Restore all has got: the sessions it has finished with, of those it set out to bring back. */
+export interface RestoreProgress {
+  done: number;
+  total: number;
 }
 
 /** The project a chosen folder belongs to, as the roster would place a dispatcher started there. */
@@ -60,8 +104,18 @@ export function checkTools(): Promise<ToolState[]> {
   return invoke<ToolState[]>("check_tools");
 }
 
-export function workspaceSnapshot(): Promise<Session[]> {
-  return invoke<Session[]>("workspace_snapshot");
+export function workspaceSnapshot(): Promise<Snapshot> {
+  return invoke<Snapshot>("workspace_snapshot");
+}
+
+/** Brings back the offline sessions Restore all would, and resolves to its result. */
+export function restoreAll(): Promise<RestoreResult> {
+  return invoke<RestoreResult>("restore_all");
+}
+
+/** Calls `handler` each time Restore all has got further, until the returned function is called. */
+export function onRestoreProgress(handler: (progress: RestoreProgress) => void): Promise<UnlistenFn> {
+  return listen<RestoreProgress>("restore-progress", (event) => handler(event.payload));
 }
 
 /** The folder the owner chooses in the macOS folder picker, or null when they cancel it. */
