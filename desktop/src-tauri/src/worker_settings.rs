@@ -104,7 +104,7 @@ impl WorkerSettingsFile {
     }
 
     /// Writes `values` in place of the file, whole, so that the server never reads half of it. A file the server
-    /// refuses is first renamed `worker-settings.json.unreadable-<now>` beside it, and that name is returned. Values
+    /// refuses ends up renamed `worker-settings.json.unreadable-<now>` beside it, and that name is returned. Values
     /// claude-session-pool::CON-003 does not allow are refused, and nothing is written. A save that fails errs with the
     /// error's own text and leaves the file, an unusable one included, with its name and content.
     pub fn save(&self, values: &WorkerSettings, now: SystemTime) -> Result<Option<String>, String> {
@@ -129,25 +129,43 @@ impl WorkerSettingsFile {
             let _ = std::fs::remove_file(&partial);
             return Err(error.to_string());
         }
+        // An unusable file gets its new name beside the old one while the old still holds the path: the server reads
+        // a path with no file as the defaults of claude-session-pool::REQ-009/AC-01, which would start a worker the
+        // owner's file refuses. A folder cannot be given a second name, so it is renamed, and for a moment no file
+        // is there. A file already holding the new name fails the save; it is not written over.
         let aside = match self.read() {
             Read::Unusable { .. } => {
                 let name = format!("{NAME}.unreadable-{}", utc_stamp(now));
-                if let Err(error) = std::fs::rename(&self.path, self.path.with_file_name(&name)) {
+                let to = self.path.with_file_name(&name);
+                let linked =
+                    !std::fs::symlink_metadata(&self.path).is_ok_and(|found| found.is_dir());
+                let named = if linked {
+                    std::fs::hard_link(&self.path, &to)
+                } else {
+                    std::fs::rename(&self.path, &to)
+                };
+                if let Err(error) = named {
                     let _ = std::fs::remove_file(&partial);
                     return Err(error.to_string());
                 }
-                Some(name)
+                Some((name, linked))
             }
             Read::Missing | Read::Usable { .. } => None,
         };
         if let Err(error) = std::fs::rename(&partial, &self.path) {
             let _ = std::fs::remove_file(&partial);
-            if let Some(name) = &aside {
-                let _ = std::fs::rename(self.path.with_file_name(name), &self.path);
+            match &aside {
+                Some((name, true)) => {
+                    let _ = std::fs::remove_file(self.path.with_file_name(name));
+                }
+                Some((name, false)) => {
+                    let _ = std::fs::rename(self.path.with_file_name(name), &self.path);
+                }
+                None => {}
             }
             return Err(error.to_string());
         }
-        Ok(aside)
+        Ok(aside.map(|(name, _)| name))
     }
 }
 

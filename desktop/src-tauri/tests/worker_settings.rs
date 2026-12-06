@@ -3,12 +3,18 @@
 //!
 //! The file the app writes is read by the plugin's server in the end-to-end suite (desktop/e2e/session-workspace.e2e.ts).
 //!
-//! Gap: a save whose rename fails after the file was written beside it is not driven; a folder that refuses the rename
-//! refuses the write before it. The save into a folder the app cannot write assumes a run that is not root.
+//! Gaps:
+//! - A save whose last rename fails, after the new file was written beside it, is not driven: a folder that refuses
+//!   the rename refuses the write before it.
+//! - The save into a folder the app cannot write assumes a run that is not root.
+//! - A folder standing at the file's path is renamed aside, not linked, so for a moment no file is there; no test
+//!   reads during that moment.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::sync::Barrier;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use session_workspace::worker_settings::{Problem, Read, WorkerSettings, WorkerSettingsFile};
@@ -73,17 +79,19 @@ fn a_file_the_server_refuses_is_unusable_for_the_first_reason_the_server_finds()
             value: value.into(),
         })
     };
-    let cases: [(&str, Vec<u8>, Read); 12] = [
+    let cases: [(&str, Vec<u8>, Read); 13] = [
         ("not JSON", b"{".to_vec(), unusable(Problem::NotJson)),
         ("an array", b"[]".to_vec(), unusable(Problem::NotObject)),
         ("version 2", br#"{"version":2,"model":"opus","effort":"auto","permissionMode":"auto"}"#.to_vec(), unusable(Problem::Version)),
         ("no version", br#"{"model":"opus","effort":"auto","permissionMode":"auto"}"#.to_vec(), unusable(Problem::Version)),
         ("the version as a text", br#"{"version":"1","model":"opus","effort":"auto","permissionMode":"auto"}"#.to_vec(), unusable(Problem::Version)),
-        ("no model", br#"{"version":1,"effort":"auto","permissionMode":"auto"}"#.to_vec(), unusable(Problem::NotText { key: "model" })),
+        // The first of model, effort and permissionMode is named, for each reason.
+        ("nothing but the version", br#"{"version":1}"#.to_vec(), unusable(Problem::NotText { key: "model" })),
+        ("a model, and no effort or permission mode", br#"{"version":1,"model":"opus"}"#.to_vec(), unusable(Problem::NotText { key: "effort" })),
         // Every value is checked to be a text before any is checked to be allowed.
         ("a number for the effort, and a model not allowed", br#"{"version":1,"model":"x y","effort":5,"permissionMode":"auto"}"#.to_vec(), unusable(Problem::NotText { key: "effort" })),
-        ("a model with a space", br#"{"version":1,"model":"bad model","effort":"auto","permissionMode":"auto"}"#.to_vec(), not_allowed("model", "bad model")),
-        ("an effort not allowed", br#"{"version":1,"model":"opus","effort":"huge","permissionMode":"auto"}"#.to_vec(), not_allowed("effort", "huge")),
+        ("a model with a space, and an effort and a permission mode not allowed", br#"{"version":1,"model":"bad model","effort":"huge","permissionMode":"bypassPermissions"}"#.to_vec(), not_allowed("model", "bad model")),
+        ("an effort and a permission mode not allowed", br#"{"version":1,"model":"opus","effort":"huge","permissionMode":"bypassPermissions"}"#.to_vec(), not_allowed("effort", "huge")),
         ("bypassPermissions", br#"{"version":1,"model":"opus","effort":"auto","permissionMode":"bypassPermissions"}"#.to_vec(), not_allowed("permissionMode", "bypassPermissions")),
         // The server decodes the file replacing such a byte, which no model allows.
         ("a byte that is not UTF-8 in the model", b"{\"version\":1,\"model\":\"op\xffus\",\"effort\":\"auto\",\"permissionMode\":\"auto\"}".to_vec(), not_allowed("model", "op\u{fffd}us")),
@@ -97,6 +105,31 @@ fn a_file_the_server_refuses_is_unusable_for_the_first_reason_the_server_finds()
             expected,
             "{name}"
         );
+    }
+}
+
+// claude-session-pool::CON-003/AC-07, claude-session-pool::CON-003/AC-03; session-workspace::US-004/AC-04, AC-05
+#[test]
+fn every_effort_and_permission_mode_the_server_allows_is_usable() {
+    let efforts = ["auto", "low", "medium", "high", "xhigh", "max"];
+    let permission_modes = ["auto", "acceptEdits", "default", "plan", "dontAsk"];
+    for effort in efforts {
+        for permission_mode in permission_modes {
+            let state = tempfile::tempdir().unwrap();
+            write(
+                state.path(),
+                format!(
+                    r#"{{"version":1,"model":"opus","effort":"{effort}","permissionMode":"{permission_mode}"}}"#
+                ),
+            );
+            assert_eq!(
+                WorkerSettingsFile::new(state.path()).read(),
+                Read::Usable {
+                    values: settings("opus", effort, permission_mode)
+                },
+                "{effort} {permission_mode}"
+            );
+        }
     }
 }
 
@@ -158,8 +191,7 @@ fn a_save_without_a_file_or_its_folder_writes_the_file_in_its_form() {
     );
 }
 
-// session-workspace::US-004/AC-06; the failure-mode row "The server opens a worker session while the app saves the
-// worker settings file"
+// session-workspace::US-004/AC-06
 #[test]
 fn a_save_over_a_usable_file_replaces_it_and_leaves_nothing_beside_it() {
     let state = tempfile::tempdir().unwrap();
@@ -218,6 +250,91 @@ fn a_save_over_an_unusable_file_renames_it_aside_and_names_it() {
     );
 }
 
+// The failure-mode row "The server opens a worker session while the app saves the worker settings file"
+#[test]
+fn a_reader_during_saves_finds_the_old_file_or_the_new_one_whole() {
+    let new = settings("sonnet", "max", "default");
+    for old in [
+        r#"{"version":1,"model":"opus","effort":"auto","permissionMode":"plan"}"#,
+        r#"{"version":1,"model":"opus","effort":"huge","permissionMode":"auto"}"#,
+    ] {
+        let state = tempfile::tempdir().unwrap();
+        write(state.path(), old);
+        let file = WorkerSettingsFile::new(state.path());
+        let before = file.read();
+        let after = Read::Usable {
+            values: new.clone(),
+        };
+        let (start, stop) = (Barrier::new(2), AtomicBool::new(false));
+        let (reads, strays) = std::thread::scope(|scope| {
+            let reader = scope.spawn(|| {
+                let (mut reads, mut strays) = (0, Vec::new());
+                start.wait();
+                while !stop.load(Ordering::Relaxed) {
+                    let read = file.read();
+                    if read != before && read != after {
+                        strays.push(read);
+                    }
+                    reads += 1;
+                }
+                (reads, strays)
+            });
+            start.wait();
+            for i in 0..1000 {
+                // The old file is put back whole, as a save puts its file, so that the reader sees only what saves do.
+                let back = state.path().join("old.partial");
+                fs::write(&back, old).unwrap();
+                fs::rename(&back, state.path().join("worker-settings.json")).unwrap();
+                file.save(&new, now() + Duration::from_secs(i)).unwrap();
+            }
+            stop.store(true, Ordering::Relaxed);
+            reader.join().unwrap()
+        });
+        assert!(reads > 0, "{old}");
+        assert_eq!(
+            strays.len(),
+            0,
+            "{old}: {reads} reads, the first strays {:?}",
+            &strays[..strays.len().min(3)]
+        );
+    }
+}
+
+// session-workspace::US-004/AC-07 (a file that cannot be read)
+#[test]
+fn a_save_over_a_folder_at_the_files_path_renames_it_aside() {
+    let state = tempfile::tempdir().unwrap();
+    fs::create_dir(state.path().join("worker-settings.json")).unwrap();
+    fs::write(
+        state.path().join("worker-settings.json").join("inside"),
+        "kept",
+    )
+    .unwrap();
+    let file = WorkerSettingsFile::new(state.path());
+    assert_eq!(
+        file.save(&settings("sonnet", "max", "acceptEdits"), now()),
+        Ok(Some(
+            "worker-settings.json.unreadable-20261205T081530Z".into()
+        ))
+    );
+    assert_eq!(
+        fs::read_to_string(
+            state
+                .path()
+                .join("worker-settings.json.unreadable-20261205T081530Z")
+                .join("inside")
+        )
+        .unwrap(),
+        "kept"
+    );
+    assert_eq!(
+        file.read(),
+        Read::Usable {
+            values: settings("sonnet", "max", "acceptEdits")
+        }
+    );
+}
+
 // session-workspace::US-004/AC-08
 #[test]
 fn a_save_that_fails_leaves_the_file_with_its_name_and_content() {
@@ -242,6 +359,49 @@ fn a_save_that_fails_leaves_the_file_with_its_name_and_content() {
         );
         assert_eq!(after.0, ["worker-settings.json"], "{old}");
         assert_eq!(after.1.unwrap(), old);
+    }
+}
+
+// session-workspace::US-004/AC-07, AC-08: what was renamed aside in the same second is not written over.
+#[test]
+fn a_save_over_an_unusable_file_whose_new_name_is_taken_fails_and_leaves_both() {
+    let aside = "worker-settings.json.unreadable-20261205T081530Z";
+    // The file at the path and what holds the new name: a file and a file, or a folder and a folder with a file in it.
+    for (folders, error) in [
+        (false, "File exists (os error 17)"),
+        (true, "Directory not empty (os error 66)"),
+    ] {
+        let state = tempfile::tempdir().unwrap();
+        let (path, taken) = (
+            state.path().join("worker-settings.json"),
+            state.path().join(aside),
+        );
+        let old = r#"{"version":1,"model":"opus","effort":"huge","permissionMode":"auto"}"#;
+        let (old_file, taken_file) = if folders {
+            fs::create_dir(&path).unwrap();
+            fs::create_dir(&taken).unwrap();
+            (path.join("inside"), taken.join("inside"))
+        } else {
+            (path.clone(), taken.clone())
+        };
+        fs::write(&old_file, old).unwrap();
+        fs::write(&taken_file, "set aside before").unwrap();
+        assert_eq!(
+            WorkerSettingsFile::new(state.path())
+                .save(&settings("sonnet", "max", "acceptEdits"), now()),
+            Err(error.into())
+        );
+        assert_eq!(
+            names(state.path()),
+            ["worker-settings.json", aside],
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(&old_file).unwrap(), old, "{error}");
+        assert_eq!(
+            fs::read_to_string(&taken_file).unwrap(),
+            "set aside before",
+            "{error}"
+        );
     }
 }
 
