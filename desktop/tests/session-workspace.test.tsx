@@ -279,7 +279,6 @@ describe("a Mac missing a tool the workspace needs", () => {
       await expect.element(screen.getByRole("button", { name: "重新检测" })).toBeEnabled();
       expect(screen.getByRole("button", { name: "启动" }).query()).toBeNull();
       expect(screen.getByRole("button", { name: "选择…" }).query()).toBeNull();
-      expect(screen.getByText("已重新检测", { exact: false }).query()).toBeNull();
       for (const line of roster) await expect.element(screen.getByText(line, { exact: true })).toBeVisible();
       // Without tmux nothing is listed, so the roster header counts nothing either.
       expect(screen.container.querySelector(".swdesk-summary")?.textContent).toBe(summary);
@@ -328,20 +327,24 @@ describe("a Mac missing a tool the workspace needs", () => {
   );
 
   // session-workspace::US-001/AC-02
-  test("a recheck that still finds a tool missing names the tools still missing", async () => {
+  test("a recheck that still finds a tool missing shows each tool's new state and no note", async () => {
     backend({ missing: [["tmux", "node"], ["node"]] });
     const screen = await showApp();
     await toolRows(screen);
 
     await screen.getByRole("button", { name: "重新检测" }).click();
 
-    await expect.element(screen.getByText("已重新检测：仍未找到 Node。")).toBeVisible();
-    expect(await toolRows(screen)).toEqual([
+    // The rows change once the recheck answers, so the note is looked for after it has.
+    await expect.poll(() => toolRows(screen)).toEqual([
       "tmux已安装",
       "Claude Code已安装",
       "Node未找到按 Node 官方安装说明安装，确认终端里能运行 node。",
       "Git已安装",
     ]);
+    // Besides the tools, the card still says only what it said before the recheck: no note was added.
+    const card = screen.container.querySelector(".swdesk-card");
+    const list = card?.querySelector("ul")?.textContent ?? "";
+    expect(card?.textContent?.replace(list, "")).toBe("启动前需要安装新建主会话需要本机装有下列工具。App 不会替你安装。重新检测");
   });
 
   // session-workspace::US-001/AC-02, session-workspace::US-001/AC-05

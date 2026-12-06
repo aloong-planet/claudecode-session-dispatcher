@@ -593,12 +593,14 @@ describe("the session workspace on a Mac without tmux", () => {
     ]);
     await run.driver.screenshot(join(OUTPUT, "us-001-tools-missing.png"));
 
-    await run.driver.click(RECHECK);
-    const note = await run.driver.waitFor<string | null>(
-      "return document.querySelector('.swdesk-recheck:not([hidden])')?.textContent ?? null",
-      (shown) => shown !== null,
+    // Recheck cannot be chosen while the app looks again, so its turning back on is the recheck's answer: the picture
+    // is of the card after a recheck that still finds tmux missing.
+    await run.driver.execute(
+      "const button = document.querySelector(arguments[0]); window.recheckStates = []; new MutationObserver(() => window.recheckStates.push(button.disabled)).observe(button, { attributes: true, attributeFilter: ['disabled', 'data-disabled'] })",
+      RECHECK,
     );
-    expect(note).toBe("已重新检测：仍未找到 tmux。");
+    await run.driver.click(RECHECK);
+    await run.driver.waitFor<boolean[]>("return window.recheckStates", (states) => states.includes(true) && states.at(-1) === false);
     await run.driver.screenshot(join(OUTPUT, "us-001-tools-recheck-missing.png"));
 
     run.revealTmux();

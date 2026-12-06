@@ -191,7 +191,6 @@
 .swdesk-tool[data-ok="false"] .swdesk-toolstate { color: var(--amber); font-weight: 600; }
 .swdesk-toolfix { grid-column: 2 / -1; display: flex; align-items: center; gap: 8px; min-width: 0; }
 .swdesk-toolfix code { flex: 1; min-width: 0; padding: 4px 8px; border-radius: 6px; background: var(--term); color: var(--output); font: 12px/1.6 var(--mono); overflow-x: auto; white-space: nowrap; }
-.swdesk-recheck { font-size: 12px; color: var(--amber); }
 
 /* ---------- Narrow windows (session-workspace::US-002/AC-02) ---------- */
 @media (max-width: 760px) {

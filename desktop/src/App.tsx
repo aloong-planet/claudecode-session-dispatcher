@@ -46,9 +46,6 @@ const REFRESH_MS = 2000;
 export function App() {
   // Undefined until the first check of the tools answers (session-workspace::US-001/AC-02).
   const [tools, setTools] = useState<ToolState[]>();
-  // Whether the owner chose Recheck. Kept here, not in the card: a recheck that finds tmux takes the card away until the
-  // first snapshot answers, and the card shown then still says what the recheck found.
-  const [rechecked, setRechecked] = useState(false);
   // Undefined until the first snapshot arrives, so that a workspace with sessions never flashes the creation card.
   const [snapshot, setSnapshot] = useState<Snapshot>();
   // The notice that offers Restore all while an offline session is one it would bring back (session-workspace::US-003/AC-10):
@@ -88,14 +85,7 @@ export function App() {
       ),
     [],
   );
-  const recheck = useCallback(
-    () =>
-      checkTools().then((found) => {
-        setTools(found);
-        setRechecked(true);
-      }),
-    [],
-  );
+  const recheck = useCallback(() => checkTools().then(setTools), []);
 
   useEffect(() => {
     checkTools().then(setTools, (error: unknown) => console.error("Checking the tools failed:", error));
@@ -304,7 +294,6 @@ export function App() {
     ) : (
       <ToolsCard
         tools={tools}
-        rechecked={rechecked}
         onRecheck={recheck}
         onCancel={active ? () => setCreating(false) : undefined}
       />
@@ -535,20 +524,15 @@ const installs: Record<Tool, { command: string } | { help: string }> = {
  */
 function ToolsCard({
   tools,
-  rechecked,
   onRecheck,
   onCancel,
 }: {
   tools: readonly ToolState[];
-  /** Whether the owner chose Recheck since the window opened. */
-  rechecked: boolean;
   onRecheck: () => Promise<void>;
   /** Returns to the selected session; absent when no session is listed (session-workspace::US-001/AC-05). */
   onCancel: (() => void) | undefined;
 }) {
   const [checking, setChecking] = useState(false);
-  const missing = tools.filter((tool) => !tool.found).map((tool) => toolNames[tool.tool]);
-  const note = rechecked && missing.length > 0 ? `已重新检测：仍未找到 ${missing.join("、")}。` : "";
 
   async function recheck() {
     setChecking(true);
@@ -592,9 +576,6 @@ function ToolsCard({
             );
           })}
         </ul>
-        <p className="swdesk-recheck" aria-live="polite" hidden={!note}>
-          {note}
-        </p>
         <div className="swdesk-actions">
           {onCancel && <Button onClick={onCancel}>取消</Button>}
           <Button variant="primary" disabled={checking} onClick={() => void recheck()}>
