@@ -11,7 +11,6 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use serde_json::json;
 use session_workspace::worker_settings::{Problem, Read, WorkerSettings, WorkerSettingsFile};
 
 /// 2026-12-05 08:15:30 UTC.
@@ -145,11 +144,10 @@ fn a_save_without_a_file_or_its_folder_writes_the_file_in_its_form() {
         file.save(&settings("sonnet", "max", "acceptEdits"), now()),
         Ok(None)
     );
-    let written: serde_json::Value =
-        serde_json::from_slice(&fs::read(state.join("worker-settings.json")).unwrap()).unwrap();
+    // The form tests/claude-session-pool.test.ts gives its worker settings files.
     assert_eq!(
-        written,
-        json!({"version": 1, "model": "sonnet", "effort": "max", "permissionMode": "acceptEdits"})
+        fs::read_to_string(state.join("worker-settings.json")).unwrap(),
+        "{\n  \"version\": 1,\n  \"model\": \"sonnet\",\n  \"effort\": \"max\",\n  \"permissionMode\": \"acceptEdits\"\n}\n"
     );
     assert_eq!(names(&state), ["worker-settings.json"]);
     assert_eq!(

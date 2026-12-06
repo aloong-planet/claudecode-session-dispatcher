@@ -2,8 +2,8 @@
 // hidden: dispatchers the app started, the workers their pools opened, the terminal of the selected session, the
 // sessions kept when the app closes and shown again when it opens, the saved workspace after a host restart and Restore
 // all, also with a restored dispatcher that is not ready in time, a start refused when Claude Code's sessions cannot be
-// listed, the tools the app looks for on a Mac without tmux, and the sessions it lists and shows on a Mac without Claude
-// Code. The screenshots are saved in e2e/output/.
+// listed, the tools the app looks for on a Mac without tmux, the sessions it lists and shows on a Mac without Claude
+// Code, and the worker settings it saves for the plugin's server. The screenshots are saved in e2e/output/.
 //
 // Gaps:
 // - A host restart is stood in for by ending the run's tmux server while the app is closed; the plugin's mod and Claude
@@ -14,13 +14,14 @@
 // - The app is closed by closing its window, after which it quits on its own; no case quits it with ⌘Q or its menu,
 //   which would bring it to the front.
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { groupKey, poolKey } from "../../plugin/hooks/pool-rule.ts";
 import { TmuxTerminal } from "../../src/adapters/tmux.ts";
 import { runWith } from "../../src/adapters/exec.ts";
 import { RosterStore } from "../../src/roster.ts";
+import { readWorkerSettings, workerSettingsPath } from "../../src/worker-settings.ts";
 import { OUTPUT } from "./support/paths.ts";
 import { Run, type SessionScript } from "./support/run.ts";
 
@@ -667,5 +668,70 @@ describe("the session workspace on a Mac without Claude Code", () => {
       "Git已安装",
     ]);
     await run.driver.screenshot(join(OUTPUT, "us-001-without-claude-tools.png"));
+  });
+});
+
+// session-workspace::US-004: the worker settings card writes the file the plugin's server reads when it opens a worker
+// session; tests/claude-session-pool.test.ts shows the server starting a worker with what the file holds. No worker is
+// opened here, as a run never starts real Claude Code.
+describe("the session workspace's worker settings", () => {
+  let run: Run;
+
+  beforeAll(async () => {
+    run = await Run.start({});
+  });
+
+  afterAll(async () => {
+    await run?.finish();
+  });
+
+  /** Clicks the element of `role` in the window whose text is `text`, as a pointer would. */
+  async function clickText(role: string, text: string): Promise<void> {
+    await run.driver.execute(
+      "document.querySelector('[data-e2e-target]')?.removeAttribute('data-e2e-target'); [...document.querySelectorAll(`[role=\"${arguments[0]}\"], ${arguments[0]}`)].find((element) => element.textContent === arguments[1]).setAttribute('data-e2e-target', '')",
+      role,
+      text,
+    );
+    await run.driver.click("[data-e2e-target]");
+  }
+
+  it("names a worker settings file the server refuses, and saves the owner's values in its place for the server", async () => {
+    await run.driver.resize(1200, 780);
+    // The workspace the card is opened over has loaded.
+    expect(await run.driver.waitFor<string | null>(EMPTY_ROSTER, (shown) => shown !== null)).toBe("还没有项目新建的主会话会按项目列在这里。");
+    const state = join(run.home, ".claude-session-pool");
+    const refused = JSON.stringify({ version: 1, model: "opus", effort: "huge", permissionMode: "auto" });
+    writeFileSync(workerSettingsPath(state), refused);
+
+    await run.driver.click('.swdesk-rail button[aria-label="设置"]');
+
+    const alert = await run.driver.waitFor<string | null>(
+      "return document.querySelector('[role=log][aria-label=\"工作者设置文件无法使用\"]')?.textContent ?? null",
+      (shown) => shown !== null,
+    );
+    expect(alert).toBe(
+      "工作者设置文件 ~/.claude-session-pool/worker-settings.json 无法使用：effort 的值 huge 不是允许的取值。主会话新开 worker 会被拒绝，直到在这里保存。保存时原文件会改名留在原处。",
+    );
+    await run.driver.screenshot(join(OUTPUT, "us-004-worker-settings-unusable.png"));
+
+    await run.driver.type(".swdesk-card .swdesk-field input", "sonnet");
+    await clickText("radio", "最高");
+    await run.driver.click("[role=combobox]");
+    await clickText("option", "免确认编辑");
+    await clickText("button", "保存");
+
+    const note = await run.driver.waitFor<string | null>(
+      "return document.querySelector('.swdesk-saved:not([hidden])')?.textContent ?? null",
+      (shown) => shown !== null,
+    );
+    expect(note).toMatch(/^已保存。原文件已改名为 worker-settings\.json\.unreadable-\d{8}T\d{6}Z，留在原处。$/);
+    const aside = note!.slice("已保存。原文件已改名为 ".length, -"，留在原处。".length);
+    expect(readdirSync(state).filter((name) => name.startsWith("worker-settings.json")).sort()).toEqual(["worker-settings.json", aside]);
+    expect(readFileSync(join(state, aside), "utf8")).toBe(refused);
+    expect(readWorkerSettings(workerSettingsPath(state))).toEqual({ model: "sonnet", effort: "max", permissionMode: "acceptEdits" });
+    expect(await run.driver.execute<string | null>("return document.querySelector('[role=log]')?.textContent ?? null")).toBeNull();
+    await run.driver.screenshot(join(OUTPUT, "us-004-worker-settings-saved.png"));
+    await run.driver.resize(720, 780);
+    await run.driver.screenshot(join(OUTPUT, "us-004-worker-settings-saved-720.png"));
   });
 });
