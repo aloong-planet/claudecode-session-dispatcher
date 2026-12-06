@@ -38,6 +38,7 @@ const ROW_LABELS = "return [...document.querySelectorAll('button.swdesk-row')].m
 const COUNTS = "return [...document.querySelectorAll('.swdesk-summary b')].map((count) => count.textContent)";
 const DETAIL =
   "return { kicker: document.querySelector('.swdesk-kicker')?.textContent ?? null, name: document.querySelector('.swdesk-head h2')?.textContent ?? null, terminal: document.querySelector('.xterm-rows')?.innerText ?? null }";
+const TERMINAL_LINES = "return [...document.querySelectorAll('.xterm-rows > div')].map((row) => row.textContent)";
 const SUMMARY = "return document.querySelector('.swdesk-summary')?.textContent ?? null";
 const EMPTY_ROSTER = "return document.querySelector('.swdesk-emptyroster')?.textContent ?? null";
 const TOOL_ROWS = "return [...document.querySelectorAll('.swdesk-tool')].map((row) => row.textContent)";
@@ -49,6 +50,41 @@ async function startDispatcher(run: Run, folder: string, name: string): Promise<
     folder,
     name,
   );
+}
+
+/** The id of the tmux session of the dispatcher `<project>.<dispatcher>` that the app started. */
+function dispatcherSession(run: Run, name: string): string {
+  return run
+    .tmuxCommand("list-sessions", "-F", "#{session_id} #{@sw-project}.#{@sw-dispatcher}")
+    .trim()
+    .split("\n")
+    .find((line) => line.endsWith(` ${name}`))!
+    .split(" ")[0]!;
+}
+
+/** The text of a screen's lines without the spaces that end them and the empty lines that end it. */
+function screenText(lines: string[]): string {
+  return lines
+    .map((line) => line.replaceAll("\u00a0", " ").trimEnd())
+    .join("\n")
+    .trimEnd();
+}
+
+/**
+ * What the app's terminal shows and what the tmux pane of session `id` holds, with the pane's width in columns, once the
+ * two are the same on two reads in a row and the pane is `wider` or narrower than `line`; the last read after 20 s.
+ */
+async function terminalAndPane(run: Run, id: string, line: string, wider: boolean) {
+  const deadline = Date.now() + 20_000;
+  let held = 0;
+  for (;;) {
+    const terminal = screenText(await run.driver.execute<string[]>(TERMINAL_LINES));
+    const pane = screenText(run.tmuxCommand("capture-pane", "-p", "-t", id).split("\n"));
+    const width = Number(run.tmuxCommand("display-message", "-p", "-t", id, "#{pane_width}").trim());
+    held = terminal === pane && width > line.length === wider ? held + 1 : 0;
+    if (held === 2 || Date.now() > deadline) return { terminal, pane, width };
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
 }
 
 /**
@@ -127,11 +163,13 @@ describe("the session workspace", () => {
     await showAt(1200);
     await run.driver.click('button.swdesk-row[aria-label^="beacon / dispatcher · "]');
     await run.driver.click("details.swdesk-project:last-of-type > summary");
-    const collapsed = await run.driver.waitFor<{ open: boolean[]; selected: string | null; kicker: string | null }>(
-      "return { open: [...document.querySelectorAll('details.swdesk-project')].map((project) => project.open), selected: document.querySelector('button.swdesk-row[aria-pressed=\"true\"]')?.getAttribute('aria-label') ?? null, kicker: document.querySelector('.swdesk-kicker')?.textContent ?? null }",
-      (state) => state.open[1] === false,
+    // The terminal takes a moment to follow the window and the selection: the screenshot waits for beacon's own screen.
+    const collapsed = await run.driver.waitFor<{ open: boolean[]; selected: string | null; kicker: string | null; terminal: string | null }>(
+      "return { open: [...document.querySelectorAll('details.swdesk-project')].map((project) => project.open), selected: document.querySelector('button.swdesk-row[aria-pressed=\"true\"]')?.getAttribute('aria-label') ?? null, kicker: document.querySelector('.swdesk-kicker')?.textContent ?? null, terminal: document.querySelector('.xterm-rows')?.innerText ?? null }",
+      (state) => state.open[1] === false && (state.terminal ?? "").includes("beacon.dispatcher is waiting for the next task"),
     );
-    expect(collapsed).toEqual({ open: [true, false], selected: "beacon / dispatcher · beacon · 空闲", kicker: "beacon /" });
+    expect(collapsed).toMatchObject({ open: [true, false], selected: "beacon / dispatcher · beacon · 空闲", kicker: "beacon /" });
+    expect(collapsed.terminal).toContain("beacon.dispatcher is waiting for the next task");
     await run.driver.screenshot(join(OUTPUT, "us-002-roster-collapsed.png"));
   });
 
@@ -152,6 +190,37 @@ describe("the session workspace", () => {
       expect(detail.terminal).toContain(screen);
       await run.driver.screenshot(join(OUTPUT, `us-002-${shot}.png`));
     }
+  });
+
+  // session-workspace::US-002/AC-03: the terminal after the window narrows to 410 px and widens to 1200 px again, with
+  // atlas's dispatcher-qa selected first and then the same session throughout, beacon's dispatcher selected while the
+  // window is narrow, or beacon's dispatcher selected once it is wide again. Each screen's line is longer than the
+  // terminal is wide at 410 px and shorter than at 1200 px.
+  it.each([
+    { order: "same", narrow: "atlas.dispatcher-qa", wide: "atlas.dispatcher-qa" },
+    { order: "selected-narrow", narrow: "beacon.dispatcher", wide: "beacon.dispatcher" },
+    { order: "selected-wide", narrow: "atlas.dispatcher-qa", wide: "beacon.dispatcher" },
+  ])("shows the selected session's screen as its tmux pane holds it after the window narrows and widens ($order)", async ({ order, narrow, wide }) => {
+    const select = async (session: string) => {
+      const label = `${session.replace(".", " / ")} · `;
+      await run.driver.waitFor<(string | null)[]>(ROW_LABELS, (labels) => labels.some((shown) => shown?.startsWith(label)));
+      await run.driver.click(`button.swdesk-row[aria-label^="${label}"]`);
+    };
+    await showAt(1200);
+    await select("atlas.dispatcher-qa");
+    await showAt(410);
+    if (narrow !== "atlas.dispatcher-qa") await select(narrow);
+    const atNarrow = await terminalAndPane(run, dispatcherSession(run, narrow), SESSIONS[narrow]!.screen, false);
+    expect(atNarrow.terminal).toBe(atNarrow.pane);
+    expect(atNarrow.width).toBeLessThan(SESSIONS[narrow]!.screen.length);
+    await run.driver.screenshot(join(OUTPUT, `us-002-resize-${order}-410.png`));
+
+    await showAt(1200);
+    if (wide !== narrow) await select(wide);
+    const atWide = await terminalAndPane(run, dispatcherSession(run, wide), SESSIONS[wide]!.screen, true);
+    expect(atWide.terminal).toBe(atWide.pane);
+    expect(atWide.width).toBeGreaterThan(SESSIONS[wide]!.screen.length);
+    await run.driver.screenshot(join(OUTPUT, `us-002-resize-${order}-1200.png`));
   });
 });
 
@@ -258,14 +327,7 @@ describe("the session workspace when the owner closes the app and opens it again
   // original processes still run", with the dispatcher ended and a worker of its running.
   it("lists a dispatcher that ended offline with its running worker, which can be selected and typed into, and starts nothing", async () => {
     const started = run.sessionsStarted();
-    const atlas = run
-      .tmuxCommand("list-sessions", "-F", "#{session_id} #{@sw-project}.#{@sw-dispatcher}")
-      .trim()
-      .split("\n")
-      .find((line) => line.endsWith(" atlas.dispatcher"))!
-      .split(" ")[0]!;
-
-    run.tmuxCommand("kill-session", "-t", atlas);
+    run.tmuxCommand("kill-session", "-t", dispatcherSession(run, "atlas.dispatcher"));
 
     const expected = [
       "atlas / dispatcher · atlas · 已离线",
