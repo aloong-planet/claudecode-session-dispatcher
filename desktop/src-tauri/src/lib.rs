@@ -15,6 +15,7 @@ pub mod terminal;
 pub mod tmux;
 pub mod tools;
 pub mod transcript;
+pub mod worker_settings;
 pub mod workspace_file;
 
 pub fn run() {
@@ -43,6 +44,8 @@ pub fn run() {
             app::terminal_resize,
             app::open_link,
             app::restore_all,
+            app::worker_settings,
+            app::save_worker_settings,
         ])
         .build(tauri::generate_context!())
         .expect("the workspace window could not start")
