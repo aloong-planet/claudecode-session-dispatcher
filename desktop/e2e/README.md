@@ -27,6 +27,7 @@ The app runs `claude` from the PATH its owner's login shell sets up, so a run st
 ## Writing a case
 
 - Start dispatchers through the app's own command, from the page: `window.__TAURI_INTERNALS__.invoke('start_dispatcher', …)`. The tmux server then has the server options the app gives its own. The command shows the dispatcher it started in the app's terminal without the window selecting it: select a session in the window before reading the detail area or the terminal.
+- The terminal follows a resize of the window or a selection only after a moment, up to about 0.3 s in the test build. Wait until it shows the screen the case expects before asserting on it or taking a screenshot.
 - Open workers as the plugin's pool does: `TmuxTerminal` and `RosterStore` from the repository's `src/`.
 - Script each session's screen and state in the scenario given to `Run.start`, or make `claude agents --json` fail with `listingFails`.
 - Start a run with `tmuxHidden` for an app that finds no tmux; `revealTmux()` puts tmux on its PATH. `hideClaude()` takes the stand-in `claude` off the app's PATH, and stops the run if the app would then find another `claude`. `closeApp()` closes the app's window, as its close button does, and waits for the app to quit on its own; `openApp()` opens it again on the run's tmux server; `restartApp()` does both. The run's check of the frontmost app covers each start. `sessionsStarted()` lists each session the stand-in `claude` was started for, ended or not.
