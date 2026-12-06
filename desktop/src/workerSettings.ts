@@ -1,7 +1,7 @@
 // The worker settings card's rules: the values it offers, how it takes the model the owner types, and what it says of
 // the worker settings file.
 
-import type { Effort, PermissionMode, SettingsProblem, WorkerSettings } from "./backend.ts";
+import type { Effort, PermissionMode, SettingsFile, SettingsProblem, WorkerSettings } from "./backend.ts";
 
 /** The worker settings without a worker settings file (claude-session-pool::REQ-009/AC-01). */
 export const defaultWorkerSettings: WorkerSettings = { model: "opus", effort: "auto", permissionMode: "auto" };
@@ -37,6 +37,18 @@ export function checkModel(typed: string): { model: string; refusal?: never } | 
   if (model === "") return { refusal: "请输入模型。" };
   if (!MODEL.test(model)) return { refusal: "模型名只能用字母、数字和 . _ - [ ]，最多 64 个字符。" };
   return { model };
+}
+
+/**
+ * Whether **Save** has something to write (session-workspace::US-004/AC-06): the typed model is allowed, and a value
+ * differs from what the file holds, or from the defaults without a usable file, or the file cannot be used.
+ */
+export function worthSaving(file: SettingsFile, typed: WorkerSettings): boolean {
+  const { model } = checkModel(typed.model);
+  if (model === undefined) return false;
+  if (file.state === "unusable") return true;
+  const held = file.state === "usable" ? file.values : defaultWorkerSettings;
+  return model !== held.model || typed.effort !== held.effort || typed.permissionMode !== held.permissionMode;
 }
 
 /** What the card says of a worker settings file the plugin's server refuses (session-workspace::US-004/AC-07). */

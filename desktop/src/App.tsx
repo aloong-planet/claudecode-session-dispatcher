@@ -52,6 +52,7 @@ import {
   saveFailureText,
   savedNote,
   unusableText,
+  worthSaving,
 } from "./workerSettings.ts";
 
 /** How often the window asks for the workspace's sessions and their states. */
@@ -864,12 +865,7 @@ function SettingsCard({ onCancel }: { onCancel: () => void }) {
   }, [loaded]);
 
   const checked = checkModel(values.model);
-  // What a save is measured against: the file's values, or the defaults without a usable file
-  // (session-workspace::US-004/AC-06).
-  const held = file?.state === "usable" ? file.values : defaultWorkerSettings;
-  const changed =
-    checked.model !== held.model || values.effort !== held.effort || values.permissionMode !== held.permissionMode;
-  const canSave = loaded && checked.model !== undefined && !saving && (file.state === "unusable" || changed);
+  const canSave = loaded && !saving && worthSaving(file, values);
 
   // A change removes what the last save said (session-workspace::US-004/AC-06, AC-08).
   function change(next: Partial<WorkerSettings>) {
@@ -879,14 +875,17 @@ function SettingsCard({ onCancel }: { onCancel: () => void }) {
   }
 
   async function save() {
-    if (!canSave) return;
-    const saved = { ...values, model: checked.model };
+    const { model } = checked;
+    if (!canSave || model === undefined) return;
+    const saved = { ...values, model };
     setSaving(true);
     try {
       const renamedTo = await saveWorkerSettings(saved);
       setFile({ state: "usable", values: saved });
       setValues(saved);
       setNote(savedNote(renamedTo));
+      // A failure before this save no longer holds (session-workspace::US-004/AC-08).
+      setFailure(null);
     } catch (error) {
       setFailure(saveFailureText(String(error)));
     } finally {

@@ -1,8 +1,56 @@
 import { describe, expect, test } from "vitest";
-import type { SettingsProblem } from "../src/backend.ts";
-import { checkModel, saveFailureText, savedNote, unusableText } from "../src/workerSettings.ts";
+import type { SettingsFile, SettingsProblem, WorkerSettings } from "../src/backend.ts";
+import {
+  checkModel,
+  efforts,
+  permissionModes,
+  saveFailureText,
+  savedNote,
+  unusableText,
+  worthSaving,
+} from "../src/workerSettings.ts";
 
 describe("the worker settings", () => {
+  // session-workspace::US-004/AC-04, AC-05
+  test("offer the efforts and the permission modes in their order, each named, and each mode described", () => {
+    expect(efforts).toEqual([
+      { value: "auto", label: "自动" },
+      { value: "low", label: "低" },
+      { value: "medium", label: "中" },
+      { value: "high", label: "高" },
+      { value: "xhigh", label: "超高" },
+      { value: "max", label: "最高" },
+    ]);
+    expect(permissionModes).toEqual([
+      { value: "auto", label: "自动", description: "执行前由一个单独的模型检查，拦下它判为有风险的操作，其余不再询问。" },
+      { value: "acceptEdits", label: "免确认编辑", description: "读文件、改文件和常见的文件命令不再询问，其余照常询问。" },
+      { value: "default", label: "逐项确认", description: "改文件、运行命令或联网之前，大多会先停下来问你。" },
+      { value: "plan", label: "只做计划", description: "只调研并写出计划，不改源码。" },
+      { value: "dontAsk", label: "仅限已允许", description: "需要询问的操作一律拒绝，只用事先允许的工具。" },
+    ]);
+  });
+
+  // session-workspace::US-004/AC-06
+  const opus: WorkerSettings = { model: "opus", effort: "auto", permissionMode: "auto" };
+  const sonnetPlan: WorkerSettings = { model: "sonnet", effort: "xhigh", permissionMode: "plan" };
+  const unusable: SettingsFile = { state: "unusable", problem: { kind: "notJson" } };
+  test.each<{ file: SettingsFile; typed: WorkerSettings; worth: boolean }>([
+    { file: { state: "missing" }, typed: opus, worth: false },
+    { file: { state: "missing" }, typed: { ...opus, model: "sonnet" }, worth: true },
+    { file: { state: "usable", values: sonnetPlan }, typed: sonnetPlan, worth: false },
+    { file: { state: "usable", values: sonnetPlan }, typed: { ...sonnetPlan, model: " sonnet  " }, worth: false },
+    { file: { state: "usable", values: sonnetPlan }, typed: { ...sonnetPlan, model: "haiku" }, worth: true },
+    { file: { state: "usable", values: sonnetPlan }, typed: { ...sonnetPlan, effort: "max" }, worth: true },
+    { file: { state: "usable", values: sonnetPlan }, typed: { ...sonnetPlan, permissionMode: "default" }, worth: true },
+    { file: unusable, typed: opus, worth: true },
+    { file: unusable, typed: { ...opus, model: "bad model" }, worth: false },
+  ])(
+    "offer Save while the model is allowed and a value differs from the file's, or the file cannot be used: $file.state, $typed",
+    ({ file, typed, worth }) => {
+      expect(worthSaving(file, typed)).toBe(worth);
+    },
+  );
+
   // session-workspace::US-004/AC-03
   test.each([
     { typed: "", checked: { refusal: "请输入模型。" } },
