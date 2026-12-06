@@ -172,7 +172,6 @@ body{margin:0}
 .swdesk-tool[data-ok=false] .swdesk-toolstate{color:var(--amber);font-weight:600}
 .swdesk-toolfix{grid-column:2/-1;display:flex;align-items:center;gap:8px;min-width:0}
 .swdesk-toolfix code{flex:1;min-width:0;padding:4px 8px;border-radius:6px;background:var(--term);color:var(--output);font:12px/1.6 var(--mono);overflow-x:auto;white-space:nowrap}
-.swdesk-recheck{font-size:12px;color:var(--amber)}
 /* A worker setting chosen from a row of segments: label, segments as wide as their labels, then what it means */
 .swdesk-setting{display:grid;justify-items:start;gap:4px;min-width:0}
 .swdesk-saved{font-size:12px;color:var(--green-ink)}
@@ -239,9 +238,9 @@ const modes=[
 ];
 const MODEL=/^[A-Za-z0-9._\[\]-]{1,64}$/;
 const demo={workspace:'full',machine:'ok',pick:'worktree',file:'none',write:'ok'};
-let groups,sessions,selected,view,detected,rechecked,notice,progress,outcome,resultShown,draft,file,settings,timer;const folded=new Set();
+let groups,sessions,selected,view,detected,notice,progress,outcome,resultShown,draft,file,settings,timer;const folded=new Set();
 
-function detect(){detected={...machines[demo.machine]};rechecked=false}
+function detect(){detected={...machines[demo.machine]}}
 function setFile(){file=demo.file==='saved'?{state:'saved',values:{...SAVED}}:{state:demo.file,values:{...DEFAULTS}}}
 function resetWorkspace(){clearInterval(timer);groups=demo.workspace==='full'?seed.map(g=>({...g})):[];
  sessions=groups.flatMap(g=>g.rows.map(([name,task,state,saved,screen],i)=>({group:g,main:i===0,name,task,state:state==='offline'?'idle':state,saved,offline:state==='offline'?'noTranscript':null,screen:[...screen]})));
@@ -316,14 +315,13 @@ function restoreAll(){const queue=[...sessions.filter(s=>s.offline==='restorable
 
 function card(label){const section=el('section','swdesk-create'),c=el('div','swdesk-card');section.setAttribute('aria-label',label);section.append(c);return[section,c]}
 function heading(title,hint){const head=el('div');head.append(el('h2','swdesk-cardtitle',title),el('p','swdesk-cardhint',hint));return head}
-function toolsCard(cancelable){const [section,c]=card('新建主会话'),list=el('ul','swdesk-tools'),missing=tools.filter(([k])=>!detected[k]).map(([,label])=>label);list.setAttribute('aria-label','所需工具');
+function toolsCard(cancelable){const [section,c]=card('新建主会话'),list=el('ul','swdesk-tools');list.setAttribute('aria-label','所需工具');
  for(const [k,label,install] of tools){const li=el('li','swdesk-tool');li.dataset.ok=String(detected[k]);li.append(el('span','swdesk-tooldot'),el('b','',label),el('span','swdesk-toolstate',detected[k]?'已安装':'未找到'));
   if(!detected[k]){const fix=el('div','swdesk-toolfix');if(install.command){const copy=kit('复制',()=>{copy.textContent='已复制';setTimeout(()=>{copy.textContent='复制'},1500)},null,'sm');fix.append(el('code','',install.command),copy)}else fix.append(el('span','swdesk-help',install.help));li.append(fix)}
   list.append(li)}
- const note=el('p','swdesk-recheck',rechecked&&missing.length?`已重新检测：仍未找到 ${missing.join('、')}。`:'');note.setAttribute('aria-live','polite');note.hidden=!note.textContent;
  const actions=el('div','swdesk-actions');if(cancelable)actions.append(kit('取消',()=>{view='session';render()}));
- actions.append(kit('重新检测',()=>{detected={...machines[demo.machine]};rechecked=true;render()},'primary'));
- c.append(heading('启动前需要安装','新建主会话需要本机装有下列工具。App 不会替你安装。'),list,note,actions);return section}
+ actions.append(kit('重新检测',()=>{detect();render()},'primary'));
+ c.append(heading('启动前需要安装','新建主会话需要本机装有下列工具。App 不会替你安装。'),list,actions);return section}
 function createCard(cancelable){const [section,c]=card('新建主会话'),actions=el('div','swdesk-actions');
  const folder=el('div','swdesk-field'),pick=el('div','swdesk-pick'),path=el('span','swdesk-path',draft.folder?draft.folder.path:'尚未选择文件夹'),start=kit('启动',startDispatcher,'primary');path.dataset.empty=String(!draft.folder);
  pick.append(path,kit(draft.folder?'更换…':'选择…',()=>{draft.folder=picks[demo.pick];draft.name=defaultName(projectFor(draft.folder).name);render();const input=$('dname');input.focus();input.select()},null,'sm'));
