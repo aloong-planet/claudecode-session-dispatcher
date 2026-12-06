@@ -18,7 +18,7 @@ A run must never use the tmux socket `session-dispatcher`: the owner's own dispa
 
 ## No real Claude Code
 
-The app runs `claude` from the PATH its owner's login shell sets up, so a run starts the app with a PATH of its own whose `claude` is a stand-in (`support/stand-in-claude.ts`). The stand-in prints a scripted screen for each session and lists the sessions in scripted states, as `claude agents --json` does. Before the app starts, the run checks that the `claude` the app would find is the stand-in. The PATH also holds a link to the suite's own `node` program alone, as the app looks for Node. Keep the owner's directories, such as Homebrew's or nvm's, out of a run's PATH.
+The app runs `claude` from the PATH its owner's login shell sets up, so a run starts the app with a PATH of its own whose `claude` is a stand-in (`support/stand-in-claude.ts`). The stand-in prints a scripted screen for each session, keeps the conversation a session resumes with `--resume`, and lists the sessions in scripted states, as `claude agents --json` does. The PATH also holds a link to the suite's own `node` program alone, with which the app runs the plugin's command. A login shell puts the system's directories first, where another `node` may be (on the owner's Mac `/usr/local/bin/node` leads to an old Node of nvm's), so the run's home has profiles that put the run's own directory first again. Before the app starts, the run checks that the `claude` the app would find is the stand-in and the `node` its own link. Keep the owner's directories, such as Homebrew's or nvm's, out of a run's PATH.
 
 ## The test build
 

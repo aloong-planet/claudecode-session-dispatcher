@@ -3,15 +3,19 @@ pub mod dispatcher;
 #[cfg(any(test, feature = "e2e"))]
 mod e2e;
 pub mod group;
+pub mod group_command;
 pub mod links;
+pub mod offline;
 pub mod plugin;
 pub mod project;
+pub mod restore;
 pub mod snapshot;
 pub mod status;
 pub mod terminal;
 pub mod tmux;
 pub mod tools;
 pub mod transcript;
+pub mod workspace_file;
 
 pub fn run() {
     let builder = tauri::Builder::default();
@@ -26,7 +30,7 @@ pub fn run() {
             #[cfg(feature = "e2e")]
             e2e::start_quietly(app);
             let plugin_dir = app::plugin_dir(app.handle())?;
-            app.manage(app::AppState::new(plugin_dir, app::socket()?));
+            app.manage(app::AppState::new(plugin_dir, app::socket()?)?);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -38,7 +42,17 @@ pub fn run() {
             app::terminal_input,
             app::terminal_resize,
             app::open_link,
+            app::restore_all,
         ])
-        .run(tauri::generate_context!())
-        .expect("the workspace window could not start");
+        .build(tauri::generate_context!())
+        .expect("the workspace window could not start")
+        .run(|handle, event| {
+            // session-workspace.md, the failure-mode row "The app is closed while Restore all runs"
+            if let tauri::RunEvent::Exit = event {
+                use tauri::Manager;
+                if let Some(state) = handle.try_state::<app::AppState>() {
+                    state.stop_restoring();
+                }
+            }
+        });
 }

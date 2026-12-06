@@ -29,6 +29,7 @@
  * typing: the server does not detect it, so there is nothing to assert. The dispatcher session ending while a
  * `compact` call waits: the wait dies with the server process. Driving either needs a real session and a real race.
  */
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -44,8 +45,8 @@ import { WakeState } from "../src/wake.ts";
 import { FakeMac } from "./support/fake-mac.ts";
 import { writeLookRecord } from "./support/look-record.ts";
 import { AFTER_CLEAR, modSetup, settle } from "./support/mod-engine.ts";
-import { OTHER_SESSION, SESSION } from "./support/sessions.ts";
-import { appVariables, callText, pluginDirectory, standIns, startedByStartupCommand, withServer } from "./support/plugin-processes.ts";
+import { OTHER_SESSION, SESSION, THIRD_SESSION } from "./support/sessions.ts";
+import { appVariables, callText, pluginDirectory, repository, standIns, startedByStartupCommand, withServer } from "./support/plugin-processes.ts";
 import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
 
 const DISPATCHER_PID = 4242;
@@ -2483,6 +2484,89 @@ describe("the pool of a dispatcher session the desktop app started", () => {
     expect(outcome.text).toContain("The pool has no look record");
   });
 
+  /**
+   * A pool of the dispatcher session atlas.d1 whose slots were opened in `names`' order, each with a turn in its
+   * transcript; those in `ended` have ended, and its look record holds an entry for each slot, with work in it unless
+   * `idle` names it.
+   */
+  async function groupWithEnded(names: string[], ended: string[], idle: string[] = []) {
+    const context = setup();
+    const { mac, poolIn, directory, rosterRoot } = context;
+    const pool = poolIn(directory, app("atlas.d1"));
+    const ids: Record<string, string> = {};
+    for (const name of names) {
+      await pool.open({ name });
+      ids[name] = mac.session(`atlas.d1.${name}`).sessionId!;
+      mac.appendTurnRecord(ids[name]);
+    }
+    for (const name of ended) mac.endSession(mac.session(`atlas.d1.${name}`).pid!);
+    const slots = names.map((name) => ({ name, sessionId: ids[name], state: "busy", seenAt: "2026-12-04T02:59:00.000Z", worked: !idle.includes(name) }));
+    writeGroupLookRecord(rosterRoot, groupKeyOf(directory, "atlas.d1"), { version: 1, directory, dispatcher: "atlas.d1", slots });
+    /** Removes the transcript of the slot `name`'s conversation. */
+    const loseTranscript = (name: string) => rmSync(join(context.home, "transcripts", "-Users-someone-project", `${ids[name]}.jsonl`));
+    return { ...context, pool, ids, loseTranscript };
+  }
+
+  // session-workspace::US-003/AC-09, claude-session-pool::US-008/AC-04
+  it("judges each slot of its roster in the roster's order as restore would, saying whether the transcript of a conversation it would resume can be found", async () => {
+    const { pool, ids, loseTranscript } = await groupWithEnded(["w1", "w2", "w3", "w4"], ["w2", "w3", "w4"], ["w4"]);
+    loseTranscript("w3");
+
+    const judged = await pool.judge();
+
+    expect(judged).toEqual([
+      { name: "w1", sessionName: "atlas.d1.w1", verdict: "not gone" },
+      { name: "w2", sessionName: "atlas.d1.w2", verdict: "restore", sessionId: ids.w2, transcript: true },
+      { name: "w3", sessionName: "atlas.d1.w3", verdict: "restore", sessionId: ids.w3, transcript: false },
+      { name: "w4", sessionName: "atlas.d1.w4", verdict: "no work", sessionId: ids.w4 },
+    ]);
+  });
+
+  // session-workspace::US-003/AC-04, session-workspace::US-003/AC-09
+  it("gives what restore did with each slot it names, with the reason where it refused one", async () => {
+    const { mac, pool, ids, loseTranscript, elsewhere } = await groupWithEnded(["w1", "w2", "w3"], ["w1", "w2", "w3"]);
+    const holder = mac.addSession({ name: "other", cwd: elsewhere, sessionId: ids.w2 });
+    loseTranscript("w3");
+
+    const done = [];
+    for await (const slot of pool.restoreSlots({ names: ["w1", "w2", "w3", "nope"] })) done.push(slot);
+
+    expect(done).toEqual([
+      { name: "w1", outcome: "restored", text: expect.stringMatching(new RegExp(`^Session ${ids.w1} is idle in a new window as "atlas\\.d1\\.w1";`)) as unknown },
+      {
+        name: "w2",
+        outcome: "not restored",
+        refusal: "conversation held",
+        text: `Session ${ids.w2}, which the look record names for "w2", is already held by a live session (pid ${holder.pid}, named "other", in ${elsewhere}); nothing was opened.`,
+      },
+      {
+        name: "w3",
+        outcome: "not restored",
+        refusal: "no transcript",
+        text: `The transcript of session ${ids.w3}, which the look record names for "w3", cannot be found; nothing was opened.`,
+      },
+      { name: "nope", outcome: "not restored", text: '"nope" is not a slot in this pool\'s roster; nothing was done.' },
+    ]);
+  });
+
+  // claude-session-pool::US-008/AC-03
+  it("gives a slot that restore without names only names, with the reason", async () => {
+    const { pool, ids } = await groupWithEnded(["w1", "w2"], ["w1", "w2"], ["w2"]);
+
+    const done = [];
+    for await (const slot of pool.restoreSlots({})) done.push(slot);
+
+    expect(done).toEqual([
+      { name: "w1", outcome: "restored", text: expect.stringMatching(/^Session /) as unknown },
+      {
+        name: "w2",
+        outcome: "named",
+        refusal: "no work",
+        text: `The look record says that the conversation of "w2" (session ${ids.w2}) had no work in it; nothing was opened. open starts a new session under the name.`,
+      },
+    ]);
+  });
+
   // session-workspace::REQ-002/AC-02
   it("adopts no session", async () => {
     const { mac, poolIn, directory } = setup();
@@ -2711,6 +2795,106 @@ describe("the plugin's server, as a process, for a dispatcher session the deskto
       "w1",
     ]);
     expect(readdirSync(join(home, ".claude-session-pool"))).toEqual(["groups"]);
+  });
+});
+
+// ADR-0009; docs/specs/session-workspace.md, "Judging and restoring workers"
+describe("the command with which the desktop app judges and restores a dispatcher's slots, as a process", { timeout: 20_000 }, () => {
+  const groupKeyOf = (directory: string, dispatcher: string) => createHash("sha256").update(`${directory}\n${dispatcher}`).digest("hex").slice(0, 16);
+  const SEEN_AT = "2026-12-04T02:59:00.000Z";
+  const entry = (name: string, sessionId: string) => ({ name, sessionId, state: "busy", seenAt: SEEN_AT, worked: true });
+
+  /** A home whose state folder holds the roster `slots` and the look record `entries` of the dispatcher session `dispatcher` started in its folder `project`. */
+  function homeWith(slots: object[], entries: object[], dispatcher = "atlas.d1") {
+    const home = temporaryDirectory();
+    const project = join(home, "project");
+    mkdirSync(project);
+    const key = groupKeyOf(project, dispatcher);
+    for (const [folder, record] of [
+      ["groups", { version: 1, directory: project, dispatcher, slots }],
+      ["group-states", { version: 1, directory: project, dispatcher, slots: entries }],
+    ] as const) {
+      mkdirSync(join(home, ".claude-session-pool", folder), { recursive: true });
+      writeFileSync(join(home, ".claude-session-pool", folder, `${key}.json`), JSON.stringify(record));
+    }
+    /** Writes a transcript of the conversation `sessionId`, as Claude Code keeps it. */
+    const transcript = (sessionId: string) => {
+      mkdirSync(join(home, ".claude", "projects", "-project"), { recursive: true });
+      writeFileSync(join(home, ".claude", "projects", "-project", `${sessionId}.jsonl`), `${JSON.stringify({ type: "tools-used", tools: ["Read"], sessionId })}\n`);
+    };
+    return { home, project, key, transcript };
+  }
+
+  const runCommand = (mode: string, request: object, env: Record<string, string>) =>
+    spawnSync(process.execPath, [join(repository, "src", "group-command.ts"), mode], { encoding: "utf8", input: JSON.stringify(request), env, timeout: 15_000 });
+
+  // session-workspace::US-003/AC-09
+  it("judges the slots of each group it is given against the listing it is given, and gives a group whose roster cannot be read its error", () => {
+    const { home, project, transcript } = homeWith(
+      [{ name: "w1", origin: "opened" }, { name: "w2", origin: "opened" }, { name: "w3", origin: "opened" }],
+      [entry("w1", SESSION), entry("w2", OTHER_SESSION), entry("w3", THIRD_SESSION)],
+    );
+    transcript(SESSION);
+    transcript(OTHER_SESSION);
+    // The roster under atlas.d2's key names atlas.d1.
+    const otherKey = groupKeyOf(project, "atlas.d2");
+    writeFileSync(join(home, ".claude-session-pool", "groups", `${otherKey}.json`), JSON.stringify({ version: 1, directory: project, dispatcher: "atlas.d1", slots: [] }));
+    const listing = JSON.stringify([{ kind: "interactive", pid: 777, cwd: "/elsewhere", name: "other", sessionId: OTHER_SESSION, status: "idle" }]);
+
+    const ran = runCommand(
+      "judge",
+      { listing, groups: [{ folder: project, dispatcher: "atlas.d1" }, { folder: project, dispatcher: "atlas.d2" }] },
+      { PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: home },
+    );
+
+    expect([ran.status, ran.stderr]).toEqual([0, ""]);
+    expect(JSON.parse(ran.stdout)).toEqual({
+      groups: [
+        {
+          slots: [
+            { name: "w1", sessionName: "atlas.d1.w1", verdict: "restore", sessionId: SESSION, transcript: true },
+            { name: "w2", sessionName: "atlas.d1.w2", verdict: "conversation held", sessionId: OTHER_SESSION },
+            { name: "w3", sessionName: "atlas.d1.w3", verdict: "restore", sessionId: THIRD_SESSION, transcript: false },
+          ],
+        },
+        { error: expect.stringContaining('cannot be used: it belongs to the dispatcher session "atlas.d1"') as unknown },
+      ],
+    });
+  });
+
+  // session-workspace::US-003/AC-04, claude-session-pool::REQ-010/AC-01, claude-session-pool::REQ-010/AC-03; docs/specs/session-workspace.md, "A worker's tmux session"
+  it("restores a slot in the app's tmux server under its session name, resuming its conversation with the app's plugin, and prints what it did", () => {
+    const { home, project, transcript } = homeWith([{ name: "w1", origin: "opened" }], [entry("w1", SESSION)]);
+    transcript(SESSION);
+    // The stand-in tmux logs its arguments one to a line and, once it has opened a session, the stand-in claude lists it.
+    const tmuxLog = join(home, "tmux-args.log");
+    const opened = join(home, "opened");
+    const listing = join(home, "worker.json");
+    writeFileSync(listing, JSON.stringify([{ kind: "interactive", pid: 99_999, cwd: project, name: "atlas.d1.w1", sessionId: SESSION, status: "idle" }]));
+    const { path, directory } = standIns([], {
+      tmux: `printf '%s\\n' "$@" > '${tmuxLog}'\ntouch '${opened}'\necho '$7 /dev/ttys001'`,
+      claude: `if [ -f '${opened}' ]; then cat '${listing}'; else echo '[]'; fi`,
+    });
+
+    const ran = runCommand(
+      "restore",
+      { folder: project, dispatcher: "atlas.d1", tmux: join(directory, "tmux"), socket: "pool-test", names: ["w1"] },
+      { PATH: path, HOME: home },
+    );
+
+    expect([ran.status, ran.stderr]).toEqual([0, ""]);
+    expect(ran.stdout.trimEnd().split("\n").map((line) => JSON.parse(line) as unknown)).toEqual([
+      { name: "w1", outcome: "restored", text: expect.stringMatching(new RegExp(`^Session ${SESSION} is idle in a new window as "atlas\\.d1\\.w1";`)) as unknown },
+    ]);
+    const args = readFileSync(tmuxLog, "utf8").trimEnd().split("\n");
+    expect(args.slice(0, 5)).toEqual(["-u", "-L", "pool-test", "-f", "/dev/null"]);
+    expect(args.slice(args.indexOf("--") + 6)).toEqual([
+      project,
+      ...["claude", "-n", "atlas.d1.w1", "--resume", SESSION, "--plugin-dir", pluginDirectory],
+      ...[";", "set-option", "@sw-worker-of", "atlas.d1"],
+      ...[";", "set-option", "@sw-worker-folder", project],
+      ...[";", "set-option", "@sw-slot", "w1"],
+    ]);
   });
 });
 

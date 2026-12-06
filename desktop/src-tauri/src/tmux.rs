@@ -37,7 +37,7 @@ fn literal(value: &OsStr) -> OsString {
 
 /// Environment variables of the app that the server must not inherit: a tmux client inside the server would take them
 /// for an outer tmux, and Claude Code would take its own variables for a parent session.
-fn inherited_by_mistake() -> impl Iterator<Item = OsString> {
+pub(crate) fn inherited_by_mistake() -> impl Iterator<Item = OsString> {
     std::env::vars_os().map(|(name, _)| name).filter(|name| {
         let name = name.as_bytes();
         name.starts_with(b"TMUX")
@@ -117,6 +117,15 @@ impl Tmux {
         }
         let output = self.run(&args)?;
         Ok(output.trim_end().to_string())
+    }
+
+    /// Whether the server runs.
+    pub fn server_running(&self) -> Result<bool, String> {
+        match self.run(["list-sessions", "-F", "#{session_id}"]) {
+            Ok(_) => Ok(true),
+            Err(error) if no_server(&error) => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     /// One row per session, holding the given format strings expanded for it. Without a server there are no sessions.

@@ -1,9 +1,9 @@
 import { describe, expect, test } from "vitest";
 import type { Session } from "../src/backend.ts";
-import { rosterProjects, workspaceCounts } from "../src/roster.ts";
+import { rosterProjects, sessionKey, workspaceCounts } from "../src/roster.ts";
 
 function session(fields: Pick<Session, "id" | "project" | "projectKey" | "name" | "created"> & Partial<Session>): Session {
-  return { kind: "dispatcher", dispatcherId: null, folder: fields.projectKey, state: "idle", title: "notes", ...fields };
+  return { kind: "dispatcher", dispatcherId: null, folder: fields.projectKey, state: "idle", title: "notes", offline: null, ...fields };
 }
 
 /** A worker of the dispatcher `dispatcherId`, as the snapshot lists it after that dispatcher. */
@@ -13,28 +13,22 @@ function worker(fields: Pick<Session, "id" | "project" | "projectKey" | "name" |
 
 describe("the roster", () => {
   // session-workspace::US-002/AC-01, session-workspace::REQ-001/AC-01
-  test("groups dispatchers under their project, projects and dispatchers in the order they started", () => {
+  test("groups dispatchers under their project in the snapshot's order, projects in the order of their first dispatcher", () => {
+    // The order the app first started or found them, which neither their start times nor their tmux ids give: an
+    // offline dispatcher has neither, and one started again keeps its place.
     const sessions = [
-      session({ id: "$2", project: "harbor", projectKey: "/work/harbor", name: "dispatcher", created: 200 }),
+      session({ id: "$9", project: "harbor", projectKey: "/work/harbor", name: "dispatcher", created: 900 }),
       session({ id: "$3", project: "atlas", projectKey: "/work/atlas", name: "dispatcher-qa", created: 300, folder: "/wt/atlas/search-fix" }),
+      session({ id: "offline:harbor-lead", project: "harbor", projectKey: "/work/harbor", name: "lead", created: 0, offline: { code: "restorable" } }),
       session({ id: "$1", project: "atlas", projectKey: "/work/atlas", name: "dispatcher", created: 100 }),
     ];
 
     const projects = rosterProjects(sessions).map((project) => [project.name, project.dispatchers.map((d) => d.session.name)]);
 
     expect(projects).toEqual([
-      ["atlas", ["dispatcher", "dispatcher-qa"]],
-      ["harbor", ["dispatcher"]],
+      ["harbor", ["dispatcher", "lead"]],
+      ["atlas", ["dispatcher-qa", "dispatcher"]],
     ]);
-  });
-
-  test("orders dispatchers started in the same second by tmux's creation order", () => {
-    const sessions = [
-      session({ id: "$10", project: "atlas", projectKey: "/work/atlas", name: "later", created: 500 }),
-      session({ id: "$9", project: "atlas", projectKey: "/work/atlas", name: "earlier", created: 500 }),
-    ];
-
-    expect(rosterProjects(sessions)[0]?.dispatchers.map((d) => d.session.name)).toEqual(["earlier", "later"]);
   });
 
   // session-workspace::US-002/AC-01, session-workspace::REQ-002/AC-01
@@ -56,7 +50,7 @@ describe("the roster", () => {
   });
 
   // session-workspace::US-002/AC-01, session-workspace::US-002/AC-02
-  test("counts the workspace's online sessions and those waiting for the owner, unlisted ones among them", () => {
+  test("counts the workspace's online sessions and those waiting for the owner, unlisted ones among them and offline ones not", () => {
     const sessions = [
       session({ id: "$1", project: "atlas", projectKey: "/work/atlas", name: "dispatcher", created: 1, state: "idle" }),
       session({ id: "$2", project: "atlas", projectKey: "/work/atlas", name: "dispatcher-qa", created: 2, state: "waiting" }),
@@ -65,8 +59,39 @@ describe("the roster", () => {
       session({ id: "$4", project: "harbor", projectKey: "/work/harbor", name: "dispatcher-2", created: 4, state: null }),
       worker({ id: "$5", project: "atlas", projectKey: "/work/atlas", name: "worker-01", dispatcherId: "$1", state: "waiting" }),
       worker({ id: "$6", project: "atlas", projectKey: "/work/atlas", name: "worker-02", dispatcherId: "$1", state: "busy" }),
+      // Offline, with no state, which would otherwise count as waiting.
+      worker({ id: "$1/worker-03", project: "atlas", projectKey: "/work/atlas", name: "worker-03", dispatcherId: "$1", state: null, offline: { code: "restorable" } }),
+      session({ id: "offline:harbor-lead", project: "harbor", projectKey: "/work/harbor", name: "lead", created: 0, state: null, offline: { code: "noConversation" } }),
     ];
 
     expect(workspaceCounts(sessions)).toEqual({ online: 6, waiting: 3 });
+  });
+
+  // session-workspace::US-002/AC-05
+  test("knows a dispatcher by its project and name and a worker by its dispatcher and slot, whatever their ids", () => {
+    const atlas = { project: "atlas", projectKey: "/work/atlas" };
+    const harbor = { project: "harbor", projectKey: "/work/harbor" };
+    const ended = { created: 0, state: null, offline: { code: "restorable" } } as const;
+    // Running, a session has its tmux session's id; offline, one that names its project, dispatcher and slot. Each of
+    // atlas's two dispatchers has a worker-01, and harbor's dispatcher has atlas's first dispatcher's name.
+    const running = [
+      session({ id: "$8", ...atlas, name: "dispatcher", created: 800 }),
+      worker({ id: "$9", ...atlas, name: "worker-01", dispatcherId: "$8" }),
+      session({ id: "$3", ...atlas, name: "dispatcher-qa", created: 300 }),
+      worker({ id: "$7", ...atlas, name: "worker-01", dispatcherId: "$3" }),
+      session({ id: "$2", ...harbor, name: "dispatcher", created: 200 }),
+    ];
+    const offlineAtlas = "offline\u001f/work/atlas\u001fdispatcher";
+    const offline = [
+      session({ id: offlineAtlas, ...atlas, name: "dispatcher", ...ended }),
+      worker({ id: `${offlineAtlas}\u001fworker-01`, ...atlas, name: "worker-01", dispatcherId: offlineAtlas, ...ended }),
+      running[2]!,
+      worker({ id: "offline\u001f/work/atlas\u001fdispatcher-qa\u001fworker-01", ...atlas, name: "worker-01", dispatcherId: "$3", ...ended }),
+      running[4]!,
+    ];
+    const keys = (sessions: Session[]) => sessions.map((each) => sessionKey(each, sessions));
+
+    expect(keys(offline)).toEqual(keys(running));
+    expect(new Set(keys(running)).size).toBe(5);
   });
 });

@@ -1,6 +1,7 @@
-/** The session a test stands in for, and another conversation, as Claude Code names a session. */
+/** The session a test stands in for, and other conversations, as Claude Code names a session. */
 export const SESSION = "c97a8f9a-26a0-473f-8829-eeb79f7298e0";
 export const OTHER_SESSION = "78744021-cd3b-490e-b601-5575fbb91cd6";
+export const THIRD_SESSION = "0b6f3c1e-5d4a-4e8b-9f2a-7c1d2e3f4a5b";
 
 /** A synthetic prompt and the assistant request it produced, exactly at the compaction floor. */
 export function modelTurn(sessionId: string): string {

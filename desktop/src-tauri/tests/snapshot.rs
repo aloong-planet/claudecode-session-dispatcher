@@ -1,12 +1,14 @@
-//! The workspace's sessions as the window is told about them: in the shape the window reads, each dispatcher followed by
-//! its workers, with the state Claude Code lists for each one's process, a dispatcher titled by its latest prompt or its
-//! folder, and a worker by its task name or else as a dispatcher is.
+//! The workspace's sessions as the window is told about them: in the shape the window reads, the dispatchers of the
+//! workspace file in its order, running or offline, each followed by its workers, with the state Claude Code lists for
+//! each running one's process and the reason of each offline one, a dispatcher titled by its latest prompt or its folder,
+//! and a worker by its task name or else as a dispatcher is.
 //!
 //! Gap: a dispatcher or worker whose process tmux does not name is shown as unlisted; tmux names one for every pane, and
 //! no case covers it.
 
 mod common;
 
+use std::cell::RefCell;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -14,8 +16,13 @@ use common::transcripts_with;
 use serde_json::json;
 use session_workspace::dispatcher::{Dispatcher, WorkerPane};
 use session_workspace::group::group_key;
-use session_workspace::snapshot::session_views;
+use session_workspace::group_command::SlotJudgement;
+use session_workspace::offline::Reason;
+use session_workspace::restore::{GroupPlan, OfflineDispatcher, OfflineWorker};
+use session_workspace::snapshot::{Group, Judged, SessionView, Sources, plan, session_views};
 use session_workspace::status::Agents;
+use session_workspace::transcript::Transcripts;
+use session_workspace::workspace_file::{Saved, SavedDispatcher, SavedProject};
 
 /// The conversation of `$1`, the one with a transcript.
 const PROMPTED: &str = "5848f792-6091-4f71-b52f-898b2cf6064e";
@@ -58,6 +65,41 @@ fn worker_pane(
     }
 }
 
+/// The views of the running dispatchers `running`, those of `saved` and their workers, the plugin judging with `judge`.
+fn views_of(
+    running: Vec<Dispatcher>,
+    saved: &Saved,
+    (panes, agents, transcripts, state): (&[WorkerPane], &Agents, &Transcripts, &Path),
+    judge: impl FnOnce(&[Group]) -> Judged,
+) -> Vec<SessionView> {
+    let sources = Sources {
+        panes,
+        agents,
+        transcripts,
+        state,
+    };
+    session_views(running, saved, &sources, judge)
+}
+
+/// The plugin's judge when nothing is to be judged.
+fn nothing_to_judge(groups: &[Group]) -> Judged {
+    panic!("asked to judge {groups:?}")
+}
+
+/// The plugin's judgement of the slot `name` of the dispatcher running under `session_name`.
+fn judged(
+    session_name: &str,
+    name: &str,
+    verdict: &str,
+    session_id: Option<&str>,
+    transcript: Option<bool>,
+) -> SlotJudgement {
+    serde_json::from_value(json!({
+        "name": name, "sessionName": format!("{session_name}.{name}"), "verdict": verdict, "sessionId": session_id, "transcript": transcript,
+    }))
+    .unwrap()
+}
+
 /// Writes the roster of the dispatcher that runs in `folder` under `session_name`, as the plugin's server writes it.
 fn write_roster(state: &Path, folder: &Path, session_name: &str, slots: serde_json::Value) {
     let groups = state.join("groups");
@@ -94,29 +136,33 @@ fn each_dispatcher_has_its_listed_state_and_its_latest_prompt_or_folder_as_title
         dispatcher("$3", "notes", "dispatcher", "/work/notes", 52001),
     ];
 
-    let views = session_views(
+    let views = views_of(
         dispatchers,
-        &[],
-        &Agents::parse(AGENTS).unwrap(),
-        &transcripts,
-        state.path(),
+        &Saved::default(),
+        (
+            &[],
+            &Agents::parse(AGENTS).unwrap(),
+            &transcripts,
+            state.path(),
+        ),
+        nothing_to_judge,
     );
 
     assert_eq!(
         serde_json::to_value(views).unwrap(),
         json!([
             {"id": "$1", "kind": "dispatcher", "dispatcherId": null, "project": "atlas", "projectKey": "/work/atlas",
-             "name": "dispatcher", "folder": "/work/atlas", "created": 1796263449, "state": "busy", "title": "启动 2 个 worker"},
+             "name": "dispatcher", "folder": "/work/atlas", "created": 1796263449, "state": "busy", "title": "启动 2 个 worker", "offline": null},
             {"id": "$2", "kind": "dispatcher", "dispatcherId": null, "project": "atlas", "projectKey": "/work/atlas",
-             "name": "dispatcher-qa", "folder": "/wt/atlas/search-fix", "created": 1796263449, "state": "idle", "title": "search-fix"},
+             "name": "dispatcher-qa", "folder": "/wt/atlas/search-fix", "created": 1796263449, "state": "idle", "title": "search-fix", "offline": null},
             {"id": "$3", "kind": "dispatcher", "dispatcherId": null, "project": "notes", "projectKey": "/work/notes",
-             "name": "dispatcher", "folder": "/work/notes", "created": 1796263449, "state": null, "title": "notes"},
+             "name": "dispatcher", "folder": "/work/notes", "created": 1796263449, "state": null, "title": "notes", "offline": null},
         ])
     );
 }
 
-/// The id, kind, dispatcher, name, state and title of each view.
-fn rows(views: Vec<session_workspace::snapshot::SessionView>) -> Vec<serde_json::Value> {
+/// The id, kind, dispatcher, name, state, title and offline reason of each view.
+fn rows(views: Vec<SessionView>) -> Vec<serde_json::Value> {
     serde_json::to_value(views)
         .unwrap()
         .as_array()
@@ -129,7 +175,8 @@ fn rows(views: Vec<session_workspace::snapshot::SessionView>) -> Vec<serde_json:
                 view["dispatcherId"],
                 view["name"],
                 view["state"],
-                view["title"]
+                view["title"],
+                view["offline"]
             ])
         })
         .collect()
@@ -214,27 +261,77 @@ fn each_dispatcher_is_followed_by_the_workers_its_pool_opened_in_the_app_server(
         dispatcher("$2", "atlas", "dispatcher-qa", given, 41210),
     ];
 
-    let views = session_views(dispatchers, &panes, &agents, &transcripts, state.path());
+    let views = views_of(
+        dispatchers,
+        &Saved::default(),
+        (&panes, &agents, &transcripts, state.path()),
+        |groups| {
+            assert_eq!(groups, [(folder.clone(), "atlas.dispatcher".to_string())]);
+            Judged::from([(
+                groups[0].clone(),
+                vec![judged(
+                    "atlas.dispatcher",
+                    "worker-03",
+                    "restore",
+                    Some(PROMPTED),
+                    Some(true),
+                )],
+            )])
+        },
+    );
 
     let folder_name = folder.file_name().unwrap().to_str().unwrap();
     assert_eq!(
         rows(views),
         [
-            json!(["$1", "dispatcher", null, "dispatcher", "idle", folder_name]),
-            json!(["$5", "worker", "$1", "worker-01", "busy", "修复登录"]),
-            json!(["$6", "worker", "$1", "worker-02", "idle", folder_name]),
-            json!(["$11", "worker", "$1", "worker-05", null, folder_name]),
-            json!(["$8", "worker", "$1", "worker-04", null, folder_name]),
-            json!(["$2", "dispatcher", null, "dispatcher-qa", null, folder_name]),
-            json!(["$7", "worker", "$2", "worker-01", "waiting", "跑一遍回归"]),
-            json!(["$10", "worker", "$2", "worker-02", "waiting", folder_name]),
+            json!([
+                "$1",
+                "dispatcher",
+                null,
+                "dispatcher",
+                "idle",
+                folder_name,
+                null
+            ]),
+            json!(["$5", "worker", "$1", "worker-01", "busy", "修复登录", null]),
+            json!(["$6", "worker", "$1", "worker-02", "idle", folder_name, null]),
+            json!(["offline\u{1f}/work/atlas\u{1f}dispatcher\u{1f}worker-03", "worker", "$1", "worker-03", null, "已结束", {"code": "restorable"}]),
+            json!(["$11", "worker", "$1", "worker-05", null, folder_name, null]),
+            json!(["$8", "worker", "$1", "worker-04", null, folder_name, null]),
+            json!([
+                "$2",
+                "dispatcher",
+                null,
+                "dispatcher-qa",
+                null,
+                folder_name,
+                null
+            ]),
+            json!([
+                "$7",
+                "worker",
+                "$2",
+                "worker-01",
+                "waiting",
+                "跑一遍回归",
+                null
+            ]),
+            json!([
+                "$10",
+                "worker",
+                "$2",
+                "worker-02",
+                "waiting",
+                folder_name,
+                null
+            ]),
         ]
     );
 }
 
-// session-workspace::REQ-002/AC-01, session-workspace::US-002/AC-03
+// session-workspace::REQ-002/AC-01, session-workspace::US-002/AC-03, session-workspace::US-003/AC-08
 #[test]
-fn a_slot_whose_session_ended_is_not_shown_with_the_session_that_took_its_process_id() {
+fn a_slot_whose_session_ended_is_offline_and_not_shown_with_the_session_that_took_its_process_id() {
     let state = tempfile::tempdir().unwrap();
     let folder_dir = tempfile::tempdir().unwrap();
     let folder = fs::canonicalize(folder_dir.path()).unwrap();
@@ -258,30 +355,54 @@ fn a_slot_whose_session_ended_is_not_shown_with_the_session_that_took_its_proces
     .unwrap();
     let (_root, transcripts) = transcripts_with(PROMPTED, &[]);
 
-    let views = session_views(
+    let views = views_of(
         vec![
             dispatcher("$1", "atlas", "d1", folder_text, 37993),
             dispatcher("$2", "atlas", "d2", folder_text, 41210),
         ],
-        &[worker_pane(
-            "$9",
-            50001,
-            1796263500,
-            ("atlas.d2", &folder),
-            "worker-07",
-        )],
-        &agents,
-        &transcripts,
-        state.path(),
+        &Saved::default(),
+        (
+            &[worker_pane(
+                "$9",
+                50001,
+                1796263500,
+                ("atlas.d2", &folder),
+                "worker-07",
+            )],
+            &agents,
+            &transcripts,
+            state.path(),
+        ),
+        |groups| {
+            Judged::from([(
+                groups[0].clone(),
+                vec![judged(
+                    "atlas.d1",
+                    "worker-01",
+                    "no work",
+                    Some(PROMPTED),
+                    None,
+                )],
+            )])
+        },
     );
 
     let folder_name = folder.file_name().unwrap().to_str().unwrap();
     assert_eq!(
         rows(views),
         [
-            json!(["$1", "dispatcher", null, "d1", null, folder_name]),
-            json!(["$2", "dispatcher", null, "d2", null, folder_name]),
-            json!(["$9", "worker", "$2", "worker-07", "busy", "release notes"]),
+            json!(["$1", "dispatcher", null, "d1", null, folder_name, null]),
+            json!(["offline\u{1f}/work/atlas\u{1f}d1\u{1f}worker-01", "worker", "$1", "worker-01", null, "fix login", {"code": "emptySlot"}]),
+            json!(["$2", "dispatcher", null, "d2", null, folder_name, null]),
+            json!([
+                "$9",
+                "worker",
+                "$2",
+                "worker-07",
+                "busy",
+                "release notes",
+                null
+            ]),
         ]
     );
 }
@@ -300,7 +421,7 @@ fn a_roster_that_names_another_dispatcher_gives_its_workers_no_task_names() {
     .unwrap();
     let (_root, transcripts) = transcripts_with(PROMPTED, &[]);
 
-    let views = session_views(
+    let views = views_of(
         vec![dispatcher(
             "$1",
             "atlas",
@@ -308,26 +429,350 @@ fn a_roster_that_names_another_dispatcher_gives_its_workers_no_task_names() {
             folder.to_str().unwrap(),
             37993,
         )],
-        &[worker_pane(
-            "$5",
-            50001,
-            1796263500,
-            ("atlas.dispatcher", &folder),
-            "worker-01",
-        )],
-        &Agents::parse("[]").unwrap(),
-        &transcripts,
-        state.path(),
+        &Saved::default(),
+        (
+            &[worker_pane(
+                "$5",
+                50001,
+                1796263500,
+                ("atlas.dispatcher", &folder),
+                "worker-01",
+            )],
+            &Agents::parse("[]").unwrap(),
+            &transcripts,
+            state.path(),
+        ),
+        nothing_to_judge,
     );
 
     let folder_name = folder.file_name().unwrap().to_str().unwrap();
     assert_eq!(
         rows(views)[1],
-        json!(["$5", "worker", "$1", "worker-01", null, folder_name])
+        json!(["$5", "worker", "$1", "worker-01", null, folder_name, null])
+    );
+}
+
+/// The conversation of the offline dispatcher qa in `listed_from_a_workspace_file`, named for it in its transcript.
+const NAMED: &str = "11111111-1111-4111-8111-111111111111";
+/// The conversation the workspace file recorded for the offline dispatcher scribe, which has no transcript.
+const GONE: &str = "44444444-4444-4444-8444-444444444444";
+/// The conversation the workspace file recorded for the offline dispatcher review.
+const REVIEWED: &str = "55555555-5555-4555-8555-555555555555";
+
+/// The sessions listed from a workspace file of the projects atlas, whose dispatchers ran in /work/atlas_app.v2, and
+/// notes: atlas's offline qa, whose worker-01 still runs, with its ended worker-02; atlas's running dispatcher with its
+/// ended worker-01; notes's offline lead, scribe and review, and its running draft, which the file does not hold. With
+/// the groups the plugin was asked to judge.
+fn listed_from_a_workspace_file() -> (Vec<SessionView>, Vec<Group>) {
+    const RECORDED: &str = "22222222-2222-4222-8222-222222222222";
+    const WORKER: &str = "33333333-3333-4333-8333-333333333333";
+    let state = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    // The dispatchers ran in /work/atlas_app.v2, which no longer exists; Claude Code kept their transcripts in the
+    // folder named after it.
+    let atlas = Path::new("/work/atlas_app.v2");
+    let notes = Path::new("/work/notes");
+    let write = |folder: &str, session: &str, records: serde_json::Value| {
+        fs::create_dir_all(root.path().join(folder)).unwrap();
+        let text: String = records
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|record| format!("{record}\n"))
+            .collect();
+        fs::write(
+            root.path().join(folder).join(format!("{session}.jsonl")),
+            text,
+        )
+        .unwrap();
+    };
+    write(
+        "-work-atlas-app-v2",
+        NAMED,
+        json!([
+            {"type": "custom-title", "customTitle": "atlas.qa", "sessionId": NAMED},
+            {"type": "agent-name", "agentName": "atlas.qa", "sessionId": NAMED},
+            {"type": "last-prompt", "lastPrompt": "整理发布说明", "leafUuid": "u1", "sessionId": NAMED},
+        ]),
+    );
+    // The conversation the workspace file recorded for qa, which a later one replaced.
+    write(
+        "-elsewhere",
+        RECORDED,
+        json!([{"type": "last-prompt", "lastPrompt": "旧的提示", "leafUuid": "u0", "sessionId": RECORDED}]),
+    );
+    // The conversation the workspace file recorded for review, whose transcript bears no name.
+    write(
+        "-elsewhere",
+        REVIEWED,
+        json!([{"type": "last-prompt", "lastPrompt": "复查发布", "leafUuid": "u3", "sessionId": REVIEWED}]),
+    );
+    // The conversation of the dispatcher's ended worker-01, newest in the folder but named for the worker.
+    write(
+        "-work-atlas-app-v2",
+        WORKER,
+        json!([
+            {"type": "custom-title", "customTitle": "atlas.dispatcher.worker-01", "sessionId": WORKER},
+            {"type": "last-prompt", "lastPrompt": "修复登录", "leafUuid": "u2", "sessionId": WORKER},
+        ]),
+    );
+    let transcripts = Transcripts::new(root.path().to_path_buf());
+    let saved = Saved {
+        projects: vec![
+            SavedProject {
+                name: "atlas".into(),
+                key: "/work/atlas".into(),
+            },
+            SavedProject {
+                name: "notes".into(),
+                key: "/work/notes".into(),
+            },
+        ],
+        dispatchers: vec![
+            SavedDispatcher {
+                project: "/work/atlas".into(),
+                name: "qa".into(),
+                folder: atlas.into(),
+                session_id: Some(RECORDED.into()),
+            },
+            SavedDispatcher {
+                project: "/work/atlas".into(),
+                name: "dispatcher".into(),
+                folder: atlas.into(),
+                session_id: None,
+            },
+            SavedDispatcher {
+                project: "/work/notes".into(),
+                name: "lead".into(),
+                folder: notes.into(),
+                session_id: None,
+            },
+            SavedDispatcher {
+                project: "/work/notes".into(),
+                name: "scribe".into(),
+                folder: notes.into(),
+                session_id: Some(GONE.into()),
+            },
+            SavedDispatcher {
+                project: "/work/notes".into(),
+                name: "review".into(),
+                folder: notes.into(),
+                session_id: Some(REVIEWED.into()),
+            },
+        ],
+    };
+    write_roster(
+        state.path(),
+        atlas,
+        "atlas.qa",
+        json!([
+            {"name": "worker-01", "origin": "opened"},
+            {"name": "worker-02", "origin": "opened", "task": "写测试"},
+        ]),
+    );
+    write_roster(
+        state.path(),
+        atlas,
+        "atlas.dispatcher",
+        json!([{"name": "worker-01", "origin": "opened"}]),
+    );
+    let agents = Agents::parse(
+        r#"[{"pid":37993,"cwd":"/work/atlas_app.v2","kind":"interactive","sessionId":"0c46968e-f033-4a32-bcc4-dcbcfe4040c6","name":"atlas.dispatcher","status":"idle"},
+            {"pid":50003,"cwd":"/work/atlas_app.v2","kind":"interactive","sessionId":"5b6f4c1e-3d2a-4f5b-9c8d-7e6f5a4b3c21","name":"atlas.qa.worker-01","status":"busy"}]"#,
+    )
+    .unwrap();
+    // qa has ended, but its worker-01 still runs.
+    let panes = [worker_pane(
+        "$7",
+        50003,
+        1796263500,
+        ("atlas.qa", atlas),
+        "worker-01",
+    )];
+    let asked = RefCell::new(Vec::new());
+    let mut lead = dispatcher("$1", "atlas", "dispatcher", "/work/atlas_app.v2", 37993);
+    lead.project_key = "/work/atlas".into();
+    // Running, though the workspace file does not hold it.
+    let unsaved = dispatcher("$9", "notes", "draft", "/work/notes", 52001);
+
+    let views = views_of(
+        vec![unsaved, lead],
+        &saved,
+        (&panes, &agents, &transcripts, state.path()),
+        |groups| {
+            asked.borrow_mut().extend_from_slice(groups);
+            Judged::from([
+                (
+                    (atlas.to_path_buf(), "atlas.qa".to_string()),
+                    vec![judged(
+                        "atlas.qa",
+                        "worker-02",
+                        "restore",
+                        Some(WORKER),
+                        Some(true),
+                    )],
+                ),
+                (
+                    (atlas.to_path_buf(), "atlas.dispatcher".to_string()),
+                    vec![judged(
+                        "atlas.dispatcher",
+                        "worker-01",
+                        "restore",
+                        Some(WORKER),
+                        Some(true),
+                    )],
+                ),
+            ])
+        },
+    );
+    (views, asked.into_inner())
+}
+
+// session-workspace::US-002/AC-01, session-workspace::US-002/AC-02, session-workspace::US-003/AC-08,
+// session-workspace::US-003/AC-09; docs/specs/session-workspace.md, "A dispatcher's conversation"
+#[test]
+fn the_dispatchers_of_the_workspace_file_are_listed_in_its_order_running_or_offline_with_every_slot_of_their_rosters()
+ {
+    let (views, asked) = listed_from_a_workspace_file();
+
+    let atlas = Path::new("/work/atlas_app.v2");
+    assert_eq!(
+        asked,
+        [
+            (atlas.to_path_buf(), "atlas.qa".to_string()),
+            (atlas.to_path_buf(), "atlas.dispatcher".to_string())
+        ]
+    );
+    let qa = "offline\u{1f}/work/atlas\u{1f}qa";
+    assert_eq!(
+        rows(views),
+        [
+            json!([qa, "dispatcher", null, "qa", null, "整理发布说明", {"code": "restorable"}]),
+            json!([
+                "$7",
+                "worker",
+                qa,
+                "worker-01",
+                "busy",
+                "atlas_app.v2",
+                null
+            ]),
+            json!([format!("{qa}\u{1f}worker-02"), "worker", qa, "worker-02", null, "写测试", {"code": "restorable"}]),
+            json!([
+                "$1",
+                "dispatcher",
+                null,
+                "dispatcher",
+                "idle",
+                "atlas_app.v2",
+                null
+            ]),
+            json!(["offline\u{1f}/work/atlas\u{1f}dispatcher\u{1f}worker-01", "worker", "$1", "worker-01", null, "修复登录", {"code": "restorable"}]),
+            json!(["offline\u{1f}/work/notes\u{1f}lead", "dispatcher", null, "lead", null, "notes", {"code": "noConversation"}]),
+            json!(["offline\u{1f}/work/notes\u{1f}scribe", "dispatcher", null, "scribe", null, "notes", {"code": "noTranscript"}]),
+            json!(["offline\u{1f}/work/notes\u{1f}review", "dispatcher", null, "review", null, "复查发布", {"code": "restorable"}]),
+            json!(["$9", "dispatcher", null, "draft", null, "notes", null]),
+        ]
     );
 }
 
 // docs/specs/session-workspace.md, "A dispatcher's roster"
+// session-workspace::US-003/AC-03, session-workspace::US-003/AC-05, session-workspace::REQ-001/AC-03
+#[test]
+fn restore_all_sets_out_from_every_group_with_an_offline_session_with_each_dispatcher_under_its_project_name()
+ {
+    let (views, _) = listed_from_a_workspace_file();
+
+    let atlas = PathBuf::from("/work/atlas_app.v2");
+    let offline =
+        |project: &str, key: &str, name: &str, folder: &str, conversation: Option<&str>, reason| {
+            Some(OfflineDispatcher {
+                id: format!("offline\u{1f}{key}\u{1f}{name}"),
+                project: project.to_string(),
+                key: key.into(),
+                name: name.to_string(),
+                folder: folder.into(),
+                conversation: conversation.map(str::to_string),
+                reason,
+            })
+        };
+    let worker = |id: &str, slot: &str| OfflineWorker {
+        id: id.to_string(),
+        slot: slot.to_string(),
+        reason: Reason::Restorable,
+    };
+    assert_eq!(
+        plan(&views),
+        [
+            GroupPlan {
+                folder: atlas.clone(),
+                session_name: "atlas.qa".into(),
+                dispatcher: offline(
+                    "atlas",
+                    "/work/atlas",
+                    "qa",
+                    "/work/atlas_app.v2",
+                    Some(NAMED),
+                    Reason::Restorable
+                ),
+                workers: vec![worker(
+                    "offline\u{1f}/work/atlas\u{1f}qa\u{1f}worker-02",
+                    "worker-02"
+                )],
+            },
+            // A running dispatcher's group, for its ended worker.
+            GroupPlan {
+                folder: atlas.clone(),
+                session_name: "atlas.dispatcher".into(),
+                dispatcher: None,
+                workers: vec![worker(
+                    "offline\u{1f}/work/atlas\u{1f}dispatcher\u{1f}worker-01",
+                    "worker-01"
+                )],
+            },
+            GroupPlan {
+                folder: "/work/notes".into(),
+                session_name: "notes.lead".into(),
+                dispatcher: offline(
+                    "notes",
+                    "/work/notes",
+                    "lead",
+                    "/work/notes",
+                    None,
+                    Reason::NoConversation
+                ),
+                workers: vec![],
+            },
+            GroupPlan {
+                folder: "/work/notes".into(),
+                session_name: "notes.scribe".into(),
+                dispatcher: offline(
+                    "notes",
+                    "/work/notes",
+                    "scribe",
+                    "/work/notes",
+                    Some(GONE),
+                    Reason::NoTranscript
+                ),
+                workers: vec![],
+            },
+            GroupPlan {
+                folder: "/work/notes".into(),
+                session_name: "notes.review".into(),
+                dispatcher: offline(
+                    "notes",
+                    "/work/notes",
+                    "review",
+                    "/work/notes",
+                    Some(REVIEWED),
+                    Reason::Restorable
+                ),
+                workers: vec![],
+            },
+        ]
+    );
+}
+
 #[test]
 fn the_key_of_a_dispatcher_roster_is_the_one_the_plugin_computes() {
     // sha256("/pools/fixture/project\natlas.dispatcher-qa") starts with c2af200679e99ac0; computed with

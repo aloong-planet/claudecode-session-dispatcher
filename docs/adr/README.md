@@ -19,6 +19,7 @@ Each record states one decision that is in force in this project, with the optio
 | [0006](0006-a-pool-per-app-dispatcher.md) | A dispatcher the app started has a pool of its own, and its worker sessions answer to qualified session names | Accepted (2026-12-04) |
 | [0007](0007-the-app-ships-the-plugin.md) | The desktop app ships the plugin and starts its sessions with that copy and the owner's option values | Accepted (2026-12-04) |
 | [0008](0008-a-test-build-driven-over-webdriver-in-the-background.md) | The desktop app's end-to-end suite drives a test build of the app over WebDriver, with its window hidden | Accepted (2026-12-05) |
+| [0009](0009-the-app-saves-its-workspace-and-restores-groups-through-the-plugin.md) | The desktop app saves its workspace beside the plugin's state and restores each group's workers through the plugin's restore | Accepted (2026-12-05) |
 
 ## Retired numbers
 
