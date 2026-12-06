@@ -42,6 +42,13 @@ export class WebDriver {
     await this.command("POST", `/element/${found[ELEMENT]}/click`, {});
   }
 
+  /** Clears the field `css` selects and types `text` into it, key by key. */
+  async type(css: string, text: string): Promise<void> {
+    const found = (await this.command("POST", "/element", { using: "css selector", value: css })) as Record<string, string>;
+    await this.command("POST", `/element/${found[ELEMENT]}/clear`, {});
+    await this.command("POST", `/element/${found[ELEMENT]}/value`, { text });
+  }
+
   /**
    * Saves a PNG of the window's web view at `path`. A hidden window's document timeline does not advance, so a CSS
    * transition would stay at its start: those that end are finished first.

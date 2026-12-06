@@ -255,9 +255,7 @@ The processes of the server and the hooks, and the attached session, are describ
 
 ### Worker settings file
 
-- The file `~/.claude-session-pool/worker-settings.json`: a JSON object with `version` (the number `1`), `model`, `effort` and `permissionMode`, each a text that claude-session-pool::CON-003/AC-02, claude-session-pool::CON-003/AC-07 and claude-session-pool::CON-003/AC-03 allow. The server only reads it, when it opens a session.
-
-> Pending: the desktop app writes the worker settings file.
+- The file `~/.claude-session-pool/worker-settings.json`: a JSON object with `version` (the number `1`), `model`, `effort` and `permissionMode`, each a text that claude-session-pool::CON-003/AC-02, claude-session-pool::CON-003/AC-07 and claude-session-pool::CON-003/AC-03 allow. The server only reads it, when it opens a session; the desktop app writes it ([session-workspace::US-004](session-workspace.md)).
 
 ### Look records
 

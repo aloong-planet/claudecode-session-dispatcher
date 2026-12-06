@@ -97,12 +97,13 @@ function setup(options: { plugin?: Plugin } = {}) {
 
 const NO_SLOTS = "The roster has no slots.";
 
-/** A worker settings file as the spec gives its form ("Worker settings file"); the app that writes it does not exist yet. */
+/** A worker settings file in the form the spec gives it ("Worker settings file"). */
 const WORKER_SETTINGS = { version: 1, model: "sonnet", effort: "max", permissionMode: "acceptEdits" };
 
+/** Writes `settings` as the desktop app writes the worker settings file (session-workspace::US-004): indented, ending in a newline. */
 function writeWorkerSettings(rosterRoot: string, settings: object): void {
   mkdirSync(rosterRoot, { recursive: true });
-  writeFileSync(join(rosterRoot, "worker-settings.json"), JSON.stringify(settings));
+  writeFileSync(join(rosterRoot, "worker-settings.json"), JSON.stringify(settings, null, 2) + "\n");
 }
 
 describe("open", () => {

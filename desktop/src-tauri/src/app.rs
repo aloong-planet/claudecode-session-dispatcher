@@ -25,6 +25,7 @@ use crate::terminal::Terminal;
 use crate::tmux::Tmux;
 use crate::tools::{Found, GIT_STAND_IN, SearchPath, Tool, developer_dir};
 use crate::transcript::Transcripts;
+use crate::worker_settings::{Read, WorkerSettings, WorkerSettingsFile};
 use crate::workspace_file::WorkspaceFile;
 
 /// The app's tmux server; `tmux -L session-dispatcher attach` reaches it from a Terminal window.
@@ -55,6 +56,8 @@ pub struct AppState {
     terminal: Mutex<Option<Terminal>>,
     /// `~/.claude-session-pool/workspace.json`.
     saved: Arc<WorkspaceFile>,
+    /// `~/.claude-session-pool/worker-settings.json`; held while it is saved, so that two saves do not cross.
+    worker_settings: Mutex<WorkerSettingsFile>,
     /// Whether the app's tmux server ran when the app first listed the workspace; unknown until then.
     absent_at_open: Mutex<Option<bool>>,
     /// The plugin's latest judgement, with what it was made from.
@@ -74,6 +77,9 @@ impl AppState {
             tools: Mutex::new(None),
             terminal: Mutex::new(None),
             saved: Arc::new(WorkspaceFile::new(&home.join(".claude-session-pool"))),
+            worker_settings: Mutex::new(WorkerSettingsFile::new(
+                &home.join(".claude-session-pool"),
+            )),
             absent_at_open: Mutex::new(None),
             judged: Mutex::new(None),
             restoring: AtomicBool::new(false),
@@ -517,4 +523,36 @@ pub fn terminal_resize(state: State<'_, AppState>, cols: u16, rows: u16) -> Resu
 #[tauri::command(async)]
 pub fn open_link(url: String) -> Result<(), String> {
     crate::links::open(&url)
+}
+
+/// What the worker settings file holds as the worker settings card opens (session-workspace::US-004/AC-02).
+#[tauri::command(async)]
+pub fn worker_settings(state: State<'_, AppState>) -> Result<Read, String> {
+    let file = state
+        .worker_settings
+        .lock()
+        .map_err(|error| error.to_string())?;
+    Ok(file.read())
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedSettings {
+    /// The name an unusable file was renamed to (session-workspace::US-004/AC-07).
+    renamed_to: Option<String>,
+}
+
+/// Saves the worker settings card's values (session-workspace::US-004/AC-06); errs with the error's own text
+/// (session-workspace::US-004/AC-08).
+#[tauri::command(async)]
+pub fn save_worker_settings(
+    state: State<'_, AppState>,
+    values: WorkerSettings,
+) -> Result<SavedSettings, String> {
+    let file = state
+        .worker_settings
+        .lock()
+        .map_err(|error| error.to_string())?;
+    file.save(&values, SystemTime::now())
+        .map(|renamed_to| SavedSettings { renamed_to })
 }
