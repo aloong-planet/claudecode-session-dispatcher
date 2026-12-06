@@ -6,7 +6,7 @@ A spec states product behaviour, facts about the external systems the feature re
 
 | Spec | In one line |
 |---|---|
-| [session-workspace](session-workspace.md) | A macOS workspace for starting dispatcher sessions, switching between their workers, and recovering conversations by dispatcher group. |
+| [session-workspace](session-workspace.md) | A macOS workspace for starting dispatcher sessions, switching between their workers, recovering conversations by dispatcher group, and setting the model, effort and permission mode that worker sessions start with. |
 | [claude-session-pool](claude-session-pool.md) | The tools with which a dispatcher session opens, adopts or names the work of, clears, compacts, inspects, closes, replaces, releases and restores worker sessions running in Terminal windows or the desktop app's tmux server. |
 | [claude-session-pool-compact-self](claude-session-pool-compact-self.md) | The tool `compact_self`, with which a session compacts its own conversation and is woken afterwards so that it carries on, and the plugin option with which the owner sets the input tokens below which the tool refuses. |
 | [claude-session-pool-context-usage](claude-session-pool-context-usage.md) | The tool `context_usage`, with which a session in which the plugin's mod runs learns the size of its own context. |
