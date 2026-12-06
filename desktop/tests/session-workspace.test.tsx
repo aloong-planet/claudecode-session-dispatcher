@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { page, userEvent, type Locator } from "vitest/browser";
 import { cleanup, render } from "vitest-browser-react";
 import { App } from "../src/App.tsx";
-import type { Project, RestoreResult, Session, Tool } from "../src/backend.ts";
+import type { Project, RestoreResult, Session, SettingsFile, Tool, WorkerSettings } from "../src/backend.ts";
 import "../src/styles.css";
 
 type Call = { command: string; args: Record<string, unknown> };
@@ -31,9 +31,11 @@ function toolsWithout(missing: Tool[]) {
 /**
  * A Rust side holding `sessions`, whose folder picker returns `chosen`, resolved to `project`, and whose checks of the
  * tools find all but `missing[0]`, then all but `missing[1]` and so on, the last one again once each was given; its
- * tmux server was not running when the app opened while `serverAbsentAtOpen`. A test can end a session, list others in
- * place of them, change what the folder resolves to, which a failure makes the resolution fail with, and answer
- * Restore all, which waits until it does.
+ * tmux server was not running when the app opened while `serverAbsentAtOpen`. Its worker settings file holds
+ * `settingsFile`, and a save of it fails with the text `saveFailure` while that is given; a save over an unusable one
+ * renames it to `worker-settings.json.unreadable-20261205T081530Z`. A test can end a session, list others in place of
+ * them, change what the folder resolves to, which a failure makes the resolution fail with, and answer Restore all,
+ * which waits until it does.
  */
 function backend({
   sessions = [],
@@ -41,14 +43,19 @@ function backend({
   project,
   missing = [[]],
   serverAbsentAtOpen = false,
+  settingsFile = { state: "missing" },
+  saveFailure,
 }: {
   sessions?: Session[];
   chosen?: string | null;
   project?: Project;
   missing?: Tool[][];
   serverAbsentAtOpen?: boolean;
+  settingsFile?: SettingsFile;
+  saveFailure?: string;
 }) {
   const listed = [...sessions];
+  let file = settingsFile;
   let checks = 0;
   let resolved: Project | Error | undefined = project;
   let answerRestore: ((result: RestoreResult) => void) | undefined;
@@ -65,6 +72,16 @@ function backend({
           return { sessions: [...listed], serverAbsentAtOpen };
         case "restore_all":
           return new Promise<RestoreResult>((resolve) => (answerRestore = resolve));
+        case "worker_settings":
+          return file;
+        case "save_worker_settings": {
+          // The Rust side rejects with its error's own text.
+          // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+          if (saveFailure !== undefined) return Promise.reject(saveFailure);
+          const renamedTo = file.state === "unusable" ? "worker-settings.json.unreadable-20261205T081530Z" : null;
+          file = { state: "usable", values: args.values as WorkerSettings };
+          return { renamedTo };
+        }
         case "plugin:dialog|open":
           return chosen;
         case "resolve_folder":
@@ -1102,5 +1119,228 @@ describe("a workspace with offline sessions", () => {
     await expect.element(screen.getByText("atlas 已有名为 dispatcher 的主会话。")).toBeVisible();
     await expect.element(screen.getByRole("button", { name: "启动" })).toBeDisabled();
     expect(rust.calls("start_dispatcher")).toEqual([]);
+  });
+});
+
+describe("the worker settings", () => {
+  type Screen = Awaited<ReturnType<typeof showApp>>;
+  const card = (screen: Screen) => screen.getByRole("region", { name: "工作者设置" });
+  const railButton = (screen: Screen, name: "会话工作区" | "设置") => screen.getByRole("button", { name, exact: true });
+  const model = (screen: Screen) => screen.getByRole("textbox", { name: "模型" });
+  const effort = (screen: Screen, label: string) => screen.getByRole("radio", { name: label, exact: true });
+  const mode = (screen: Screen) => screen.getByRole("combobox", { name: "权限模式" });
+  const save = (screen: Screen) => screen.getByRole("button", { name: "保存" });
+  const sonnetPlan: SettingsFile = { state: "usable", values: { model: "sonnet", effort: "xhigh", permissionMode: "plan" } };
+
+  /** The app with the worker settings card opened from the rail, the file read. */
+  async function opened(options: Parameters<typeof backend>[0]) {
+    const rust = backend(options);
+    const screen = await showApp();
+    await railButton(screen, "设置").click();
+    await expect.element(model(screen)).toBeVisible();
+    return { rust, screen };
+  }
+
+  async function chooseMode(screen: Screen, label: string) {
+    await mode(screen).click();
+    await screen.getByRole("option", { name: label, exact: true }).click();
+  }
+
+  // session-workspace::US-004/AC-01, session-workspace::US-004/AC-02
+  test("opens from the rail's settings, marked as the current destination, with no row selected and the creation card closed", async () => {
+    backend({ sessions: workspace, chosen: "/wt/atlas/release", project: { name: "atlas", key: "/work/atlas", kind: "git", joins: true, renamedFrom: null } });
+    const screen = await showApp();
+    await screen.getByRole("button", { name: "新建主会话" }).click();
+    await screen.getByRole("button", { name: "选择…" }).click();
+    await expect.element(screen.getByText("/wt/atlas/release", { exact: true })).toBeVisible();
+
+    await railButton(screen, "设置").click();
+
+    await expect.element(card(screen)).toBeVisible();
+    await expect.element(screen.getByRole("heading", { name: "工作者设置" })).toBeVisible();
+    await expect
+      .element(
+        screen.getByText(
+          "主会话开 worker 时没有指定模型、强度或权限模式的，按这里的设置启动。App 里和终端窗口里的主会话都适用；已在运行的 worker 不受影响。",
+        ),
+      )
+      .toBeVisible();
+    await expect.element(railButton(screen, "设置")).toHaveAttribute("aria-current", "page");
+    await expect.element(railButton(screen, "会话工作区")).not.toHaveAttribute("aria-current");
+    expect(screen.getByRole("region", { name: "新建主会话" }).query()).toBeNull();
+    expect(screen.getByLabelText("当前会话位置").query()).toBeNull();
+    await expect.element(screen.getByRole("button", { name: "新建主会话" })).toHaveAttribute("aria-expanded", "false");
+    const rows = screen.getByRole("button", { name: / \/ dispatcher/ }).all();
+    expect(rows).toHaveLength(3);
+    for (const row of rows) {
+      await expect.element(row).toHaveAttribute("aria-pressed", "false");
+    }
+
+    // The creation card it closed comes back without its folder.
+    await screen.getByRole("button", { name: "新建主会话" }).click();
+    await expect.element(screen.getByText("尚未选择文件夹")).toBeVisible();
+  });
+
+  // session-workspace::US-004/AC-01
+  test.each([
+    { way: "Cancel", sessions: workspace, leave: (screen: Screen) => screen.getByRole("button", { name: "取消" }).click(), shown: "harbor" },
+    { way: "the rail's workspace button", sessions: workspace, leave: (screen: Screen) => railButton(screen, "会话工作区").click(), shown: "harbor" },
+    { way: "a row", sessions: workspace, leave: (screen: Screen) => screen.getByRole("button", { name: /^atlas \/ dispatcher-qa · / }).click(), shown: "dispatcher-qa" },
+    { way: "the new-dispatcher button", sessions: workspace, leave: (screen: Screen) => screen.getByRole("button", { name: "新建主会话" }).click(), shown: "creation card" },
+    { way: "Cancel in an empty workspace", sessions: [], leave: (screen: Screen) => screen.getByRole("button", { name: "取消" }).click(), shown: "creation card" },
+  ])("is left by $way for the $shown, dropping the changes not saved", async ({ sessions, leave, shown }) => {
+    const rust = backend({ sessions, settingsFile: sonnetPlan });
+    const screen = await showApp();
+    if (sessions.length > 0) await screen.getByRole("button", { name: /^harbor \/ dispatcher · / }).click();
+    await railButton(screen, "设置").click();
+    await model(screen).fill("haiku");
+
+    await leave(screen);
+
+    expect(card(screen).query()).toBeNull();
+    await expect.element(railButton(screen, "会话工作区")).toHaveAttribute("aria-current", "page");
+    if (shown === "creation card") {
+      await expect.element(screen.getByRole("region", { name: "新建主会话" })).toBeVisible();
+    } else {
+      await expect.element(screen.getByRole("heading", { name: shown === "harbor" ? "dispatcher" : shown, exact: true })).toBeVisible();
+      if (shown === "harbor") await expect.element(screen.getByLabelText("当前会话位置")).toHaveTextContent("harbor /");
+    }
+
+    await railButton(screen, "设置").click();
+    await expect.element(model(screen)).toHaveValue("sonnet");
+    expect(rust.calls("save_worker_settings")).toEqual([]);
+  });
+
+  // session-workspace::US-004/AC-02, AC-04, AC-05
+  test.each<{ file: SettingsFile; values: [string, string, string]; defaultsNamed: boolean; description: string }>([
+    { file: { state: "missing" }, values: ["opus", "自动", "自动"], defaultsNamed: true, description: "执行前由一个单独的模型检查，拦下它判为有风险的操作，其余不再询问。" },
+    { file: sonnetPlan, values: ["sonnet", "超高", "只做计划"], defaultsNamed: false, description: "只调研并写出计划，不改源码。" },
+  ])("shows the values the file holds as it opens, or the defaults without it: $values", async ({ file, values, defaultsNamed, description }) => {
+    const { screen } = await opened({ settingsFile: file });
+    const [shownModel, shownEffort, shownMode] = values;
+
+    await expect.element(model(screen)).toHaveValue(shownModel);
+    await expect.element(effort(screen, shownEffort)).toBeChecked();
+    await expect.element(mode(screen)).toHaveTextContent(shownMode);
+    await expect.element(screen.getByText(description)).toBeVisible();
+    await expect.element(screen.getByText("别名（如 opus、sonnet）或完整的型号名。")).toBeVisible();
+    await expect.element(screen.getByText("自动：不指定强度，worker 用你在 Claude Code 里设定的。")).toBeVisible();
+    const defaultsLine = screen.getByText("还没有保存过设置，下面是默认值。");
+    if (defaultsNamed) await expect.element(defaultsLine).toBeVisible();
+    else expect(defaultsLine.query()).toBeNull();
+    await expect.element(save(screen)).toBeDisabled();
+  });
+
+  // session-workspace::US-004/AC-03
+  test("refuses a model that is not allowed below the field, with Save unavailable", async () => {
+    const { rust, screen } = await opened({});
+
+    await model(screen).fill("bad model");
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(model(screen)).toHaveAccessibleDescription("模型名只能用字母、数字和 . _ - [ ]，最多 64 个字符。");
+    await expect.element(model(screen)).toHaveAttribute("aria-invalid", "true");
+    await expect.element(save(screen)).toBeDisabled();
+    expect(rust.calls("save_worker_settings")).toEqual([]);
+  });
+
+  // session-workspace::US-004/AC-04, AC-05, AC-06
+  test("saves the three values at once, says so until a value changes, and offers Save only for a change", async () => {
+    const { rust, screen } = await opened({});
+    await model(screen).fill("  sonnet ");
+    await effort(screen, "最高").click();
+    await chooseMode(screen, "免确认编辑");
+    await expect.element(screen.getByText("读文件、改文件和常见的文件命令不再询问，其余照常询问。")).toBeVisible();
+
+    await save(screen).click();
+
+    await expect.element(screen.getByText("已保存。之后新开的 worker 按此启动。")).toBeVisible();
+    expect(rust.calls("save_worker_settings")).toEqual([{ values: { model: "sonnet", effort: "max", permissionMode: "acceptEdits" } }]);
+    await expect.element(model(screen)).toHaveValue("sonnet");
+    await expect.element(save(screen)).toBeDisabled();
+    expect(screen.getByText("还没有保存过设置，下面是默认值。").query()).toBeNull();
+
+    await effort(screen, "高").click();
+
+    expect(screen.getByText("已保存。之后新开的 worker 按此启动。").query()).toBeNull();
+    await expect.element(save(screen)).toBeEnabled();
+    // Back to what the file holds, the model with spaces around it, nothing is left to save.
+    await effort(screen, "最高").click();
+    await model(screen).fill("sonnet  ");
+    await expect.element(save(screen)).toBeDisabled();
+  });
+
+  // session-workspace::US-004/AC-06
+  test("saves on Return in the model field", async () => {
+    const { rust, screen } = await opened({ settingsFile: sonnetPlan });
+
+    await model(screen).fill("haiku");
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(screen.getByText("已保存。之后新开的 worker 按此启动。")).toBeVisible();
+    expect(rust.calls("save_worker_settings")).toEqual([{ values: { model: "haiku", effort: "xhigh", permissionMode: "plan" } }]);
+  });
+
+  // session-workspace::US-004/AC-06: the two shapes of the Return that commits an input method's text, as for the
+  // creation card's name.
+  test.each([{ isComposing: true }, { keyCode: 229 }])(
+    "leaves a Return that commits an input method's text to the input method: %o",
+    async (composing) => {
+      const { rust, screen } = await opened({});
+      await model(screen).fill("sonnet");
+      const returnKey = (init: KeyboardEventInit) =>
+        model(screen).element().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, ...init }));
+
+      returnKey(composing);
+      expect(rust.calls("save_worker_settings")).toEqual([]);
+
+      // The same Return outside a composition saves, so the one above did reach the field.
+      returnKey({});
+      await expect.poll(() => rust.calls("save_worker_settings")).toEqual([{ values: { model: "sonnet", effort: "auto", permissionMode: "auto" } }]);
+    },
+  );
+
+  // session-workspace::US-004/AC-07
+  test("names a file that cannot be used, offers to save the defaults over it, and names the file it was renamed to", async () => {
+    const { rust, screen } = await opened({ settingsFile: { state: "unusable", problem: { kind: "notAllowed", key: "effort", value: "huge" } } });
+    const alert = screen.getByRole("log", { name: "工作者设置文件无法使用" });
+
+    await expect
+      .element(alert)
+      .toHaveTextContent(
+        "工作者设置文件 ~/.claude-session-pool/worker-settings.json 无法使用：effort 的值 huge 不是允许的取值。主会话新开 worker 会被拒绝，直到在这里保存。保存时原文件会改名留在原处。",
+      );
+    await expect.element(model(screen)).toHaveValue("opus");
+    await expect.element(effort(screen, "自动")).toBeChecked();
+    await expect.element(mode(screen)).toHaveTextContent("自动");
+    expect(screen.getByText("还没有保存过设置，下面是默认值。").query()).toBeNull();
+
+    await save(screen).click();
+
+    await expect
+      .element(screen.getByText("已保存。原文件已改名为 worker-settings.json.unreadable-20261205T081530Z，留在原处。"))
+      .toBeVisible();
+    expect(rust.calls("save_worker_settings")).toEqual([{ values: { model: "opus", effort: "auto", permissionMode: "auto" } }]);
+    expect(alert.query()).toBeNull();
+    await expect.element(save(screen)).toBeDisabled();
+  });
+
+  // session-workspace::US-004/AC-08
+  test("keeps the owner's values after a save that fails, with its reason, and Save available until a value changes", async () => {
+    const { rust, screen } = await opened({ settingsFile: sonnetPlan, saveFailure: "Permission denied (os error 13)" });
+    const failure = screen.getByText("保存失败：无法写入工作者设置文件（Permission denied (os error 13)）。设置没有改变。");
+    await model(screen).fill("haiku");
+
+    await save(screen).click();
+
+    await expect.element(failure).toBeVisible();
+    await expect.element(model(screen)).toHaveValue("haiku");
+    await expect.element(save(screen)).toBeEnabled();
+    expect(screen.getByText("已保存。之后新开的 worker 按此启动。").query()).toBeNull();
+    expect(rust.calls("save_worker_settings")).toHaveLength(1);
+
+    await effort(screen, "低").click();
+
+    expect(failure.query()).toBeNull();
   });
 });

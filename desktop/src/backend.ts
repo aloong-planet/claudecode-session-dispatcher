@@ -99,6 +99,34 @@ export interface TerminalSize {
   rows: number;
 }
 
+/** An effort a worker session can start with (claude-session-pool::CON-003/AC-07). */
+export type Effort = "auto" | "low" | "medium" | "high" | "xhigh" | "max";
+
+/** A permission mode a worker session can start with (claude-session-pool::CON-003/AC-03). */
+export type PermissionMode = "auto" | "acceptEdits" | "default" | "plan" | "dontAsk";
+
+/** What a worker session starts with where its dispatcher passes no value (claude-session-pool::REQ-009). */
+export interface WorkerSettings {
+  model: string;
+  effort: Effort;
+  permissionMode: PermissionMode;
+}
+
+/** Why the plugin's server refuses a worker settings file: the first that applies (claude-session-pool::REQ-009/AC-02). */
+export type SettingsProblem =
+  | { kind: "unreadable"; text: string }
+  | { kind: "notJson" }
+  | { kind: "notObject" }
+  | { kind: "version" }
+  | { kind: "notText"; key: string }
+  | { kind: "notAllowed"; key: string; value: string };
+
+/** What the worker settings file holds, as `worker_settings` reads it. */
+export type SettingsFile =
+  | { state: "missing" }
+  | { state: "usable"; values: WorkerSettings }
+  | { state: "unusable"; problem: SettingsProblem };
+
 /** Looks for the tools the workspace needs; resolves to each one, in the order the creation card lists them. */
 export function checkTools(): Promise<ToolState[]> {
   return invoke<ToolState[]>("check_tools");
@@ -153,4 +181,17 @@ export function openLink(url: string): Promise<void> {
 /** Calls `handler` with each chunk the terminal prints, until the returned function is called. */
 export function onTerminalOutput(handler: (bytes: Uint8Array) => void): Promise<UnlistenFn> {
   return listen<number[]>("terminal-output", (event) => handler(Uint8Array.from(event.payload)));
+}
+
+export function workerSettings(): Promise<SettingsFile> {
+  return invoke<SettingsFile>("worker_settings");
+}
+
+/**
+ * Writes `values` to the worker settings file; resolves to the name an unusable file was renamed to, or null. Rejects
+ * with the error's own text.
+ */
+export async function saveWorkerSettings(values: WorkerSettings): Promise<string | null> {
+  const saved = await invoke<{ renamedTo: string | null }>("save_worker_settings", { values });
+  return saved.renamedTo;
 }

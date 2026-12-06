@@ -1,7 +1,8 @@
-import { Button, Card, TextField } from "@aloong-planet/ui";
+import { Alert, Button, Card, SegmentedControl, Select, TextField } from "@aloong-planet/ui";
 import {
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
   type KeyboardEvent,
@@ -14,17 +15,21 @@ import {
   onRestoreProgress,
   resolveFolder,
   restoreAll,
+  saveWorkerSettings,
   startDispatcher,
+  workerSettings,
   workspaceSnapshot,
   type Project,
   type RestoreProgress,
   type RestoreResult,
   type Session,
+  type SettingsFile,
   type SessionState,
   type Snapshot,
   type TerminalSize,
   type Tool,
   type ToolState,
+  type WorkerSettings,
 } from "./backend.ts";
 import { checkName, prefilledName } from "./dispatcherName.ts";
 import { CloseIcon, FolderIcon, PlusIcon, SearchIcon, SettingsIcon, WorkspaceIcon } from "./icons.tsx";
@@ -39,6 +44,15 @@ import {
 } from "./offline.ts";
 import { ancestorsOf, rosterProjects, sessionKey, shownState, stateLabels, workspaceCounts } from "./roster.ts";
 import { TerminalView } from "./TerminalView.tsx";
+import {
+  checkModel,
+  defaultWorkerSettings,
+  efforts,
+  permissionModes,
+  saveFailureText,
+  savedNote,
+  unusableText,
+} from "./workerSettings.ts";
 
 /** How often the window asks for the workspace's sessions and their states. */
 const REFRESH_MS = 2000;
@@ -63,6 +77,9 @@ export function App() {
   const [shownKey, setShownKey] = useState<string | undefined>(undefined);
   // Whether the owner opened the creation card over the selected session.
   const [creating, setCreating] = useState(false);
+  // Whether the rail's settings destination has the terminal area, with the worker settings card
+  // (session-workspace::US-004/AC-01).
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const sizeRef = useRef<TerminalSize>({ cols: 80, rows: 24 });
 
@@ -142,7 +159,16 @@ export function App() {
     }
   }
 
-  if (!tools || (listable && !snapshot)) return <Shell roster={null} detail={null} />;
+  // Opening the worker settings card closes the creation card, dropping its folder and name; leaving it, which drops
+  // its changes, shows the selected session again (session-workspace::US-004/AC-01).
+  const openSettings = () => {
+    setSettingsOpen(true);
+    setCreating(false);
+  };
+  const settings = <SettingsCard onCancel={() => setSettingsOpen(false)} />;
+  const rail = { settingsOpen, onWorkspace: () => setSettingsOpen(false), onSettings: openSettings };
+
+  if (!tools || (listable && !snapshot)) return <Shell {...rail} roster={null} detail={settingsOpen ? settings : null} />;
   const sessions = (listable && snapshot?.sessions) || [];
   const stateOf = (session: Session) => (statesKnown ? shownState(session.state) : null);
   // An offline session's label and reason (session-workspace::US-002/AC-02, session-workspace::US-003/AC-09); after a
@@ -171,8 +197,10 @@ export function App() {
   if (followed && selected !== null) setSelected(followed.id);
 
   // The card takes the terminal area while the owner creates a dispatcher, and always in a workspace without sessions
-  // (session-workspace::US-001/AC-05).
-  const showCard = creating || !active;
+  // (session-workspace::US-001/AC-05), unless the worker settings card has it.
+  const showCard = !settingsOpen && (creating || !active);
+  // Whether the terminal area shows the selected session, which its row then shows as selected.
+  const sessionShown = !settingsOpen && !showCard;
   const counts = workspaceCounts(sessions);
   const roster = (
     <>
@@ -187,7 +215,10 @@ export function App() {
             aria-label="新建主会话"
             title="新建主会话"
             aria-expanded={showCard}
-            onClick={() => setCreating(true)}
+            onClick={() => {
+              setCreating(true);
+              setSettingsOpen(false);
+            }}
           >
             <PlusIcon size={14} />
           </Button>
@@ -245,10 +276,11 @@ export function App() {
                     session={session}
                     state={stateOf(session)}
                     offline={offlineOf(session)}
-                    selected={!showCard && session.id === active?.id}
+                    selected={sessionShown && session.id === active?.id}
                     onSelect={() => {
                       setSelected(session.id);
                       setCreating(false);
+                      setSettingsOpen(false);
                     }}
                   />
                   {workers.length > 0 && (
@@ -260,10 +292,11 @@ export function App() {
                           session={worker}
                           state={stateOf(worker)}
                           offline={offlineOf(worker)}
-                          selected={!showCard && worker.id === active?.id}
+                          selected={sessionShown && worker.id === active?.id}
                           onSelect={() => {
                             setSelected(worker.id);
                             setCreating(false);
+                            setSettingsOpen(false);
                           }}
                         />
                       ))}
@@ -279,7 +312,9 @@ export function App() {
   );
 
   // While a tool is missing the card shows the tools in place of folder and name (session-workspace::US-001/AC-02).
-  const detail = showCard ? (
+  const detail = settingsOpen ? (
+    settings
+  ) : showCard || !active ? (
     ready ? (
       <CreateCard
         sessions={sessions}
@@ -327,15 +362,35 @@ export function App() {
     </>
   );
 
-  return <Shell roster={roster} detail={detail} />;
+  return <Shell {...rail} roster={roster} detail={detail} />;
 }
 
-function Shell({ roster, detail }: { roster: ReactNode; detail: ReactNode }) {
+function Shell({
+  settingsOpen,
+  onWorkspace,
+  onSettings,
+  roster,
+  detail,
+}: {
+  /** Whether the settings destination is the current one; otherwise the workspace is. */
+  settingsOpen: boolean;
+  onWorkspace: () => void;
+  onSettings: () => void;
+  roster: ReactNode;
+  detail: ReactNode;
+}) {
   return (
     <div className="swdesk-app">
       <nav className="swdesk-rail" aria-label="主导航">
         <span className="swdesk-mark" title="Session Dispatcher" aria-hidden="true" />
-        <button type="button" className="swdesk-railbtn" aria-current="page" aria-label="会话工作区" title="会话工作区">
+        <button
+          type="button"
+          className="swdesk-railbtn"
+          aria-current={settingsOpen ? undefined : "page"}
+          aria-label="会话工作区"
+          title="会话工作区"
+          onClick={onWorkspace}
+        >
           <WorkspaceIcon size={20} />
         </button>
         <button type="button" className="swdesk-railbtn" aria-label="项目" title="项目（占位）">
@@ -345,7 +400,14 @@ function Shell({ roster, detail }: { roster: ReactNode; detail: ReactNode }) {
           <SearchIcon size={17} />
         </button>
         <span className="swdesk-railgap" />
-        <button type="button" className="swdesk-railbtn" aria-label="设置" title="设置（占位）">
+        <button
+          type="button"
+          className="swdesk-railbtn"
+          aria-current={settingsOpen ? "page" : undefined}
+          aria-label="设置"
+          title="设置"
+          onClick={onSettings}
+        >
           <SettingsIcon size={17} />
         </button>
       </nav>
@@ -700,11 +762,7 @@ function CreateCard({
   }
 
   function startOnReturn(event: KeyboardEvent<HTMLInputElement>) {
-    // The Return that commits an input method's text belongs to the input method: Chromium marks it as composing, and
-    // WebKit, the window's engine on macOS, sends it after the composition has ended, marked only by key code 229, in
-    // versions without the fix for its bug 165004.
-    if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
-    void start();
+    if (isReturn(event)) void start();
   }
 
   return (
@@ -755,6 +813,156 @@ function CreateCard({
           </Button>
         </div>
       </Card>
+    </section>
+  );
+}
+
+/**
+ * Whether `event` is a Return of the owner's own. The Return that commits an input method's text belongs to the input
+ * method: Chromium marks it as composing, and WebKit, the window's engine on macOS, sends it after the composition has
+ * ended, marked only by key code 229, in versions without the fix for its bug 165004.
+ */
+function isReturn(event: KeyboardEvent<HTMLInputElement>): boolean {
+  return event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229;
+}
+
+/**
+ * The worker settings card (session-workspace::US-004): the model, effort and permission mode that worker sessions
+ * start with when their dispatcher passes none, as the worker settings file holds them when the card opens. Leaving it
+ * drops the changes not saved.
+ */
+function SettingsCard({ onCancel }: { onCancel: () => void }) {
+  // What the file holds, as read when the card opened or as last saved; undefined until it is read.
+  const [file, setFile] = useState<SettingsFile>();
+  // The values the card shows, the model as typed.
+  const [values, setValues] = useState<WorkerSettings>(defaultWorkerSettings);
+  const [note, setNote] = useState<string | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const modelField = useRef<HTMLInputElement>(null);
+  const effortLabel = useId();
+  const modeLabel = useId();
+
+  useEffect(() => {
+    let current = true;
+    workerSettings().then(
+      (read) => {
+        if (!current) return;
+        setFile(read);
+        setValues(read.state === "usable" ? read.values : defaultWorkerSettings);
+      },
+      (error: unknown) => console.error("Reading the worker settings failed:", error),
+    );
+    return () => {
+      current = false;
+    };
+  }, []);
+
+  const loaded = file !== undefined;
+  useEffect(() => {
+    if (loaded) modelField.current?.focus();
+  }, [loaded]);
+
+  const checked = checkModel(values.model);
+  // What a save is measured against: the file's values, or the defaults without a usable file
+  // (session-workspace::US-004/AC-06).
+  const held = file?.state === "usable" ? file.values : defaultWorkerSettings;
+  const changed =
+    checked.model !== held.model || values.effort !== held.effort || values.permissionMode !== held.permissionMode;
+  const canSave = loaded && checked.model !== undefined && !saving && (file.state === "unusable" || changed);
+
+  // A change removes what the last save said (session-workspace::US-004/AC-06, AC-08).
+  function change(next: Partial<WorkerSettings>) {
+    setValues((was) => ({ ...was, ...next }));
+    setNote(null);
+    setFailure(null);
+  }
+
+  async function save() {
+    if (!canSave) return;
+    const saved = { ...values, model: checked.model };
+    setSaving(true);
+    try {
+      const renamedTo = await saveWorkerSettings(saved);
+      setFile({ state: "usable", values: saved });
+      setValues(saved);
+      setNote(savedNote(renamedTo));
+    } catch (error) {
+      setFailure(saveFailureText(String(error)));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section className="swdesk-create" aria-label="工作者设置">
+      {file && (
+        <Card className="swdesk-card">
+          <div>
+            <h2 className="swdesk-cardtitle">工作者设置</h2>
+            <p className="swdesk-cardhint">
+              主会话开 worker 时没有指定模型、强度或权限模式的，按这里的设置启动。App 里和终端窗口里的主会话都适用；已在运行的
+              worker 不受影响。
+            </p>
+            {file.state === "missing" && <p className="swdesk-help">还没有保存过设置，下面是默认值。</p>}
+          </div>
+          {file.state === "unusable" && (
+            <Alert aria-label="工作者设置文件无法使用" messages={[{ id: "unusable", text: unusableText(file.problem) }]} />
+          )}
+          <div className="swdesk-field">
+            <TextField
+              ref={modelField}
+              label="模型"
+              value={values.model}
+              onValueChange={(model) => change({ model })}
+              onKeyDown={(event) => {
+                if (isReturn(event)) void save();
+              }}
+              error={checked.refusal}
+              autoComplete="off"
+              spellCheck={false}
+              monospace
+            />
+            <p className="swdesk-help">别名（如 opus、sonnet）或完整的型号名。</p>
+          </div>
+          <div className="swdesk-setting">
+            <span className="swdesk-label" id={effortLabel}>
+              强度
+            </span>
+            <SegmentedControl
+              aria-labelledby={effortLabel}
+              options={efforts}
+              value={values.effort}
+              onValueChange={(effort) => change({ effort })}
+            />
+            <p className="swdesk-help">自动：不指定强度，worker 用你在 Claude Code 里设定的。</p>
+          </div>
+          <div className="swdesk-setting">
+            <span className="swdesk-label" id={modeLabel}>
+              权限模式
+            </span>
+            <Select
+              aria-labelledby={modeLabel}
+              options={permissionModes}
+              value={values.permissionMode}
+              onValueChange={(permissionMode) => change({ permissionMode })}
+            />
+            <p className="swdesk-help">
+              {permissionModes.find((mode) => mode.value === values.permissionMode)?.description}
+            </p>
+          </div>
+          {failure && <p className="swdesk-error">{failure}</p>}
+          <p className="swdesk-saved" aria-live="polite" hidden={note === null}>
+            {note}
+          </p>
+          <div className="swdesk-actions">
+            <Button onClick={onCancel}>取消</Button>
+            <Button variant="primary" disabled={!canSave} onClick={() => void save()}>
+              保存
+            </Button>
+          </div>
+        </Card>
+      )}
     </section>
   );
 }
