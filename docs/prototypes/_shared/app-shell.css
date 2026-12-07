@@ -1,0 +1,88 @@
+/* The app window's shell as the app draws it: the window box, the navigation rail, the roster and the area beside them.
+   Needs tokens.css and ui-kit.css; app-shell.js builds the markup. Pages draw what goes inside the area and add no rules
+   for the shell's classes. */
+
+/* Inherited properties and the background also reach a candidates page's cells, which draw a part of the window
+   outside it; the box, its layout and its height are the window's alone */
+.swdesk-app,.proto-cell{background:var(--paper);color:var(--ink);font:14px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+.swdesk-app{height:100dvh;min-height:420px;display:grid;grid-template-columns:52px 272px minmax(0,1fr)}
+.swdesk-app :not(input):focus-visible{outline:2px solid var(--purple);outline-offset:1px}
+
+/* ---------- Rail ---------- */
+.swdesk-rail{display:flex;flex-direction:column;align-items:center;gap:4px;padding:12px 0;background:var(--rail);border-right:1px solid var(--line)}
+.swdesk-mark{flex:none;width:26px;height:26px;margin-bottom:12px;border-radius:7px;background:var(--purple);display:grid;place-items:center}
+.swdesk-mark::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--mark-dot);box-shadow:0 0 0 3px var(--mark-halo)}
+.swdesk-railgap{flex:1}
+.swdesk-railbtn{position:relative;width:36px;height:36px;display:grid;place-items:center;border:0;border-radius:9px;background:transparent;color:var(--muted);cursor:pointer}
+.swdesk-railbtn:hover{background:var(--rail-hover);color:var(--ink)}
+.swdesk-railbtn[aria-current=page]{background:var(--card);color:var(--purple);box-shadow:0 0 0 1px var(--line),0 1px 2px var(--lift)}
+.swdesk-railbtn[aria-current=page]::before{content:"";position:absolute;left:-8px;top:9px;bottom:9px;width:3px;border-radius:0 3px 3px 0;background:var(--purple)}
+
+/* ---------- Roster ---------- */
+.swdesk-nav{min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--side);border-right:1px solid var(--line)}
+.swdesk-top{flex:none;padding:16px 16px 14px;border-bottom:1px solid var(--line)}
+.swdesk-brandrow{display:flex;align-items:center;gap:9px;margin-bottom:5px}
+.swdesk-brandrow h1{font-size:15px;font-weight:650;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.swdesk-meta{margin-left:auto;flex:none;font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:1px 8px;background:var(--card)}
+.swdesk-app .swdesk-add[aria-expanded=true]{background:var(--card);color:var(--purple);box-shadow:inset 0 0 0 1px var(--line)}
+.swdesk-summary{display:flex;gap:10px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.swdesk-summary b{color:var(--ink);font-weight:650}
+.swdesk-summary [data-alert=true],.swdesk-summary [data-alert=true] b{color:var(--amber)}
+.swdesk-projects{flex:1;min-height:0;overflow-y:auto;padding:6px 8px 16px}
+.swdesk-emptyroster{margin:28px 12px;display:grid;gap:4px;text-align:center;color:var(--muted);font-size:12.5px}
+.swdesk-emptyroster strong{color:var(--ink);font-size:13px;font-weight:600}
+.swdesk-project{padding-top:8px}
+.swdesk-project summary{list-style:none;display:flex;align-items:center;gap:6px;padding:5px 8px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:650;color:var(--muted);letter-spacing:.03em;user-select:none}
+.swdesk-project summary::-webkit-details-marker{display:none}
+.swdesk-project summary::before{content:"";width:5px;height:5px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform .15s;margin:0 3px 0 1px}
+.swdesk-project[open] summary::before{transform:rotate(45deg) translate(-1px,-1px)}
+.swdesk-project summary:hover{background:var(--hover);color:var(--ink)}
+.swdesk-project summary small{margin-left:auto;font-size:11px;font-weight:400;letter-spacing:0;color:var(--faint)}
+.swdesk-branch{margin-top:4px}
+.swdesk-branch+.swdesk-branch{margin-top:10px}
+.swdesk-rows{display:grid;gap:1px}
+.swdesk-children{margin:1px 0 0 17px;padding-left:6px;border-left:1px solid var(--line)}
+.swdesk-row{width:100%;min-width:0;display:grid;grid-template-columns:8px minmax(0,1fr) auto;align-items:center;gap:0 9px;padding:6px 8px 6px 9px;border:0;border-radius:7px;background:transparent;color:var(--ink);text-align:left;cursor:pointer}
+.swdesk-row:hover{background:var(--hover)}
+.swdesk-row[data-s=offline] strong{color:var(--muted)}
+.swdesk-row[data-s=offline] small{color:var(--faint)}
+.swdesk-row[aria-pressed=true]{background:var(--card);box-shadow:0 0 0 1px var(--line),0 1px 2px var(--lift-soft)}
+.swdesk-row[aria-pressed=true] strong{color:var(--purple-deep)}
+.swdesk-rowtext{min-width:0;display:grid}
+.swdesk-row strong{font:500 12.5px/1.45 var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.swdesk-branch>.swdesk-row strong{font-weight:700}
+.swdesk-row small{font-size:11.5px;line-height:1.4;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* A session's state: the dot and the labelled pill, in the roster's rows and wherever else a session's state is shown */
+.swdesk-dot{width:8px;height:8px;border-radius:50%;border:1.5px solid var(--idle-ring);background:transparent}
+.swdesk-dot[data-s=busy]{border-color:var(--green);background:var(--green);animation:swdesk-pulse 1.8s ease-out infinite}
+.swdesk-dot[data-s=waiting]{border-color:var(--amber-dot);background:var(--amber-dot)}
+.swdesk-dot[data-s=offline]{border-style:dotted;border-color:var(--offline-ring)}
+@keyframes swdesk-pulse{0%{box-shadow:0 0 0 0 var(--green-pulse)}100%{box-shadow:0 0 0 6px var(--green-pulse-end)}}
+@media(prefers-reduced-motion:reduce){.swdesk-dot{animation:none!important}}
+.swdesk-pill{display:inline-flex;align-items:center;gap:6px;font:600 11px/1.6 var(--sans);border-radius:999px;padding:1px 8px;background:var(--pill);color:var(--pill-ink);white-space:nowrap}
+.swdesk-pill[data-s=busy]{background:var(--green-wash);color:var(--green-ink)}
+.swdesk-pill[data-s=waiting]{background:var(--amber-wash);color:var(--amber-ink)}
+.swdesk-row .swdesk-pill{font-size:10.5px;padding:0 7px}
+.swdesk-row .swdesk-pill[data-s=idle]{display:none}
+.swdesk-row .swdesk-pill[data-s=busy]{background:transparent;padding:0;color:var(--green);font-weight:500}
+
+/* ---------- The area beside the roster ---------- */
+.swdesk-content{min-width:0;min-height:0;display:flex;flex-direction:column;gap:12px;padding:16px clamp(12px,2vw,26px) 18px}
+
+/* ---------- Narrow windows ---------- */
+@media(max-width:760px){
+  .swdesk-app{grid-template-columns:44px minmax(150px,34%) minmax(0,1fr)}
+  .swdesk-railbtn{width:32px;height:32px}
+  .swdesk-top{padding:10px 10px 8px}
+  .swdesk-meta{display:none}
+  .swdesk-add{margin-left:auto}
+  .swdesk-projects{padding:4px 4px 12px}
+  .swdesk-row{gap:0 7px;padding:6px 6px 6px 7px}
+  .swdesk-row .swdesk-pill[data-s=busy]{display:none}
+  .swdesk-children{margin-left:10px;padding-left:4px}
+  .swdesk-content{padding:12px 10px;gap:10px}
+}
+@media(max-width:480px){
+  .swdesk-row small,.swdesk-project summary small{display:none}
+  .swdesk-row .swdesk-pill{display:none}
+}

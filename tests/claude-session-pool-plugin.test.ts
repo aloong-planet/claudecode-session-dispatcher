@@ -48,7 +48,7 @@ import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/tempo
 
 afterEach(cleanUpTemporaryDirectories);
 
-const POOL_TOOLS = ["adopt", "clear", "close", "compact", "init", "open", "recycle", "release", "restore", "status"];
+const POOL_TOOLS = ["adopt", "board", "clear", "close", "compact", "init", "open", "recycle", "release", "restore", "status", "task_create", "task_status", "task_update"];
 
 describe("the plugin", () => {
   it("is named cc-session-pool and declares the server pool, run by node, with its tools loaded up front and a 24-hour limit on one call", () => {
