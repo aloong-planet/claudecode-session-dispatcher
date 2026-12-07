@@ -8,13 +8,13 @@ The owner needs to set defaults for new workers without specifying the same laun
 
 ## Solution
 
-The workspace settings card lets the owner choose the model, effort and permission mode used when a dispatcher starts a worker. Its interface follows [session-workspace::REQ-004](session-workspace.md).
+The workspace settings card lets the owner choose the default model, effort and permission mode for new worker sessions. Its interface follows [session-workspace::REQ-004](session-workspace.md).
 
 ## User Stories
 
 ### worker-settings::US-004 Set the worker settings
 
-As the owner, I set once, in the app, the model, effort and permission mode that worker sessions start with when their dispatcher passes none ([claude-session-pool::REQ-009](claude-session-pool.md)).
+As the owner, I save worker settings in the app so my dispatcher sessions can use those defaults on later launches ([claude-session-pool::REQ-009](claude-session-pool.md)).
 
 - worker-settings::US-004/AC-01: The rail's 设置 button gives the terminal area to the worker settings card and is marked as the current destination while the card is open; the roster stays and shows no row as selected. Opening the card closes the creation card, dropping its folder, name and search text. **Cancel** and the rail's workspace button leave the card for the session that was selected, or for the creation card when there is none ([session-workspace::US-001/AC-05](session-workspace.md)); the roster header's new-dispatcher button leaves it for the creation card, and choosing a row for that row's session. Leaving drops the changes not saved.
 - worker-settings::US-004/AC-02: The card is titled 工作者设置 and says 主会话开 worker 时没有指定模型、强度或权限模式的，按这里的设置启动。App 里和终端窗口里的主会话都适用；已在运行的 worker 不受影响。 It shows the values of the worker settings file ([claude-session-pool](claude-session-pool.md), "Worker settings file") as read when the card opens or, without the file, those of [claude-session-pool::REQ-009/AC-01](claude-session-pool.md) with 还没有保存过设置，下面是默认值。 Once the values are shown, 模型 (worker-settings::US-004/AC-03) has the keyboard focus.
@@ -31,7 +31,7 @@ As the owner, I set once, in the app, the model, effort and permission mode that
 
 | Situation | Governing condition |
 |---|---|
-| The server opens a worker session while the app saves the worker settings file | The session starts with the old or the new values: the file is replaced whole and never read half-written |
+| The server reads worker settings for a new session while the app saves them | It reads a complete set of values from either before or after the save |
 | A file, or a folder with something in it, already has the name a save would give an unusable worker settings file (worker-settings::US-004/AC-07) | The save fails (worker-settings::US-004/AC-08); both stay as they are |
 | A model's label or id is wider than the model drop-down (worker-settings::US-004/AC-09) | It stays on one line, cut with …, and its full text shows on hover |
 | The worker settings file changes elsewhere while the worker settings card is open | A save writes the card's values over the change (worker-settings::US-004/AC-02, worker-settings::US-004/AC-06) |
