@@ -127,6 +127,34 @@ export type SettingsFile =
   | { state: "usable"; values: WorkerSettings }
   | { state: "unusable"; problem: SettingsProblem };
 
+/**
+ * What the card takes from Claude Code's model settings (session-workspace::US-004/AC-09), as `model_settings` reads it:
+ * a setting of another form is absent.
+ */
+export type ModelSettings = {
+  /** The model each family's `ANTHROPIC_DEFAULT_<FAMILY>_MODEL` names. */
+  families: { fable?: string; opus?: string; sonnet?: string; haiku?: string };
+  /** `ANTHROPIC_CUSTOM_MODEL_OPTION` and its `_NAME`. */
+  customOption?: { model: string; name?: string };
+  /** The `modelPicker` rows. */
+  pickerRows: { model: string; label?: string }[];
+  replaceBuiltInOptions: boolean;
+  availableModels?: string[];
+  /** Whether a model gateway is set ("The model gateway's models"). */
+  gateway: boolean;
+};
+
+/** A model the gateway lists. */
+export type GatewayModel = { id: string; displayName?: string };
+
+/** Why the gateway's models could not be had (session-workspace::US-004/AC-10), the first reason that applies. */
+export type GatewayFailure =
+  | { kind: "helper"; text: string }
+  | { kind: "timeout" }
+  | { kind: "connect"; text: string }
+  | { kind: "status"; status: number }
+  | { kind: "notList" };
+
 /** Looks for the tools the workspace needs; resolves to each one, in the order the creation card lists them. */
 export function checkTools(): Promise<ToolState[]> {
   return invoke<ToolState[]>("check_tools");

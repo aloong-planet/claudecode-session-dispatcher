@@ -28,6 +28,11 @@ export const permissionModes: readonly { value: PermissionMode; label: string; d
 /** claude-session-pool::CON-003/AC-02. */
 const MODEL = /^[A-Za-z0-9._[\]/:@+-]{1,128}$/;
 
+/** Whether `model` is one claude-session-pool::CON-003/AC-02 allows. */
+export function modelAllowed(model: string): boolean {
+  return MODEL.test(model);
+}
+
 /**
  * What the owner typed, as the model (session-workspace::US-004/AC-03): the text without the spaces around it, or the
  * reason it is refused.
