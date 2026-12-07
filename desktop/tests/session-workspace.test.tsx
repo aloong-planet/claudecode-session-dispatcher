@@ -21,6 +21,7 @@ import { App } from "../src/App.tsx";
 import type {
   GatewayFailure,
   GatewayModel,
+  KnownProject,
   ModelSettings,
   Project,
   RestoreResult,
@@ -42,12 +43,13 @@ function toolsWithout(missing: Tool[]) {
 }
 
 /**
- * A Rust side holding `sessions`, whose folder picker returns `chosen`, resolved to `project`, and whose checks of the
- * tools find all but `missing[0]`, then all but `missing[1]` and so on, the last one again once each was given; its
- * tmux server was not running when the app opened while `serverAbsentAtOpen`. Its worker settings file holds
+ * A Rust side holding `sessions`, listing the projects `known`, whose folder picker returns `chosen`, resolved to
+ * `project`, and whose checks of the tools find all but `missing[0]`, then all but `missing[1]` and so on, the last
+ * one again once each was given; its tmux server was not running when the app opened while `serverAbsentAtOpen`. Its
+ * worker settings file holds
  * `settingsFile`, and a save of it fails with the text `saveFailure` while that is given; a save over an unusable one
  * renames it to `worker-settings.json.unreadable-20261205T081530Z`. A test can end a session, list others in place of
- * them, change what the folder resolves to, which a failure makes the resolution fail with, answer Restore all, which
+ * them, change the known projects, change what the folder resolves to, which a failure makes the resolution fail with, answer Restore all, which
  * waits until it does, change the worker settings file as from outside the app, make saves fail or succeed, and hold
  * saves until it answers them. Its model settings are `modelSource`, and its model gateway, which `modelSource` says is
  * set or not, answers a request for the models with `gatewayAnswer` at once, or when the test answers it after
@@ -55,6 +57,7 @@ function toolsWithout(missing: Tool[]) {
  */
 function backend({
   sessions = [],
+  known = [],
   chosen = null,
   project,
   missing = [[]],
@@ -65,6 +68,7 @@ function backend({
   gatewayAnswer = [],
 }: {
   sessions?: Session[];
+  known?: KnownProject[];
   chosen?: string | null;
   project?: Project;
   missing?: Tool[][];
@@ -75,6 +79,7 @@ function backend({
   gatewayAnswer?: GatewayModel[] | GatewayFailure;
 }) {
   const listed = [...sessions];
+  let projects = known;
   let file = settingsFile;
   let failure = saveFailure;
   let checks = 0;
@@ -95,6 +100,9 @@ function backend({
         case "workspace_snapshot":
           // A new list each time, as from the Rust side.
           return { sessions: [...listed], serverAbsentAtOpen };
+        case "known_projects":
+          // A new list each time, as from the Rust side.
+          return [...projects];
         case "restore_all":
           return new Promise<RestoreResult>((resolve) => (answerRestore = resolve));
         case "worker_settings":
@@ -161,6 +169,7 @@ function backend({
     calls: (command: string) => calls.filter((call) => call.command === command).map((call) => call.args),
     end: (id: string) => listed.splice(listed.findIndex((session) => session.id === id), 1),
     list: (sessions: Session[]) => listed.splice(0, listed.length, ...sessions),
+    listKnown: (changed: KnownProject[]) => (projects = changed),
     resolveTo: (outcome: Project | Error) => (resolved = outcome),
     answerRestore: (result: RestoreResult) => answerRestore?.(result),
     holdSettings: (held: SettingsFile) => (file = held),
@@ -532,6 +541,7 @@ describe("the dispatcher name", () => {
       (command, payload) => {
         if (command === "check_tools") return toolsWithout([]);
         if (command === "workspace_snapshot") return { sessions: [], serverAbsentAtOpen: false };
+        if (command === "known_projects") return [];
         if (command === "plugin:dialog|open") return "/notes";
         if (command === "resolve_folder") return { name: "notes", key: "/notes", kind: "plain", joins: false, renamedFrom: null } satisfies Project;
         if (command === "start_dispatcher") {
@@ -581,6 +591,7 @@ describe("a failed start", () => {
       (command) => {
         if (command === "check_tools") return toolsWithout([]);
         if (command === "workspace_snapshot") return { sessions: [], serverAbsentAtOpen: false };
+        if (command === "known_projects") return [];
         if (command === "plugin:dialog|open") return "/notes";
         if (command === "resolve_folder") return { name: "notes", key: "/notes", kind: "plain", joins: false, renamedFrom: null } satisfies Project;
         // A command whose Rust side returns an error rejects with that error's text, not with an Error.
@@ -601,6 +612,288 @@ describe("a failed start", () => {
     await expect.element(screen.getByText("/notes", { exact: true })).toBeVisible();
     await expect.element(screen.getByRole("textbox", { name: "名称" })).toHaveValue("lead");
     await expect.element(screen.getByRole("button", { name: "启动" })).toBeEnabled();
+  });
+});
+
+describe("the known projects of Claude Code and Codex", () => {
+  type Screen = Awaited<ReturnType<typeof showApp>>;
+  // In the order the Rust side lists them; two folders are named atlas.
+  const known: KnownProject[] = [
+    { name: "atlas", path: "/Users/owner/work/atlas", display: "~/work/atlas", sources: ["claude", "codex"] },
+    { name: "harbor", path: "/Users/owner/work/harbor", display: "~/work/harbor", sources: ["claude"] },
+    { name: "notes 项目", path: "/Users/owner/Documents/notes 项目", display: "~/Documents/notes 项目", sources: ["codex"] },
+    { name: "atlas", path: "/Users/owner/play/atlas", display: "~/play/atlas", sources: ["claude"] },
+  ];
+  const harbor: Project = { name: "harbor", key: "/Users/owner/work/harbor", kind: "git", joins: false, renamedFrom: null };
+  const search = (screen: Screen) => screen.getByRole("searchbox", { name: "项目" });
+  const rows = (screen: Screen) => screen.getByRole("option").all();
+  const row = (screen: Screen, shownPath: string) => screen.getByRole("option", { name: new RegExp(`${shownPath}$`) });
+  const picker = (screen: Screen) => screen.getByRole("button", { name: "选择其他文件夹…" });
+  const text = (element: Locator) => element.element().textContent;
+  /** The paths that the rows show, in order. */
+  const shownPaths = (screen: Screen) => rows(screen).map((each) => text(each.getByText(/^[~/]/)));
+
+  async function opened(options: Parameters<typeof backend>[0] = {}) {
+    const rust = backend({ known, ...options });
+    const screen = await showApp();
+    await expect.element(search(screen)).toBeVisible();
+    return { rust, screen };
+  }
+
+  // session-workspace::US-001/AC-09, session-workspace::US-001/AC-12
+  test("offers the projects in a list, in the order they are given, under a search box with the cursor in it, and the folder picker under the list", async () => {
+    const { screen } = await opened();
+
+    await expect.element(screen.getByText("项目", { exact: true })).toBeVisible();
+    await expect.element(search(screen)).toHaveFocus();
+    await expect.element(search(screen)).toHaveAttribute("placeholder", "搜索项目名或路径…");
+    expect(rows(screen).map(text)).toEqual([
+      "atlasClaude CodeCodex~/work/atlas",
+      "harborClaude Code~/work/harbor",
+      "notes 项目Codex~/Documents/notes 项目",
+      "atlasClaude Code~/play/atlas",
+    ]);
+    await expect.element(picker(screen)).toBeVisible();
+    expect(screen.getByRole("button", { name: "选择…" }).query()).toBeNull();
+    expect(screen.getByRole("textbox", { name: "名称" }).query()).toBeNull();
+    await expect.element(screen.getByRole("button", { name: "启动" })).toBeDisabled();
+  });
+
+  // Fifteen projects, so that the list scrolls.
+  const many: KnownProject[] = Array.from({ length: 15 }, (_, index) => ({
+    name: `project-${String(index).padStart(2, "0")}`,
+    path: `/Users/owner/work/project-${String(index).padStart(2, "0")}`,
+    display: `~/work/project-${String(index).padStart(2, "0")}`,
+    sources: ["claude"],
+  }));
+  const scrollBox = (screen: Screen) => screen.getByRole("listbox", { name: "项目" }).element().parentElement!;
+
+  // session-workspace::US-001/AC-09
+  test("shows at most 253 px of the list and scrolls the rest, and keeps its scroll position after a choice", async () => {
+    const { screen } = await opened({ known: many, project: harbor });
+    const box = scrollBox(screen);
+    expect(box.getBoundingClientRect().height).toBeLessThanOrEqual(253);
+    expect(box.scrollHeight).toBeGreaterThan(box.clientHeight);
+
+    // A row that shows at this position, so that clicking it does not scroll the list.
+    box.scrollTop = 120;
+    await row(screen, "~/work/project-05").click();
+
+    await expect.element(screen.getByRole("textbox", { name: "名称" })).toHaveFocus();
+    expect(box.scrollTop).toBe(120);
+  });
+
+  // session-workspace::US-001/AC-09, session-workspace::US-001/AC-06
+  test("chooses the folder of a row as the picker does, with its path in full above its project, and a check mark on the row", async () => {
+    const { rust, screen } = await opened({ project: harbor });
+
+    await row(screen, "~/work/harbor").click();
+
+    expect(rust.calls("resolve_folder")).toEqual([{ path: "/Users/owner/work/harbor" }]);
+    expect(rust.calls("plugin:dialog|open")).toEqual([]);
+    const folder = screen.getByText("文件夹：/Users/owner/work/harbor");
+    const project = screen.getByText("项目：harbor · Git 仓库");
+    await expect.element(folder).toBeVisible();
+    await expect.element(project).toBeVisible();
+    expect(folder.element().compareDocumentPosition(project.element()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const name = screen.getByRole("textbox", { name: "名称" });
+    await expect.element(name).toHaveValue("dispatcher");
+    await expect.element(name).toHaveFocus();
+    const typed = name.element() as HTMLInputElement;
+    expect([typed.selectionStart, typed.selectionEnd]).toEqual([0, "dispatcher".length]);
+    // The check mark is the only drawing in a row.
+    const marked = rows(screen).filter((each) => each.element().querySelector("svg") !== null);
+    expect(marked.map(text)).toEqual(["harborClaude Code~/work/harbor"]);
+    await expect.element(row(screen, "~/work/harbor")).toHaveAttribute("aria-selected", "true");
+    await expect.element(screen.getByRole("button", { name: "启动" })).toBeEnabled();
+
+    await userEvent.keyboard("{Enter}");
+
+    await expect.poll(() => rust.calls("start_dispatcher")).toMatchObject([{ path: "/Users/owner/work/harbor", name: "dispatcher" }]);
+  });
+
+  // session-workspace::US-001/AC-09
+  test("keeps the label of the folder line on one line however long the path is", async () => {
+    // No character of the path is a place for a line to break, so that the label is what the browser may split.
+    const path = `/Users/owner/${"nested".repeat(30)}/atlas`;
+    const { screen } = await opened({ known: [{ name: "atlas", path, display: `~${path.slice(11)}`, sources: ["claude"] }], project: harbor });
+
+    await rows(screen)[0]!.click();
+
+    await expect.element(screen.getByText(`文件夹：${path}`)).toBeVisible();
+    // A line of the 12 px text is 18 px high; the label split between two lines is twice that.
+    expect(screen.getByText("文件夹：", { exact: true }).element().getBoundingClientRect().height).toBeLessThan(20);
+  });
+
+  // session-workspace::US-001/AC-09
+  test.each([
+    { chosen: "/Users/owner/play/atlas", marked: ["atlasClaude Code~/play/atlas"] },
+    { chosen: "/Volumes/Elsewhere/sketches", marked: [] },
+  ])("marks the row of a folder chosen in the picker only when the list has it: $chosen", async ({ chosen, marked }) => {
+    const { rust, screen } = await opened({ chosen, project: harbor });
+
+    await picker(screen).click();
+
+    expect(rust.calls("resolve_folder")).toEqual([{ path: chosen }]);
+    await expect.element(screen.getByText(`文件夹：${chosen}`)).toBeVisible();
+    await expect.element(screen.getByRole("textbox", { name: "名称" })).toHaveFocus();
+    expect(rows(screen).filter((each) => each.element().getAttribute("aria-selected") === "true").map(text)).toEqual(marked);
+    expect(rows(screen)).toHaveLength(4);
+  });
+
+  // session-workspace::US-001/AC-12: which rows a text keeps is the rule of tests/known-projects.test.ts; this is its wiring.
+  test("keeps the rows whose folder name or path holds what is typed in the search box", async () => {
+    const { screen } = await opened();
+
+    await userEvent.keyboard("  ATLAS ");
+
+    await expect.poll(() => shownPaths(screen)).toEqual(["~/work/atlas", "~/play/atlas"]);
+  });
+
+  // session-workspace::US-001/AC-12
+  test("says that no project matches when none is left, and keeps the text and its rows after a choice", async () => {
+    const { rust, screen } = await opened({ project: harbor });
+
+    await expect.element(search(screen)).toHaveAttribute("aria-controls");
+
+    await userEvent.keyboard("zzz");
+
+    await expect.element(screen.getByText("没有匹配的项目。")).toBeVisible();
+    expect(rows(screen)).toHaveLength(0);
+    // It controls the list while there is one, not a list that is not there.
+    expect(search(screen).element().hasAttribute("aria-controls")).toBe(false);
+
+    await search(screen).fill("harbor");
+    await expect.poll(() => shownPaths(screen)).toEqual(["~/work/harbor"]);
+    await rows(screen)[0]!.click();
+
+    await expect.element(screen.getByRole("textbox", { name: "名称" })).toHaveFocus();
+    await expect.element(search(screen)).toHaveValue("harbor");
+    expect(shownPaths(screen)).toEqual(["~/work/harbor"]);
+    expect(rust.calls("resolve_folder")).toEqual([{ path: "/Users/owner/work/harbor" }]);
+  });
+
+  // session-workspace::US-001/AC-12
+  test("highlights the first row, moves the highlight with the arrow keys round the list, and chooses the highlighted row with Return", async () => {
+    const { rust, screen } = await opened({ project: harbor });
+    const highlighted = () => search(screen).element().getAttribute("aria-activedescendant");
+    const idOf = (index: number) => rows(screen)[index]!.element().id;
+    await expect.poll(highlighted).toBe(idOf(0));
+
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    await expect.poll(highlighted).toBe(idOf(2));
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    await expect.poll(highlighted).toBe(idOf(0));
+    await userEvent.keyboard("{ArrowUp}");
+    await expect.poll(highlighted).toBe(idOf(3));
+    await userEvent.keyboard("{ArrowUp}{ArrowUp}{Enter}");
+
+    await expect.element(screen.getByText("文件夹：/Users/owner/work/harbor")).toBeVisible();
+    expect(rust.calls("resolve_folder")).toEqual([{ path: "/Users/owner/work/harbor" }]);
+  });
+
+  // session-workspace::US-001/AC-12
+  test("highlights the first row again after the text changes", async () => {
+    const { screen } = await opened();
+    const highlighted = () => search(screen).element().getAttribute("aria-activedescendant");
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    await expect.poll(highlighted).toBe(rows(screen)[2]!.element().id);
+
+    await userEvent.keyboard("a");
+
+    await expect.poll(highlighted).toBe(rows(screen)[0]!.element().id);
+  });
+
+  // session-workspace::US-001/AC-12
+  test("keeps the highlighted row in view as the arrow keys move it, and scrolls to the first row when the text changes", async () => {
+    const { screen } = await opened({ known: many });
+    const box = scrollBox(screen);
+    const inView = (row: Locator) => {
+      const rowBox = row.element().getBoundingClientRect();
+      const listBox = box.getBoundingClientRect();
+      return rowBox.top >= listBox.top - 1 && rowBox.bottom <= listBox.bottom + 1;
+    };
+
+    // From the first row, ↑ goes to the last, which the list has to scroll to.
+    await userEvent.keyboard("{ArrowUp}");
+
+    await expect.poll(() => inView(rows(screen).at(-1)!)).toBe(true);
+    expect(box.scrollTop).toBeGreaterThan(0);
+
+    // The first row is highlighted again, and the owner has scrolled the list away from it.
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.poll(() => box.scrollTop).toBe(0);
+    box.scrollTop = 120;
+    await userEvent.keyboard("p");
+
+    await expect.poll(() => box.scrollTop).toBe(0);
+  });
+
+  // session-workspace::US-001/AC-12
+  test("shows the highlighted row only while the search box has the focus", async () => {
+    const { screen } = await opened();
+    const background = (index: number) => getComputedStyle(rows(screen)[index]!.element()).backgroundColor;
+
+    // The first row is highlighted and the second is not.
+    expect(background(0)).not.toBe(background(1));
+
+    (search(screen).element() as HTMLInputElement).blur();
+
+    expect(background(0)).toBe(background(1));
+  });
+
+  // session-workspace::US-001/AC-12: Chromium marks the Return that commits an input method's text as composing;
+  // WebKit without the fix for its bug 165004 sends it after the composition ends, with key code 229.
+  test.each([{ isComposing: true }, { keyCode: 229 }])(
+    "leaves a Return that commits an input method's text in the search box to the input method: %o",
+    async (composing) => {
+      const { rust, screen } = await opened({ project: harbor });
+      const returnKey = (init: KeyboardEventInit) =>
+        search(screen).element().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, ...init }));
+
+      returnKey(composing);
+      expect(rust.calls("resolve_folder")).toEqual([]);
+
+      // The same Return outside a composition chooses the highlighted row, so the one above did reach the box.
+      returnKey({});
+      await expect.poll(() => rust.calls("resolve_folder")).toEqual([{ path: "/Users/owner/work/atlas" }]);
+    },
+  );
+
+  // session-workspace::US-001/AC-10, session-workspace::US-004/AC-01
+  test("reads the projects again each time the card opens, with the search box empty and the cursor in it", async () => {
+    const rust = backend({ sessions: workspace, known });
+    const screen = await showApp();
+    const plus = screen.getByRole("button", { name: "新建主会话" });
+    await plus.click();
+    await expect.element(search(screen)).toBeVisible();
+    await userEvent.keyboard("harbor");
+    await expect.poll(() => shownPaths(screen)).toEqual(["~/work/harbor"]);
+    rust.listKnown([{ name: "sketches", path: "/Users/owner/sketches", display: "~/sketches", sources: ["codex"] }]);
+
+    // The settings card takes the card's place and drops what it held; opening the card again reads the files again.
+    await screen.getByRole("button", { name: "设置", exact: true }).click();
+    await expect.element(screen.getByRole("region", { name: "工作者设置" })).toBeVisible();
+    expect(search(screen).query()).toBeNull();
+    await plus.click();
+
+    await expect.element(search(screen)).toHaveValue("");
+    await expect.element(search(screen)).toHaveFocus();
+    await expect.poll(() => shownPaths(screen)).toEqual(["~/sketches"]);
+    expect(rust.calls("known_projects")).toHaveLength(2);
+  });
+
+  // session-workspace::US-001/AC-09
+  test.each([
+    { width: 480, shown: false },
+    { width: 481, shown: true },
+  ])("shows the tools that list a project at $width px: $shown", async ({ width, shown }) => {
+    const { screen } = await opened();
+
+    await page.viewport(width, 780);
+
+    await expectShown(screen.getByText("Claude Code", { exact: true }).first(), shown);
+    await expect.element(screen.getByText("~/work/atlas")).toBeVisible();
   });
 });
 

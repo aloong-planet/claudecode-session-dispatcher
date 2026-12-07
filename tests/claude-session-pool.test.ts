@@ -352,7 +352,7 @@ describe("argument validation", () => {
   );
 
   it.each([
-    { model: "opus; rm -rf ~", complaint: "is not a valid model" },
+    { model: "opus;x", complaint: "is not a valid model" },
     { model: "", complaint: "is not a valid model" },
     { permissionMode: "bypassPermissions", complaint: "is not an allowed permission mode" },
     { permissionMode: "yolo", complaint: "is not an allowed permission mode" },

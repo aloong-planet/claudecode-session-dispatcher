@@ -483,6 +483,30 @@ fn a_numbered_project_keeps_its_name_from_the_workspace_file_once_its_sessions_a
     assert_eq!(placed(&play), ("atlas".to_string(), true, None));
 }
 
+// session-workspace::US-001/AC-07; docs/specs/session-workspace.md, the failure-mode row "The folder of a chosen known
+// project is gone"
+#[test]
+fn a_folder_that_is_gone_or_is_no_folder_is_refused_with_that_reason_and_nothing_starts() {
+    let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
+    let gone = test.folder("atlas");
+    fs::remove_dir(&gone).unwrap();
+    let file = test.folder("notes");
+    fs::remove_dir(&file).unwrap();
+    fs::write(&file, "not a folder").unwrap();
+
+    for folder in [gone, file] {
+        let refused = test
+            .workspace
+            .start_dispatcher(&folder, "dispatcher", &no_sessions());
+
+        assert_eq!(
+            refused,
+            Err(format!("文件夹 {} 已不存在。", folder.display()))
+        );
+    }
+    assert_eq!(dispatchers(&test.tmux).unwrap(), []);
+}
+
 // session-workspace::US-001/AC-03
 #[test]
 fn the_name_of_a_dispatcher_that_has_ended_is_refused_and_nothing_starts() {

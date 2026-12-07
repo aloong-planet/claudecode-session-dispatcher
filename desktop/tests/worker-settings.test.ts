@@ -60,7 +60,7 @@ describe("the worker settings", () => {
     { model: "", allowed: false },
     { model: " sonnet", allowed: false },
     { model: "bad model", allowed: false },
-    { model: "opus;touch x", allowed: false },
+    { model: "opus;x", allowed: false },
     { model: "opus$(id)", allowed: false },
     { model: "opus\nx", allowed: false },
   ])("tell whether a model is allowed: %j", ({ model, allowed }) => {

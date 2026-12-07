@@ -109,7 +109,7 @@ fn a_file_the_server_refuses_is_unusable_for_the_first_reason_the_server_finds()
     }
 }
 
-// claude-session-pool::CON-003/AC-02; session-workspace::US-004/AC-09
+// claude-session-pool::CON-003/AC-02; session-workspace::US-004/AC-09; session-workspace::US-004/AC-07
 #[test]
 fn a_model_of_the_widened_pattern_is_usable_up_to_128_characters() {
     for model in [

@@ -4,6 +4,7 @@ pub mod dispatcher;
 mod e2e;
 pub mod group;
 pub mod group_command;
+pub mod known_projects;
 pub mod links;
 pub mod model_sources;
 pub mod offline;
@@ -38,6 +39,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             app::check_tools,
             app::workspace_snapshot,
+            app::known_projects,
             app::resolve_folder,
             app::start_dispatcher,
             app::select_session,

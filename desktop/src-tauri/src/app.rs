@@ -466,6 +466,23 @@ impl AppState {
     }
 }
 
+/// The projects that the configuration of Claude Code and of Codex lists, read at each call
+/// (session-workspace::US-001/AC-10).
+#[tauri::command(async)]
+pub fn known_projects() -> Vec<crate::known_projects::KnownProject> {
+    use crate::known_projects::{Locations, list};
+    let Some(home) = std::env::home_dir() else {
+        return Vec::new();
+    };
+    #[cfg_attr(not(feature = "e2e"), allow(unused_mut))]
+    let mut locations = Locations::in_home(&home);
+    #[cfg(feature = "e2e")]
+    if let Some(folders) = crate::e2e::temporary_folders() {
+        locations.temporary = folders;
+    }
+    list(&locations)
+}
+
 #[tauri::command(async)]
 pub fn resolve_folder(state: State<'_, AppState>, path: PathBuf) -> Result<Placement, String> {
     state.tools(|tools| tools.workspace.clone())?.place(&path)
