@@ -842,7 +842,7 @@ function CreateCard({
                 onKeyDown={searchOnKey}
                 placeholder="搜索项目名或路径…"
                 aria-labelledby={labelId}
-                aria-controls={listId}
+                aria-controls={rows.length > 0 ? listId : undefined}
                 aria-activedescendant={rows[active] ? `${listId}-${active}` : undefined}
                 autoComplete="off"
                 spellCheck={false}

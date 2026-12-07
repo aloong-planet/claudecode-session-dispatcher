@@ -1,5 +1,5 @@
-//! The projects that Claude Code's and Codex's own configuration list, for the creation card to offer in place of a
-//! folder picker (session-workspace::US-001/AC-09 to AC-12, docs/specs/session-workspace.md "Known projects").
+//! The projects that Claude Code's and Codex's own configuration list, for the creation card to offer beside the folder
+//! picker (session-workspace::US-001/AC-09 to AC-12, docs/specs/session-workspace.md "Known projects").
 //!
 //! Only the paths and the last input times are taken from those files: Claude Code's holds the owner's account and
 //! credentials besides its projects, and nothing of any of them is kept or logged.

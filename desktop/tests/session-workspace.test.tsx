@@ -700,28 +700,27 @@ describe("the known projects of Claude Code and Codex", () => {
     expect(rows(screen)).toHaveLength(4);
   });
 
-  // session-workspace::US-001/AC-12
-  test.each([
-    { typed: "  ATLAS ", kept: ["~/work/atlas", "~/play/atlas"] },
-    { typed: "documents", kept: ["~/Documents/notes 项目"] },
-    { typed: "项目", kept: ["~/Documents/notes 项目"] },
-    { typed: "/Users/owner/work", kept: ["~/work/atlas", "~/work/harbor"] },
-  ])("keeps the rows whose folder name or path holds what is typed: $typed", async ({ typed, kept }) => {
+  // session-workspace::US-001/AC-12: which rows a text keeps is the rule of tests/known-projects.test.ts; this is its wiring.
+  test("keeps the rows whose folder name or path holds what is typed in the search box", async () => {
     const { screen } = await opened();
 
-    await userEvent.keyboard(typed);
+    await userEvent.keyboard("  ATLAS ");
 
-    await expect.poll(() => shownPaths(screen)).toEqual(kept);
+    await expect.poll(() => shownPaths(screen)).toEqual(["~/work/atlas", "~/play/atlas"]);
   });
 
   // session-workspace::US-001/AC-12
   test("says that no project matches when none is left, and keeps the text and its rows after a choice", async () => {
     const { rust, screen } = await opened({ project: harbor });
 
+    await expect.element(search(screen)).toHaveAttribute("aria-controls");
+
     await userEvent.keyboard("zzz");
 
     await expect.element(screen.getByText("没有匹配的项目。")).toBeVisible();
     expect(rows(screen)).toHaveLength(0);
+    // It controls the list while there is one, not a list that is not there.
+    expect(search(screen).element().hasAttribute("aria-controls")).toBe(false);
 
     await search(screen).fill("harbor");
     await expect.poll(() => shownPaths(screen)).toEqual(["~/work/harbor"]);
