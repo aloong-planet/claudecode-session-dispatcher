@@ -1,3 +1,5 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { floorOfText } from "../plugin/hooks/compaction-limit.ts";
 import { appParts, macAdapters } from "./app-pool.ts";
@@ -23,7 +25,7 @@ const dispatcher = dispatcherKind(process.env, sessionPid);
 
 function poolFor(kind: NonNullable<typeof dispatcher>): Pool {
   const directory = process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
-  if (kind.kind === "start-up command") return new Pool({ directory, dispatcherPid: sessionPid, rosterRoot: STATE_DIRECTORY, wake, ...adapters });
+  if (kind.kind === "start-up command") return new Pool({ directory, dispatcherPid: sessionPid, rosterRoot: STATE_DIRECTORY, terminalUserSettings: join(homedir(), ".claude", "settings.json"), wake, ...adapters });
   // claude-session-pool::REQ-010/AC-01
   return new Pool({ directory, dispatcherPid: sessionPid, rosterRoot: STATE_DIRECTORY, wake, ...adapters, ...appParts(kind, kind.sessionName) });
 }

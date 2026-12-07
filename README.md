@@ -110,6 +110,8 @@ The worker sessions that `init`, `open` and `recycle` open start with a model, a
 
 Each value must be one the tools' `model`, `effort` and `permissionMode` arguments accept; the effort is one of `auto`, `low`, `medium`, `high`, `xhigh` and `max`. While the file cannot be read or holds a value that is not allowed, those three tools refuse with an error that names the file and what is wrong, and open nothing; a call that gives all three values does not read the file. `restore` starts a session with the values the call gives, or else those the roster recorded for its slot.
 
+**Optional: skip tool approval for qualified Terminal workers.** In `/plugin configure cc-session-pool@cc-session-pool`, turn on **Bypass permission prompts for new Terminal workers using provider/model IDs**. It is off by default. A Terminal dispatcher reads the user option for each fresh launch. When the call omits `permissionMode`, the worker setting is `auto` and the resolved model has a `provider/model` name, the worker starts with `bypassPermissions`. This includes qualified Claude model names. Pass `permissionMode: "auto"` to keep normal approval for a particular worker. Turning the option off affects the next launch; it does not change running workers. The desktop app and `restore` do not apply this option.
+
 ## Running the dispatcher
 
 The plugin gives the dispatcher session its tools, and its instructions to the dispatcher session begin with the dispatcher session's part in a run:

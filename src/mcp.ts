@@ -18,7 +18,7 @@ const effort = z
 const permissionMode = z
   .string()
   .optional()
-  .describe("Permission mode for the new session: auto, acceptEdits, default, plan or dontAsk. Default: the worker settings' permission mode, else auto.");
+  .describe("Permission mode for the new session: auto, acceptEdits, default, plan or dontAsk. Defaults to the worker settings (auto without a file). For fresh Terminal workers with provider/model IDs, the owner's plugin option may substitute bypassPermissions for an omitted auto mode. Pass auto explicitly to retain it.");
 const force = z.boolean().optional().describe("Close the session even when it is busy or waiting. Default: false.");
 
 const REPORTING = "A refusal or an unconfirmed step is returned as an error whose text gives the reason.";

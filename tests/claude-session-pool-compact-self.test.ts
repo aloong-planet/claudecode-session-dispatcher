@@ -886,7 +886,7 @@ const describedWithFloor = (floor: string) =>
 
 describe("the option that sets the floor", () => {
   it("is declared by the plugin as compact_self_min_input_tokens, with its title, help text, default and range", () => {
-    expect(manifest.userConfig).toEqual({
+    expect(manifest.userConfig).toMatchObject({
       compact_self_min_input_tokens: {
         type: "number",
         title: "compact_self minimum input tokens",

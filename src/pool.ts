@@ -2,6 +2,7 @@ import { realpathSync } from "node:fs";
 import { type LiveSession, type LookEntry, type Resolved, type RestoreJudgement, judgeRestore, resolveSlot, sessionNamed } from "../plugin/hooks/pool-rule.ts";
 import { TaskBoard, boardPath } from "./board.ts";
 import { LookRecordStore } from "./look-records.ts";
+import { terminalWorkerBypassEnabled } from "./plugin-options.ts";
 import type { Clock, Processes, SessionEntry, SessionLister, TabRef, Terminal, TranscriptMark, Transcripts } from "./ports.ts";
 import { type Outcome, attempt, describeSession, messageOf } from "./report.ts";
 import { RosterStore, type Slot } from "./roster.ts";
@@ -16,6 +17,8 @@ export type PoolDeps = {
   dispatcherPid: number;
   /** The directory that holds the roster files of every pool, and the worker settings file. */
   rosterRoot: string;
+  /** Absolute user settings path supplied by the Terminal dispatcher; never a project settings path. */
+  terminalUserSettings?: string;
   sessions: SessionLister;
   terminal: Terminal;
   processes: Processes;
@@ -207,7 +210,7 @@ export class Pool {
       const startWith = this.startValues(args);
       const closed = await this.afterNewConversation(args.name, await this.closeSlot(args.name, args.force ?? false, true));
       try {
-        return `${closed}\n${await this.openSlot({ name: args.name, ...startWith }, true)}`;
+        return `${closed}\n${await this.openSlot(args, startWith)}`;
       } catch (error) {
         const state = this.describeObserved(await this.observe(args.name));
         throw new Refusal(
@@ -366,10 +369,11 @@ export class Pool {
     });
   }
 
-  private async openSlot(args: OpenArgs, recycling = false): Promise<string> {
+  private async openSlot(args: OpenArgs, recycleValues?: Required<StartedWith>): Promise<string> {
     const { name } = args;
     checkSlotName(name);
-    const { model, effort, permissionMode } = this.startValues(args);
+    const recycling = recycleValues !== undefined;
+    const { model, effort, permissionMode } = recycleValues ?? this.startValues(args);
     // A name that is already a slot stays in the roster whatever happens next.
     const keepsSlot = recycling || this.roster.read().some((slot) => slot.name === name);
     if (this.opening.has(name)) throw new Refusal(`Another call is already opening "${name}"; nothing was opened.`);
@@ -378,7 +382,10 @@ export class Pool {
       const sessionName = this.sessionNameOf(name);
       const taken = sessionNamed(await this.deps.sessions.list(), sessionName);
       if (taken) throw new Refusal(nameTaken(sessionName, taken));
-      const argv = ["claude", "-n", sessionName, "--model", model, "--permission-mode", permissionMode, ...effortArguments(effort), ...this.workerArguments()];
+      const slash = model.indexOf("/");
+      const useBypass = !this.startedByApp && args.permissionMode === undefined && permissionMode === "auto" &&
+        slash > 0 && slash < model.length - 1 && terminalWorkerBypassEnabled(this.deps.terminalUserSettings);
+      const argv = ["claude", "-n", sessionName, "--model", model, "--permission-mode", useBypass ? "bypassPermissions" : permissionMode, ...effortArguments(effort), ...this.workerArguments()];
       const session = await this.launch(name, argv, { model, effort, permissionMode }, keepsSlot, recycling);
       return `Opened "${name}"${this.answersTo(name)}: idle, session ${session.sessionId}.`;
     } finally {
