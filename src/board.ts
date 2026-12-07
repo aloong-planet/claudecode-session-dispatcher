@@ -266,14 +266,14 @@ export class TaskBoard {
           !(row.ended_at === null && row.ended_by === null || timestamp(row.ended_at) && ["report", "status", "dispatch", "clear", "recycle", "close", "release"].includes(String(row.ended_by)))) throw this.unusable("a dispatch is not in the expected form");
     }
     if (db.prepare("SELECT task FROM dispatches WHERE ended_at IS NULL GROUP BY task HAVING count(*) > 1").get()) throw this.unusable("a task has more than one dispatch in force");
-    for (const row of db.prepare("SELECT outcome,summary,reported_at FROM reports").iterate()) {
-      if (!(row.outcome === "succeeded" || row.outcome === "failed") || typeof row.summary !== "string" || !row.summary.trim() || [...row.summary].length > 2000 || !timestamp(row.reported_at)) throw this.unusable("a report is not in the expected form");
+    for (const row of db.prepare("SELECT outcome,summary,reported_at,ended_by FROM reports LEFT JOIN dispatches ON dispatches.id = reports.dispatch").iterate()) {
+      if (row.ended_by !== "report" || !(row.outcome === "succeeded" || row.outcome === "failed") || typeof row.summary !== "string" || !row.summary.trim() || [...row.summary].length > 2000 || !timestamp(row.reported_at)) throw this.unusable("a report is not in the expected form");
     }
-    for (const row of db.prepare("SELECT question,options,put_at,answer,answered_at FROM gates").iterate()) {
+    for (const row of db.prepare("SELECT id,task,question,options,put_at,answer,answered_at FROM gates").iterate()) {
       const options: unknown = row.options === null ? null : JSON.parse(String(row.options));
       if (typeof row.question !== "string" || !row.question.trim() || !timestamp(row.put_at) ||
-          !(options === null || Array.isArray(options) && options.length >= 2 && options.every((o: unknown) => typeof o === "string")) ||
-          !(row.answer === null && row.answered_at === null || typeof row.answer === "string" && row.answer.trim() && timestamp(row.answered_at) && (options === null || options.includes(row.answer)))) throw this.unusable("a gate is not in the expected form");
+          !(row.options === null || Array.isArray(options) && options.length >= 2 && options.every((o: unknown) => typeof o === "string")) ||
+          !(row.answer === null && row.answered_at === null || typeof row.answer === "string" && row.answer.trim() && timestamp(row.answered_at) && (row.options === null || Array.isArray(options) && options.includes(row.answer)))) throw this.unusable("a gate is not in the expected form");
     }
   }
 

@@ -1,6 +1,8 @@
 /**
  * The task board's rules (docs/specs/task-board.md) on a real SQLite file in a temporary directory: the board's own
- * operations, the file and the lock. That the tools reach them is covered in `mcp.test.ts`.
+ * Coverage gap: once task_dispatch is available, reopen a prerequisite of a genuinely dispatched task and verify
+ * its dispatch remains in force. Status alone is not evidence of an active dispatch.
+ * Tests exercise its operations, the file and the lock. That the tools reach them is covered in `mcp.test.ts`.
  */
 import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -106,11 +108,12 @@ describe("task_update", () => {
   // task-board::US-001/AC-03
   it("changes the title, the description and the tier, and removes the description and the tier", () => {
     const { board } = setUp();
-    board.create({ title: "Old", description: "why", tier: "core" });
+    board.create({ title: " Old ", description: "  ", tier: "core" });
+    expect(board.list()).toBe("#1 Old\n  status: ready\n  tier: core");
 
-    board.update({ task: 1, title: "New", description: "different", tier: "light" });
+    board.update({ task: 1, title: " New ", description: "different", tier: "light" });
     expect(board.list()).toBe("#1 New\n  status: ready\n  tier: light\n  description: different");
-    board.update({ task: 1, description: "", tier: "none" });
+    board.update({ task: 1, description: "  ", tier: "none" });
 
     expect(board.list()).toBe("#1 New\n  status: ready");
   });
@@ -225,21 +228,17 @@ describe("task_status", () => {
 
   // task-board::US-004/AC-03
   it.each(["ready", "failed"])("sends the ready dependents of a completed task back to pending when it is set %s, and leaves the others", (status) => {
-    const { board, statuses, path } = setUp();
+    const { board, statuses } = setUp();
     board.create({ title: "base" });
     board.setStatus({ task: 1, status: "completed" });
-    for (const title of ["ready", "completed", "dispatched", "failed"]) board.create({ title, dependsOn: [1] });
+    for (const title of ["ready", "completed", "failed"]) board.create({ title, dependsOn: [1] });
     board.setStatus({ task: 3, status: "completed" });
-    board.setStatus({ task: 5, status: "failed" });
-    board.create({ title: "pending on the failed one", dependsOn: [1, 5] });
-    // A dispatch is made by a later part of the board; here the task is put in that status by hand.
-    const db = new DatabaseSync(path);
-    db.exec("UPDATE tasks SET status = 'dispatched' WHERE number = 4");
-    db.close();
+    board.setStatus({ task: 4, status: "failed" });
+    board.create({ title: "pending on the failed one", dependsOn: [1, 4] });
 
     board.setStatus({ task: 1, status });
 
-    expect(statuses()).toEqual(["1:" + (status === "ready" ? "ready" : "failed"), "2:pending", "3:completed", "4:dispatched", "5:failed", "6:pending"]);
+    expect(statuses()).toEqual(["1:" + (status === "ready" ? "ready" : "failed"), "2:pending", "3:completed", "4:failed", "5:pending"]);
   });
 });
 
@@ -290,6 +289,9 @@ describe("the board file", () => {
   it.each([
     { what: "is an existing empty version-zero database", prepare: (path: string) => { const db = new DatabaseSync(path); db.exec("VACUUM"); db.close(); }, reason: "user_version is 0" },
     ...[
+      ["lacks the gate’s task column", "ALTER TABLE gates DROP COLUMN task"],
+      ["stores JSON null instead of an absent option list", "INSERT INTO gates VALUES (1,1,'Choose','null','2026-12-07T01:02:03Z',NULL,NULL)"],
+      ["has a report on a still-active dispatch", "INSERT INTO dispatches VALUES ('012345abcdef',1,'w1','2026-12-07T01:02:03Z',NULL,NULL); INSERT INTO reports VALUES ('012345abcdef','failed','summary','2026-12-07T02:00:00Z')"],
       ["has a skipped next number", "UPDATE board SET next_number=8"],
       ["has an invalid creation timestamp", "UPDATE tasks SET created_at='yesterday'"],
       ["has a nonexistent calendar date", "UPDATE tasks SET created_at='2026-02-30T00:00:00Z'"],

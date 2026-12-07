@@ -167,10 +167,10 @@ describe("the MCP server", () => {
   // task-board::US-001/AC-03, task-board::US-004/AC-01 to AC-03
   it("passes task_update's and task_status's arguments to their own operations", async () => {
     const { call } = await connect({ dispatcher: true });
-    await call("task_create", { title: "base" });
-    await call("task_create", { title: "next", dependsOn: [1], tier: "light" });
+    await call("task_create", { title: "base", description: "foundation" });
+    await call("task_create", { title: "next", tier: "light" });
 
-    const updated = await call("task_update", { task: 2, title: "renamed", description: "why", tier: "core" });
+    const updated = await call("task_update", { task: 2, title: "renamed", description: "why", tier: "core", dependsOn: [1] });
     const completed = await call("task_status", { task: 1, status: "completed" });
     const refused = await call("task_status", { task: 2, status: "gated" });
     const listed = await call("board");
@@ -179,7 +179,7 @@ describe("the MCP server", () => {
     expect(completed).toEqual({ isError: false, text: "Task #1 is now completed. #2 is ready." });
     expect(refused.isError).toBe(true);
     expect(refused.text).toContain("use completed, failed or ready");
-    expect(listed.text).toBe("#1 base\n  status: completed\n\n#2 renamed\n  status: ready\n  tier: core\n  depends on: #1\n  description: why");
+    expect(listed.text).toBe("#1 base\n  status: completed\n  description: foundation\n\n#2 renamed\n  status: ready\n  tier: core\n  depends on: #1\n  description: why");
   });
 
   it("keeps the board of a dispatcher session the desktop app started apart, under group-boards", async () => {
