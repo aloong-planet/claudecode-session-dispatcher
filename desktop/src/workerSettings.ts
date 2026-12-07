@@ -73,14 +73,6 @@ function reason(problem: SettingsProblem): string {
   }
 }
 
-/**
- * The note after a save (session-workspace::US-004/AC-06), naming the file an unusable one was renamed to
- * (session-workspace::US-004/AC-07).
- */
-export function savedNote(renamedTo: string | null): string {
-  return renamedTo === null ? "已保存。之后新开的 worker 按此启动。" : `已保存。原文件已改名为 ${renamedTo}，留在原处。`;
-}
-
 /** The message after a save that failed with the error text `text` (session-workspace::US-004/AC-08). */
 export function saveFailureText(text: string): string {
   return `保存失败：无法写入工作者设置文件（${text}）。设置没有改变。`;

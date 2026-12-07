@@ -35,7 +35,8 @@ function toolsWithout(missing: Tool[]) {
  * `settingsFile`, and a save of it fails with the text `saveFailure` while that is given; a save over an unusable one
  * renames it to `worker-settings.json.unreadable-20261205T081530Z`. A test can end a session, list others in place of
  * them, change what the folder resolves to, which a failure makes the resolution fail with, answer Restore all, which
- * waits until it does, change the worker settings file as from outside the app, and make saves fail or succeed.
+ * waits until it does, change the worker settings file as from outside the app, make saves fail or succeed, and hold
+ * saves until it answers them.
  */
 function backend({
   sessions = [],
@@ -60,6 +61,8 @@ function backend({
   let checks = 0;
   let resolved: Project | Error | undefined = project;
   let answerRestore: ((result: RestoreResult) => void) | undefined;
+  let savesHeld = false;
+  let answerSave: (() => void) | undefined;
   const calls: Call[] = [];
   mockIPC(
     (command, payload) => {
@@ -79,9 +82,13 @@ function backend({
           // The Rust side rejects with its error's own text.
           // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
           if (failure !== undefined) return Promise.reject(failure);
-          const renamedTo = file.state === "unusable" ? "worker-settings.json.unreadable-20261205T081530Z" : null;
-          file = { state: "usable", values: args.values as WorkerSettings };
-          return { renamedTo };
+          const write = () => {
+            const renamedTo = file.state === "unusable" ? "worker-settings.json.unreadable-20261205T081530Z" : null;
+            file = { state: "usable", values: args.values as WorkerSettings };
+            return { renamedTo };
+          };
+          if (savesHeld) return new Promise((resolve) => (answerSave = () => resolve(write())));
+          return write();
         }
         case "plugin:dialog|open":
           return chosen;
@@ -120,6 +127,8 @@ function backend({
     answerRestore: (result: RestoreResult) => answerRestore?.(result),
     holdSettings: (held: SettingsFile) => (file = held),
     failSaves: (text: string | undefined) => (failure = text),
+    holdSaves: () => (savesHeld = true),
+    answerSave: () => answerSave?.(),
   };
 }
 
@@ -1263,7 +1272,7 @@ describe("the worker settings", () => {
   });
 
   // session-workspace::US-004/AC-04, AC-05, AC-06
-  test("saves the three values at once, says so until a value changes, and offers Save only for a change", async () => {
+  test("saves the three values at once and then leaves the card as Cancel does", async () => {
     const { rust, screen } = await opened({});
     await model(screen).fill("  sonnet ");
     await effort(screen, "最高").click();
@@ -1272,16 +1281,28 @@ describe("the worker settings", () => {
 
     await save(screen).click();
 
-    await expect.element(screen.getByText("已保存。之后新开的 worker 按此启动。")).toBeVisible();
+    await expect.poll(() => card(screen).query()).toBeNull();
     expect(rust.calls("save_worker_settings")).toEqual([{ values: { model: "sonnet", effort: "max", permissionMode: "acceptEdits" } }]);
-    await expect.element(model(screen)).toHaveValue("sonnet");
-    await expect.element(save(screen)).toBeDisabled();
-    expect(screen.getByText("还没有保存过设置，下面是默认值。").query()).toBeNull();
+    await expect.element(railButton(screen, "会话工作区")).toHaveAttribute("aria-current", "page");
+    await expect.element(screen.getByRole("region", { name: "新建主会话" })).toBeVisible();
+  });
 
-    await effort(screen, "高").click();
+  // session-workspace::US-004/AC-01, AC-06
+  test("leaves alone a card opened again while the save of a card already left was still running", async () => {
+    const { rust, screen } = await opened({});
+    rust.holdSaves();
+    await model(screen).fill("sonnet");
+    await save(screen).click();
+    await expect.poll(() => rust.calls("save_worker_settings")).toHaveLength(1);
+    await screen.getByRole("button", { name: "取消" }).click();
+    await railButton(screen, "设置").click();
+    await expect.element(model(screen)).toBeVisible();
 
-    expect(screen.getByText("已保存。之后新开的 worker 按此启动。").query()).toBeNull();
-    await expect.element(save(screen)).toBeEnabled();
+    rust.answerSave();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    await expect.element(card(screen)).toBeVisible();
+    await expect.element(railButton(screen, "设置")).toHaveAttribute("aria-current", "page");
   });
 
   // session-workspace::US-004/AC-06
@@ -1291,7 +1312,7 @@ describe("the worker settings", () => {
     await model(screen).fill("haiku");
     await userEvent.keyboard("{Enter}");
 
-    await expect.element(screen.getByText("已保存。之后新开的 worker 按此启动。")).toBeVisible();
+    await expect.poll(() => card(screen).query()).toBeNull();
     expect(rust.calls("save_worker_settings")).toEqual([{ values: { model: "haiku", effort: "xhigh", permissionMode: "plan" } }]);
   });
 
@@ -1315,7 +1336,7 @@ describe("the worker settings", () => {
   );
 
   // session-workspace::US-004/AC-07
-  test("names a file that cannot be used, offers to save the defaults over it, and names the file it was renamed to", async () => {
+  test("names a file that cannot be used, and saves the defaults over it", async () => {
     const { rust, screen } = await opened({ settingsFile: { state: "unusable", problem: { kind: "notAllowed", key: "effort", value: "huge" } } });
     const alert = screen.getByRole("log", { name: "工作者设置文件无法使用" });
 
@@ -1331,12 +1352,8 @@ describe("the worker settings", () => {
 
     await save(screen).click();
 
-    await expect
-      .element(screen.getByText("已保存。原文件已改名为 worker-settings.json.unreadable-20261205T081530Z，留在原处。"))
-      .toBeVisible();
+    await expect.poll(() => card(screen).query()).toBeNull();
     expect(rust.calls("save_worker_settings")).toEqual([{ values: { model: "opus", effort: "auto", permissionMode: "auto" } }]);
-    expect(alert.query()).toBeNull();
-    await expect.element(save(screen)).toBeDisabled();
   });
 
   // session-workspace::US-004/AC-08
@@ -1350,7 +1367,7 @@ describe("the worker settings", () => {
     await expect.element(failure).toBeVisible();
     await expect.element(model(screen)).toHaveValue("haiku");
     await expect.element(save(screen)).toBeEnabled();
-    expect(screen.getByText("已保存。之后新开的 worker 按此启动。").query()).toBeNull();
+    await expect.element(card(screen)).toBeVisible();
     expect(rust.calls("save_worker_settings")).toHaveLength(1);
 
     await effort(screen, "低").click();
@@ -1359,7 +1376,7 @@ describe("the worker settings", () => {
   });
 
   // session-workspace::US-004/AC-06, AC-08
-  test("says only that it saved when Save, pressed again after a failure, succeeds", async () => {
+  test("leaves the card when Save, pressed again after a failure, succeeds", async () => {
     const { rust, screen } = await opened({ settingsFile: sonnetPlan, saveFailure: "Permission denied (os error 13)" });
     await model(screen).fill("haiku");
     await save(screen).click();
@@ -1368,8 +1385,7 @@ describe("the worker settings", () => {
 
     await save(screen).click();
 
-    await expect.element(screen.getByText("已保存。之后新开的 worker 按此启动。")).toBeVisible();
-    expect(screen.getByText(/^保存失败/).query()).toBeNull();
+    await expect.poll(() => card(screen).query()).toBeNull();
     expect(rust.calls("save_worker_settings")).toEqual([
       { values: { model: "haiku", effort: "xhigh", permissionMode: "plan" } },
       { values: { model: "haiku", effort: "xhigh", permissionMode: "plan" } },
