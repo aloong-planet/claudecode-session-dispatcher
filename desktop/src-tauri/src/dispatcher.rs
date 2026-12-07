@@ -111,13 +111,18 @@ impl Workspace {
     /// Starts a dispatcher named `name` in `folder`, records it in the workspace file and returns its id. A name another
     /// dispatcher of the same project has, running or offline, is refused before anything starts
     /// (session-workspace::US-001/AC-03), and so is a session name that a session of `listed`, the sessions Claude Code
-    /// lists, answers to (session-workspace::REQ-002/AC-05).
+    /// lists, answers to (session-workspace::REQ-002/AC-05), and a folder that is not there.
     pub fn start_dispatcher(
         &self,
         folder: &Path,
         name: &str,
         listed: &Agents,
     ) -> Result<String, String> {
+        // A folder chosen from the list of known projects may have been taken away since the list was read
+        // (docs/specs/session-workspace.md, the failure-mode row "The folder of a chosen known project is gone").
+        if !folder.is_dir() {
+            return Err(format!("文件夹 {} 已不存在。", folder.display()));
+        }
         let conversation =
             |dispatcher: &Dispatcher| Some(listed.by_pid(dispatcher.pid?)?.session_id);
         let saved = self

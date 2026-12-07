@@ -1,4 +1,4 @@
-import { Alert, Button, Card, SegmentedControl, Select, TextField } from "@aloong-planet/ui";
+import { Alert, Button, Card, SearchBox, SegmentedControl, Select, TextField } from "@aloong-planet/ui";
 import {
   useCallback,
   useEffect,
@@ -12,6 +12,7 @@ import {
 import {
   checkTools,
   chooseFolder,
+  knownProjects,
   onRestoreProgress,
   resolveFolder,
   restoreAll,
@@ -19,6 +20,7 @@ import {
   startDispatcher,
   workerSettings,
   workspaceSnapshot,
+  type KnownProject,
   type Project,
   type RestoreProgress,
   type RestoreResult,
@@ -32,7 +34,8 @@ import {
   type WorkerSettings,
 } from "./backend.ts";
 import { checkName, prefilledName } from "./dispatcherName.ts";
-import { CloseIcon, FolderIcon, PlusIcon, SearchIcon, SettingsIcon, WorkspaceIcon } from "./icons.tsx";
+import { CheckIcon, CloseIcon, FolderIcon, PlusIcon, SearchIcon, SettingsIcon, WorkspaceIcon } from "./icons.tsx";
+import { matching, moved, sourceLabels } from "./knownProjects.ts";
 import {
   failureText,
   missingToolsReason,
@@ -682,9 +685,9 @@ function CopyButton({ text }: { text: string }) {
 }
 
 /**
- * The creation card (session-workspace::US-001/AC-05, AC-06): the owner chooses a folder, sees the project it belongs
- * to, confirms or types the dispatcher's name, and starts it there. In an empty workspace it is the only way on, so it
- * has no Cancel.
+ * The creation card (session-workspace::US-001/AC-05, AC-06): the owner chooses a folder, in the list of the known
+ * projects or in the macOS folder picker, sees the project it belongs to, confirms or types the dispatcher's name, and
+ * starts it there. In an empty workspace it is the only way on, so it has no Cancel.
  */
 function CreateCard({
   sessions,
@@ -705,6 +708,15 @@ function CreateCard({
   const [starting, setStarting] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const nameField = useRef<HTMLInputElement>(null);
+  // The known projects, read each time the card opens (session-workspace::US-001/AC-10); none until they are read.
+  const [known, setKnown] = useState<KnownProject[]>([]);
+  // What the owner typed in the search box, and the row Return chooses (session-workspace::US-001/AC-12).
+  const [typed, setTyped] = useState("");
+  const [highlight, setHighlight] = useState(0);
+  const searchField = useRef<HTMLInputElement>(null);
+  const rowsElement = useRef<HTMLDivElement>(null);
+  const labelId = useId();
+  const listId = useId();
   // The names of the project's dispatchers, running or offline; a worker's slot name is not a dispatcher name
   // (session-workspace::US-001/AC-03).
   const taken = (project: Project) =>
@@ -720,6 +732,32 @@ function CreateCard({
     nameField.current?.focus();
     nameField.current?.select();
   }, [chosen]);
+
+  useEffect(() => {
+    let current = true;
+    knownProjects().then(
+      (projects) => {
+        if (current) setKnown(projects);
+      },
+      (error: unknown) => console.error("Reading the known projects failed:", error),
+    );
+    return () => {
+      current = false;
+    };
+  }, []);
+
+  // The search box has the focus when the card opens with a list, unless a folder was chosen before the list came.
+  const listed = known.length > 0;
+  useEffect(() => {
+    if (listed && nameField.current === null) searchField.current?.focus();
+  }, [listed]);
+
+  const rows = matching(known, typed);
+  const active = Math.min(highlight, rows.length - 1);
+  // The highlighted row stays in view as the arrow keys move it.
+  useEffect(() => {
+    rowsElement.current?.children[active]?.scrollIntoView({ block: "nearest" });
+  }, [active]);
 
   // Once the roster's projects change, the chosen folder may go elsewhere at Start: a project it joined has left, or the
   // one it was numbered for. The card shows where it would go now, and keeps what it shows when that cannot be found.
@@ -738,14 +776,33 @@ function CreateCard({
     };
   }, [folder, roster]);
 
-  async function choose() {
+  async function chooseInPicker() {
     const path = await chooseFolder();
-    if (path === null) return;
+    if (path !== null) await choose(path);
+  }
+
+  async function choose(path: string) {
     setFailure(null);
     const project = await resolveFolder(path);
     setName(prefilledName(taken(project)));
     setFolder({ path, project, roster });
     setChosen((count) => count + 1);
+  }
+
+  function changeSearch(text: string) {
+    setTyped(text);
+    setHighlight(0);
+    rowsElement.current?.parentElement?.scrollTo({ top: 0 });
+  }
+
+  function searchOnKey(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      setHighlight(moved(active, rows.length, event.key));
+    } else if (isReturn(event)) {
+      event.preventDefault();
+      if (rows[active]) void choose(rows[active].path);
+    }
   }
 
   async function start() {
@@ -773,15 +830,64 @@ function CreateCard({
           <p className="swdesk-cardhint">在所选文件夹启动一个 dispatcher，它会为任务开启自己的 worker。</p>
         </div>
         <div className="swdesk-field">
-          <span className="swdesk-label">文件夹</span>
-          <div className="swdesk-pick">
-            <span className="swdesk-path" data-empty={String(!folder)}>
-              {folder ? folder.path : "尚未选择文件夹"}
-            </span>
-            <Button size="sm" onClick={() => void choose()}>
-              {folder ? "更换…" : "选择…"}
-            </Button>
-          </div>
+          {listed ? (
+            <>
+              <span className="swdesk-label" id={labelId}>
+                项目
+              </span>
+              <SearchBox
+                ref={searchField}
+                value={typed}
+                onValueChange={changeSearch}
+                onKeyDown={searchOnKey}
+                placeholder="搜索项目名或路径…"
+                aria-labelledby={labelId}
+                aria-controls={listId}
+                aria-activedescendant={rows[active] ? `${listId}-${active}` : undefined}
+                autoComplete="off"
+                spellCheck={false}
+              />
+              <div className="swdesk-known">
+                {rows.length === 0 ? (
+                  <p className="swdesk-help swdesk-knownnone">没有匹配的项目。</p>
+                ) : (
+                  <div ref={rowsElement} id={listId} role="listbox" aria-labelledby={labelId}>
+                    {rows.map((project, index) => (
+                      <KnownRow
+                        key={project.path}
+                        id={`${listId}-${index}`}
+                        project={project}
+                        chosen={folder?.path === project.path}
+                        highlighted={index === active}
+                        onChoose={() => void choose(project.path)}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+              <Button size="sm" className="swdesk-more" onClick={() => void chooseInPicker()}>
+                选择其他文件夹…
+              </Button>
+              {folder && (
+                <p className="swdesk-help">
+                  <span className="swdesk-wherelabel">文件夹：</span>
+                  <code className="swdesk-wherepath">{folder.path}</code>
+                </p>
+              )}
+            </>
+          ) : (
+            <>
+              <span className="swdesk-label">文件夹</span>
+              <div className="swdesk-pick">
+                <span className="swdesk-path" data-empty={String(!folder)}>
+                  {folder ? folder.path : "尚未选择文件夹"}
+                </span>
+                <Button size="sm" onClick={() => void chooseInPicker()}>
+                  {folder ? "更换…" : "选择…"}
+                </Button>
+              </div>
+            </>
+          )}
           {folder && (
             <p className="swdesk-help">
               项目：<b>{folder.project.name}</b> · {projectKind(folder.project)}
@@ -814,6 +920,52 @@ function CreateCard({
         </div>
       </Card>
     </section>
+  );
+}
+
+/** A known project's row (session-workspace::US-001/AC-09): its name, the tools that list it, its path and a check mark. */
+function KnownRow({
+  id,
+  project,
+  chosen,
+  highlighted,
+  onChoose,
+}: {
+  id: string;
+  project: KnownProject;
+  chosen: boolean;
+  highlighted: boolean;
+  onChoose: () => void;
+}) {
+  // The search box keeps the keyboard focus and chooses the highlighted row with Return; a click is the pointer's way.
+  return (
+    <div
+      id={id}
+      role="option"
+      aria-selected={chosen}
+      data-active={highlighted}
+      className="swdesk-knownrow"
+      onClick={onChoose}
+    >
+      <div className="swdesk-knownline">
+        <b className="swdesk-knownname">{project.name}</b>
+        <span className="swdesk-chips">
+          {project.sources.map((source) => (
+            <span key={source} className="swdesk-chip">
+              {sourceLabels[source]}
+            </span>
+          ))}
+        </span>
+      </div>
+      <span className="swdesk-knownpath" title={project.path}>
+        {project.display}
+      </span>
+      {chosen && (
+        <span className="swdesk-knowncheck">
+          <CheckIcon size={14} />
+        </span>
+      )}
+    </div>
   );
 }
 

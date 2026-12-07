@@ -46,6 +46,11 @@ body{margin:0}
 .kit-input[aria-invalid=true]{border-color:var(--error-foreground)}
 .kit-input[aria-invalid=true]:focus{box-shadow:inset 0 0 0 1px var(--error-foreground)}
 .kit-input[data-mono]{font-family:var(--font-mono)}
+/* The kit's search box: the field with a magnifier at its left */
+.kit-search{position:relative}
+.kit-search svg{position:absolute;top:0;bottom:0;left:9px;margin:auto 0;width:13px;height:13px;color:var(--muted-foreground);pointer-events:none}
+.kit-search .kit-input{padding-left:27px}
+.kit-search .kit-input::placeholder{color:var(--muted-foreground)}
 .kit-msg{margin-top:4px;font-size:var(--text-xs);color:var(--error-foreground);overflow-wrap:anywhere}
 .kit-seg{display:inline-flex;max-width:100%;min-width:0;overflow:hidden;border:1px solid var(--border-strong);border-radius:var(--radius-md)}
 .kit-segopt{display:block;min-width:0;padding:0 13px;border:0;background:transparent;color:var(--muted-foreground);font-size:var(--text-sm);line-height:26px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;user-select:none}
@@ -381,7 +386,7 @@ function afterChoice(){draft.name=defaultName(projectFor(draft.folder).name);ren
 // position stay across the choice
 function knownProjects(field,entries){
  const label=el('span','swdesk-label','项目'),search=el('input','kit-input'),box=el('div','swdesk-known'),more=kit('选择其他文件夹…',pickFolder,null,'sm');
- label.id='dknown-label';box.id='dknown';box.setAttribute('role','listbox');box.setAttribute('aria-labelledby',label.id);more.classList.add('swdesk-more');
+ const searchBox=el('div','kit-search');label.id='dknown-label';box.id='dknown';box.setAttribute('role','listbox');box.setAttribute('aria-labelledby',label.id);more.classList.add('swdesk-more');
  search.id='dsearch';search.type='text';search.value=draft.query||'';search.placeholder='搜索项目名或路径…';search.autocomplete='off';search.spellcheck=false;
  search.setAttribute('role','combobox');search.setAttribute('aria-expanded','true');search.setAttribute('aria-controls','dknown');search.setAttribute('aria-labelledby',label.id);
  const shown=()=>{const q=(draft.query||'').trim().toLowerCase();return q?entries.filter(e=>(e.name+'\n'+e.path).toLowerCase().includes(q)):entries};
@@ -397,7 +402,7 @@ function knownProjects(field,entries){
  search.onkeydown=e=>{const rows=shown();
   if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();if(!rows.length)return;draft.active=(draft.active+(e.key==='ArrowDown'?1:rows.length-1))%rows.length;fill();box.children[draft.active].scrollIntoView({block:'nearest'})}
   else if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229){e.preventDefault();const row=rows[draft.active];if(row){draft.folder=row;afterChoice()}}};
- box.onscroll=()=>{draft.scroll=box.scrollTop};fill();field.append(label,search,box,more);requestAnimationFrame(()=>{box.scrollTop=draft.scroll||0})}
+ box.onscroll=()=>{draft.scroll=box.scrollTop};fill();searchBox.innerHTML=searchIcon;searchBox.append(search);field.append(label,searchBox,box,more);requestAnimationFrame(()=>{box.scrollTop=draft.scroll||0})}
 function textField(id,label,value){const field=el('div','kit-field'),lab=el('label','kit-label',label),input=el('input','kit-input'),msg=el('div');lab.htmlFor=input.id=id;input.value=value;input.autocomplete='off';input.spellcheck=false;input.dataset.mono='';msg.setAttribute('aria-live','polite');field.append(lab,input,msg);return[field,input,msg]}
 function showError(input,msg,text){msg.replaceChildren();if(text){const p=el('p','kit-msg',text);p.id=input.id+'-msg';msg.append(p);input.setAttribute('aria-invalid','true');input.setAttribute('aria-describedby',p.id)}else{input.removeAttribute('aria-invalid');input.removeAttribute('aria-describedby')}}
 function startDispatcher(){if(!draft.folder||nameError())return;const p=projectFor(draft.folder),name=draft.name.trim(),g={project:p.name,repo:draft.folder.repo,title:name,rows:[]};groups.push(g);
@@ -418,6 +423,7 @@ function segmented(id,label,options,value,onpick){const box=el('div','swdesk-set
  for(const [v,text] of options){const b=el('button','kit-segopt',text);b.type='button';b.setAttribute('role','radio');b.setAttribute('aria-checked',String(v===value));b.title=text;b.onclick=()=>onpick(v);seg.append(b)}
  box.append(lab,seg);return box}
 const chevron='<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+const searchIcon='<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>';
 const check='<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
 let popup=null,resizedAt=-Infinity;
 function closePopup(){if(!popup)return;popup.list.remove();popup.trigger.setAttribute('aria-expanded','false');popup=null}
