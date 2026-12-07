@@ -3,7 +3,8 @@
 // sessions kept when the app closes and shown again when it opens, the saved workspace after a host restart and Restore
 // all, also with a restored dispatcher that is not ready in time, a start refused when Claude Code's sessions cannot be
 // listed, the tools the app looks for on a Mac without tmux, the sessions it lists and shows on a Mac without Claude
-// Code, and the worker settings it saves for the plugin's server. The screenshots are saved in e2e/output/.
+// Code, the known projects it lists from Claude Code's and Codex's files, and the worker settings it saves for the
+// plugin's server. The screenshots are saved in e2e/output/.
 //
 // Gaps:
 // - A host restart is stood in for by ending the run's tmux server while the app is closed; the plugin's mod and Claude
@@ -42,6 +43,7 @@ const TERMINAL_LINES = "return [...document.querySelectorAll('.xterm-rows > div'
 const SUMMARY = "return document.querySelector('.swdesk-summary')?.textContent ?? null";
 const EMPTY_ROSTER = "return document.querySelector('.swdesk-emptyroster')?.textContent ?? null";
 const TOOL_ROWS = "return [...document.querySelectorAll('.swdesk-tool')].map((row) => row.textContent)";
+const KNOWN_ROWS = "return [...document.querySelectorAll('[role=option]')].map((row) => row.textContent)";
 
 /** Starts a dispatcher through the app's own command, as its creation card does. */
 async function startDispatcher(run: Run, folder: string, name: string): Promise<void> {
@@ -626,6 +628,77 @@ describe("the session workspace when Claude Code's sessions cannot be listed", (
     expect(outcome).toEqual({ refused: "无法列出 Claude Code 的会话：agents: no session list in this scenario" });
     // The private server was never started: its socket does not exist.
     expect(() => run.tmuxCommand("list-sessions")).toThrow(/error connecting to .*\(No such file or directory\)/);
+  });
+});
+
+// session-workspace::US-001/AC-09 to session-workspace::US-001/AC-11: the app reads the files of Claude Code and of Codex
+// when the card opens, and the row the owner chooses names the folder the dispatcher starts in. The rules of what is
+// listed and in which order are cases of src-tauri/tests/known_projects.rs and tests/known-projects.test.ts.
+describe("the session workspace's known projects", () => {
+  let run: Run;
+
+  beforeAll(async () => {
+    run = await Run.start({
+      "first.dispatcher": { status: "idle", screen: "first.dispatcher is waiting for the next task" },
+      "atlas.dispatcher": { status: "idle", screen: "atlas.dispatcher is waiting for the next task" },
+    });
+  });
+
+  afterAll(async () => {
+    await run?.finish();
+  });
+
+  it("lists the projects the two tools' files name, last typed in first, and starts the dispatcher in the folder of the row chosen", async () => {
+    await run.driver.resize(1200, 780);
+    await startDispatcher(run, run.folder("first"), "dispatcher");
+    const atlas = run.folder("atlas");
+    const harbor = run.folder("harbor");
+    const sketches = run.folder("sketches");
+    // A folder that was taken away since the tool listed it.
+    const gone = join(run.home, "gone");
+    // The files as the tools write them: Claude Code's holds more than projects, and Codex's has other tables.
+    writeFileSync(
+      join(run.home, ".claude.json"),
+      JSON.stringify({
+        numStartups: 3,
+        oauthAccount: { emailAddress: "owner@example.com" },
+        projects: { [atlas]: { allowedTools: [] }, [harbor]: { allowedTools: [] }, [gone]: { allowedTools: [] } },
+      }),
+    );
+    mkdirSync(join(run.home, ".codex"));
+    writeFileSync(
+      join(run.home, ".codex", "config.toml"),
+      `model = "gpt-5"\n\n[projects."${harbor}"]\ntrust_level = "trusted"\n\n[projects."${sketches}"]\ntrust_level = "trusted"\n\n[notice]\nhide_full_access_warning = true\n`,
+    );
+    mkdirSync(join(run.home, ".claude"));
+    const typedIn = (project: string, timestamp: number) => JSON.stringify({ display: "fix the build", pastedContents: {}, timestamp, project });
+    writeFileSync(join(run.home, ".claude", "history.jsonl"), `${typedIn(atlas, 100)}\n${typedIn(sketches, 200)}\n`);
+    await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => labels.length === 1);
+
+    await run.driver.click("button.swdesk-add");
+
+    // sketches, which only Codex lists, was typed in last; harbor, which both list, has no time; gone is not a folder.
+    const expected = [`sketchesCodex${sketches}`, `atlasClaude Code${atlas}`, `harborClaude CodeCodex${harbor}`];
+    expect(await run.driver.waitFor<string[]>(KNOWN_ROWS, (rows) => rows.length > 0)).toEqual(expected);
+    expect(await run.driver.execute<string | null>("return document.activeElement?.getAttribute('placeholder') ?? null")).toBe("搜索项目名或路径…");
+    await run.driver.screenshot(join(OUTPUT, "us-001-known-projects-1200.png"));
+    await run.driver.resize(410, 780);
+    await run.driver.screenshot(join(OUTPUT, "us-001-known-projects-410.png"));
+    await run.driver.resize(1200, 780);
+
+    await run.driver.click("[role=option]:nth-child(2)");
+
+    const chosen = await run.driver.waitFor<{ marked: string[]; folder: string | null; name: string | null }>(
+      "return { marked: [...document.querySelectorAll('[role=option][aria-selected=true]')].map((row) => row.textContent), folder: document.querySelector('.swdesk-wherepath')?.textContent ?? null, name: document.activeElement?.value ?? null }",
+      (shown) => shown.name === "dispatcher",
+    );
+    expect(chosen).toEqual({ marked: [`atlasClaude Code${atlas}`], folder: atlas, name: "dispatcher" });
+    await run.driver.screenshot(join(OUTPUT, "us-001-known-projects-chosen.png"));
+    await run.driver.click(".swdesk-actions button:last-child");
+
+    await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => labels.some((label) => label.startsWith("atlas / dispatcher · ")));
+    const folders = run.tmuxCommand("list-sessions", "-F", "#{@sw-project}.#{@sw-dispatcher} #{@sw-folder}").trim().split("\n").sort();
+    expect(folders).toEqual([`atlas.dispatcher ${atlas}`, `first.dispatcher ${run.folder("first")}`]);
   });
 });
 

@@ -1,6 +1,7 @@
 //! What only the test build has (`--features e2e`), for the end-to-end suite in `desktop/e2e/` that drives the app with
-//! its window hidden: the tmux socket of the run's private server, a start that neither activates the app nor shows a
-//! Dock icon, and animation frames from a timer in a hidden window. The release build is compiled without this module.
+//! its window hidden: the tmux socket of the run's private server, the folders whose projects the known projects leave
+//! out, a start that neither activates the app nor shows a Dock icon, and animation frames from a timer in a hidden
+//! window. The release build is compiled without this module.
 //!
 //! The socket guard is a unit test here rather than under `tests/`, as integration tests link the library without the
 //! `e2e` feature.
@@ -25,6 +26,17 @@ fn test_socket(given: Option<&str>, owners: &str) -> Result<String, String> {
 #[cfg(feature = "e2e")]
 pub fn socket(owners: &str) -> Result<String, String> {
     test_socket(std::env::var(SOCKET_VARIABLE).ok().as_deref(), owners)
+}
+
+/// The variable that names the folders whose projects the creation card's list leaves out, separated as `PATH` is.
+#[cfg(feature = "e2e")]
+const TEMPORARY_VARIABLE: &str = "SESSION_WORKSPACE_E2E_TEMPORARY";
+
+/// The folders a test build leaves out of the known projects in place of the macOS temporary folders, when the run names
+/// them: the run's own home and folders are in a temporary folder of macOS, and its cases list projects there.
+#[cfg(feature = "e2e")]
+pub fn temporary_folders() -> Option<Vec<std::path::PathBuf>> {
+    std::env::var_os(TEMPORARY_VARIABLE).map(|folders| std::env::split_paths(&folders).collect())
 }
 
 /// In a hidden window WKWebView runs no `requestAnimationFrame` callbacks, and xterm draws on them; there, frames come

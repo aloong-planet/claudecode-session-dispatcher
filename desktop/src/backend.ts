@@ -152,6 +152,25 @@ export async function chooseFolder(): Promise<string | null> {
   return typeof chosen === "string" ? chosen : null;
 }
 
+/** The tool whose configuration lists a known project. */
+export type KnownSource = "claude" | "codex";
+
+/** A folder that the configuration of Claude Code or of Codex lists as a project (session-workspace::US-001/AC-10). */
+export type KnownProject = {
+  /** The folder's name. */
+  name: string;
+  /** The folder's absolute path. */
+  path: string;
+  /** The path with the home folder written `~`. */
+  display: string;
+  sources: KnownSource[];
+};
+
+/** The known projects in the order the creation card lists them, read afresh from the tools' files. */
+export function knownProjects(): Promise<KnownProject[]> {
+  return invoke<KnownProject[]>("known_projects");
+}
+
 export function resolveFolder(path: string): Promise<Project> {
   return invoke<Project>("resolve_folder", { path });
 }

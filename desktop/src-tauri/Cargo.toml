@@ -21,6 +21,8 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Reads the project tables of Codex's config.toml (src/known_projects.rs); already in the build through Tauri's own.
+toml = "1"
 sha2 = "0.11"
 portable-pty = "0.9"
 libc = "0.2"
