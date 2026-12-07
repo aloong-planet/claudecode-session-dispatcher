@@ -243,6 +243,25 @@ describe("task_status", () => {
   });
 });
 
+describe("task_status on a completed task that gains an uncompleted dependency", () => {
+  // task-board::US-004/AC-03: ready gives pending here, and the ready dependents still go back to pending
+  it("sends the ready dependents back to pending when setting it ready gives pending", () => {
+    const { board, statuses } = setUp();
+    board.create({ title: "base" });
+    board.create({ title: "other" });
+    board.create({ title: "middle", dependsOn: [1] });
+    board.create({ title: "top", dependsOn: [3] });
+    board.setStatus({ task: 1, status: "completed" });
+    board.setStatus({ task: 3, status: "completed" });
+    expect(statuses()).toEqual(["1:completed", "2:ready", "3:completed", "4:ready"]);
+    board.update({ task: 3, dependsOn: [1, 2] });
+
+    expect(board.setStatus({ task: 3, status: "ready" })).toBe("Task #3 is now pending. #4 is pending again.");
+
+    expect(statuses()).toEqual(["1:completed", "2:ready", "3:pending", "4:pending"]);
+  });
+});
+
 describe("the board file", () => {
   // task-board, "Failure modes and boundaries": a file that cannot be used is refused, named and left as it was
   it.each([
