@@ -6,6 +6,7 @@ pub mod group;
 pub mod group_command;
 pub mod known_projects;
 pub mod links;
+pub mod model_sources;
 pub mod offline;
 pub mod plugin;
 pub mod project;
@@ -48,6 +49,8 @@ pub fn run() {
             app::restore_all,
             app::worker_settings,
             app::save_worker_settings,
+            app::model_settings,
+            app::gateway_models,
         ])
         .build(tauri::generate_context!())
         .expect("the workspace window could not start")

@@ -1,5 +1,5 @@
 //! The worker settings file, `~/.claude-session-pool/worker-settings.json`, as the app reads and writes it
-//! (docs/specs/claude-session-pool.md, "Worker settings file"; session-workspace::US-004).
+//! (docs/specs/claude-session-pool.md, "Worker settings file"; worker-settings::US-004).
 //!
 //! The file the app writes is read by the plugin's server in the end-to-end suite (desktop/e2e/session-workspace.e2e.ts).
 //!
@@ -46,14 +46,14 @@ fn names(state: &Path) -> Vec<String> {
     names
 }
 
-// claude-session-pool::REQ-009/AC-01; session-workspace::US-004/AC-02
+// claude-session-pool::REQ-009/AC-01; worker-settings::US-004/AC-02
 #[test]
 fn without_a_file_the_settings_are_missing() {
     let state = tempfile::tempdir().unwrap();
     assert_eq!(WorkerSettingsFile::new(state.path()).read(), Read::Missing);
 }
 
-// session-workspace::US-004/AC-02
+// worker-settings::US-004/AC-02
 #[test]
 fn a_file_in_its_form_gives_its_values() {
     let state = tempfile::tempdir().unwrap();
@@ -69,7 +69,7 @@ fn a_file_in_its_form_gives_its_values() {
     );
 }
 
-// claude-session-pool::REQ-009/AC-02; session-workspace::US-004/AC-07
+// claude-session-pool::REQ-009/AC-02; worker-settings::US-004/AC-07
 #[test]
 fn a_file_the_server_refuses_is_unusable_for_the_first_reason_the_server_finds() {
     let unusable = |problem| Read::Unusable { problem };
@@ -109,7 +109,7 @@ fn a_file_the_server_refuses_is_unusable_for_the_first_reason_the_server_finds()
     }
 }
 
-// claude-session-pool::CON-003/AC-02; session-workspace::US-004/AC-07
+// claude-session-pool::CON-003/AC-02; worker-settings::US-004/AC-09; worker-settings::US-004/AC-07
 #[test]
 fn a_model_of_the_widened_pattern_is_usable_up_to_128_characters() {
     for model in [
@@ -131,7 +131,7 @@ fn a_model_of_the_widened_pattern_is_usable_up_to_128_characters() {
     }
 }
 
-// claude-session-pool::CON-003/AC-07, claude-session-pool::CON-003/AC-03; session-workspace::US-004/AC-04, AC-05
+// claude-session-pool::CON-003/AC-07, claude-session-pool::CON-003/AC-03; worker-settings::US-004/AC-04, AC-05
 #[test]
 fn every_effort_and_permission_mode_the_server_allows_is_usable() {
     let efforts = ["auto", "low", "medium", "high", "xhigh", "max"];
@@ -175,7 +175,7 @@ fn a_version_written_as_one_point_zero_is_version_one() {
     );
 }
 
-// session-workspace::US-004/AC-07 (无法读取（<text>）)
+// worker-settings::US-004/AC-07 (无法读取（<text>）)
 #[test]
 fn a_file_that_cannot_be_read_is_unusable_with_the_errors_own_text() {
     let state = tempfile::tempdir().unwrap();
@@ -190,7 +190,7 @@ fn a_file_that_cannot_be_read_is_unusable_with_the_errors_own_text() {
     );
 }
 
-// session-workspace::US-004/AC-06; docs/specs/claude-session-pool.md, "Worker settings file"
+// worker-settings::US-004/AC-06; docs/specs/claude-session-pool.md, "Worker settings file"
 #[test]
 fn a_save_without_a_file_or_its_folder_writes_the_file_in_its_form() {
     let home = tempfile::tempdir().unwrap();
@@ -214,7 +214,7 @@ fn a_save_without_a_file_or_its_folder_writes_the_file_in_its_form() {
     );
 }
 
-// session-workspace::US-004/AC-06
+// worker-settings::US-004/AC-06
 #[test]
 fn a_save_over_a_usable_file_replaces_it_and_leaves_nothing_beside_it() {
     let state = tempfile::tempdir().unwrap();
@@ -236,7 +236,7 @@ fn a_save_over_a_usable_file_replaces_it_and_leaves_nothing_beside_it() {
     );
 }
 
-// session-workspace::US-004/AC-07
+// worker-settings::US-004/AC-07
 #[test]
 fn a_save_over_an_unusable_file_renames_it_aside_and_names_it() {
     let state = tempfile::tempdir().unwrap();
@@ -323,7 +323,7 @@ fn a_reader_during_saves_finds_the_old_file_or_the_new_one_whole() {
     }
 }
 
-// session-workspace::US-004/AC-07 (a file that cannot be read)
+// worker-settings::US-004/AC-07 (a file that cannot be read)
 #[test]
 fn a_save_over_a_folder_at_the_files_path_renames_it_aside() {
     let state = tempfile::tempdir().unwrap();
@@ -358,7 +358,7 @@ fn a_save_over_a_folder_at_the_files_path_renames_it_aside() {
     );
 }
 
-// session-workspace::US-004/AC-08
+// worker-settings::US-004/AC-08
 #[test]
 fn a_save_that_fails_leaves_the_file_with_its_name_and_content() {
     for old in [
@@ -385,7 +385,7 @@ fn a_save_that_fails_leaves_the_file_with_its_name_and_content() {
     }
 }
 
-// session-workspace::US-004/AC-07, AC-08: what was renamed aside in the same second is not written over.
+// worker-settings::US-004/AC-07, AC-08: what was renamed aside in the same second is not written over.
 #[test]
 fn a_save_over_an_unusable_file_whose_new_name_is_taken_fails_and_leaves_both() {
     let aside = "worker-settings.json.unreadable-20261205T081530Z";

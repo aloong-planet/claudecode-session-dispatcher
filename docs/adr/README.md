@@ -23,6 +23,7 @@ Each record states one decision that is in force in this project, with the optio
 | [0010](0010-a-pools-task-board-and-completion-on-acceptance.md) | A pool keeps a task board whose tasks are dispatched by the dispatcher session, settled by task reports and completed only on acceptance | Accepted (2026-12-07) |
 | [0011](0011-task-reports-reach-the-dispatcher-through-notices.md) | Task reports reach the dispatcher session through notices that the plugin's mod is told of, not through Claude Code channels | Accepted (2026-12-07) |
 | [0012](0012-the-task-board-is-a-sqlite-database.md) | A task board is a SQLite database that the plugin's servers change in transactions through Node's built-in module | Accepted (2026-12-07) |
+| [0013](0013-the-worker-settings-card-lists-models-as-claude-codes-model-picker-does.md) | The worker settings card lists models as Claude Code's /model picker does, asking the model gateway itself | Accepted (2026-12-07) |
 | [0014](0014-the-app-learns-of-board-changes-through-a-queue-of-its-own.md) | The desktop app learns of task board changes through a queue of its own, fed over a local socket by the plugin's servers | Accepted (2026-12-07) |
 
 ## Retired numbers

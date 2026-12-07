@@ -1,8 +1,8 @@
 import { describe, expect, test } from "vitest";
 import type { SettingsFile, SettingsProblem, WorkerSettings } from "../src/backend.ts";
 import {
-  checkModel,
   efforts,
+  modelAllowed,
   permissionModes,
   saveFailureText,
   unusableText,
@@ -10,7 +10,7 @@ import {
 } from "../src/workerSettings.ts";
 
 describe("the worker settings", () => {
-  // session-workspace::US-004/AC-04, AC-05
+  // worker-settings::US-004/AC-04, AC-05
   test("offer the efforts and the permission modes in their order, each named, and each mode described", () => {
     expect(efforts).toEqual([
       { value: "auto", label: "自动" },
@@ -29,7 +29,7 @@ describe("the worker settings", () => {
     ]);
   });
 
-  // session-workspace::US-004/AC-06
+  // worker-settings::US-004/AC-06
   const opus: WorkerSettings = { model: "opus", effort: "auto", permissionMode: "auto" };
   const sonnetPlan: WorkerSettings = { model: "sonnet", effort: "xhigh", permissionMode: "plan" };
   const unusable: SettingsFile = { state: "unusable", problem: { kind: "notJson" } };
@@ -37,12 +37,12 @@ describe("the worker settings", () => {
     { file: { state: "missing" }, typed: opus, worth: false },
     { file: { state: "missing" }, typed: { ...opus, model: "sonnet" }, worth: true },
     { file: { state: "usable", values: sonnetPlan }, typed: sonnetPlan, worth: false },
-    { file: { state: "usable", values: sonnetPlan }, typed: { ...sonnetPlan, model: " sonnet  " }, worth: false },
     { file: { state: "usable", values: sonnetPlan }, typed: { ...sonnetPlan, model: "haiku" }, worth: true },
     { file: { state: "usable", values: sonnetPlan }, typed: { ...sonnetPlan, effort: "max" }, worth: true },
     { file: { state: "usable", values: sonnetPlan }, typed: { ...sonnetPlan, permissionMode: "default" }, worth: true },
     { file: unusable, typed: opus, worth: true },
     { file: unusable, typed: { ...opus, model: "bad model" }, worth: false },
+    { file: { state: "usable", values: sonnetPlan }, typed: { ...sonnetPlan, model: "magpie/claude-haiku-4.5" }, worth: true },
   ])(
     "offer Save while the model is allowed and a value differs from the file's, or the file cannot be used: $file.state, $typed",
     ({ file, typed, worth }) => {
@@ -50,23 +50,24 @@ describe("the worker settings", () => {
     },
   );
 
-  // session-workspace::US-004/AC-03
+  // claude-session-pool::CON-003/AC-02, as worker-settings::US-004/AC-09 offers a choice only when it is allowed
   test.each([
-    { typed: "", checked: { refusal: "请输入模型。" } },
-    { typed: "   ", checked: { refusal: "请输入模型。" } },
-    { typed: "  sonnet ", checked: { model: "sonnet" } },
-    { typed: "claude-sonnet-4-5[1m]", checked: { model: "claude-sonnet-4-5[1m]" } },
-    { typed: "a".repeat(128), checked: { model: "a".repeat(128) } },
-    { typed: "a".repeat(129), checked: { refusal: "模型名只能用字母、数字和 . _ - [ ] / : @ +，最多 128 个字符。" } },
-    { typed: "bad model", checked: { refusal: "模型名只能用字母、数字和 . _ - [ ] / : @ +，最多 128 个字符。" } },
-    { typed: "magpie/claude-sonnet-4.5:beta@2+x", checked: { model: "magpie/claude-sonnet-4.5:beta@2+x" } },
-    { typed: "opus;x", checked: { refusal: "模型名只能用字母、数字和 . _ - [ ] / : @ +，最多 128 个字符。" } },
-    { typed: "opus$(id)", checked: { refusal: "模型名只能用字母、数字和 . _ - [ ] / : @ +，最多 128 个字符。" } },
-  ])("take the typed model without the spaces around it, refused when it is empty or not allowed: %j", ({ typed, checked }) => {
-    expect(checkModel(typed)).toEqual(checked);
+    { model: "sonnet", allowed: true },
+    { model: "claude-sonnet-4-5[1m]", allowed: true },
+    { model: "magpie/claude-sonnet-4.5:beta@2+x", allowed: true },
+    { model: "a".repeat(128), allowed: true },
+    { model: "a".repeat(129), allowed: false },
+    { model: "", allowed: false },
+    { model: " sonnet", allowed: false },
+    { model: "bad model", allowed: false },
+    { model: "opus;x", allowed: false },
+    { model: "opus$(id)", allowed: false },
+    { model: "opus\nx", allowed: false },
+  ])("tell whether a model is allowed: %j", ({ model, allowed }) => {
+    expect(modelAllowed(model)).toBe(allowed);
   });
 
-  // session-workspace::US-004/AC-07
+  // worker-settings::US-004/AC-07
   test.each<{ problem: SettingsProblem; reason: string }>([
     { problem: { kind: "unreadable", text: "Is a directory (os error 21)" }, reason: "无法读取（Is a directory (os error 21)）" },
     { problem: { kind: "notJson" }, reason: "不是有效的 JSON" },
@@ -80,7 +81,7 @@ describe("the worker settings", () => {
     );
   });
 
-  // session-workspace::US-004/AC-08
+  // worker-settings::US-004/AC-08
   test("say why a save failed", () => {
     expect(saveFailureText("Permission denied (os error 13)")).toBe(
       "保存失败：无法写入工作者设置文件（Permission denied (os error 13)）。设置没有改变。",

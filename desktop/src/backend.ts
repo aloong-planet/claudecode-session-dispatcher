@@ -1,7 +1,7 @@
 // The Rust side of the app, as the window reaches it: its commands, the macOS folder picker and the terminal's
 // output. The names and argument shapes here are the contract with `src-tauri/src/app.rs`.
 
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, Resource, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 
@@ -127,9 +127,37 @@ export type SettingsFile =
   | { state: "usable"; values: WorkerSettings }
   | { state: "unusable"; problem: SettingsProblem };
 
+/**
+ * What the card takes from Claude Code's model settings (worker-settings::US-004/AC-09), as `model_settings` reads it:
+ * a setting of another form is absent.
+ */
+export type ModelSettings = {
+  /** The model each family's `ANTHROPIC_DEFAULT_<FAMILY>_MODEL` names. */
+  families: { fable?: string; opus?: string; sonnet?: string; haiku?: string };
+  /** `ANTHROPIC_CUSTOM_MODEL_OPTION` and its `_NAME`. */
+  customOption?: { model: string; name?: string };
+  /** The `modelPicker` rows. */
+  pickerRows: { model: string; label?: string }[];
+  replaceBuiltInOptions: boolean;
+  availableModels?: string[];
+  /** Whether a model gateway is set ("The model gateway's models"). */
+  gateway: boolean;
+};
+
+/** A model the gateway lists. */
+export type GatewayModel = { id: string; displayName?: string };
+
+/** Why the gateway's models could not be had (worker-settings::US-004/AC-10), the first reason that applies. */
+export type GatewayFailure =
+  | { kind: "helper"; text: string }
+  | { kind: "timeout" }
+  | { kind: "connect"; text: string }
+  | { kind: "status"; status: number }
+  | { kind: "notList" };
+
 /** Looks for the tools the workspace needs; resolves to each one, in the order the creation card lists them. */
-export function checkTools(): Promise<ToolState[]> {
-  return invoke<ToolState[]>("check_tools");
+export function checkTools(refresh = true): Promise<ToolState[]> {
+  return invoke<ToolState[]>("check_tools", { refresh });
 }
 
 export function workspaceSnapshot(): Promise<Snapshot> {
@@ -200,6 +228,18 @@ export function openLink(url: string): Promise<void> {
 /** Calls `handler` with each chunk the terminal prints, until the returned function is called. */
 export function onTerminalOutput(handler: (bytes: Uint8Array) => void): Promise<UnlistenFn> {
   return listen<number[]>("terminal-output", (event) => handler(Uint8Array.from(event.payload)));
+}
+
+/** What the worker settings card takes from Claude Code's model settings, read afresh. */
+export async function modelSettings(onFileChoices: (source: ModelSettings) => void) {
+  const { source, request } = await invoke<{ source: ModelSettings; request: number | null }>("model_settings", { fileChoices: new Channel<ModelSettings>(onFileChoices) });
+  return { source, request: request === null ? null : new Resource(request) };
+}
+
+/** The model gateway's models, given up `budgetMs` from now; rejects with the `GatewayFailure`. */
+export function gatewayModels(request: Resource, budgetMs: number, onHelperRunning: (running: boolean) => void): Promise<GatewayModel[]> {
+  const helperRunning = new Channel<boolean>(onHelperRunning);
+  return invoke<GatewayModel[]>("gateway_models", { request: request.rid, budgetMs, helperRunning });
 }
 
 export function workerSettings(): Promise<SettingsFile> {

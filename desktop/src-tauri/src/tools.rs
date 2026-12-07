@@ -3,7 +3,9 @@
 //!
 //! An app launched from Finder inherits launchd's PATH, which lacks Homebrew's directories and whatever the owner's
 //! shell profile adds. The PATH the owner's login shell sets up is therefore searched first, then the app's own PATH.
+//! The same run gives the environment the model list needs (worker-settings::US-004/AC-10).
 
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::Read;
@@ -13,12 +15,15 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-const START: &str = "__SESSION_WORKSPACE_PATH_START__";
-const END: &str = "__SESSION_WORKSPACE_PATH_END__";
+const START: &str = "__SESSION_WORKSPACE_ENV_START__";
+const END: &str = "__SESSION_WORKSPACE_ENV_END__";
+
+/// The environment of an interactive login run of the owner's shell; empty when the shell failed or did not finish.
+pub type LoginEnvironment = BTreeMap<String, String>;
 
 /// The directories searched for executables, in order.
 #[derive(Debug, Clone)]
@@ -28,13 +33,23 @@ impl SearchPath {
     /// The PATH an interactive login run of `login_shell` sets up, followed by `process_path`. A shell that fails or does
     /// not finish within `timeout` contributes nothing.
     pub fn discover(login_shell: &Path, process_path: &OsStr, timeout: Duration) -> SearchPath {
+        SearchPath::discover_with_environment(login_shell, process_path, timeout).0
+    }
+
+    /// As `discover`, and the environment that run of `login_shell` printed.
+    pub fn discover_with_environment(
+        login_shell: &Path,
+        process_path: &OsStr,
+        timeout: Duration,
+    ) -> (SearchPath, LoginEnvironment) {
+        let environment = login_shell_environment(login_shell, timeout).unwrap_or_default();
         let mut joined = OsString::new();
-        if let Some(login_path) = login_shell_path(login_shell, timeout) {
+        if let Some(login_path) = environment.get("PATH") {
             joined.push(login_path);
             joined.push(":");
         }
         joined.push(process_path);
-        SearchPath(joined)
+        (SearchPath(joined), environment)
     }
 
     /// The first executable file named `name` in the searched directories.
@@ -147,9 +162,11 @@ fn is_executable(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn login_shell_path(shell: &Path, timeout: Duration) -> Option<String> {
-    // Profiles may print greetings, so the value is read between markers.
-    let script = format!("printf '%s%s%s\\n' '{START}' \"$PATH\" '{END}'");
+fn login_shell_environment(shell: &Path, timeout: Duration) -> Option<LoginEnvironment> {
+    // Profiles may print greetings, so the environment is read between markers; `env -0` ends each variable with a NUL,
+    // as a value may hold a line break.
+    let script = format!("printf '%s' '{START}'; /usr/bin/env -0; printf '%s' '{END}'");
+    let deadline = Instant::now() + timeout;
     let mut child = Command::new(shell)
         .args(["-l", "-i", "-c", &script])
         .stdin(Stdio::null())
@@ -166,18 +183,34 @@ fn login_shell_path(shell: &Path, timeout: Duration) -> Option<String> {
         let _ = stdout.read_to_end(&mut output);
         let _ = sender.send(output);
     });
-    let output = match receiver.recv_timeout(timeout) {
-        Ok(output) => output,
-        Err(_) => {
+    let remaining = || deadline.saturating_duration_since(Instant::now());
+    let output = receiver.recv_timeout(remaining()).ok();
+    // EOF can precede logout. The same deadline covers both the pipe and the shell's exit.
+    let status = loop {
+        if output.is_none() || remaining().is_zero() {
             // SAFETY: kill(2) with the negated id of the process group the shell leads; no memory is shared.
             unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
             let _ = child.wait();
             return None;
         }
+        if let Some(status) = child.try_wait().ok()? {
+            break status;
+        }
+        thread::sleep(remaining().min(Duration::from_millis(5)));
     };
-    let _ = child.wait();
+    if !status.success() {
+        return None;
+    }
+    let output = output?;
     let output = String::from_utf8_lossy(&output);
     let start = output.find(START)? + START.len();
     let end = start + output[start..].find(END)?;
-    Some(output[start..end].to_string())
+    Some(
+        output[start..end]
+            .split('\0')
+            .filter_map(|entry| entry.split_once('='))
+            .filter(|(name, _)| !name.is_empty())
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect(),
+    )
 }

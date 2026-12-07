@@ -9,11 +9,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, ResourceId, State, Webview};
 
 use crate::dispatcher::{Workspace, dispatchers, worker_panes};
 use crate::group::group_key;
 use crate::group_command::{self, GroupCommand, Restoring};
+use crate::model_sources::{self, GatewayFailure, GatewayModel, ModelSettings};
 use crate::plugin::PluginCopy;
 use crate::project::Placement;
 use crate::restore::{
@@ -23,7 +24,7 @@ use crate::snapshot::{Group, Judged, SessionView, Sources, plan, session_views};
 use crate::status::Agents;
 use crate::terminal::Terminal;
 use crate::tmux::Tmux;
-use crate::tools::{Found, GIT_STAND_IN, SearchPath, Tool, developer_dir};
+use crate::tools::{Found, GIT_STAND_IN, LoginEnvironment, SearchPath, Tool, developer_dir};
 use crate::transcript::Transcripts;
 use crate::worker_settings::{Read, WorkerSettings, WorkerSettingsFile};
 use crate::workspace_file::WorkspaceFile;
@@ -46,13 +47,19 @@ struct Tools {
     group_command: Option<GroupCommand>,
 }
 
+struct ToolCheck {
+    tools: Option<Arc<Tools>>,
+    missing: Vec<Tool>,
+    environment: LoginEnvironment,
+}
+
 pub struct AppState {
     /// The app's copy of the plugin.
     plugin_dir: PathBuf,
     /// The tmux socket of the app's server.
     socket: String,
-    /// The tools the latest check found, while it found tmux.
-    tools: Mutex<Option<Arc<Tools>>>,
+    /// Tools and login environment from the same check, including checks that found no tmux.
+    tool_check: Mutex<Option<ToolCheck>>,
     terminal: Mutex<Option<Terminal>>,
     /// `~/.claude-session-pool/workspace.json`.
     saved: Arc<WorkspaceFile>,
@@ -74,7 +81,7 @@ impl AppState {
         Ok(AppState {
             plugin_dir,
             socket,
-            tools: Mutex::new(None),
+            tool_check: Mutex::new(None),
             terminal: Mutex::new(None),
             saved: Arc::new(WorkspaceFile::new(&home.join(".claude-session-pool"))),
             worker_settings: Mutex::new(WorkerSettingsFile::new(
@@ -96,13 +103,22 @@ impl AppState {
     /// What `part` takes from the tools the latest check found, checking again first while it takes nothing, as when a
     /// command comes before the window's own check or a tool it needs was missing. Errs naming the tools still missing.
     fn tools<T>(&self, part: impl Fn(&Arc<Tools>) -> Option<T>) -> Result<T, String> {
-        let mut held = self.tools.lock().map_err(|error| error.to_string())?;
-        if let Some(taken) = held.as_ref().and_then(&part) {
-            return Ok(taken);
+        self.checked(false, |check| check.tools.as_ref().and_then(&part))
+    }
+
+    fn checked<T>(
+        &self,
+        refresh: bool,
+        take: impl Fn(&ToolCheck) -> Option<T>,
+    ) -> Result<T, String> {
+        let mut held = self.tool_check.lock().map_err(|error| error.to_string())?;
+        if !refresh && let Some(value) = held.as_ref().and_then(&take) {
+            return Ok(value);
         }
-        let missing = find_tools(&self.plugin_dir, &self.socket, &self.saved, &mut held)?;
-        held.as_ref().and_then(&part).ok_or_else(|| {
-            let programs: Vec<&str> = missing.iter().map(|tool| tool.program()).collect();
+        *held = None;
+        let check = held.insert(find_tools(&self.plugin_dir, &self.socket, &self.saved)?);
+        take(check).ok_or_else(|| {
+            let programs: Vec<&str> = check.missing.iter().map(|tool| tool.program()).collect();
             format!("找不到 {}", programs.join("、"))
         })
     }
@@ -138,17 +154,18 @@ pub fn socket() -> Result<String, String> {
     Ok(SOCKET.to_string())
 }
 
-/// Looks for every tool the workspace needs on the owner's Mac (session-workspace::US-001/AC-02): `held` keeps those
-/// found while tmux is among them, and holds none without it. Returns the tools missing.
+/// Looks for every tool the workspace needs on the owner's Mac (session-workspace::US-001/AC-02), using one login environment.
 fn find_tools(
     plugin_dir: &Path,
     socket: &str,
     saved: &Arc<WorkspaceFile>,
-    held: &mut Option<Arc<Tools>>,
-) -> Result<Vec<Tool>, String> {
-    *held = None;
+) -> Result<ToolCheck, String> {
     let process_path = std::env::var_os("PATH").unwrap_or_default();
-    let path = SearchPath::discover(&login_shell(), &process_path, Duration::from_secs(10));
+    let (path, login_environment) = SearchPath::discover_with_environment(
+        &login_shell(),
+        &process_path,
+        Duration::from_secs(10),
+    );
     let found = Found::search(&path, Path::new(GIT_STAND_IN), developer_dir().as_deref());
     let missing = found.missing();
     let Found {
@@ -158,7 +175,11 @@ fn find_tools(
         git,
     } = found;
     let Some(tmux) = tmux else {
-        return Ok(missing);
+        return Ok(ToolCheck {
+            tools: None,
+            missing,
+            environment: login_environment,
+        });
     };
     let tmux = Tmux::new(tmux, socket.to_string(), path.as_os_str().to_os_string());
     let home = std::env::home_dir().ok_or("the home folder is unknown")?;
@@ -180,7 +201,7 @@ fn find_tools(
         ))),
         _ => None,
     };
-    *held = Some(Arc::new(Tools {
+    let tools = Some(Arc::new(Tools {
         tmux,
         claude,
         workspace,
@@ -188,7 +209,11 @@ fn find_tools(
         pool_state: home.join(".claude-session-pool"),
         group_command,
     }));
-    Ok(missing)
+    Ok(ToolCheck {
+        tools,
+        missing,
+        environment: login_environment,
+    })
 }
 
 /// The owner's login shell as the user database records it; an app launched from Finder may have no SHELL.
@@ -213,9 +238,11 @@ fn login_shell() -> PathBuf {
 /// Looks for the tools the workspace needs, as the window does when it opens and when the owner chooses Recheck
 /// (session-workspace::US-001/AC-02): each tool, in the order the creation card lists them, with whether it was found.
 #[tauri::command(async)]
-pub fn check_tools(state: State<'_, AppState>) -> Result<Vec<ToolState>, String> {
-    let mut held = state.tools.lock().map_err(|error| error.to_string())?;
-    let missing = find_tools(&state.plugin_dir, &state.socket, &state.saved, &mut held)?;
+pub fn check_tools(
+    state: State<'_, AppState>,
+    refresh: Option<bool>,
+) -> Result<Vec<ToolState>, String> {
+    let missing = state.checked(refresh.unwrap_or(true), |check| Some(check.missing.clone()))?;
     Ok(Tool::ALL
         .into_iter()
         .map(|tool| ToolState {
@@ -542,7 +569,7 @@ pub fn open_link(url: String) -> Result<(), String> {
     crate::links::open(&url)
 }
 
-/// What the worker settings file holds as the worker settings card opens (session-workspace::US-004/AC-02).
+/// What the worker settings file holds as the worker settings card opens (worker-settings::US-004/AC-02).
 #[tauri::command(async)]
 pub fn worker_settings(state: State<'_, AppState>) -> Result<Read, String> {
     let file = state
@@ -555,12 +582,12 @@ pub fn worker_settings(state: State<'_, AppState>) -> Result<Read, String> {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedSettings {
-    /// The name an unusable file was renamed to (session-workspace::US-004/AC-07).
+    /// The name an unusable file was renamed to (worker-settings::US-004/AC-07).
     renamed_to: Option<String>,
 }
 
-/// Saves the worker settings card's values (session-workspace::US-004/AC-06); errs with the error's own text
-/// (session-workspace::US-004/AC-08).
+/// Saves the worker settings card's values (worker-settings::US-004/AC-06); errs with the error's own text
+/// (worker-settings::US-004/AC-08).
 #[tauri::command(async)]
 pub fn save_worker_settings(
     state: State<'_, AppState>,
@@ -572,4 +599,92 @@ pub fn save_worker_settings(
         .map_err(|error| error.to_string())?;
     file.save(&values, SystemTime::now())
         .map(|renamed_to| SavedSettings { renamed_to })
+}
+
+/// The owner's user-level Claude Code settings, `~/.claude/settings.json`, read afresh.
+fn user_settings() -> model_sources::UserSettings {
+    match std::env::home_dir() {
+        Some(home) => {
+            model_sources::read_user_settings(&home.join(".claude").join("settings.json"))
+        }
+        None => model_sources::UserSettings::default(),
+    }
+}
+
+impl AppState {
+    /// The login shell's environment as the latest tools check read it; reads it first when no check has.
+    fn login_environment(&self) -> Result<LoginEnvironment, String> {
+        self.checked(false, |check| Some(check.environment.clone()))
+    }
+}
+
+// The webview gets a single-use handle. Credentials stay with the settings that supplied the choices.
+struct GatewayRequest {
+    settings: model_sources::UserSettings,
+    environment: LoginEnvironment,
+}
+impl tauri::Resource for GatewayRequest {}
+
+#[derive(Serialize)]
+pub struct ModelDiscovery {
+    source: ModelSettings,
+    request: Option<ResourceId>,
+}
+
+/// What the worker settings card takes from Claude Code's model settings as it opens
+/// (worker-settings::US-004/AC-09).
+#[tauri::command(async)]
+pub fn model_settings(
+    state: State<'_, AppState>,
+    webview: Webview,
+    file_choices: tauri::ipc::Channel<ModelSettings>,
+) -> Result<ModelDiscovery, String> {
+    let settings = user_settings();
+    let cached = state
+        .tool_check
+        .try_lock()
+        .ok()
+        .and_then(|held| held.as_ref().map(|check| check.environment.clone()));
+    let login = match cached {
+        Some(login) => login,
+        None => {
+            let _ = file_choices.send(model_sources::model_settings(&settings, &settings.env));
+            state.login_environment()?
+        }
+    };
+    let environment = settings.effective_environment(&login);
+    let source = model_sources::model_settings(&settings, &environment);
+    let request = source.requests_gateway().then(|| {
+        webview.resources_table().add(GatewayRequest {
+            settings,
+            environment,
+        })
+    });
+    Ok(ModelDiscovery { source, request })
+}
+
+/// Requests the model gateway's models, giving up `budget_ms` from now (worker-settings::US-004/AC-10).
+#[tauri::command(async)]
+pub fn gateway_models(
+    webview: Webview,
+    request: ResourceId,
+    budget_ms: u64,
+    helper_running: tauri::ipc::Channel<bool>,
+) -> Result<Vec<GatewayModel>, GatewayFailure> {
+    let started = std::time::Instant::now();
+    let snapshot = webview
+        .resources_table()
+        .take::<GatewayRequest>(request)
+        .map_err(|error| GatewayFailure::Connect {
+            text: error.to_string(),
+        })?;
+    let budget = Duration::from_millis(budget_ms).saturating_sub(started.elapsed());
+    model_sources::fetch_models(
+        &snapshot.settings,
+        &snapshot.environment,
+        budget,
+        |running| {
+            let _ = helper_running.send(running);
+        },
+    )
 }

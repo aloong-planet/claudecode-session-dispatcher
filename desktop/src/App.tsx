@@ -12,6 +12,8 @@ import {
 import {
   checkTools,
   chooseFolder,
+  gatewayModels,
+  modelSettings,
   knownProjects,
   onRestoreProgress,
   resolveFolder,
@@ -20,6 +22,9 @@ import {
   startDispatcher,
   workerSettings,
   workspaceSnapshot,
+  type GatewayFailure,
+  type GatewayModel,
+  type ModelSettings,
   type KnownProject,
   type Project,
   type RestoreProgress,
@@ -36,6 +41,7 @@ import {
 import { checkName, prefilledName } from "./dispatcherName.ts";
 import { CheckIcon, CloseIcon, FolderIcon, PlusIcon, SearchIcon, SettingsIcon, WorkspaceIcon } from "./icons.tsx";
 import { matching, moved, sourceLabels } from "./knownProjects.ts";
+import { gatewayNote, modelChoices, type Choice, type GatewayState } from "./modelChoices.ts";
 import {
   failureText,
   missingToolsReason,
@@ -48,7 +54,6 @@ import {
 import { ancestorsOf, rosterProjects, sessionKey, shownState, stateLabels, workspaceCounts } from "./roster.ts";
 import { TerminalView } from "./TerminalView.tsx";
 import {
-  checkModel,
   defaultWorkerSettings,
   efforts,
   permissionModes,
@@ -81,7 +86,7 @@ export function App() {
   // Whether the owner opened the creation card over the selected session.
   const [creating, setCreating] = useState(false);
   // Whether the rail's settings destination has the terminal area, with the worker settings card
-  // (session-workspace::US-004/AC-01).
+  // (worker-settings::US-004/AC-01).
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const sizeRef = useRef<TerminalSize>({ cols: 80, rows: 24 });
@@ -108,7 +113,7 @@ export function App() {
   const recheck = useCallback(() => checkTools().then(setTools), []);
 
   useEffect(() => {
-    checkTools().then(setTools, (error: unknown) => console.error("Checking the tools failed:", error));
+    checkTools(false).then(setTools, (error: unknown) => console.error("Checking the tools failed:", error));
   }, []);
 
   useEffect(() => {
@@ -163,7 +168,7 @@ export function App() {
   }
 
   // Opening the worker settings card closes the creation card, dropping its folder and name; leaving it, which drops
-  // its changes, shows the selected session again (session-workspace::US-004/AC-01).
+  // its changes, shows the selected session again (worker-settings::US-004/AC-01).
   const openSettings = () => {
     setSettingsOpen(true);
     setCreating(false);
@@ -979,24 +984,41 @@ function isReturn(event: KeyboardEvent<HTMLInputElement>): boolean {
 }
 
 /**
- * The worker settings card (session-workspace::US-004): the model, effort and permission mode that worker sessions
+ * The worker settings card (worker-settings::US-004): the model, effort and permission mode that worker sessions
  * start with when their dispatcher passes none, as the worker settings file holds them when the card opens. **Cancel**
  * leaves it, dropping the changes not saved, and a save that succeeds leaves it as **Cancel** does
- * (session-workspace::US-004/AC-06).
+ * (worker-settings::US-004/AC-06). The model is chosen from the model choices (worker-settings::US-004/AC-09); the
+ * gateway's models are requested each time the card opens, and added when they arrive (worker-settings::US-004/AC-10).
  */
 function SettingsCard({ onLeave }: { onLeave: () => void }) {
   // What the file holds, as read when the card opened; undefined until it is read.
   const [file, setFile] = useState<SettingsFile>();
-  // The values the card shows, the model as typed.
+  // Claude Code's model settings, as read when the card opened; undefined until they are read.
+  const [modelSource, setModelSource] = useState<ModelSettings>();
+  const [gateway, setGateway] = useState<GatewayModel[]>([]);
+  const [gatewayState, setGatewayState] = useState<GatewayState>({ kind: "none" });
+  // The values the card shows.
   const [values, setValues] = useState<WorkerSettings>(defaultWorkerSettings);
   const [failure, setFailure] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const modelField = useRef<HTMLInputElement>(null);
+  const modelField = useRef<HTMLDivElement>(null);
+  const modelLabel = useId();
   const effortLabel = useId();
   const modeLabel = useId();
 
   useEffect(() => {
     let current = true;
+    const deadline = performance.now() + GATEWAY_BUDGET_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let helperRunning = false;
+    let sourceReady = false;
+    let requested = false;
+    const timedOut = () => {
+      let failure: GatewayFailure = { kind: "timeout" };
+      if (!requested) failure = { kind: "connect", text: "读取登录环境超时" };
+      else if (helperRunning) failure = { kind: "helper", text: "3 秒内没有结束" };
+      setGatewayState({ kind: "failed", failure });
+    };
     workerSettings().then(
       (read) => {
         if (!current) return;
@@ -1005,8 +1027,61 @@ function SettingsCard({ onLeave }: { onLeave: () => void }) {
       },
       (error: unknown) => console.error("Reading the worker settings failed:", error),
     );
+    void modelSettings((source) => {
+      if (!current || sourceReady) return;
+      setModelSource(source);
+      if (source.gateway && !source.replaceBuiltInOptions) {
+        timer = setTimeout(timedOut, Math.max(0, deadline - performance.now()));
+      }
+    })
+      .catch((error: unknown) => {
+        console.error("Reading the model settings failed:", error);
+        return { source: noModelSettings, request: null };
+      })
+      .then(({ source, request }) => {
+        if (!current) {
+          return request?.close();
+        }
+        sourceReady = true;
+        clearTimeout(timer);
+        setModelSource(source);
+        if (!request) {
+          setGatewayState({ kind: "none" });
+          return;
+        }
+        const remaining = Math.floor(deadline - performance.now());
+        if (remaining <= 0) {
+          timedOut();
+          return request.close();
+        }
+        requested = true;
+        setGatewayState({ kind: "loading" });
+        let expired = false;
+        timer = setTimeout(() => {
+          expired = true;
+          timedOut();
+        }, remaining);
+        const canApply = () => {
+          if (!current || expired) return false;
+          clearTimeout(timer);
+          if (performance.now() < deadline) return true;
+          timedOut();
+          return false;
+        };
+        gatewayModels(request, remaining, (running) => { helperRunning = running; }).then(
+          (models) => {
+            if (!canApply()) return;
+            setGateway(models);
+            setGatewayState({ kind: "loaded" });
+          },
+          (failed: unknown) => {
+            if (canApply()) setGatewayState({ kind: "failed", failure: asGatewayFailure(failed) });
+          },
+        );
+      }).catch((error: unknown) => console.error("Releasing the model request failed:", error));
     return () => {
       current = false;
+      clearTimeout(timer);
     };
   }, []);
 
@@ -1019,26 +1094,27 @@ function SettingsCard({ onLeave }: { onLeave: () => void }) {
     };
   }, []);
 
-  const loaded = file !== undefined;
+  const loaded = file !== undefined && modelSource !== undefined;
   useEffect(() => {
-    if (loaded) modelField.current?.focus();
+    if (loaded) modelField.current?.querySelector<HTMLElement>("[role=combobox]")?.focus();
   }, [loaded]);
 
-  const checked = checkModel(values.model);
+  const initialModel = file?.state === "usable" ? file.values.model : defaultWorkerSettings.model;
+  const { groups, gatewayOffered } = modelChoices(initialModel, modelSource ?? noModelSettings, gateway, values.model);
+  const note = gatewayNote(gatewayState, gatewayOffered);
   const canSave = loaded && !saving && worthSaving(file, values);
 
-  // A change removes the message of a save that failed (session-workspace::US-004/AC-08).
+  // A change removes the message of a save that failed (worker-settings::US-004/AC-08).
   function change(next: Partial<WorkerSettings>) {
     setValues((was) => ({ ...was, ...next }));
     setFailure(null);
   }
 
   async function save() {
-    const { model } = checked;
-    if (!canSave || model === undefined) return;
+    if (!canSave) return;
     setSaving(true);
     try {
-      await saveWorkerSettings({ ...values, model });
+      await saveWorkerSettings(values);
     } catch (error) {
       setFailure(saveFailureText(String(error)));
       setSaving(false);
@@ -1049,7 +1125,7 @@ function SettingsCard({ onLeave }: { onLeave: () => void }) {
 
   return (
     <section className="swdesk-create" aria-label="工作者设置">
-      {file && (
+      {loaded && (
         <Card className="swdesk-card">
           <div>
             <h2 className="swdesk-cardtitle">工作者设置</h2>
@@ -1062,21 +1138,20 @@ function SettingsCard({ onLeave }: { onLeave: () => void }) {
           {file.state === "unusable" && (
             <Alert aria-label="工作者设置文件无法使用" messages={[{ id: "unusable", text: unusableText(file.problem) }]} />
           )}
-          <div className="swdesk-field">
-            <TextField
-              ref={modelField}
-              label="模型"
+          <div className="swdesk-setting" ref={modelField}>
+            <span className="swdesk-label" id={modelLabel}>
+              模型
+            </span>
+            <Select
+              aria-labelledby={modelLabel}
+              groups={groups.map((group) => ({
+                heading: group.heading,
+                options: group.options.map((choice) => ({ value: choice.value, label: <ModelChoice choice={choice} /> })),
+              }))}
               value={values.model}
               onValueChange={(model) => change({ model })}
-              onKeyDown={(event) => {
-                if (isReturn(event)) void save();
-              }}
-              error={checked.refusal}
-              autoComplete="off"
-              spellCheck={false}
-              monospace
             />
-            <p className="swdesk-help">别名（如 opus、sonnet）或完整的型号名。</p>
+            {note && <p className="swdesk-help">{note}</p>}
           </div>
           <div className="swdesk-setting">
             <span className="swdesk-label" id={effortLabel}>
@@ -1114,5 +1189,39 @@ function SettingsCard({ onLeave }: { onLeave: () => void }) {
         </Card>
       )}
     </section>
+  );
+}
+
+/** How long after the card opened its request for the gateway's models is given up (worker-settings::US-004/AC-10). */
+const GATEWAY_BUDGET_MS = 3000;
+
+/** The model settings before they are read, or when they cannot be: none, and no gateway. */
+const noModelSettings: ModelSettings = { families: {}, pickerRows: [], replaceBuiltInOptions: false, gateway: false };
+
+/** The failure the Rust side rejected with; any other rejection is a failure to reach the gateway. */
+function asGatewayFailure(rejection: unknown): GatewayFailure {
+  if (typeof rejection === "object" && rejection !== null && "kind" in rejection) return rejection as GatewayFailure;
+  return { kind: "connect", text: String(rejection) };
+}
+
+/**
+ * A model choice: its label, and its value in grey. Each stays on one line, cut with …, and shows its full text on
+ * hover when it is cut (worker-settings.md, the failure-mode row for a model wider than the drop-down).
+ */
+function ModelChoice({ choice }: { choice: Choice }) {
+  const full = choice.detail === undefined ? choice.label : `${choice.label} ${choice.detail}`;
+  return (
+    <span
+      className="swdesk-choice"
+      onPointerEnter={(event) => {
+        const row = event.currentTarget;
+        const cut = [...row.children].some((part) => part.scrollWidth > part.clientWidth);
+        if (cut) row.title = full;
+        else row.removeAttribute("title");
+      }}
+    >
+      <span className="swdesk-choice-label">{choice.label}</span>
+      {choice.detail !== undefined && <span className="swdesk-choice-detail">{choice.detail}</span>}
+    </span>
   );
 }

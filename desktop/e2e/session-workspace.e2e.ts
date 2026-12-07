@@ -15,7 +15,9 @@
 // - The app is closed by closing its window, after which it quits on its own; no case quits it with ⌘Q or its menu,
 //   which would bring it to the front.
 
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { groupKey, poolKey } from "../../plugin/hooks/pool-rule.ts";
@@ -806,17 +808,38 @@ describe("the session workspace on a Mac without Claude Code", () => {
   });
 });
 
-// session-workspace::US-004: the worker settings card writes the file the plugin's server reads when it opens a worker
+// worker-settings::US-004: the worker settings card writes the file the plugin's server reads when it opens a worker
 // session; tests/claude-session-pool.test.ts shows the server starting a worker with what the file holds. No worker is
-// opened here, as a run never starts real Claude Code.
+// opened here, as a run never starts real Claude Code. The model gateway is a server of the case's own on 127.0.0.1,
+// named by the `env` of the run's `~/.claude/settings.json`, which lists models as Magpie does (worker-settings::US-004/AC-10).
 describe("the session workspace's worker settings", () => {
   let run: Run;
+  let gateway: Server;
+  /** The requests the gateway got: the request line and the Authorization header. */
+  const asked: string[] = [];
 
   beforeAll(async () => {
     run = await Run.start({});
+    gateway = createServer((request, response) => {
+      asked.push(`${request.method} ${request.url} ${request.headers.authorization ?? ""}`);
+      if (request.url?.startsWith("/slow/")) return;
+      response.setHeader("content-type", "application/json");
+      response.end(
+        JSON.stringify({
+          object: "list",
+          data: [
+            { id: "auto/claude-sonnet-5-5", display_name: "Claude Sonnet 5.5", owned_by: "claude" },
+            { id: "codex/gpt-6.2-astra", display_name: "GPT 6.2 Astra", owned_by: "codex" },
+            { id: "bare-model", owned_by: "other" },
+          ],
+        }),
+      );
+    });
+    await new Promise<void>((resolve) => gateway.listen(0, "127.0.0.1", resolve));
   });
 
   afterAll(async () => {
+    gateway?.close();
     await run?.finish();
   });
 
@@ -830,8 +853,27 @@ describe("the session workspace's worker settings", () => {
     await run.driver.click("[data-e2e-target]");
   }
 
+  const modelNote = `const field = [...document.querySelectorAll('.swdesk-setting')].find(el => el.querySelector('.swdesk-label')?.textContent === '模型');
+    return field?.querySelector('.swdesk-help')?.textContent ?? '';`;
+
+  /** Clicks the drop-down named `label` in the worker settings card. */
+  async function clickDropDown(label: string): Promise<void> {
+    await run.driver.execute(
+      "document.querySelector('[data-e2e-target]')?.removeAttribute('data-e2e-target'); [...document.querySelectorAll('[role=combobox]')].find((box) => document.getElementById(box.getAttribute('aria-labelledby'))?.textContent === arguments[0]).setAttribute('data-e2e-target', '')",
+      label,
+    );
+    await run.driver.click("[data-e2e-target]");
+  }
+
   it("names a worker settings file the server refuses, and saves the owner's values in its place for the server", async () => {
     await run.driver.resize(1200, 780);
+    const claudeDir = join(run.home, ".claude");
+    mkdirSync(claudeDir, { recursive: true });
+    const { port } = gateway.address() as AddressInfo;
+    writeFileSync(
+      join(claudeDir, "settings.json"),
+      JSON.stringify({ env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}/`, ANTHROPIC_AUTH_TOKEN: "e2e-token", NO_PROXY: "*" } }),
+    );
     // The workspace the card is opened over has loaded.
     expect(await run.driver.waitFor<string | null>(EMPTY_ROSTER, (shown) => shown !== null)).toBe("还没有项目新建的主会话会按项目列在这里。");
     const state = join(run.home, ".claude-session-pool");
@@ -849,9 +891,17 @@ describe("the session workspace's worker settings", () => {
     );
     await run.driver.screenshot(join(OUTPUT, "us-004-worker-settings-unusable.png"));
 
-    await run.driver.type(".swdesk-card .swdesk-field input", "sonnet");
+    // The gateway's models are added to the model drop-down, under a group for each route.
+    await clickDropDown("模型");
+    const groups = await run.driver.waitFor<string[]>(
+      "return [...document.querySelectorAll('[role=group]')].map((group) => group.firstElementChild?.textContent)",
+      (shown) => shown.length === 4,
+    );
+    expect(groups).toEqual(["别名", "auto", "codex", "其他"]);
+    await run.driver.screenshot(join(OUTPUT, "us-004-worker-settings-model-list.png"));
+    await clickText("option", "Claude Sonnet 5.5auto/claude-sonnet-5-5");
     await clickText("radio", "最高");
-    await run.driver.click("[role=combobox]");
+    await clickDropDown("权限模式");
     await clickText("option", "免确认编辑");
     await clickText("button", "保存");
 
@@ -867,7 +917,109 @@ describe("the session workspace's worker settings", () => {
     expect(files[0]).toBe("worker-settings.json");
     expect(files[1]).toMatch(/^worker-settings\.json\.unreadable-\d{8}T\d{6}Z$/);
     expect(readFileSync(join(state, files[1]!), "utf8")).toBe(refused);
-    expect(readWorkerSettings(workerSettingsPath(state))).toEqual({ model: "sonnet", effort: "max", permissionMode: "acceptEdits" });
+    // The plugin's server reads the file back, so it allows a model of a gateway's form.
+    expect(readWorkerSettings(workerSettingsPath(state))).toEqual({ model: "auto/claude-sonnet-5-5", effort: "max", permissionMode: "acceptEdits" });
+    expect(asked).toEqual(["GET /v1/models?limit=1000 Bearer e2e-token"]);
     await run.driver.screenshot(join(OUTPUT, "us-004-worker-settings-saved.png"));
+  });
+
+  it("offers the gateway during the startup check and reads changed model settings on the next opening", async () => {
+    const dir = join(run.home, ".claude");
+    mkdirSync(dir, { recursive: true });
+    const config = join(dir, "settings.json");
+    const { port } = gateway.address() as AddressInfo;
+    const profile = join(run.home, run.shell.endsWith("zsh") ? ".zprofile" : ".bash_profile");
+    const original = readFileSync(profile, "utf8");
+    await run.closeApp();
+    // Leave the initial tool check in flight while the owner opens the settings card.
+    const release = join(run.home, "finish-login");
+    appendFileSync(profile, '\nprintf "login\\n" >> "$HOME/login-runs"\nwhile [ ! -e "$HOME/finish-login" ]; do /bin/sleep 0.05; done\nexport ANTHROPIC_DEFAULT_SONNET_MODEL=login/sonnet\n');
+    try {
+      writeFileSync(config, JSON.stringify({ env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`, NO_PROXY: "*" } }));
+      await run.openApp();
+      const settings = '.swdesk-rail button[aria-label="设置"]';
+      await run.driver.waitFor(`return !!document.querySelector('${settings}')`, Boolean);
+      await expect.poll(() => readdirSync(run.home).includes("login-runs")).toBe(true);
+      const requestsBefore = asked.length;
+      await run.driver.click(settings);
+      const cardReady = "return !!document.querySelector('section[aria-label=工作者设置] [role=combobox]')";
+      expect(await run.driver.waitFor(cardReady, Boolean, 2000)).toBe(true);
+      await clickDropDown("模型");
+      const options = 'return [...document.querySelectorAll("[role=option]")].map(row => row.textContent)';
+      expect(await run.driver.waitFor<string[]>(options, rows => rows.includes("Sonnetsonnet"), 1500)).toContain("Sonnetsonnet");
+      await clickText("option", "Sonnetsonnet");
+      expect(await run.driver.waitFor<string>(modelNote, text => text.includes("读取登录环境超时"), 3500)).toContain("读取登录环境超时");
+      expect(asked).toHaveLength(requestsBefore);
+      await clickText("button", "取消");
+      const workerFile = workerSettingsPath(join(run.home, ".claude-session-pool"));
+      writeFileSync(workerFile, JSON.stringify({ version: 1, model: "saved/original", effort: "auto", permissionMode: "auto" }));
+      await run.driver.click(settings);
+      expect(await run.driver.waitFor(cardReady, Boolean, 2000)).toBe(true);
+      await clickDropDown("模型");
+      expect(await run.driver.waitFor<string[]>(options, rows => rows.includes("Sonnetsonnet"), 1500)).toContain("Sonnetsonnet");
+      await clickText("option", "Sonnetsonnet");
+      // This opening already showed the file choices. Change both the destination and picker policy before login ends.
+      writeFileSync(config, JSON.stringify({ env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}/changed`, NO_PROXY: "*" }, modelPicker: { options: [{ model: "replacement" }], replaceBuiltInOptions: true } }));
+      writeFileSync(release, "ready");
+      await clickDropDown("模型");
+      expect(await run.driver.waitFor<string[]>(options, rows => rows.includes("bare-model"), 3500)).toEqual(expect.arrayContaining(["Sonnetlogin/sonnet", "bare-model"]));
+      const currentGroup = await run.driver.execute<{ text: string; selected: string | null }[]>(`
+        const group = [...document.querySelectorAll('[role=group]')].find(g => g.firstElementChild?.textContent === '当前设置');
+        return [...(group?.querySelectorAll('[role=option]') ?? [])].map(row => ({text: row.textContent, selected: row.getAttribute('aria-selected')}));
+      `);
+      expect(currentGroup).toEqual([{ text: "saved/original", selected: "false" }, { text: "sonnet", selected: "true" }]);
+      expect(asked.slice(requestsBefore)).toEqual(["GET /v1/models?limit=1000 "]);
+      expect(readFileSync(join(run.home, "login-runs"), "utf8")).toBe("login\n");
+      await clickText("option", "bare-model");
+      await clickText("button", "取消");
+      await run.driver.click(settings);
+      expect(await run.driver.waitFor(cardReady, Boolean)).toBe(true);
+      await clickDropDown("模型");
+      const replacement = "replacementreplacement";
+      expect(await run.driver.waitFor<string[]>(options, rows => rows.includes(replacement))).toHaveLength(2);
+      await clickText("option", replacement);
+      await clickText("button", "取消");
+      expect(asked).toHaveLength(requestsBefore + 1);
+      writeFileSync(config, JSON.stringify({ env: {
+        ANTHROPIC_DEFAULT_FABLE_MODEL: "route/f", ANTHROPIC_DEFAULT_OPUS_MODEL: "route/o",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "route/s", ANTHROPIC_DEFAULT_HAIKU_MODEL: "route/h",
+      } }));
+      writeFileSync(workerFile, JSON.stringify({ version: 1, model: "opus", effort: "low", permissionMode: "plan" }));
+      await run.driver.click(settings);
+      await run.driver.waitFor("return !!document.querySelector('.swdesk-card [role=combobox]')", Boolean);
+      await clickDropDown("模型");
+      expect(await run.driver.waitFor<string[]>(options, rows => rows.length > 0)).toEqual(expect.arrayContaining([
+        "Fableroute/f", "Opusroute/o", "Sonnetroute/s", "Haikuroute/h",
+      ]));
+      await clickText("option", "Haikuroute/h");
+      writeFileSync(workerFile, JSON.stringify({ version: 1, model: "external", effort: "max", permissionMode: "auto" }));
+      await clickText("button", "保存");
+      expect(await run.driver.waitFor("return !document.querySelector('section[aria-label=工作者设置]')", Boolean)).toBe(true);
+      expect(readWorkerSettings(workerFile)).toEqual({ model: "route/h", effort: "low", permissionMode: "plan" });
+    } finally {
+      writeFileSync(release, "ready");
+      writeFileSync(profile, original);
+    }
+  });
+
+  it("names the credential helper when it consumes the gateway deadline", async () => {
+    const dir = join(run.home, ".claude");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({
+      env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${(gateway.address() as AddressInfo).port}`, NO_PROXY: "*" }, apiKeyHelper: "/bin/sleep 6",
+    }));
+    await run.driver.click('.swdesk-rail button[aria-label="会话工作区"]');
+    await run.driver.click('.swdesk-rail button[aria-label="设置"]');
+    const text = await run.driver.waitFor<string>(modelNote, s => s.includes("未能取得模型列表"));
+    expect(text).toBe("未能取得模型列表：apiKeyHelper 运行失败（3 秒内没有结束）。");
+
+    await clickText("button", "取消");
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({
+      env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${(gateway.address() as AddressInfo).port}/slow`, NO_PROXY: "*" }, apiKeyHelper: "printf fixture-token",
+    }));
+    await run.driver.click('.swdesk-rail button[aria-label="设置"]');
+    const slow = await run.driver.waitFor<string>(modelNote, s => s.includes("未能取得模型列表"));
+    expect(slow).toBe("未能取得模型列表：模型网关 3 秒内没有应答。");
+    expect(asked.at(-1)).toBe("GET /slow/v1/models?limit=1000 Bearer fixture-token");
   });
 });

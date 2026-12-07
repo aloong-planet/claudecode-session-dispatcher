@@ -200,6 +200,10 @@
 .swdesk-error { font-size: 12px; color: var(--error-foreground); }
 /* A setting of the worker settings card: its label, its control at the control's own width, and its help. */
 .swdesk-setting { display: grid; justify-items: start; gap: 4px; min-width: 0; }
+/* A model choice in the worker settings card's drop-down: its label and its value in grey, each cut with … on its own. */
+.swdesk-choice { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.swdesk-choice-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.swdesk-choice-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 400; color: var(--muted-foreground); }
 .swdesk-actions { display: flex; justify-content: flex-end; gap: 8px; }
 /* While a tool is missing (session-workspace::US-001/AC-02): a row per tool, with a missing one's way to install it
    under its name. Tailwind's preflight already clears the list's bullets and indent. */
