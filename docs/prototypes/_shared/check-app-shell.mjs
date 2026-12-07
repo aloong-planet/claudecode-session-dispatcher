@@ -1,8 +1,8 @@
 // Checks every prototype page against the contract of the app-shell block: node docs/prototypes/_shared/check-app-shell.mjs
 // A page that draws the window declares data-shared-block="app-shell"; a candidates page draws parts of it in
 // .proto-cell cells. Either must link the block's three stylesheets and its script; a page that links any of them must
-// be one of the two; no page's own styles may target the shell's classes; every link given to AppShell.mount must
-// lead to a registered prototype and an existing file, and a page that passes one must carry the navigation helper.
+// be one of the two; the selector check examines the last component of each matched selector. On the first
+// AppShell.mount line, literal goto/href pairs are checked against the registry and filesystem, and goto requires the navigation helper.
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'

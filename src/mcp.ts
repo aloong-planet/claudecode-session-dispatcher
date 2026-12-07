@@ -231,7 +231,7 @@ function registerBoardTools(server: McpServer, pool: Pool, placement: Record<str
     "task_create",
     {
       description:
-        "Add a task to the pool's task board and return its number. The task is pending while one of the tasks it depends on is not completed, and ready otherwise. A refusal adds nothing.",
+        "Add a task to the pool's task board and return its number. The new task starts pending if any dependency is not completed, and ready otherwise. A refusal adds nothing.",
       _meta: placement,
       inputSchema: {
         title: z.string().describe("The task's title; not empty."),
