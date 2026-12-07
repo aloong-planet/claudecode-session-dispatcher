@@ -139,7 +139,8 @@ Applies to: every task board. Only the plugin's servers write it, through Node's
   > Pending: a session that is not a dispatcher session has the tool `task_report`.
 - **A task that others depend on is reopened** (task-board::US-004/AC-03) while a dependent is `dispatched`: the dependent's dispatch stays in force.
   > Pending: a task can be `dispatched`.
-- **The board's file is missing**: `board` shows an empty board without creating a file. Creating the first task creates the board. `task_update` and `task_status` refuse an unknown task. **The board's file cannot be opened, is not a SQLite database, or carries a `user_version` other than 1**: every task tool refuses, names the file and changes nothing; the file is not rewritten.
+- **The board's file is missing**: `board` shows an empty board without creating a file. The first successful `task_create` creates the board with its first task. A refused `task_create` does not create a board file. `task_update` and `task_status` refuse an unknown task.
+- **The existing board file cannot be opened, is not a regular file, is not a SQLite database, or carries a `user_version` other than 1**: every task tool refuses, names the file and changes nothing. This includes an empty SQLite database with `user_version` 0. The file is not rewritten.
 - **The notices cannot be listed or read by the mod**: nothing is reported, and the board still holds the reports; the dispatcher session reads them with `board`.
   > Pending: the plugin's mod reports the task reports of a pool to its dispatcher session.
 - **The mod does not run in the dispatcher session**: no task report is reported (ADR-0011).
