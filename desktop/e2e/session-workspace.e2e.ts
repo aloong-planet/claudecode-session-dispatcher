@@ -857,7 +857,7 @@ describe("the session workspace's worker settings", () => {
     await run.closeApp();
     // Leave the initial tool check in flight while the owner opens the settings card.
     const release = join(run.home, "finish-login");
-    appendFileSync(profile, '\nprintf "login\\n" >> "$HOME/login-runs"\nwhile [ ! -e "$HOME/finish-login" ]; do /bin/sleep 0.05; done\n');
+    appendFileSync(profile, '\nprintf "login\\n" >> "$HOME/login-runs"\nwhile [ ! -e "$HOME/finish-login" ]; do /bin/sleep 0.05; done\nexport ANTHROPIC_DEFAULT_SONNET_MODEL=login/sonnet\n');
     try {
       writeFileSync(config, JSON.stringify({ env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`, NO_PROXY: "*" } }));
       await run.openApp();
@@ -876,13 +876,23 @@ describe("the session workspace's worker settings", () => {
       expect(await run.driver.waitFor<string>(help, text => text.includes("读取登录环境超时"), 3500)).toContain("读取登录环境超时");
       expect(asked).toHaveLength(requestsBefore);
       await clickText("button", "取消");
+      const workerFile = workerSettingsPath(join(run.home, ".claude-session-pool"));
+      writeFileSync(workerFile, JSON.stringify({ version: 1, model: "saved/original", effort: "auto", permissionMode: "auto" }));
       await run.driver.click(settings);
       expect(await run.driver.waitFor(cardReady, Boolean, 2000)).toBe(true);
       await clickDropDown("模型");
+      expect(await run.driver.waitFor<string[]>(options, rows => rows.includes("Sonnetsonnet"), 1500)).toContain("Sonnetsonnet");
+      await clickText("option", "Sonnetsonnet");
       // This opening already showed the file choices. Change both the destination and picker policy before login ends.
       writeFileSync(config, JSON.stringify({ env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}/changed`, NO_PROXY: "*" }, modelPicker: { options: [{ model: "replacement" }], replaceBuiltInOptions: true } }));
       writeFileSync(release, "ready");
-      expect(await run.driver.waitFor<string[]>(options, (rows) => rows.includes("bare-model"), 3500)).toContain("bare-model");
+      await clickDropDown("模型");
+      expect(await run.driver.waitFor<string[]>(options, rows => rows.includes("bare-model"), 3500)).toEqual(expect.arrayContaining(["Sonnetlogin/sonnet", "bare-model"]));
+      const currentGroup = await run.driver.execute<{ text: string; selected: string | null }[]>(`
+        const group = [...document.querySelectorAll('[role=group]')].find(g => g.firstElementChild?.textContent === '当前设置');
+        return [...(group?.querySelectorAll('[role=option]') ?? [])].map(row => ({text: row.textContent, selected: row.getAttribute('aria-selected')}));
+      `);
+      expect(currentGroup).toEqual([{ text: "saved/original", selected: "false" }, { text: "sonnet", selected: "true" }]);
       expect(asked.slice(requestsBefore)).toEqual(["GET /v1/models?limit=1000 "]);
       expect(readFileSync(join(run.home, "login-runs"), "utf8")).toBe("login\n");
       await clickText("option", "bare-model");
@@ -899,7 +909,6 @@ describe("the session workspace's worker settings", () => {
         ANTHROPIC_DEFAULT_FABLE_MODEL: "route/f", ANTHROPIC_DEFAULT_OPUS_MODEL: "route/o",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "route/s", ANTHROPIC_DEFAULT_HAIKU_MODEL: "route/h",
       } }));
-      const workerFile = workerSettingsPath(join(run.home, ".claude-session-pool"));
       writeFileSync(workerFile, JSON.stringify({ version: 1, model: "opus", effort: "low", permissionMode: "plan" }));
       await run.driver.click(settings);
       await run.driver.waitFor("return !!document.querySelector('.swdesk-card [role=combobox]')", Boolean);
