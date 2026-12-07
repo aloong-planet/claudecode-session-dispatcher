@@ -4,7 +4,7 @@
 
 ## Problem Statement
 
-A dispatcher session that runs a feature's tickets through worker sessions holds which work is done, which waits on which, and which slot works on what, only in its own conversation, which a compaction or a clear shortens. A worker session's result reaches it as a cross-session message that nothing records, and the owner learns how far a run has come only by reading the dispatcher session's conversation.
+A dispatcher session needs to know which tasks can start, who holds the work and which results it has accepted, even after its conversation is compacted or cleared. The owner needs to see the run’s progress without reconstructing it from messages.
 
 ## Solution
 
@@ -16,17 +16,17 @@ The plugin keeps a task board for every pool. The dispatcher session puts its ta
 
 As a dispatcher session, I put the tasks of a run on my pool's task board with what each depends on, so that what is done and what waits outlives my compactions and clears.
 
-- task-board::US-001/AC-01: `task_create` takes a title, and optionally a description, a list of the task numbers it depends on and a risk tier (`light`, `standard` or `core`). It adds a task numbered one more than the highest number the board has ever given, from 1, and returns its number. The task is `pending` when one of its dependencies is not `completed`, and `ready` otherwise.
+- task-board::US-001/AC-01: `task_create` takes `title` and optionally `description`, `dependsOn` (task numbers) and `tier` (`light`, `standard` or `core`). The title is trimmed, whitespace-only descriptions are omitted and a repeated dependency counts once. It adds a task numbered one more than the highest number the board has ever given, from 1, and returns its number. The task is `pending` when one of its dependencies is not `completed`, and `ready` otherwise.
 - task-board::US-001/AC-02: `task_create` refuses, and adds nothing, when the title is empty, a dependency names no task on the board, or the tier is not one of the three.
-- task-board::US-001/AC-03: `task_update` changes a task's title, description, dependencies or tier, and can remove its description or its tier. A change of dependencies that names no task on the board, or makes the task depend on itself directly or through other tasks, is refused and changes nothing. After a change of dependencies a task that is `pending` or `ready` is `pending` or `ready` by task-board::US-001/AC-01; a task in another status keeps it.
-- task-board::US-001/AC-04: `board` lists every task in number order with its number, title, description, tier, status, dependencies, the slot of its dispatch in force, its latest task report (outcome, summary, slot and time) and its gates with their questions, options and answers.
+- task-board::US-001/AC-03: `task_update` takes the task number (`task`) and at least one of `title`, `description`, `dependsOn` and `tier`. Empty or whitespace-only description text removes the description, and `tier` set to `none` removes the tier. The title and dependency list follow task-board::US-001/AC-01, and the new title and tier must pass task-board::US-001/AC-02. A change of dependencies that names no task on the board, or makes the task depend on itself directly or through other tasks, is refused and changes nothing. After a change of dependencies a task that is `pending` or `ready` is `pending` or `ready` by task-board::US-001/AC-01; a task in another status keeps it.
+- task-board::US-001/AC-04: `board` takes no arguments and lists every task in number order with its number, title, description, tier, status, dependencies, the slot of its dispatch in force, its latest task report (outcome, summary, slot and time) and its gates with their questions, options and answers. Each entry starts with `#<number> <title>` and a `status` line. The listing omits an absent tier or description and an empty dependency list. Dependencies appear in ascending number order.
   > Pending: `board` lists the slot of a task's dispatch in force, its latest task report and its gates.
 
 ### task-board::US-002 Hand a task to a slot
 
 As a dispatcher session, I hand a task that can start to a slot I choose, so that the board knows who works on what and whose report counts.
 
-- task-board::US-002/AC-01: `task_dispatch` takes a task number and a slot name. It dispatches the task when the task is `ready`, `awaiting_acceptance` or `failed`, every dependency of it is `completed`, no gate of it is unanswered, and the slot is in the roster and holds no dispatch in force. The task becomes `dispatched`, and the result gives the dispatch ID and the text the dispatcher session passes to the slot's session: the task's number and title, the dispatch ID, and that the session ends the task with `task_report` naming that dispatch ID.
+- task-board::US-002/AC-01: `task_dispatch` takes a task number (`task`) and a slot name (`slot`). It dispatches the task when the task is `ready`, `awaiting_acceptance` or `failed`, every dependency of it is `completed`, no gate of it is unanswered, and the slot is in the roster and holds no dispatch in force. The task becomes `dispatched`, and the result gives the dispatch ID and the text the dispatcher session passes to the slot's session: the task's number and title, the dispatch ID, and that the session ends the task with `task_report` naming that dispatch ID.
   > Pending: a dispatcher session has the tool `task_dispatch`.
 - task-board::US-002/AC-02: In any other case `task_dispatch` refuses, changes nothing, and states which condition of task-board::US-002/AC-01 does not hold; for a slot that holds a dispatch in force it names that dispatch's task.
   > Pending: a dispatcher session has the tool `task_dispatch`.
@@ -39,7 +39,7 @@ As a dispatcher session, I hand a task that can start to a slot I choose, so tha
 
 As a worker session, I report the end of the task I was dispatched, so that the board and my dispatcher session learn it without my writing a message.
 
-- task-board::US-003/AC-01: `task_report` takes a dispatch ID, an outcome (`succeeded` or `failed`) and a summary of at most 2,000 characters. It is accepted when the dispatch is in force and the calling session is the session of the dispatch's slot. The dispatch ends with the report; the task becomes `awaiting_acceptance` for `succeeded` and `failed` for `failed`.
+- task-board::US-003/AC-01: `task_report` takes a dispatch ID (`dispatch`), an `outcome` (`succeeded` or `failed`) and a `summary` within the limit in task-board::US-003/AC-02. It is accepted when the dispatch is in force and the calling session is the session of the dispatch's slot. The dispatch ends with the report; the task becomes `awaiting_acceptance` for `succeeded` and `failed` for `failed`.
   > Pending: a session that is not a dispatcher session has the tool `task_report`.
 - task-board::US-003/AC-02: `task_report` refuses, and changes nothing, when the dispatch ID names no dispatch of the calling session's pool, the dispatch has ended (by a report, by the dispatcher session or by another dispatch), the calling session is not the session of the dispatch's slot, the outcome is neither of the two, or the summary is empty or longer than 2,000 characters; the error states which.
   > Pending: a session that is not a dispatcher session has the tool `task_report`.
@@ -50,7 +50,7 @@ As a worker session, I report the end of the task I was dispatched, so that the 
 
 As a dispatcher session, I accept finished work, send back what is not done and settle a task by hand, so that dependents start only on work in the default branch.
 
-- task-board::US-004/AC-01: `task_status` sets a task to `completed`, `failed` or `ready`. Setting `ready` makes the task `pending` instead while one of its dependencies is not `completed`.
+- task-board::US-004/AC-01: `task_status` takes the task number (`task`) and sets its `status` to `completed`, `failed` or `ready`. Setting `ready` makes the task `pending` instead while one of its dependencies is not `completed`.
 - task-board::US-004/AC-02: When a task becomes `completed`, every task that depends on it, is `pending`, and has all its dependencies `completed` becomes `ready`.
 - task-board::US-004/AC-03: When a `completed` task becomes `ready`, `pending` or `failed`, every task that depends on it and is `ready` becomes `pending`; tasks that depend on it in other statuses keep them.
 - task-board::US-004/AC-04: A `task_status` call on a `dispatched` task ends its dispatch; a report given for that dispatch afterwards is refused (task-board::US-003/AC-02).
@@ -62,11 +62,11 @@ As a dispatcher session, I accept finished work, send back what is not done and 
 
 As a dispatcher session, I hold a task until a question is answered, so that it is not dispatched before the decision it waits on.
 
-- task-board::US-005/AC-01: `gate_put` takes a task number, a question and, optionally, a list of options. It puts a gate on a task that is `pending`, `ready`, `awaiting_acceptance` or `failed`, which becomes `gated`.
+- task-board::US-005/AC-01: `gate_put` takes a task number (`task`), a `question` and optionally `options`, a list of at least two texts. It puts a gate on a task that is `pending`, `ready`, `awaiting_acceptance` or `failed`, which becomes `gated`.
   > Pending: a dispatcher session has the tools `gate_put` and `gate_answer`.
 - task-board::US-005/AC-02: `gate_put` refuses, and changes nothing, for a task that is `dispatched`, `completed` or `gated`, and for an empty question.
   > Pending: a dispatcher session has the tools `gate_put` and `gate_answer`.
-- task-board::US-005/AC-03: `gate_answer` takes a task number and an answer. It answers the task's unanswered gate; when the gate has options, the answer must be one of them. The task then becomes `pending` or `ready` by task-board::US-001/AC-01.
+- task-board::US-005/AC-03: `gate_answer` takes a task number (`task`) and an `answer`. It answers the task's unanswered gate; when the gate has options, the answer must be one of them. The task then becomes `pending` or `ready` by task-board::US-001/AC-01.
   > Pending: a dispatcher session has the tools `gate_put` and `gate_answer`.
 - task-board::US-005/AC-04: `gate_answer` refuses, and changes nothing, for a task without an unanswered gate, an empty answer, or an answer that is not one of the gate's options. An answered gate keeps its answer; a later gate on the task is a new gate.
   > Pending: a dispatcher session has the tools `gate_put` and `gate_answer`.
@@ -88,7 +88,7 @@ As a dispatcher session, I am told of the task reports given in my pool, so that
 
 ### task-board::REQ-001 One board per pool (direct acceptance)
 
-Every pool has one task board, which the server creates when a tool first needs it. Tasks are never removed from it.
+Every pool has one task board, created as specified under "Failure modes and boundaries". Tasks are never removed from it.
 
 ### task-board::REQ-002 A slot's change ends its dispatch
 
@@ -139,7 +139,7 @@ Applies to: every task board. Only the plugin's servers write it, through Node's
   > Pending: a session that is not a dispatcher session has the tool `task_report`.
 - **A task that others depend on is reopened** (task-board::US-004/AC-03) while a dependent is `dispatched`: the dependent's dispatch stays in force.
   > Pending: a task can be `dispatched`.
-- **The board's file is missing**: the board is empty, and the first tool that writes creates it. **The board's file cannot be opened, is not a SQLite database, or carries a `user_version` other than 1**: every task tool refuses, names the file and changes nothing; the file is not rewritten.
+- **The board's file is missing**: `board` shows an empty board without creating a file. Creating the first task creates the board. `task_update` and `task_status` refuse an unknown task. **The board's file cannot be opened, is not a SQLite database, or carries a `user_version` other than 1**: every task tool refuses, names the file and changes nothing; the file is not rewritten.
 - **The notices cannot be listed or read by the mod**: nothing is reported, and the board still holds the reports; the dispatcher session reads them with `board`.
   > Pending: the plugin's mod reports the task reports of a pool to its dispatcher session.
 - **The mod does not run in the dispatcher session**: no task report is reported (ADR-0011).
@@ -149,41 +149,28 @@ Applies to: every task board. Only the plugin's servers write it, through Node's
 
 ### Status changes
 
-The board shows each status as [session-workspace](session-workspace.md) states.
+Each trigger is the condition in the cited rule. For the board’s columns, see [session-workspace::US-005/AC-03](session-workspace.md).
 
-| From | Event | To |
+| From | Trigger | To |
 |---|---|---|
-| (none) | `task_create`, a dependency not `completed` | `pending` |
-| (none) | `task_create`, every dependency `completed` | `ready` |
-| `pending` | the last of its dependencies becomes `completed` | `ready` |
-| `ready` | a dependency stops being `completed`, or `task_update` adds one that is not | `pending` |
-| `ready`, `awaiting_acceptance`, `failed` | `task_dispatch` | `dispatched` |
-| `dispatched` | `task_report` `succeeded` | `awaiting_acceptance` |
-| `dispatched` | `task_report` `failed` | `failed` |
-| `dispatched` | `clear`, `recycle`, `close` or `release` of its slot | `pending` or `ready` |
-| any but `gated` | `task_status` | `completed`, `failed`, or `pending`/`ready` |
-| `pending`, `ready`, `awaiting_acceptance`, `failed` | `gate_put` | `gated` |
-| `gated` | `gate_answer` | `pending` or `ready` |
+| New task, `pending` or `ready` | task-board::US-001/AC-01, task-board::US-001/AC-03 | `pending` or `ready` |
+| `pending` | task-board::US-004/AC-02 | `ready` |
+| `ready` | task-board::US-004/AC-03 | `pending` |
+| `ready`, `awaiting_acceptance` or `failed` | task-board::US-002/AC-01 | `dispatched` |
+| `dispatched` | task-board::US-003/AC-01 | `awaiting_acceptance` or `failed` |
+| `dispatched` | task-board::REQ-002/AC-01 | `pending` or `ready` |
+| Any status except `gated` | task-board::US-004/AC-01, task-board::US-004/AC-04 | `completed`, `failed`, `pending` or `ready` |
+| `pending`, `ready`, `awaiting_acceptance` or `failed` | task-board::US-005/AC-01 | `gated` |
+| `gated` | task-board::US-005/AC-03 | `pending` or `ready` |
 
 ### Tools
 
-| Tool | Offered to | Arguments |
-|---|---|---|
-| `task_create` | dispatcher session | `title`; `description`, `dependsOn` (list of task numbers), `tier`: optional |
-| `task_update` | dispatcher session | `task`; `title`, `description` (empty text removes it), `dependsOn`, `tier` (`none` removes it): optional, at least one |
-| `task_status` | dispatcher session | `task`; `status`: `completed`, `failed` or `ready` |
-| `task_dispatch` | dispatcher session | `task`; `slot` |
-| `gate_put` | dispatcher session | `task`; `question`; `options`: optional list of texts, at least two |
-| `gate_answer` | dispatcher session | `task`; `answer` |
-| `board` | dispatcher session | none |
-| `task_report` | every other attached session | `dispatch`; `outcome`; `summary` |
-
-A dispatch ID is 12 lowercase hexadecimal digits, unique on the board. Slot names follow [claude-session-pool::CON-003/AC-01](claude-session-pool.md). Every result is text.
+Task numbers and dependency numbers are positive integers. A dispatch ID is 12 lowercase hexadecimal digits, unique on the board. Slot names follow [claude-session-pool::CON-003/AC-01](claude-session-pool.md). Every result is text.
 
 ### Board file
 
 - One file per pool: `~/.claude-session-pool/pool-boards/<key>.sqlite` for a pool of a dispatcher session the start-up command started, and `~/.claude-session-pool/group-boards/<key>.sqlite` for one the desktop app started, `<key>` being the key of the pool's roster ([claude-session-pool](claude-session-pool.md), "Roster file"; [session-workspace](session-workspace.md), "A dispatcher's roster").
-- A SQLite database in WAL mode with `user_version` 1. A writer waits up to 5 seconds for a lock.
+- A SQLite database in WAL mode with `user_version` 1. The lock wait follows task-board::REQ-005.
 
 | Table | Column | Type | Meaning |
 |---|---|---|---|
@@ -219,7 +206,7 @@ A dispatch is in force while `ended_at` is null; a task has at most one. A row w
 
 > Pending: the server sends the desktop app's board socket a message after it commits a change.
 
-- The desktop app gives the sessions of the dispatchers it starts, and the plugin's server gives the worker sessions it opens for them, the path of the app's board socket in the environment variable `CLAUDE_SESSION_POOL_BOARD_SOCKET`. The socket is a Unix domain socket that the app listens on.
+- The desktop app gives the sessions of the dispatchers it starts, and the plugin's server gives the worker sessions it opens for them, the path of the app's board socket in the environment variable `CLAUDE_SESSION_POOL_BOARD_SOCKET`. Its address is defined in [session-workspace](session-workspace.md), "The board socket".
 - A message is one line of JSON followed by a line feed: an object with `version` (the number `1`) and `board`, the `<key>` of the board file under `group-boards/`. The server closes the connection after the line. A line not in this form is ignored by the app.
 
 ### Text of a report
@@ -232,8 +219,8 @@ A dispatch is in force while `ended_at` is null; a task has at most one. A row w
 
 ## Out of Scope
 
-- **Archiving or removing tasks**: every task stays on the board (task-board::REQ-001).
+- **Archiving or removing tasks**: task-board::REQ-001.
 - **Dispatching by the server**: the server never chooses a slot or dispatches on its own (ADR-0010).
 - **Retries with a limit, answering a worker session's permission prompts, other agents, worktrees made by the server, other machines, messages to groups of slots** (ADR-0010).
 - **Reading a ticket file**: a task names a ticket only in its description; its dependencies are entered by the dispatcher session.
-- **Editing the board in the desktop app**: the app only shows it ([session-workspace](session-workspace.md)).
+- **Editing the board in the desktop app**: [session-workspace::US-005/AC-06](session-workspace.md).
