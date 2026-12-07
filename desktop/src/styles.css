@@ -176,6 +176,25 @@
 .swdesk-pick { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 5px 5px 5px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }
 .swdesk-path { flex: 1; min-width: 0; font: 12.5px/1.5 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .swdesk-path[data-empty="true"] { color: var(--faint); font-family: var(--sans); }
+/* The known projects (session-workspace::US-001/AC-09): a list that scrolls under the search box, then the folder picker. */
+.swdesk-known { max-height: 253px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }
+.swdesk-knownrow { position: relative; display: grid; gap: 1px; padding: 6px 34px 6px 10px; cursor: pointer; user-select: none; }
+.swdesk-knownrow + .swdesk-knownrow { border-top: 1px solid var(--line); }
+.swdesk-knownrow:hover { background: var(--hover); }
+/* The row Return would choose shows only while the search box has the focus (session-workspace::US-001/AC-12). */
+.swdesk-field:has(input:focus) .swdesk-knownrow[data-active="true"] { background: var(--hover); }
+.swdesk-knownrow[aria-selected="true"] { background: var(--accent); }
+.swdesk-knownline { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.swdesk-knownname { min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.swdesk-chips { display: flex; flex-shrink: 0; gap: 4px; margin-left: auto; }
+.swdesk-chip { padding: 0 6px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--muted); font-size: 10.5px; line-height: 16px; white-space: nowrap; }
+.swdesk-knownpath { min-width: 0; font: 11.5px/1.4 var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.swdesk-knowncheck { position: absolute; top: 50%; right: 10px; display: grid; color: var(--accent-foreground); transform: translateY(-50%); }
+.swdesk-knownnone { padding: 14px 10px; text-align: center; }
+.swdesk-more { justify-self: start; }
+/* The path breaks anywhere; its label does not, or a long path leaves "文件" alone on the first line. */
+.swdesk-wherelabel { white-space: nowrap; }
+.swdesk-wherepath { font: 12px/1.5 var(--mono); color: var(--ink); overflow-wrap: anywhere; }
 .swdesk-help { font-size: 12px; color: var(--muted); }
 .swdesk-help b { color: var(--ink); font-weight: 600; }
 .swdesk-error { font-size: 12px; color: var(--error-foreground); }
@@ -216,6 +235,8 @@
   .swdesk-card { padding: 16px; }
 }
 @media (max-width: 480px) {
+  /* The tools that list a known project (session-workspace::US-001/AC-09) are left out. */
+  .swdesk-chips { display: none; }
   .swdesk-row small, .swdesk-project summary small { display: none; }
   .swdesk-row .swdesk-pill { display: none; }
   .swdesk-task { font-size: 13px; }

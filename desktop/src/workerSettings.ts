@@ -26,7 +26,7 @@ export const permissionModes: readonly { value: PermissionMode; label: string; d
 ];
 
 /** claude-session-pool::CON-003/AC-02. */
-const MODEL = /^[A-Za-z0-9._[\]-]{1,64}$/;
+const MODEL = /^[A-Za-z0-9._[\]/:@+-]{1,128}$/;
 
 /**
  * What the owner typed, as the model (session-workspace::US-004/AC-03): the text without the spaces around it, or the
@@ -35,7 +35,7 @@ const MODEL = /^[A-Za-z0-9._[\]-]{1,64}$/;
 export function checkModel(typed: string): { model: string; refusal?: never } | { model?: never; refusal: string } {
   const model = typed.trim();
   if (model === "") return { refusal: "请输入模型。" };
-  if (!MODEL.test(model)) return { refusal: "模型名只能用字母、数字和 . _ - [ ]，最多 64 个字符。" };
+  if (!MODEL.test(model)) return { refusal: "模型名只能用字母、数字和 . _ - [ ] / : @ +，最多 128 个字符。" };
   return { model };
 }
 

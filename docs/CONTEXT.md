@@ -95,3 +95,7 @@ _Avoid_: pool (the plugin's sessions of one directory), session list
 **Project**:
 A group of the workspace: the folders of one local Git repository, its main checkout and every worktree, or one folder outside any Git repository. It is not Claude Code's project, which Claude Code keeps for each working directory, so two worktrees of one repository are one project here and two there.
 _Avoid_: repository, repo (a plain folder is a project too), folder
+
+**Known project**:
+A local folder that Claude Code's or Codex's own configuration lists as a project. It is not a project of the workspace: a dispatcher started in it joins one, as in any other folder.
+_Avoid_: recent folder (the list is not ordered by recency alone), configured project

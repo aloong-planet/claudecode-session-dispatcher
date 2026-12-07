@@ -79,7 +79,7 @@ fn a_file_the_server_refuses_is_unusable_for_the_first_reason_the_server_finds()
             value: value.into(),
         })
     };
-    let cases: [(&str, Vec<u8>, Read); 13] = [
+    let cases: [(&str, Vec<u8>, Read); 14] = [
         ("not JSON", b"{".to_vec(), unusable(Problem::NotJson)),
         ("an array", b"[]".to_vec(), unusable(Problem::NotObject)),
         ("version 2", br#"{"version":2,"model":"opus","effort":"auto","permissionMode":"auto"}"#.to_vec(), unusable(Problem::Version)),
@@ -95,7 +95,8 @@ fn a_file_the_server_refuses_is_unusable_for_the_first_reason_the_server_finds()
         ("bypassPermissions", br#"{"version":1,"model":"opus","effort":"auto","permissionMode":"bypassPermissions"}"#.to_vec(), not_allowed("permissionMode", "bypassPermissions")),
         // The server decodes the file replacing such a byte, which no model allows.
         ("a byte that is not UTF-8 in the model", b"{\"version\":1,\"model\":\"op\xffus\",\"effort\":\"auto\",\"permissionMode\":\"auto\"}".to_vec(), not_allowed("model", "op\u{fffd}us")),
-        ("a model of 65 characters", format!(r#"{{"version":1,"model":"{}","effort":"auto","permissionMode":"auto"}}"#, "a".repeat(65)).into_bytes(), not_allowed("model", &"a".repeat(65))),
+        ("a model of 129 characters", format!(r#"{{"version":1,"model":"{}","effort":"auto","permissionMode":"auto"}}"#, "a".repeat(129)).into_bytes(), not_allowed("model", &"a".repeat(129))),
+        ("a model with a character the pattern leaves out", br#"{"version":1,"model":"opus;x","effort":"auto","permissionMode":"auto"}"#.to_vec(), not_allowed("model", "opus;x")),
     ];
     for (name, bytes, expected) in cases {
         let state = tempfile::tempdir().unwrap();
@@ -104,6 +105,28 @@ fn a_file_the_server_refuses_is_unusable_for_the_first_reason_the_server_finds()
             WorkerSettingsFile::new(state.path()).read(),
             expected,
             "{name}"
+        );
+    }
+}
+
+// claude-session-pool::CON-003/AC-02; session-workspace::US-004/AC-07
+#[test]
+fn a_model_of_the_widened_pattern_is_usable_up_to_128_characters() {
+    for model in [
+        "magpie/claude-sonnet-4.5:beta@2+x",
+        "a".repeat(128).as_str(),
+    ] {
+        let state = tempfile::tempdir().unwrap();
+        write(
+            state.path(),
+            format!(r#"{{"version":1,"model":"{model}","effort":"auto","permissionMode":"auto"}}"#),
+        );
+        assert_eq!(
+            WorkerSettingsFile::new(state.path()).read(),
+            Read::Usable {
+                values: settings(model, "auto", "auto")
+            },
+            "{model}"
         );
     }
 }

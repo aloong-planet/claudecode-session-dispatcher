@@ -3,7 +3,7 @@ import { SLOT_NAME } from "../plugin/hooks/pool-rule.ts";
 /** A condition under which a tool declines to act, or a step it could not confirm. Its message is the tool's error text. */
 export class Refusal extends Error {}
 
-const MODEL = /^[A-Za-z0-9._[\]-]{1,64}$/;
+const MODEL = /^[A-Za-z0-9._[\]/:@+-]{1,128}$/;
 const PERMISSION_MODES = ["auto", "acceptEdits", "default", "plan", "dontAsk"];
 const EFFORTS = ["auto", "low", "medium", "high", "xhigh", "max"];
 
@@ -17,7 +17,7 @@ export function checkSlotName(name: string): void {
 
 export function checkModel(model: string): void {
   if (!MODEL.test(model)) {
-    throw new Refusal(`"${model}" is not a valid model: use 1 to 64 letters, digits, ".", "_", "-", "[" or "]".`);
+    throw new Refusal(`"${model}" is not a valid model: use 1 to 128 letters, digits, ".", "_", "-", "[", "]", "/", ":", "@" or "+".`);
   }
 }
 

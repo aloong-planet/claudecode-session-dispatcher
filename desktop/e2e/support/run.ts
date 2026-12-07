@@ -132,6 +132,9 @@ export class Run {
       TMPDIR: tmpdir(),
       LANG: "en_US.UTF-8",
       SESSION_WORKSPACE_E2E_SOCKET: socket,
+      // The run's folders are in a temporary folder of macOS, whose projects the app's list leaves out; the test build
+      // leaves out this one instead, where no case puts a project.
+      SESSION_WORKSPACE_E2E_TEMPORARY: join(root, "temporary"),
     };
     const shell = userInfo().shell ?? "/bin/zsh";
     const ending = new Ending(root, installed, socket, env);
