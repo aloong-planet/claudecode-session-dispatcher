@@ -132,6 +132,7 @@ describe("the owner's Terminal worker permission switch", () => {
     ["magpie/claude-sonnet-4.5:beta@2+x", undefined, "auto", true, "bypassPermissions"],
     ["sonnet", undefined, "auto", true, "auto"],
     ["/model", undefined, "auto", true, "auto"],
+    ["/team/fast", undefined, "auto", true, "auto"],
     ["provider/", undefined, "auto", true, "auto"],
     [model, "auto", "auto", true, "auto"],
     [model, undefined, "plan", true, "plan"],
