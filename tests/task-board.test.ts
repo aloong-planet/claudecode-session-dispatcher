@@ -3,7 +3,7 @@
  * operations, the file and the lock. That the tools reach them is covered in `mcp.test.ts`.
  */
 import { spawn } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
@@ -264,7 +264,43 @@ describe("task_status on a completed task that gains an uncompleted dependency",
 
 describe("the board file", () => {
   // task-board, "Failure modes and boundaries": a file that cannot be used is refused, named and left as it was
+  it.skipIf(process.getuid?.() === 0)("refuses an inaccessible existing board without losing its first task", () => {
+    const { board, path, refusal } = setUp();
+    board.create({ title: "kept" });
+    const bytes = readFileSync(path);
+    chmodSync(dirname(path), 0);
+    try {
+      for (const operation of [() => board.list(), () => board.create({ title: "x" }), () => board.update({ task: 1, title: "x" }), () => board.setStatus({ task: 1, status: "failed" })]) {
+        expect(refusal(operation)).toContain(path);
+      }
+    } finally {
+      chmodSync(dirname(path), 0o700);
+    }
+    expect(readFileSync(path)).toEqual(bytes);
+    expect(board.list()).toContain("#1 kept");
+  });
+
+  it("does not publish a database after a refused first create", () => {
+    const { board, path, refusal } = setUp();
+    expect(refusal(() => board.create({ title: "blocked", dependsOn: [42] }))).toContain("#42");
+    expect(existsSync(path)).toBe(false);
+    expect(board.create({ title: "first" })).toContain("#1");
+  });
+
   it.each([
+    { what: "is an existing empty version-zero database", prepare: (path: string) => { const db = new DatabaseSync(path); db.exec("VACUUM"); db.close(); }, reason: "user_version is 0" },
+    ...[
+      ["has a skipped next number", "UPDATE board SET next_number=8"],
+      ["has an invalid creation timestamp", "UPDATE tasks SET created_at='yesterday'"],
+      ["has a nonexistent calendar date", "UPDATE tasks SET created_at='2026-02-30T00:00:00Z'"],
+      ["has an invalid dispatch identifier", "INSERT INTO dispatches VALUES ('wrong',1,'w1','2026-12-07T01:02:03Z',NULL,NULL)"],
+      ["has a gate with a non-list option", "INSERT INTO gates VALUES (1,1,'Which?', '{}','2026-12-07T01:02:03Z',NULL,NULL)"],
+      ["has a malformed report", "INSERT INTO dispatches VALUES ('012345abcdef',1,'w1','2026-12-07T01:02:03Z','2026-12-07T01:03:04Z','report'); INSERT INTO reports VALUES ('012345abcdef','other','summary','2026-12-07T01:03:04Z')"],
+      ["has a report without a dispatch", "PRAGMA foreign_keys=OFF; INSERT INTO reports VALUES ('abcdabcdabcd','failed','summary','2026-12-07T00:00:00.000Z')"],
+    ].map(([what, sql]) => ({ what, prepare: (path: string, board: TaskBoard) => {
+      board.create({ title: "original" });
+      const db = new DatabaseSync(path); try { db.exec(sql!); } finally { db.close(); }
+    }, reason: "cannot be used" })),
     { what: "is not a SQLite database", prepare: (path: string) => writeFileSync(path, "this is not a database, but it is more than a header ".repeat(40)), reason: "cannot be used" },
     {
       what: "carries another user_version",
@@ -321,8 +357,7 @@ describe("the board file", () => {
 describe("writers at the same moment", { timeout: 60_000 }, () => {
   // task-board::CON-001, task-board::REQ-005
   it("keeps every task that several server processes create at the same moment, each with a number of its own", async () => {
-    const { board, path, directory, rows } = setUp();
-    board.create({ title: "so that the board exists" });
+    const { path, directory, rows } = setUp();
     const writer = join(import.meta.dirname, "support", "board-writer.ts");
     const results = await Promise.all(
       [0, 1, 2, 3].map(
@@ -342,8 +377,9 @@ describe("writers at the same moment", { timeout: 60_000 }, () => {
     const stored = rows("SELECT number FROM tasks ORDER BY number").map((row) => Number(row.number));
     // Every create either got a number or an error that says why; none that got a number is lost, and no number was given twice.
     expect(new Set(given).size).toBe(given.length);
-    expect(stored).toEqual([1, ...given].sort((a, b) => a - b));
-    expect(stored.length + refused.length).toBe(61);
+    expect(given.length).toBeGreaterThan(0);
+    expect(stored).toEqual([...given].sort((a, b) => a - b));
+    expect(stored.length + refused.length).toBe(60);
     for (const reason of refused) expect(reason).toContain("locked by another writer");
   });
 

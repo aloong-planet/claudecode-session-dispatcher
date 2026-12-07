@@ -1,10 +1,10 @@
 // A pool's task board (docs/specs/task-board.md): a SQLite database that the plugin's servers change, each change in one
 // transaction (task-board::CON-001, ADR-0012). Every operation opens the file, acts and closes it, so that no state is
 // kept between two calls and every process sees what the others committed.
-import { existsSync, mkdirSync } from "node:fs";
+import { linkSync, lstatSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { groupKey, poolKey } from "../plugin/hooks/pool-rule.ts";
+import { SLOT_NAME, groupKey, poolKey } from "../plugin/hooks/pool-rule.ts";
 import { Refusal } from "./validate.ts";
 
 /** The board's file for a pool: under `pool-boards` for a dispatcher session the start-up command started, else under `group-boards` (task-board, "Board file"). */
@@ -103,7 +103,6 @@ export class TaskBoard {
     const title = args.title === undefined ? undefined : checkTitle(args.title);
     const tier = args.tier === undefined ? undefined : args.tier === "none" ? null : checkTier(args.tier);
     const dependsOn = args.dependsOn === undefined ? undefined : [...new Set(args.dependsOn)];
-    if (!existsSync(this.path)) throw notOnTheBoard(args.task);
     return this.change((db) => {
       const task = this.task(db, args.task);
       if (task === undefined) throw notOnTheBoard(args.task);
@@ -126,7 +125,7 @@ export class TaskBoard {
       if (args.description !== undefined) db.prepare("UPDATE tasks SET description = ? WHERE number = ?").run(args.description.trim() === "" ? null : args.description, task.number);
       if (tier !== undefined) db.prepare("UPDATE tasks SET tier = ? WHERE number = ?").run(tier, task.number);
       return `Task #${task.number} was changed, ${this.task(db, task.number)!.status}.`;
-    });
+    }, args.task);
   }
 
   /** task-board::US-004/AC-01 to AC-03. */
@@ -135,7 +134,6 @@ export class TaskBoard {
     if (requested !== "completed" && requested !== "failed" && requested !== "ready") {
       throw new Refusal(`"${requested}" is not a status task_status sets: use completed, failed or ready. Nothing was changed.`);
     }
-    if (!existsSync(this.path)) throw notOnTheBoard(args.task);
     return this.change((db) => {
       const task = this.task(db, args.task);
       if (task === undefined) throw notOnTheBoard(args.task);
@@ -155,7 +153,7 @@ export class TaskBoard {
         }
       }
       return `Task #${task.number} is now ${status}.${moved.length === 0 ? "" : ` ${moved.join("; ")}.`}`;
-    });
+    }, args.task);
   }
 
   /** task-board::US-001/AC-04: the board in number order. */
@@ -170,48 +168,63 @@ export class TaskBoard {
   // --- reading and changing the file ---
 
   /** Runs `action` in one transaction on the board, created if it is missing, and commits it unless it throws. */
-  private change<T>(action: (db: DatabaseSync) => T): T {
+  private change<T>(action: (db: DatabaseSync) => T, existingTask?: number): T {
     return this.guarded(() => {
-      mkdirSync(dirname(this.path), { recursive: true });
-      const db = new DatabaseSync(this.path, { timeout: LOCK_WAIT_MS });
-      try {
-        if (this.inspect(db) === "new") db.exec("PRAGMA journal_mode = WAL");
-        db.exec("BEGIN IMMEDIATE");
+      if (!this.present()) {
+        if (existingTask !== undefined) throw notOnTheBoard(existingTask);
+        mkdirSync(dirname(this.path), { recursive: true });
+        // Publish a closed, complete database without replacing one that a competing first writer just published.
+        const temp = mkdtempSync(`${this.path}.`);
         try {
-          if (this.inspect(db) === "new") this.initialize(db);
-          const result = action(db);
-          db.exec("COMMIT");
-          return result;
-        } catch (error) {
+          const candidate = join(temp, "board.sqlite");
+          const result = this.transaction(candidate, action, true);
           try {
-            db.exec("ROLLBACK");
-          } catch {
-            // The transaction is already over; the error that ended it is the one to report.
+            linkSync(candidate, this.path);
+            return result;
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
           }
-          throw error;
+        } finally {
+          rmSync(temp, { recursive: true, force: true });
         }
-      } finally {
-        db.close();
       }
+      return this.transaction(this.path, action, false);
     });
   }
 
-  /** Runs `action` on a snapshot of the board, or on `undefined` where the file is missing or holds no board yet. */
+  private present(): boolean {
+    try {
+      if (!lstatSync(this.path).isFile()) throw this.unusable("it is not a regular file");
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+      throw error;
+    }
+  }
+
+  private transaction<T>(path: string, action: (db: DatabaseSync) => T, fresh: boolean): T {
+    const db = new DatabaseSync(path, { timeout: LOCK_WAIT_MS });
+    try {
+      if (fresh) db.exec("PRAGMA journal_mode=WAL");
+      db.exec("BEGIN IMMEDIATE");
+      if (fresh) this.initialize(db); else this.inspect(db);
+      const result = action(db);
+      db.exec("COMMIT");
+      return result;
+    } finally {
+      db.close(); // Closing rolls back any uncommitted transaction.
+    }
+  }
+
   private read<T>(action: (db: DatabaseSync | undefined) => T): T {
-    if (!existsSync(this.path)) return action(undefined);
     return this.guarded(() => {
-      const db = new DatabaseSync(this.path, { timeout: LOCK_WAIT_MS });
+      if (!this.present()) return action(undefined);
+      const db = new DatabaseSync(this.path, { readOnly: true, timeout: LOCK_WAIT_MS });
       try {
-        if (this.inspect(db) === "new") return action(undefined);
         db.exec("BEGIN");
-        try {
-          return action(db);
-        } finally {
-          db.exec("COMMIT");
-        }
-      } finally {
-        db.close();
-      }
+        this.inspect(db);
+        return action(db);
+      } finally { db.close(); }
     });
   }
 
@@ -230,13 +243,10 @@ export class TaskBoard {
     }
   }
 
-  /** `new` for a database with nothing in it, which the next change makes a board; refuses what is not a board this server reads. */
-  private inspect(db: DatabaseSync): "new" | "board" {
+  private inspect(db: DatabaseSync): void {
     const version = Number(db.prepare("PRAGMA user_version").get()!.user_version);
-    const objects = Number(db.prepare("SELECT count(*) AS n FROM sqlite_master").get()!.n);
-    if (version === 0 && objects === 0) return "new";
     if (version !== VERSION) throw this.unusable(`its user_version is ${version}, and this server reads version ${VERSION}`);
-    const rows = db.prepare("SELECT directory, dispatcher FROM board").all();
+    const rows = db.prepare("SELECT directory, dispatcher, next_number FROM board").all();
     if (rows.length !== 1) throw this.unusable("it does not hold exactly one board row");
     const { directory, dispatcher } = rows[0]!;
     if (directory !== this.directory) throw this.unusable(`it belongs to the directory ${JSON.stringify(directory)}`);
@@ -245,7 +255,26 @@ export class TaskBoard {
     this.tasks(db);
     const strays = Number(db.prepare("SELECT count(*) AS n FROM dependencies WHERE task NOT IN (SELECT number FROM tasks) OR depends_on NOT IN (SELECT number FROM tasks)").get()!.n);
     if (strays > 0) throw this.unusable("a dependency in it names a task that is not on the board");
-    return "board";
+    const highest = db.prepare("SELECT coalesce(max(number), 0) AS n FROM tasks").get()!.n;
+    if (rows[0]!.next_number !== Number(highest) + 1 || !Number.isSafeInteger(rows[0]!.next_number)) throw this.unusable("its next task number does not follow its highest number");
+    if (db.prepare("PRAGMA foreign_key_check").get()) throw this.unusable("a row references a missing record");
+    for (const row of db.prepare("SELECT created_at FROM tasks").iterate()) {
+      if (!timestamp(row.created_at)) throw this.unusable("a creation time is not a UTC timestamp");
+    }
+    for (const row of db.prepare("SELECT id,slot,dispatched_at,ended_at,ended_by FROM dispatches").iterate()) {
+      if (typeof row.id !== "string" || !/^[0-9a-f]{12}$/.test(row.id) || typeof row.slot !== "string" || !SLOT_NAME.test(row.slot) || !timestamp(row.dispatched_at) ||
+          !(row.ended_at === null && row.ended_by === null || timestamp(row.ended_at) && ["report", "status", "dispatch", "clear", "recycle", "close", "release"].includes(String(row.ended_by)))) throw this.unusable("a dispatch is not in the expected form");
+    }
+    if (db.prepare("SELECT task FROM dispatches WHERE ended_at IS NULL GROUP BY task HAVING count(*) > 1").get()) throw this.unusable("a task has more than one dispatch in force");
+    for (const row of db.prepare("SELECT outcome,summary,reported_at FROM reports").iterate()) {
+      if (!(row.outcome === "succeeded" || row.outcome === "failed") || typeof row.summary !== "string" || !row.summary.trim() || [...row.summary].length > 2000 || !timestamp(row.reported_at)) throw this.unusable("a report is not in the expected form");
+    }
+    for (const row of db.prepare("SELECT question,options,put_at,answer,answered_at FROM gates").iterate()) {
+      const options: unknown = row.options === null ? null : JSON.parse(String(row.options));
+      if (typeof row.question !== "string" || !row.question.trim() || !timestamp(row.put_at) ||
+          !(options === null || Array.isArray(options) && options.length >= 2 && options.every((o: unknown) => typeof o === "string")) ||
+          !(row.answer === null && row.answered_at === null || typeof row.answer === "string" && row.answer.trim() && timestamp(row.answered_at) && (options === null || options.includes(row.answer)))) throw this.unusable("a gate is not in the expected form");
+    }
   }
 
   private initialize(db: DatabaseSync): void {
@@ -280,8 +309,8 @@ export class TaskBoard {
   private toTask(row: Row, dependsOn: number[]): Task {
     const { number, title, description, tier, status } = row;
     const valid =
-      typeof number === "number" &&
-      typeof title === "string" &&
+      typeof number === "number" && Number.isSafeInteger(number) && number > 0 &&
+      typeof title === "string" && title.trim() !== "" &&
       (description === null || typeof description === "string") &&
       (tier === null || TIERS.includes(tier as Tier)) &&
       STATUSES.includes(status as Status);
@@ -307,6 +336,13 @@ export class TaskBoard {
     }
     return false;
   }
+}
+
+/** Compare the calendar fields too: Date.parse normalizes 30 February to a day in March. */
+function timestamp(value: unknown): boolean {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)$/.test(value)) return false;
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 19) === value.slice(0, 19);
 }
 
 function checkTitle(title: string): string {

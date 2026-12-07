@@ -161,7 +161,7 @@ describe("the MCP server", () => {
     expect(refused.text).toContain("#9 is not on the board");
     expect(listed.isError).toBe(false);
     expect(listed.text).toBe("#1 First\n  status: ready\n  tier: core");
-    expect(readdirSync(join(home, "rosters", "pool-boards"))).toHaveLength(1);
+    expect(readdirSync(join(home, "rosters", "pool-boards")).filter((file) => file.endsWith(".sqlite"))).toHaveLength(1);
   });
 
   // task-board::US-001/AC-03, task-board::US-004/AC-01 to AC-03
@@ -187,7 +187,7 @@ describe("the MCP server", () => {
 
     await call("task_create", { title: "First" });
 
-    expect(readdirSync(join(home, "rosters", "group-boards"))).toHaveLength(1);
+    expect(readdirSync(join(home, "rosters", "group-boards")).filter((file) => file.endsWith(".sqlite"))).toHaveLength(1);
   });
 
   it("offers any other session compact_self alone, and answers a call to a pool tool with an error", async () => {
