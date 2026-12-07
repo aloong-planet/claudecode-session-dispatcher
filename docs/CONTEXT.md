@@ -33,8 +33,28 @@ A slash command the server delivers to a worker session by typing it into the se
 _Avoid_: sent command, injected command
 
 **Task name**:
-The name that a dispatcher session the desktop app started gives, with `assign`, to the work it hands a slot's session. It is neither the title Claude Code generates for a conversation nor the conversation's latest prompt.
+The name that a dispatcher session the desktop app started gives, with `assign` or by dispatching a task, to the work it hands a slot's session. It is neither the title Claude Code generates for a conversation nor the conversation's latest prompt.
 _Avoid_: title, ticket (the work need not be a ticket)
+
+**Task**:
+An item of work on a pool's task board, with a title, a description, the tasks it depends on and, when it has one, a risk tier. It is not a task name, a ticket file or an item of Claude Code's own task list.
+_Avoid_: job, work item, ticket (a task need not be a ticket)
+
+**Task board**:
+The persisted tasks of one pool, with their dispatches and decision gates. A pool has one task board, which no other grouping divides.
+_Avoid_: backlog, run, queue
+
+**Dispatch**:
+One handing of a task to one slot, from the dispatcher session's call that hands it until a task report settles it or the dispatch ends. It is not the cross-session message that carries the work to the slot's session.
+_Avoid_: assignment (`assign` names work but records no dispatch), attempt
+
+**Task report**:
+What a worker session gives through the server's tool to settle the dispatch it holds: an outcome, succeeded or failed, and a summary. It is neither a report of the plugin's mod, which the mod gives the dispatcher session, nor a cross-session message.
+_Avoid_: report (alone it names a report of the mod), done message
+
+**Decision gate**:
+A question that the dispatcher session puts on a task, which keeps the task from being dispatched until the dispatcher session records its answer. A question a worker session asks its dispatcher session by message is not a decision gate.
+_Avoid_: approval (a permission prompt is not a gate), question, checkpoint
 
 **Worker settings**:
 The model, effort and permission mode with which the server starts a worker session when its dispatcher session passes none. They are not Claude Code's settings, which the owner's settings files hold.

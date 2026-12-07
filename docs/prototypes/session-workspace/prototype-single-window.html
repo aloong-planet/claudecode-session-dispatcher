@@ -1,130 +1,11 @@
 <!doctype html>
 <!-- prototype-single-window.md -->
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>会话工作区</title><script src="../manifest.js"></script><script src="../app-identity.js"></script>
+<link rel="stylesheet" href="../_shared/tokens.css"><link rel="stylesheet" href="../_shared/ui-kit.css"><link rel="stylesheet" href="../_shared/app-shell.css">
 <style>
-:root{
-  --paper:#fbfafc;--side:#f4f2f6;--rail:#e9e6ed;--card:#fff;--ink:#242228;--muted:#6f6a76;--faint:#9a95a2;
-  --line:#e6e3ea;--purple:#6b4f92;--purple-deep:#523c71;--hover:#eae7ee;--rail-hover:rgba(60,40,90,.08);
-  --lift:rgba(40,30,60,.08);--lift-soft:rgba(40,30,60,.06);--lift-deep:rgba(40,30,60,.35);
-  --green:#2c8a57;--green-ink:#236b45;--green-wash:#e2f2e8;--green-pulse:rgba(44,138,87,.45);--green-pulse-end:rgba(44,138,87,0);
-  --amber:#b06a0c;--amber-dot:#d98a1c;--amber-ink:#7d4c0c;--amber-wash:#fbedd3;
-  --idle-ring:#b4b0bb;--pill:#e9e7ec;--pill-ink:#5b5662;--mark-dot:#fff;--mark-halo:rgba(255,255,255,.28);--dash:#d6d1dd;
-  --term:#1c1b21;--edge:#35333c;--term-shadow:rgba(30,20,50,.45);--output:#e9e7ee;--dim:#928e9c;--offline-ring:#aaa5b1;--offline-mark:#6a6674;
-  --t-amber:#ecc07f;--t-amber-wash:rgba(236,192,127,.09);--t-amber-line:rgba(236,192,127,.28);--t-green:#9fd4b4;
-  --wash:#ece5f4;--notice-line:#d9cde8;--notice-ink:#4a3962;--notice-x:#7a6a90;--notice-x-hover:#dccfeb;--notice-float:#f6f1fb;--notice-shadow:rgba(0,0,0,.55);
-  --mono:ui-monospace,SFMono-Regular,Menlo,monospace;
-  --sans:-apple-system,BlinkMacSystemFont,'PingFang SC','Helvetica Neue',sans-serif;
-  /* The UI kit's purple light tokens and type and radius steps, which its components use */
-  --background:#f7f8f9;--foreground:#37352f;--primary:#8a67ab;--primary-foreground:#fff;--muted-foreground:#787774;
-  --accent:#f0ebf6;--accent-foreground:#8a67ab;--border-strong:#d9dce0;--input:#d9dce0;--ring:#8a67ab;
-  --error:#fee2e2;--error-foreground:#991b1b;--font-mono:ui-monospace,Menlo,monospace;--primary-strong:#6b4f92;
-  --popover:#fff;--shadow-pop:0 8px 24px rgba(0,0,0,.14);
-  --text-xs:11px;--text-sm:12.5px;--radius-sm:5.25px;--radius-md:7px;--radius-lg:8.75px;
-}
 *{box-sizing:border-box}
 body{margin:0}
-.swdesk-app{height:100dvh;min-height:420px;display:grid;grid-template-columns:52px 272px minmax(0,1fr);background:var(--paper);color:var(--ink);font:14px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
-/* What the kit's stylesheet base gives every button, input, heading, paragraph and list */
-:where(.swdesk-app) :where(button,input){font:inherit;color:inherit;margin:0}
-:where(.swdesk-app) :where(h1,h2,p,ul){margin:0;padding:0}
-:where(.swdesk-app) :where(ul){list-style:none}
-.swdesk-app :not(input):focus-visible{outline:2px solid var(--purple);outline-offset:1px}
-[hidden]{display:none!important}
-
-/* ---------- UI kit components, as the app shows them ---------- */
-.kit-btn{display:inline-block;max-width:100%;min-width:0;height:28px;padding:0 14px;border:1px solid var(--border-strong);border-radius:var(--radius-md);background:var(--background);color:var(--foreground);font-size:var(--text-sm);line-height:26px;text-align:center;vertical-align:middle;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;user-select:none}
-.kit-btn:not([data-v]):hover{border-color:var(--primary);background:var(--accent)}
-.kit-btn[data-v=primary]{border-color:var(--primary);background:var(--primary);color:var(--primary-foreground)}
-.kit-btn[data-v=ghost]{border-color:transparent;background:transparent;color:var(--muted-foreground)}
-.kit-btn[data-v=ghost]:hover{background:var(--accent);color:var(--primary)}
-.kit-btn[data-s=sm]{height:22px;padding:0 10px;font-size:var(--text-xs);line-height:20px}
-.kit-btn[data-s=icon-sm]{display:inline-grid;place-items:center;flex-shrink:0;width:22px;height:22px;padding:0;border-radius:var(--radius-sm)}
-.kit-btn:disabled{opacity:.45;pointer-events:none}
-.kit-label{display:block;margin-bottom:4px;font-size:var(--text-sm);font-weight:600;color:var(--foreground);overflow-wrap:anywhere}
-.kit-input{display:block;width:100%;min-width:0;height:28px;padding:0 11px;border:1px solid var(--input);border-radius:var(--radius-md);background:var(--card);color:var(--foreground);font-size:var(--text-sm);outline:none}
-.kit-input:focus{border-color:var(--ring)}
-.kit-input[aria-invalid=true]{border-color:var(--error-foreground)}
-.kit-input[aria-invalid=true]:focus{box-shadow:inset 0 0 0 1px var(--error-foreground)}
-.kit-input[data-mono]{font-family:var(--font-mono)}
-.kit-msg{margin-top:4px;font-size:var(--text-xs);color:var(--error-foreground);overflow-wrap:anywhere}
-.kit-seg{display:inline-flex;max-width:100%;min-width:0;overflow:hidden;border:1px solid var(--border-strong);border-radius:var(--radius-md)}
-.kit-segopt{display:block;min-width:0;padding:0 13px;border:0;background:transparent;color:var(--muted-foreground);font-size:var(--text-sm);line-height:26px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;user-select:none}
-.kit-segopt+.kit-segopt{border-left:1px solid var(--border-strong)}
-.kit-segopt[aria-checked=false]:hover{background:var(--background);color:var(--foreground)}
-.kit-segopt[aria-checked=true]{background:var(--accent);color:var(--accent-foreground);font-weight:600}
-.kit-select{display:inline-flex;align-items:center;gap:10px;height:28px;max-width:100%;min-width:0;padding:0 12px;border:1px solid var(--border-strong);border-radius:var(--radius-md);background:var(--background);color:var(--foreground);font-size:var(--text-sm);cursor:pointer;user-select:none}
-.kit-select:hover,.kit-select[aria-expanded=true]{border-color:var(--primary);background:var(--accent)}
-.kit-selectvalue{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;font-weight:600}
-.kit-select svg{flex-shrink:0;color:var(--muted-foreground)}
-.kit-select[aria-expanded=true] svg{transform:rotate(180deg)}
-/* The open list is fixed to the viewport, so the card's clipping does not cut it; it is placed from the trigger's box */
-.kit-popup{position:fixed;z-index:50;width:max-content;overflow-y:auto;padding:4px;border:1px solid var(--border-strong);border-radius:var(--radius-lg);background:var(--popover);color:var(--foreground);box-shadow:var(--shadow-pop);font:var(--text-sm)/1.5 var(--sans);outline:none}
-.kit-item{display:flex;align-items:center;gap:10px;height:32px;min-width:0;padding:0 10px;border-radius:var(--radius-md);font-weight:600;cursor:pointer;user-select:none}
-.kit-item:hover{background:var(--accent)}
-.kit-item[aria-selected=true]{color:var(--primary-strong)}
-.kit-itemtext{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.kit-check{display:inline-flex;width:14px;height:14px;flex-shrink:0;color:var(--primary)}
-.kit-alert{min-width:0;padding:10px 14px;border:1px solid var(--error-foreground);border-radius:var(--radius-md);background:var(--error);color:var(--error-foreground);font-size:var(--text-sm);white-space:pre-wrap;overflow-wrap:anywhere}
-
-/* ---------- Rail ---------- */
-.swdesk-rail{display:flex;flex-direction:column;align-items:center;gap:4px;padding:12px 0;background:var(--rail);border-right:1px solid var(--line)}
-.swdesk-mark{flex:none;width:26px;height:26px;margin-bottom:12px;border-radius:7px;background:var(--purple);display:grid;place-items:center}
-.swdesk-mark::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--mark-dot);box-shadow:0 0 0 3px var(--mark-halo)}
-.swdesk-railgap{flex:1}
-.swdesk-railbtn{position:relative;width:36px;height:36px;display:grid;place-items:center;border:0;border-radius:9px;background:transparent;color:var(--muted);cursor:pointer}
-.swdesk-railbtn:hover{background:var(--rail-hover);color:var(--ink)}
-.swdesk-railbtn[aria-current=page]{background:var(--card);color:var(--purple);box-shadow:0 0 0 1px var(--line),0 1px 2px var(--lift)}
-.swdesk-railbtn[aria-current=page]::before{content:"";position:absolute;left:-8px;top:9px;bottom:9px;width:3px;border-radius:0 3px 3px 0;background:var(--purple)}
-
-/* ---------- Roster ---------- */
-.swdesk-nav{min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--side);border-right:1px solid var(--line)}
-.swdesk-top{flex:none;padding:16px 16px 14px;border-bottom:1px solid var(--line)}
-.swdesk-brandrow{display:flex;align-items:center;gap:9px;margin-bottom:5px}
-.swdesk-brandrow h1{font-size:15px;font-weight:650;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.swdesk-meta{margin-left:auto;flex:none;font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:1px 8px;background:var(--card)}
-.swdesk-app .swdesk-add[aria-expanded=true]{background:var(--card);color:var(--purple);box-shadow:inset 0 0 0 1px var(--line)}
-.swdesk-summary{display:flex;gap:10px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
-.swdesk-summary b{color:var(--ink);font-weight:650}
-.swdesk-summary [data-alert=true],.swdesk-summary [data-alert=true] b{color:var(--amber)}
-.swdesk-projects{flex:1;min-height:0;overflow-y:auto;padding:6px 8px 16px}
-.swdesk-emptyroster{margin:28px 12px;display:grid;gap:4px;text-align:center;color:var(--muted);font-size:12.5px}
-.swdesk-emptyroster strong{color:var(--ink);font-size:13px;font-weight:600}
-.swdesk-project{padding-top:8px}
-.swdesk-project summary{list-style:none;display:flex;align-items:center;gap:6px;padding:5px 8px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:650;color:var(--muted);letter-spacing:.03em;user-select:none}
-.swdesk-project summary::-webkit-details-marker{display:none}
-.swdesk-project summary::before{content:"";width:5px;height:5px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform .15s;margin:0 3px 0 1px}
-.swdesk-project[open] summary::before{transform:rotate(45deg) translate(-1px,-1px)}
-.swdesk-project summary:hover{background:var(--hover);color:var(--ink)}
-.swdesk-project summary small{margin-left:auto;font-size:11px;font-weight:400;letter-spacing:0;color:var(--faint)}
-.swdesk-branch{margin-top:4px}
-.swdesk-branch+.swdesk-branch{margin-top:10px}
-.swdesk-rows{display:grid;gap:1px}
-.swdesk-children{margin:1px 0 0 17px;padding-left:6px;border-left:1px solid var(--line)}
-.swdesk-row{width:100%;min-width:0;display:grid;grid-template-columns:8px minmax(0,1fr) auto;align-items:center;gap:0 9px;padding:6px 8px 6px 9px;border:0;border-radius:7px;background:transparent;color:var(--ink);text-align:left;cursor:pointer}
-.swdesk-row:hover{background:var(--hover)}
-.swdesk-row[data-s=offline] strong{color:var(--muted)}
-.swdesk-row[data-s=offline] small{color:var(--faint)}
-.swdesk-row[aria-pressed=true]{background:var(--card);box-shadow:0 0 0 1px var(--line),0 1px 2px var(--lift-soft)}
-.swdesk-row[aria-pressed=true] strong{color:var(--purple-deep)}
-.swdesk-rowtext{min-width:0;display:grid}
-.swdesk-row strong{font:500 12.5px/1.45 var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.swdesk-branch>.swdesk-row strong{font-weight:700}
-.swdesk-row small{font-size:11.5px;line-height:1.4;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.swdesk-dot{width:8px;height:8px;border-radius:50%;border:1.5px solid var(--idle-ring);background:transparent}
-.swdesk-dot[data-s=busy]{border-color:var(--green);background:var(--green);animation:swdesk-pulse 1.8s ease-out infinite}
-.swdesk-dot[data-s=waiting]{border-color:var(--amber-dot);background:var(--amber-dot)}
-.swdesk-dot[data-s=offline]{border-style:dotted;border-color:var(--offline-ring)}
-@keyframes swdesk-pulse{0%{box-shadow:0 0 0 0 var(--green-pulse)}100%{box-shadow:0 0 0 6px var(--green-pulse-end)}}
-@media(prefers-reduced-motion:reduce){.swdesk-dot{animation:none!important}}
-.swdesk-pill{display:inline-flex;align-items:center;gap:6px;font:600 11px/1.6 var(--sans);border-radius:999px;padding:1px 8px;background:var(--pill);color:var(--pill-ink);white-space:nowrap}
-.swdesk-pill[data-s=busy]{background:var(--green-wash);color:var(--green-ink)}
-.swdesk-pill[data-s=waiting]{background:var(--amber-wash);color:var(--amber-ink)}
-.swdesk-row .swdesk-pill{font-size:10.5px;padding:0 7px}
-.swdesk-row .swdesk-pill[data-s=idle]{display:none}
-.swdesk-row .swdesk-pill[data-s=busy]{background:transparent;padding:0;color:var(--green);font-weight:500}
-
 /* ---------- Detail ---------- */
-.swdesk-content{min-width:0;min-height:0;display:flex;flex-direction:column;gap:12px;padding:16px clamp(12px,2vw,26px) 18px}
 .swdesk-head{position:relative;flex:none;display:flex;align-items:center;justify-content:space-between;gap:14px}
 .swdesk-head>div:first-child{min-width:0;flex:0 0 auto;max-width:60%}
 .swdesk-kicker{font:11.5px/1.5 var(--mono);color:var(--faint);overflow-wrap:anywhere}
@@ -178,16 +59,6 @@ body{margin:0}
 
 /* ---------- Narrow windows ---------- */
 @media(max-width:760px){
-  .swdesk-app{grid-template-columns:44px minmax(150px,34%) minmax(0,1fr)}
-  .swdesk-railbtn{width:32px;height:32px}
-  .swdesk-top{padding:10px 10px 8px}
-  .swdesk-meta{display:none}
-  .swdesk-add{margin-left:auto}
-  .swdesk-projects{padding:4px 4px 12px}
-  .swdesk-row{gap:0 7px;padding:6px 6px 6px 7px}
-  .swdesk-row .swdesk-pill[data-s=busy]{display:none}
-  .swdesk-children{margin-left:10px;padding-left:4px}
-  .swdesk-content{padding:12px 10px;gap:10px}
   .swdesk-head h2{font-size:17px}
   .swdesk-head>div:first-child{flex:1 1 auto;max-width:none}
   .swdesk-banner{position:absolute;z-index:2;top:calc(100% + 18px);left:8px;right:8px;background:var(--notice-float);box-shadow:0 8px 24px -6px var(--notice-shadow)}
@@ -197,16 +68,15 @@ body{margin:0}
   .swdesk-card{padding:16px}
 }
 @media(max-width:480px){
-  .swdesk-row small,.swdesk-project summary small{display:none}
-  .swdesk-row .swdesk-pill{display:none}
   .swdesk-task{font-size:13px}
 }
-</style></head><body><div class="swdesk-app"><nav class="swdesk-rail" aria-label="主导航"><span class="swdesk-mark" title="Session Dispatcher" aria-hidden="true"></span><button type="button" class="swdesk-railbtn" id="rail-workspace" aria-label="会话工作区" title="会话工作区"><svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><path d="M6 8l2.5 2L6 12M10.5 12.5h3.5"/></svg></button><button type="button" class="swdesk-railbtn" aria-label="项目" title="项目（占位）"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg></button><button type="button" class="swdesk-railbtn" aria-label="搜索" title="搜索（占位）"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg></button><span class="swdesk-railgap"></span><button type="button" class="swdesk-railbtn" id="rail-settings" aria-label="设置" title="设置"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg></button></nav><nav class="swdesk-nav" aria-label="会话"><header class="swdesk-top"><div class="swdesk-brandrow"><h1>会话工作区</h1><span class="swdesk-meta">本机会话</span><button type="button" class="kit-btn swdesk-add" data-v="ghost" data-s="icon-sm" id="create" aria-label="新建主会话" title="新建主会话" aria-expanded="false"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button></div><span id="summary" class="swdesk-summary"></span></header><div class="swdesk-projects" id="projects"></div></nav><main class="swdesk-content" id="detail"></main></div>
+</style></head><body><div class="swdesk-app" data-shared-block="app-shell"></div>
+<script src="../_shared/app-shell.js"></script>
+<script>AppShell.mount(document.querySelector('.swdesk-app'),{links:{board:{goto:'task-board/board',href:'../task-board/prototype-board.html'}}})</script>
 <div data-demo-harness><span class="dh-tag">Demo ·</span><div class="dh-group"><span class="dh-title">工作区</span><div class="dh-opts" data-demo="workspace"><button type="button" class="dh-opt" data-v="full" aria-pressed="true">有会话</button><button type="button" class="dh-opt" data-v="empty" aria-pressed="false">空工作区</button></div></div><div class="dh-group"><span class="dh-title">本机工具</span><div class="dh-opts" data-demo="machine"><button type="button" class="dh-opt" data-v="ok" aria-pressed="true">齐全</button><button type="button" class="dh-opt" data-v="tmux" aria-pressed="false">缺 tmux</button><button type="button" class="dh-opt" data-v="claude" aria-pressed="false">缺 Claude Code</button><button type="button" class="dh-opt" data-v="all" aria-pressed="false">都缺</button></div></div><div class="dh-group" id="demo-pick"><span class="dh-title">选择的文件夹</span><div class="dh-opts" data-demo="pick"><button type="button" class="dh-opt" data-v="worktree" aria-pressed="true">atlas 的 worktree</button><button type="button" class="dh-opt" data-v="other" aria-pressed="false">另一个 atlas 仓库</button><button type="button" class="dh-opt" data-v="plain" aria-pressed="false">普通文件夹</button></div></div><div class="dh-group" id="demo-file"><span class="dh-title">设置文件</span><div class="dh-opts" data-demo="file"><button type="button" class="dh-opt" data-v="none" aria-pressed="true">不存在</button><button type="button" class="dh-opt" data-v="saved" aria-pressed="false">已保存</button><button type="button" class="dh-opt" data-v="bad" aria-pressed="false">无法使用</button></div></div><div class="dh-group" id="demo-write"><span class="dh-title">保存结果</span><div class="dh-opts" data-demo="write"><button type="button" class="dh-opt" data-v="ok" aria-pressed="true">写入成功</button><button type="button" class="dh-opt" data-v="fail" aria-pressed="false">写入失败</button></div></div><div class="dh-group dh-actions"><span class="dh-title">模拟</span><div class="dh-acts"><button type="button" class="dh-act" id="reset">初始状态</button><button type="button" class="dh-act" id="reopen">重开 App</button><button type="button" class="dh-act" id="reboot">电脑重启</button></div></div><p class="dh-note">这些开关和动作都是演示用，App 内没有：工作区由已保存的名册决定，本机工具由本机实际安装情况决定（只在打开 App 和点「重新检测」时检测），选择的文件夹由 macOS 文件夹选择窗口决定，设置文件与保存结果由工作者设置文件的内容和写入是否成功决定，三个模拟动作对应真实的进程状态。</p></div><script src="../demo-harness.js"></script>
 <script>
 const $=id=>document.getElementById(id);
-const stateLabels={idle:'空闲',busy:'工作中',waiting:'等你处理'};
-const offlineLabels={offline:'已离线',skipped:'已跳过',failed:'恢复失败'};
+const {stateLabels,offlineLabels}=AppShell;
 const reasons={restorable:'进程已结束，可恢复上次对话。',emptySlot:'没有需要恢复的对话，工位保留。',noTranscript:'找不到原对话记录，无法恢复。'};
 // name, task, state, what a restore would find (a conversation, none, or a lost transcript), screen
 const samples=[
@@ -262,25 +132,13 @@ function restorable(){return missingForRestore().length?0:sessions.filter(s=>s.o
 function render(){closePopup();
  const listed=listable()?sessions:[],first=listed.find(s=>s.main),active=view==='settings'?null:(listed[selected]||first||null),showCard=view!=='settings'&&(view==='create'||!active);
  if(!restorable())notice=null;else if(!notice)notice={arose:false,dismissed:false};
- for(const [id,on] of [['rail-workspace',view!=='settings'],['rail-settings',view==='settings']])on?$(id).setAttribute('aria-current','page'):$(id).removeAttribute('aria-current');
+ AppShell.setCurrent(view==='settings'?'settings':'workspace');
  $('create').setAttribute('aria-expanded',String(showCard));
- const sum=$('summary');sum.replaceChildren();
- if(listable()){const on=el('span');on.dataset.alert='false';on.append(el('b','',listed.filter(s=>!s.offline).length),' 在线');sum.append(on)}
- if(listable()&&statesKnown()){const w=listed.filter(s=>!s.offline&&s.state==='waiting').length,ws=el('span');ws.dataset.alert=String(w>0);ws.append(el('b','',w),' 等待处理');sum.append(ws)}
- const tree=$('projects');tree.replaceChildren();
- if(!listable()){const e=el('div','swdesk-emptyroster');e.append(el('strong','','找不到 tmux'),el('span','','无法列出会话。'));tree.append(e)}
- else if(!listed.length){const e=el('div','swdesk-emptyroster');e.append(el('strong','','还没有项目'),el('span','','新建的主会话会按项目列在这里。'));tree.append(e)}
- else for(const project of new Set(groups.map(g=>g.project))){const section=el('details','swdesk-project');section.open=!folded.has(project);section.ontoggle=()=>{if(section.isConnected)section.open?folded.delete(project):folded.add(project)};
-  const branches=groups.filter(g=>g.project===project),head=el('summary','',project);head.append(el('small','',`${branches.length} 个主会话`));section.append(head);
-  for(const group of branches){const branch=el('div','swdesk-branch'),children=el('div','swdesk-rows swdesk-children');
-   for(const s of sessions.filter(s=>s.group===group)){const i=sessions.indexOf(s),b=el('button','swdesk-row'),shown=shownOf(s),label=labelOf(s);b.type='button';if(shown)b.dataset.s=shown;b.title=`${s.name} · ${s.task}`;
-    b.setAttribute('aria-pressed',String(!showCard&&s===active));b.setAttribute('aria-label',[`${project} / ${group.title}${s.main?'':' / '+s.name}`,s.task,...(label?[label]:[])].join(' · '));
-    if(shown){const dot=el('span','swdesk-dot');dot.dataset.s=shown;b.append(dot)}else{const gap=el('span');gap.setAttribute('aria-hidden','true');b.append(gap)}
-    const text=el('span','swdesk-rowtext');text.append(el('strong','',s.name),el('small','',s.task));b.append(text);
-    if(shown){const pill=el('span','swdesk-pill',label);pill.dataset.s=shown;b.append(pill)}
-    b.onclick=()=>{selected=i;view='session';settings=null;render();tree.querySelector('[aria-pressed=true]')?.focus({preventScroll:true})};(s.main?branch:children).append(b)}
-   if(children.childElementCount)branch.append(children);section.append(branch)}
-  tree.append(section)}
+ AppShell.renderSummary($('summary'),{online:listable()?listed.filter(s=>!s.offline).length:null,waiting:listable()&&statesKnown()?listed.filter(s=>!s.offline&&s.state==='waiting').length:null});
+ const tree=$('projects');
+ AppShell.renderRoster(tree,{listable:listable(),projects:listed.length?[...new Set(groups.map(g=>g.project))].map(project=>({name:project,open:!folded.has(project),onToggle:open=>open?folded.delete(project):folded.add(project),
+  dispatchers:groups.filter(g=>g.project===project).map(group=>sessions.filter(s=>s.group===group).map(s=>({path:s.main?[project,group.title]:[project,group.title,s.name],name:s.name,task:s.task,shown:shownOf(s),label:labelOf(s),pressed:!showCard&&s===active,
+   onSelect:()=>{selected=sessions.indexOf(s);view='session';settings=null;render();tree.querySelector('[aria-pressed=true]')?.focus({preventScroll:true})}})))})):[]});
  $('demo-pick').hidden=!(showCard&&ready());$('demo-file').hidden=$('demo-write').hidden=view!=='settings';
  const detail=$('detail');detail.replaceChildren();
  if(view==='settings'){detail.append(settingsCard());return}
@@ -391,5 +249,14 @@ for(const group of document.querySelectorAll('[data-demo]'))group.addEventListen
  if(group.dataset.demo==='workspace')resetWorkspace();
  else if(group.dataset.demo==='file'){setFile();if(settings)settings={values:{...file.values},note:'',error:''};render()}});
 resetWorkspace();
+</script>
+<script>
+  // Cross-prototype navigation: inside the gallery ask the parent page to switch; when opened alone, go to the file directly
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-goto]');
+    if (!el) return;
+    if (window.parent !== window) parent.postMessage({ type: 'proto-nav', target: el.dataset.goto }, '*');
+    else if (el.dataset.gotoHref) location.href = el.dataset.gotoHref;
+  });
 </script>
 </body></html>
