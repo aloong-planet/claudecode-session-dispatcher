@@ -56,10 +56,12 @@ describe("the worker settings", () => {
     { typed: "   ", checked: { refusal: "请输入模型。" } },
     { typed: "  sonnet ", checked: { model: "sonnet" } },
     { typed: "claude-sonnet-4-5[1m]", checked: { model: "claude-sonnet-4-5[1m]" } },
-    { typed: "a".repeat(64), checked: { model: "a".repeat(64) } },
-    { typed: "a".repeat(65), checked: { refusal: "模型名只能用字母、数字和 . _ - [ ]，最多 64 个字符。" } },
-    { typed: "bad model", checked: { refusal: "模型名只能用字母、数字和 . _ - [ ]，最多 64 个字符。" } },
-    { typed: "opus/4", checked: { refusal: "模型名只能用字母、数字和 . _ - [ ]，最多 64 个字符。" } },
+    { typed: "a".repeat(128), checked: { model: "a".repeat(128) } },
+    { typed: "a".repeat(129), checked: { refusal: "模型名只能用字母、数字和 . _ - [ ] / : @ +，最多 128 个字符。" } },
+    { typed: "bad model", checked: { refusal: "模型名只能用字母、数字和 . _ - [ ] / : @ +，最多 128 个字符。" } },
+    { typed: "magpie/claude-sonnet-4.5:beta@2+x", checked: { model: "magpie/claude-sonnet-4.5:beta@2+x" } },
+    { typed: "opus;touch x", checked: { refusal: "模型名只能用字母、数字和 . _ - [ ] / : @ +，最多 128 个字符。" } },
+    { typed: "opus$(id)", checked: { refusal: "模型名只能用字母、数字和 . _ - [ ] / : @ +，最多 128 个字符。" } },
   ])("take the typed model without the spaces around it, refused when it is empty or not allowed: %j", ({ typed, checked }) => {
     expect(checkModel(typed)).toEqual(checked);
   });

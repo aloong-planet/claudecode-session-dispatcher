@@ -1557,7 +1557,7 @@ describe("the worker settings", () => {
     await model(screen).fill("bad model");
     await userEvent.keyboard("{Enter}");
 
-    await expect.element(model(screen)).toHaveAccessibleDescription("模型名只能用字母、数字和 . _ - [ ]，最多 64 个字符。");
+    await expect.element(model(screen)).toHaveAccessibleDescription("模型名只能用字母、数字和 . _ - [ ] / : @ +，最多 128 个字符。");
     await expect.element(model(screen)).toHaveAttribute("aria-invalid", "true");
     await expect.element(save(screen)).toBeDisabled();
     expect(rust.calls("save_worker_settings")).toEqual([]);

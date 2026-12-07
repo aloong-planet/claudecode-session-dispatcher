@@ -384,6 +384,25 @@ describe("argument validation", () => {
     expect(outcome.ok).toBe(true);
     expect(mac.session(name).model).toBe("opus[1m]");
   });
+
+  // claude-session-pool::CON-003/AC-02
+  it.each(["magpie/claude-sonnet-4.5:beta@2+x", "a".repeat(128)])("passes the model %s as given, in one argument", async (model) => {
+    const { mac, pool, directory } = setup();
+
+    const outcome = await pool.open({ name: "w1", model });
+
+    expect(outcome.ok).toBe(true);
+    expect(mac.launches[0]).toEqual({ directory, argv: ["claude", "-n", "w1", "--model", model, "--permission-mode", "auto"], slot: "w1" });
+  });
+
+  it.each([`m${"a".repeat(128)}`, "opus$(id)", "opus`id`", "opus x", "opus\nx"])("refuses the model %j before anything is run", async (model) => {
+    const { mac, pool } = setup();
+
+    const outcome = await pool.open({ name: "w1", model });
+
+    expect(outcome.ok).toBe(false);
+    expect(mac.launches).toEqual([]);
+  });
 });
 
 describe("adopt", () => {
