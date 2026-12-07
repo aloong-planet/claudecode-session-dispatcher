@@ -191,7 +191,9 @@ fn login_shell_environment(shell: &Path, timeout: Duration) -> Option<LoginEnvir
             return None;
         }
     };
-    let _ = child.wait();
+    if !child.wait().ok()?.success() {
+        return None;
+    }
     let output = String::from_utf8_lossy(&output);
     let start = output.find(START)? + START.len();
     let end = start + output[start..].find(END)?;

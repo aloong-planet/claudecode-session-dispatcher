@@ -16,9 +16,9 @@ const FAMILIES = [
   ["haiku", "Haiku"],
 ] as const;
 
-/** A choice for `value` under `label`, its value shown in grey unless the label is the value. */
-function choice(value: string, label: string | undefined): Choice {
-  return label === undefined || label === value ? { value, label: value } : { value, label, detail: value };
+/** Aliases and settings rows show the ID in grey even when the label falls back to that ID. */
+function choice(value: string, label?: string): Choice {
+  return { value, label: label ?? value, detail: value };
 }
 
 /** The gateway's models in groups, one per part of the id before its first `/`, in the order they first appear. */
@@ -27,7 +27,7 @@ function gatewayGroups(models: readonly GatewayModel[]): ChoiceGroup[] {
   const others: Choice[] = [];
   for (const { id, displayName } of models) {
     const slash = id.indexOf("/");
-    const entry = choice(id, displayName);
+    const entry = displayName === undefined ? { value: id, label: id } : choice(id, displayName);
     if (slash <= 0) {
       others.push(entry);
       continue;

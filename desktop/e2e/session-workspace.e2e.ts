@@ -14,7 +14,7 @@
 // - The app is closed by closing its window, after which it quits on its own; no case quits it with ⌘Q or its menu,
 //   which would bring it to the front.
 
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -844,5 +844,62 @@ describe("the session workspace's worker settings", () => {
     expect(readWorkerSettings(workerSettingsPath(state))).toEqual({ model: "auto/claude-sonnet-5-5", effort: "max", permissionMode: "acceptEdits" });
     expect(asked).toEqual(["GET /v1/models?limit=1000 Bearer e2e-token"]);
     await run.driver.screenshot(join(OUTPUT, "us-004-worker-settings-saved.png"));
+  });
+
+  it("offers the gateway during the startup check and reads changed model settings on the next opening", async () => {
+    const dir = join(run.home, ".claude");
+    mkdirSync(dir, { recursive: true });
+    const config = join(dir, "settings.json");
+    const { port } = gateway.address() as AddressInfo;
+    const profile = join(run.home, run.shell.endsWith("zsh") ? ".zprofile" : ".bash_profile");
+    const original = readFileSync(profile, "utf8");
+    await run.closeApp();
+    // Leave the initial tool check in flight while the owner opens the settings card.
+    appendFileSync(profile, '\nprintf "login\\n" >> "$HOME/login-runs"\n/bin/sleep 1\n');
+    try {
+      writeFileSync(config, JSON.stringify({ env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`, NO_PROXY: "*" } }));
+      await run.openApp();
+      const settings = '.swdesk-rail button[aria-label="设置"]';
+      await run.driver.waitFor(`return !!document.querySelector('${settings}')`, Boolean);
+      await run.driver.click(settings);
+      await run.driver.waitFor("return !!document.querySelector('.swdesk-card [role=combobox]')", Boolean);
+      await clickDropDown("模型");
+      const options = 'return [...document.querySelectorAll("[role=option]")].map(row => row.textContent)';
+      expect(await run.driver.waitFor<string[]>(options, (rows) => rows.includes("bare-model"), 3500)).toContain("bare-model");
+      expect(readFileSync(join(run.home, "login-runs"), "utf8")).toBe("login\n");
+      await clickText("option", "bare-model");
+      await clickText("button", "取消");
+      writeFileSync(config, JSON.stringify({ env: {
+        ANTHROPIC_DEFAULT_FABLE_MODEL: "route/f", ANTHROPIC_DEFAULT_OPUS_MODEL: "route/o",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "route/s", ANTHROPIC_DEFAULT_HAIKU_MODEL: "route/h",
+      } }));
+      const workerFile = workerSettingsPath(join(run.home, ".claude-session-pool"));
+      writeFileSync(workerFile, JSON.stringify({ version: 1, model: "opus", effort: "low", permissionMode: "plan" }));
+      await run.driver.click(settings);
+      await run.driver.waitFor("return !!document.querySelector('.swdesk-card [role=combobox]')", Boolean);
+      await clickDropDown("模型");
+      expect(await run.driver.waitFor<string[]>(options, rows => rows.length > 0)).toEqual(expect.arrayContaining([
+        "Fableroute/f", "Opusroute/o", "Sonnetroute/s", "Haikuroute/h",
+      ]));
+      await clickText("option", "Haikuroute/h");
+      writeFileSync(workerFile, JSON.stringify({ version: 1, model: "external", effort: "max", permissionMode: "auto" }));
+      await clickText("button", "保存");
+      expect(await run.driver.waitFor("return !document.querySelector('section[aria-label=工作者设置]')", Boolean)).toBe(true);
+      expect(readWorkerSettings(workerFile)).toEqual({ model: "route/h", effort: "low", permissionMode: "plan" });
+    } finally {
+      writeFileSync(profile, original);
+    }
+  });
+
+  it("names the credential helper when it consumes the gateway deadline", async () => {
+    const dir = join(run.home, ".claude");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({
+      env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${(gateway.address() as AddressInfo).port}`, NO_PROXY: "*" }, apiKeyHelper: "/bin/sleep 6",
+    }));
+    await run.driver.click('.swdesk-rail button[aria-label="会话工作区"]');
+    await run.driver.click('.swdesk-rail button[aria-label="设置"]');
+    const text = await run.driver.waitFor<string>("return document.querySelector('.swdesk-setting .swdesk-help')?.textContent ?? ''", s => s.includes("未能取得模型列表"));
+    expect(text).toBe("未能取得模型列表：apiKeyHelper 运行失败（3 秒内没有结束）。");
   });
 });

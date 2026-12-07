@@ -5,7 +5,7 @@
 //! process's argument list.
 
 use std::collections::BTreeMap;
-use std::io::{Read, Write};
+use std::io::{BufReader, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
@@ -13,13 +13,13 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::tools::LoginEnvironment;
 
 const CURL: &str = "/usr/bin/curl";
-/// What of a helper's or the gateway's output is read.
+/// The most text kept from the helper or a command's standard error.
 const OUTPUT_LIMIT: u64 = 4 * 1024 * 1024;
 /// How much of a helper's error text is kept.
 const TEXT_LIMIT: usize = 300;
@@ -65,29 +65,27 @@ pub fn read_user_settings(path: &Path) -> UserSettings {
         Some(Value::String(command)) if !command.trim().is_empty() => Some(command.clone()),
         _ => None,
     };
-    let model_picker = match object.get("modelPicker") {
-        Some(Value::Object(picker)) => {
-            let rows = match picker.get("options") {
-                Some(Value::Array(options)) => options
-                    .iter()
-                    .filter_map(|option| {
-                        let option = option.as_object()?;
-                        Some(PickerRow {
-                            model: option.get("model")?.as_str()?.to_string(),
-                            label: option
-                                .get("label")
-                                .and_then(Value::as_str)
-                                .map(str::to_string),
-                        })
-                    })
-                    .collect(),
-                _ => Vec::new(),
-            };
-            let replace = picker.get("replaceBuiltInOptions") == Some(&Value::Bool(true));
-            Some((rows, replace))
-        }
-        _ => None,
-    };
+    let model_picker = object.get("modelPicker").and_then(|picker| {
+        let rows = picker
+            .get("options")?
+            .as_array()?
+            .iter()
+            .map(|option| {
+                Some(PickerRow {
+                    model: option.get("model")?.as_str()?.to_string(),
+                    label: match option.get("label") {
+                        Some(label) => Some(label.as_str()?.to_string()),
+                        None => None,
+                    },
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let replace = match picker.get("replaceBuiltInOptions") {
+            Some(value) => value.as_bool()?,
+            None => false,
+        };
+        Some((rows, replace))
+    });
     let available_models = match object.get("availableModels") {
         Some(Value::Array(models)) => models
             .iter()
@@ -219,12 +217,20 @@ fn models_endpoint(base: &str) -> Result<String, GatewayFailure> {
 }
 
 /// A model the gateway lists.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all(serialize = "camelCase"))]
 pub struct GatewayModel {
     pub id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present_name",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub display_name: Option<String>,
+}
+
+fn present_name<'de, D: Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(input).map(Some)
 }
 
 /// Why the gateway's models could not be had (session-workspace::US-004/AC-10); the window words it.
@@ -286,29 +292,48 @@ fn is_header_name_byte(byte: u8) -> bool {
 
 /// The models of a gateway's answer: `data`'s objects with a text `id`; none when the answer is not a JSON object with
 /// a `data` array.
-pub fn models_from_body(body: &str) -> Option<Vec<GatewayModel>> {
-    let value: Value = serde_json::from_str(body).ok()?;
-    let data = value.as_object()?.get("data")?.as_array()?;
-    data.iter()
-        .map(|entry| {
-            let entry = entry.as_object()?;
-            Some(GatewayModel {
-                id: entry.get("id")?.as_str()?.to_string(),
-                display_name: match entry.get("display_name") {
-                    Some(value) => Some(value.as_str()?.to_string()),
-                    None => None,
-                },
-            })
-        })
-        .collect()
+pub fn models_from_body(body: impl Read) -> Option<Vec<GatewayModel>> {
+    #[derive(Deserialize)]
+    struct List {
+        data: Vec<JsonObject<GatewayModel>>,
+    }
+    let JsonObject(list): JsonObject<List> = serde_json::from_reader(body).ok()?;
+    Some(
+        list.data
+            .into_iter()
+            .map(|JsonObject(model)| model)
+            .collect(),
+    )
+}
+
+// Serde also decodes a struct from a positional array. The gateway protocol requires JSON objects.
+struct JsonObject<T>(T);
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for JsonObject<T> {
+    fn deserialize<D: Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        struct ObjectVisitor<T>(std::marker::PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for ObjectVisitor<T> {
+            type Value = JsonObject<T>;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a JSON object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                map: A,
+            ) -> Result<Self::Value, A::Error> {
+                T::deserialize(serde::de::value::MapAccessDeserializer::new(map)).map(JsonObject)
+            }
+        }
+        input.deserialize_map(ObjectVisitor(std::marker::PhantomData))
+    }
 }
 
 /// Requests the gateway's models, giving up `budget` from now. `environment` is
-/// `UserSettings::effective_environment`; a process it starts has it over the app's own.
+/// `UserSettings::effective_environment`. `helper_running` tells the card which deadline message applies.
 pub fn fetch_models(
     settings: &UserSettings,
     environment: &BTreeMap<String, String>,
     budget: Duration,
+    helper_running: impl Fn(bool),
 ) -> Result<Vec<GatewayModel>, GatewayFailure> {
     let deadline = Instant::now() + budget;
     let Some(base) = gateway_base_url(environment) else {
@@ -321,7 +346,12 @@ pub fn fetch_models(
     let missing_credential = variable(environment, "ANTHROPIC_AUTH_TOKEN").is_none()
         || variable(environment, "ANTHROPIC_API_KEY").is_none();
     let helper_output = match (&settings.api_key_helper, missing_credential) {
-        (Some(command), true) => Some(run_helper(command, environment, deadline)?),
+        (Some(command), true) => {
+            helper_running(true);
+            let output = run_helper(command, environment, deadline)?;
+            helper_running(false);
+            Some(output)
+        }
         _ => None,
     };
     let headers = request_headers(environment, helper_output.as_deref())?;
@@ -331,31 +361,43 @@ pub fn fetch_models(
     }
     let config = curl_config(&url, &headers, left);
     let mut command = Command::new(CURL);
-    command.args(["-q", "-K", "-"]).envs(environment);
-    let finished = match run(command, Some(config.into_bytes()), deadline + GRACE) {
+    command
+        .args(["-q", "-K", "-"])
+        .env_clear()
+        .envs(environment);
+    let finished = match run(
+        command,
+        Some(config.into_bytes()),
+        deadline + GRACE,
+        |stream| {
+            let mut reader = BufReader::new(stream);
+            let models = models_from_body(&mut reader);
+            // Drain an invalid body too, so curl can still report the HTTP status.
+            let _ = std::io::copy(&mut reader, &mut std::io::sink());
+            models
+        },
+    ) {
         Ok(finished) => finished,
         Err(RunError::TimedOut) => return Err(GatewayFailure::Timeout),
         Err(RunError::Spawn(text)) => return Err(GatewayFailure::Connect { text }),
     };
+    let stderr = String::from_utf8_lossy(&finished.stderr);
+    let (diagnostic, status) = stderr.rsplit_once(STATUS_MARK).unwrap_or((&stderr, ""));
     match finished.status.code() {
         Some(0) => {}
         Some(28) => return Err(GatewayFailure::Timeout),
         code => {
             return Err(GatewayFailure::Connect {
-                text: curl_error_text(&finished.stderr, code),
+                text: curl_error_text(diagnostic.as_bytes(), code),
             });
         }
     }
-    let stdout = String::from_utf8_lossy(&finished.stdout);
-    let Some((body, status)) = stdout.rsplit_once(STATUS_MARK) else {
-        return Err(GatewayFailure::NotList);
-    };
     match status.trim().parse::<u16>() {
         Ok(200) => {}
         Ok(status) => return Err(GatewayFailure::Status { status }),
         Err(_) => return Err(GatewayFailure::NotList),
     }
-    models_from_body(body).ok_or(GatewayFailure::NotList)
+    finished.stdout.ok_or(GatewayFailure::NotList)
 }
 
 /// Runs the settings' `apiKeyHelper` as `/bin/sh -c` would, and gives its output, trimmed.
@@ -366,8 +408,8 @@ fn run_helper(
 ) -> Result<String, GatewayFailure> {
     let helper = |text: String| GatewayFailure::Helper { text };
     let mut shell = Command::new("/bin/sh");
-    shell.args(["-c", command]).envs(environment);
-    let finished = match run(shell, None, deadline) {
+    shell.args(["-c", command]).env_clear().envs(environment);
+    let finished = match run(shell, None, deadline, read_text) {
         Ok(finished) => finished,
         Err(RunError::TimedOut) => return Err(helper("3 秒内没有结束".to_string())),
         Err(RunError::Spawn(text)) => return Err(helper(text)),
@@ -431,14 +473,20 @@ fn curl_config(url: &str, headers: &[(String, String)], time: Duration) -> Strin
     }
     config.push_str(&format!(
         "write-out = {}\n",
-        quoted(&format!("{STATUS_MARK}%{{http_code}}")).replace('\n', "\\n")
+        quoted(&format!("%{{stderr}}{STATUS_MARK}%{{http_code}}")).replace('\n', "\\n")
     ));
     config
 }
 
-struct Finished {
+fn read_text(stream: impl Read) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let _ = stream.take(OUTPUT_LIMIT).read_to_end(&mut bytes);
+    bytes
+}
+
+struct Finished<T> {
     status: ExitStatus,
-    stdout: Vec<u8>,
+    stdout: T,
     stderr: Vec<u8>,
 }
 
@@ -449,11 +497,12 @@ enum RunError {
 
 /// Runs `command` with `stdin` as its input, in a process group of its own, and gives its output, or stops it and what it
 /// started at `deadline`.
-fn run(
+fn run<T: Send + 'static>(
     mut command: Command,
     stdin: Option<Vec<u8>>,
     deadline: Instant,
-) -> Result<Finished, RunError> {
+    read_stdout: impl FnOnce(std::process::ChildStdout) -> T + Send + 'static,
+) -> Result<Finished<T>, RunError> {
     command
         .stdin(if stdin.is_some() {
             Stdio::piped()
@@ -478,32 +527,16 @@ fn run(
             let _ = pipe.write_all(&bytes);
         });
     }
-    let (sender, receiver) = mpsc::channel();
-    for (is_stdout, stream) in [
-        (
-            true,
-            child
-                .stdout
-                .take()
-                .map(|s| Box::new(s) as Box<dyn Read + Send>),
-        ),
-        (
-            false,
-            child
-                .stderr
-                .take()
-                .map(|s| Box::new(s) as Box<dyn Read + Send>),
-        ),
-    ] {
-        let Some(stream) = stream else { continue };
-        let sender = sender.clone();
-        thread::spawn(move || {
-            let mut bytes = Vec::new();
-            let _ = stream.take(OUTPUT_LIMIT).read_to_end(&mut bytes);
-            let _ = sender.send((is_stdout, bytes));
-        });
-    }
-    drop(sender);
+    let stdout = child.stdout.take().expect("stdout piped above");
+    let stderr = child.stderr.take().expect("stderr piped above");
+    let (out_tx, out_rx) = mpsc::channel();
+    let (err_tx, err_rx) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = out_tx.send(read_stdout(stdout));
+    });
+    thread::spawn(move || {
+        let _ = err_tx.send(read_text(stderr));
+    });
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -521,14 +554,13 @@ fn run(
     };
     // Whatever the child left running would keep the pipes open.
     stop_group();
-    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-    for _ in 0..2 {
-        match receiver.recv_timeout(Duration::from_secs(1)) {
-            Ok((true, bytes)) => stdout = bytes,
-            Ok((false, bytes)) => stderr = bytes,
-            Err(_) => break,
-        }
-    }
+    let left = || deadline.saturating_duration_since(Instant::now());
+    let stdout = out_rx
+        .recv_timeout(left())
+        .map_err(|_| RunError::TimedOut)?;
+    let stderr = err_rx
+        .recv_timeout(left())
+        .map_err(|_| RunError::TimedOut)?;
     Ok(Finished {
         status,
         stdout,

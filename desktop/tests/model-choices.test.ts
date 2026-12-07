@@ -18,7 +18,7 @@ const magpie: GatewayModel[] = [
   { id: "grok/grok-4", displayName: "Grok 4" },
   { id: "claude/claude-haiku-4-5", displayName: "Claude Haiku 4.5" },
   { id: "plain-model" },
-  { id: "gemini/gemini-2.5-pro" },
+  { id: "gemini/gemini-2.5-pro", displayName: "gemini/gemini-2.5-pro" },
 ];
 const headings = (groups: { heading: string }[]) => groups.map((group) => group.heading);
 
@@ -59,12 +59,12 @@ describe("the model choices", () => {
       options: [
         { value: "my-model", label: "My model", detail: "my-model" },
         { value: "row-a", label: "Row A", detail: "row-a" },
-        { value: "row-b", label: "row-b" },
+        { value: "row-b", label: "row-b", detail: "row-b" },
       ],
     });
     expect(modelChoices("opus", { ...bare, customOption: { model: "my-model" } }).groups[1]).toEqual({
       heading: "设置中的模型",
-      options: [{ value: "my-model", label: "my-model" }],
+      options: [{ value: "my-model", label: "my-model", detail: "my-model" }],
     });
   });
 
@@ -80,7 +80,7 @@ describe("the model choices", () => {
         ],
       },
       { heading: "grok", options: [{ value: "grok/grok-4", label: "Grok 4", detail: "grok/grok-4" }] },
-      { heading: "gemini", options: [{ value: "gemini/gemini-2.5-pro", label: "gemini/gemini-2.5-pro" }] },
+      { heading: "gemini", options: [{ value: "gemini/gemini-2.5-pro", label: "gemini/gemini-2.5-pro", detail: "gemini/gemini-2.5-pro" }] },
       { heading: "其他", options: [{ value: "plain-model", label: "plain-model" }] },
     ]);
     expect(gatewayOffered).toBe(5);
@@ -93,7 +93,7 @@ describe("the model choices", () => {
       [{ id: "claude/claude-opus-4-5", displayName: "Claude Opus 4.5" }],
     );
     expect(headings(groups)).toEqual(["别名", "设置中的模型"]);
-    expect(groups[1]!.options).toEqual([{ value: "claude/claude-opus-4-5", label: "claude/claude-opus-4-5" }]);
+    expect(groups[1]!.options).toEqual([{ value: "claude/claude-opus-4-5", label: "claude/claude-opus-4-5", detail: "claude/claude-opus-4-5" }]);
     expect(groups[0]!.options.find((option) => option.value === "opus")?.label).toBe("Opus");
   });
 

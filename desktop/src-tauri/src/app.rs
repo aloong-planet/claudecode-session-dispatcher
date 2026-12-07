@@ -47,16 +47,19 @@ struct Tools {
     group_command: Option<GroupCommand>,
 }
 
+struct ToolCheck {
+    tools: Option<Arc<Tools>>,
+    missing: Vec<Tool>,
+    environment: LoginEnvironment,
+}
+
 pub struct AppState {
     /// The app's copy of the plugin.
     plugin_dir: PathBuf,
     /// The tmux socket of the app's server.
     socket: String,
-    /// The tools the latest check found, while it found tmux.
-    tools: Mutex<Option<Arc<Tools>>>,
-    /// The environment of the owner's login shell as the latest check read it, for the model choices
-    /// (session-workspace::US-004/AC-10); none before the first check.
-    login_environment: Mutex<Option<LoginEnvironment>>,
+    /// Tools and login environment from the same check, including checks that found no tmux.
+    tool_check: Mutex<Option<ToolCheck>>,
     terminal: Mutex<Option<Terminal>>,
     /// `~/.claude-session-pool/workspace.json`.
     saved: Arc<WorkspaceFile>,
@@ -78,8 +81,7 @@ impl AppState {
         Ok(AppState {
             plugin_dir,
             socket,
-            tools: Mutex::new(None),
-            login_environment: Mutex::new(None),
+            tool_check: Mutex::new(None),
             terminal: Mutex::new(None),
             saved: Arc::new(WorkspaceFile::new(&home.join(".claude-session-pool"))),
             worker_settings: Mutex::new(WorkerSettingsFile::new(
@@ -101,19 +103,22 @@ impl AppState {
     /// What `part` takes from the tools the latest check found, checking again first while it takes nothing, as when a
     /// command comes before the window's own check or a tool it needs was missing. Errs naming the tools still missing.
     fn tools<T>(&self, part: impl Fn(&Arc<Tools>) -> Option<T>) -> Result<T, String> {
-        let mut held = self.tools.lock().map_err(|error| error.to_string())?;
-        if let Some(taken) = held.as_ref().and_then(&part) {
-            return Ok(taken);
+        self.checked(false, |check| check.tools.as_ref().and_then(&part))
+    }
+
+    fn checked<T>(
+        &self,
+        refresh: bool,
+        take: impl Fn(&ToolCheck) -> Option<T>,
+    ) -> Result<T, String> {
+        let mut held = self.tool_check.lock().map_err(|error| error.to_string())?;
+        if !refresh && let Some(value) = held.as_ref().and_then(&take) {
+            return Ok(value);
         }
-        let missing = find_tools(
-            &self.plugin_dir,
-            &self.socket,
-            &self.saved,
-            &self.login_environment,
-            &mut held,
-        )?;
-        held.as_ref().and_then(&part).ok_or_else(|| {
-            let programs: Vec<&str> = missing.iter().map(|tool| tool.program()).collect();
+        *held = None;
+        let check = held.insert(find_tools(&self.plugin_dir, &self.socket, &self.saved)?);
+        take(check).ok_or_else(|| {
+            let programs: Vec<&str> = check.missing.iter().map(|tool| tool.program()).collect();
             format!("找不到 {}", programs.join("、"))
         })
     }
@@ -149,23 +154,18 @@ pub fn socket() -> Result<String, String> {
     Ok(SOCKET.to_string())
 }
 
-/// Looks for every tool the workspace needs on the owner's Mac (session-workspace::US-001/AC-02): `held` keeps those
-/// found while tmux is among them, and holds none without it. Returns the tools missing.
+/// Looks for every tool the workspace needs on the owner's Mac (session-workspace::US-001/AC-02), using one login environment.
 fn find_tools(
     plugin_dir: &Path,
     socket: &str,
     saved: &Arc<WorkspaceFile>,
-    environment: &Mutex<Option<LoginEnvironment>>,
-    held: &mut Option<Arc<Tools>>,
-) -> Result<Vec<Tool>, String> {
-    *held = None;
+) -> Result<ToolCheck, String> {
     let process_path = std::env::var_os("PATH").unwrap_or_default();
     let (path, login_environment) = SearchPath::discover_with_environment(
         &login_shell(),
         &process_path,
         Duration::from_secs(10),
     );
-    *environment.lock().map_err(|error| error.to_string())? = Some(login_environment);
     let found = Found::search(&path, Path::new(GIT_STAND_IN), developer_dir().as_deref());
     let missing = found.missing();
     let Found {
@@ -175,7 +175,11 @@ fn find_tools(
         git,
     } = found;
     let Some(tmux) = tmux else {
-        return Ok(missing);
+        return Ok(ToolCheck {
+            tools: None,
+            missing,
+            environment: login_environment,
+        });
     };
     let tmux = Tmux::new(tmux, socket.to_string(), path.as_os_str().to_os_string());
     let home = std::env::home_dir().ok_or("the home folder is unknown")?;
@@ -197,7 +201,7 @@ fn find_tools(
         ))),
         _ => None,
     };
-    *held = Some(Arc::new(Tools {
+    let tools = Some(Arc::new(Tools {
         tmux,
         claude,
         workspace,
@@ -205,7 +209,11 @@ fn find_tools(
         pool_state: home.join(".claude-session-pool"),
         group_command,
     }));
-    Ok(missing)
+    Ok(ToolCheck {
+        tools,
+        missing,
+        environment: login_environment,
+    })
 }
 
 /// The owner's login shell as the user database records it; an app launched from Finder may have no SHELL.
@@ -230,15 +238,11 @@ fn login_shell() -> PathBuf {
 /// Looks for the tools the workspace needs, as the window does when it opens and when the owner chooses Recheck
 /// (session-workspace::US-001/AC-02): each tool, in the order the creation card lists them, with whether it was found.
 #[tauri::command(async)]
-pub fn check_tools(state: State<'_, AppState>) -> Result<Vec<ToolState>, String> {
-    let mut held = state.tools.lock().map_err(|error| error.to_string())?;
-    let missing = find_tools(
-        &state.plugin_dir,
-        &state.socket,
-        &state.saved,
-        &state.login_environment,
-        &mut held,
-    )?;
+pub fn check_tools(
+    state: State<'_, AppState>,
+    refresh: Option<bool>,
+) -> Result<Vec<ToolState>, String> {
+    let missing = state.checked(refresh.unwrap_or(true), |check| Some(check.missing.clone()))?;
     Ok(Tool::ALL
         .into_iter()
         .map(|tool| ToolState {
@@ -593,29 +597,7 @@ fn user_settings() -> model_sources::UserSettings {
 impl AppState {
     /// The login shell's environment as the latest tools check read it; reads it first when no check has.
     fn login_environment(&self) -> Result<LoginEnvironment, String> {
-        if let Some(read) = self
-            .login_environment
-            .lock()
-            .map_err(|error| error.to_string())?
-            .clone()
-        {
-            return Ok(read);
-        }
-        let mut held = self.tools.lock().map_err(|error| error.to_string())?;
-        find_tools(
-            &self.plugin_dir,
-            &self.socket,
-            &self.saved,
-            &self.login_environment,
-            &mut held,
-        )?;
-        drop(held);
-        Ok(self
-            .login_environment
-            .lock()
-            .map_err(|error| error.to_string())?
-            .clone()
-            .unwrap_or_default())
+        self.checked(false, |check| Some(check.environment.clone()))
     }
 }
 
@@ -633,6 +615,7 @@ pub fn model_settings(state: State<'_, AppState>) -> Result<ModelSettings, Strin
 pub fn gateway_models(
     state: State<'_, AppState>,
     budget_ms: u64,
+    helper_running: tauri::ipc::Channel<bool>,
 ) -> Result<Vec<GatewayModel>, GatewayFailure> {
     let started = std::time::Instant::now();
     let settings = user_settings();
@@ -641,5 +624,7 @@ pub fn gateway_models(
         .map_err(|text| GatewayFailure::Connect { text })?;
     let environment = settings.effective_environment(&login);
     let budget = Duration::from_millis(budget_ms).saturating_sub(started.elapsed());
-    model_sources::fetch_models(&settings, &environment, budget)
+    model_sources::fetch_models(&settings, &environment, budget, |running| {
+        let _ = helper_running.send(running);
+    })
 }

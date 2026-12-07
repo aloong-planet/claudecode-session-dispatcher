@@ -15,9 +15,21 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use session_workspace::model_sources::{
-    GatewayFailure, GatewayModel, PickerRow, UserSettings, fetch_models, gateway_base_url,
-    model_settings, models_from_body, read_user_settings, request_headers,
+    self, GatewayFailure, GatewayModel, PickerRow, UserSettings, gateway_base_url, model_settings,
+    read_user_settings, request_headers,
 };
+
+fn fetch_models(
+    settings: &UserSettings,
+    env: &BTreeMap<String, String>,
+    budget: Duration,
+) -> Result<Vec<GatewayModel>, GatewayFailure> {
+    model_sources::fetch_models(settings, env, budget, |_| {})
+}
+
+fn models_from_body(body: &str) -> Option<Vec<GatewayModel>> {
+    model_sources::models_from_body(body.as_bytes())
+}
 
 fn env(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
     pairs
@@ -118,17 +130,25 @@ fn a_setting_of_another_form_is_absent_and_so_is_each_setting_of_a_file_that_is_
     assert_eq!(settings, UserSettings::default());
     assert_eq!(read(r#"{"apiKeyHelper": "  "}"#).api_key_helper, None);
 
-    // Inside a modelPicker object: options that is not an array gives no rows, a row without a text model is left out,
-    // and a replaceBuiltInOptions that is not the boolean true is false.
+    // A malformed picker cannot replace the built-in options.
     assert_eq!(
         read(r#"{"modelPicker": {"options": "x", "replaceBuiltInOptions": "true"}}"#).model_picker,
-        Some((vec![], false))
+        None
     );
     assert_eq!(
-        read(r#"{"modelPicker": {"options": [{"label": "No model"}, {"model": 5}, "x", {"model": "ok", "label": 7}], "replaceBuiltInOptions": true}}"#)
-            .model_picker,
-        Some((vec![row("ok", None)], true))
+        read(r#"{"modelPicker":{"replaceBuiltInOptions":true}}"#).model_picker,
+        None
     );
+    for invalid in [
+        r#"{"options":[{"model":"ok"},{}],"replaceBuiltInOptions":true}"#,
+        r#"{"options":[{"model":"ok","label":7}],"replaceBuiltInOptions":true}"#,
+        r#"{"options":[],"replaceBuiltInOptions":"true"}"#,
+    ] {
+        assert_eq!(
+            read(&format!(r#"{{"modelPicker":{invalid}}}"#)).model_picker,
+            None
+        );
+    }
     // An empty availableModels is a list that was set.
     assert_eq!(
         read(r#"{"availableModels": []}"#).available_models,
@@ -510,14 +530,25 @@ fn the_gateway_is_asked_for_its_models_with_the_headers_the_spec_names_and_its_l
 
 // session-workspace::US-004/AC-10: no token, no key and no helper send no credential
 #[test]
-fn a_gateway_without_credentials_gets_none() {
-    let stub = serve(reply("200 OK", magpie_list()));
-    fetch_models(
+fn an_anonymous_gateway_gets_no_credentials_and_can_return_models_after_large_metadata() {
+    let body = format!(
+        r#"{{"metadata":"{}","data":[{{"id":"sample/one"}}]}}"#,
+        "x".repeat(4 * 1024 * 1024)
+    );
+    let stub = serve(reply("200 OK", body));
+    let models = fetch_models(
         &UserSettings::default(),
         &gateway_env(&stub.base, &[]),
         BUDGET,
     )
     .unwrap();
+    assert_eq!(
+        models,
+        vec![GatewayModel {
+            id: "sample/one".into(),
+            display_name: None
+        }]
+    );
     let request = stub
         .requests
         .recv_timeout(Duration::from_secs(5))
@@ -635,8 +666,11 @@ fn a_token_with_a_quote_and_a_backslash_is_sent_unchanged() {
 #[test]
 fn the_helper_runs_with_the_environment_and_its_output_is_the_token_and_the_key() {
     let stub = serve(reply("200 OK", magpie_list()));
-    let settings =
-        read(r#"{"apiKeyHelper": "echo \"$HELPER_PREFIX-token\"; echo ignored-noise >&2"}"#);
+    // Cargo sets this variable in the test process. It is absent from the effective login environment.
+    assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
+    let settings = read(
+        r#"{"apiKeyHelper": "test -z \"${CARGO_MANIFEST_DIR+x}\" || exit 7; echo \"$HELPER_PREFIX-token\"; echo ignored-noise >&2"}"#,
+    );
     let environment = gateway_env(&stub.base, &[("HELPER_PREFIX", "from-env")]);
 
     fetch_models(&settings, &environment, BUDGET).unwrap();

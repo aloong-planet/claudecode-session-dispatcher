@@ -1,7 +1,7 @@
 // The Rust side of the app, as the window reaches it: its commands, the macOS folder picker and the terminal's
 // output. The names and argument shapes here are the contract with `src-tauri/src/app.rs`.
 
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 
@@ -156,8 +156,8 @@ export type GatewayFailure =
   | { kind: "notList" };
 
 /** Looks for the tools the workspace needs; resolves to each one, in the order the creation card lists them. */
-export function checkTools(): Promise<ToolState[]> {
-  return invoke<ToolState[]>("check_tools");
+export function checkTools(refresh = true): Promise<ToolState[]> {
+  return invoke<ToolState[]>("check_tools", { refresh });
 }
 
 export function workspaceSnapshot(): Promise<Snapshot> {
@@ -217,8 +217,9 @@ export function modelSettings(): Promise<ModelSettings> {
 }
 
 /** The model gateway's models, given up `budgetMs` from now; rejects with the `GatewayFailure`. */
-export function gatewayModels(budgetMs: number): Promise<GatewayModel[]> {
-  return invoke<GatewayModel[]>("gateway_models", { budgetMs });
+export function gatewayModels(budgetMs: number, onHelperRunning: (running: boolean) => void): Promise<GatewayModel[]> {
+  const helperRunning = new Channel<boolean>(onHelperRunning);
+  return invoke<GatewayModel[]>("gateway_models", { budgetMs, helperRunning });
 }
 
 export function workerSettings(): Promise<SettingsFile> {

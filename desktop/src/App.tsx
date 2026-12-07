@@ -110,7 +110,7 @@ export function App() {
   const recheck = useCallback(() => checkTools().then(setTools), []);
 
   useEffect(() => {
-    checkTools().then(setTools, (error: unknown) => console.error("Checking the tools failed:", error));
+    checkTools(false).then(setTools, (error: unknown) => console.error("Checking the tools failed:", error));
   }, []);
 
   useEffect(() => {
@@ -858,7 +858,8 @@ function SettingsCard({ onLeave }: { onLeave: () => void }) {
     let current = true;
     const deadline = performance.now() + GATEWAY_BUDGET_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const timedOut = () => setGatewayState({ kind: "failed", failure: { kind: "timeout" } });
+    let helperRunning = false;
+    const timedOut = () => setGatewayState({ kind: "failed", failure: helperRunning ? { kind: "helper", text: "3 秒内没有结束" } : { kind: "timeout" } });
     workerSettings().then(
       (read) => {
         if (!current) return;
@@ -894,7 +895,7 @@ function SettingsCard({ onLeave }: { onLeave: () => void }) {
           timedOut();
           return false;
         };
-        gatewayModels(remaining).then(
+        gatewayModels(remaining, (running) => { helperRunning = running; }).then(
           (models) => {
             if (!canApply()) return;
             setGateway(models);

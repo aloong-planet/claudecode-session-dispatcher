@@ -122,7 +122,10 @@ fn the_login_shell_environment_is_read_whole_past_a_greeting_and_a_value_with_a_
 fn a_login_shell_that_fails_or_never_finishes_gives_no_environment() {
     let dir = tempfile::tempdir().unwrap();
     let failing = dir.path().join("failing-login-shell");
-    write_executable(&failing, "#!/bin/sh\nexit 1\n");
+    write_executable(
+        &failing,
+        "#!/bin/sh\nfor arg; do command=$arg; done\n/bin/sh -c \"$command\"\nexit 19\n",
+    );
     let hanging = dir.path().join("hanging-login-shell");
     write_executable(&hanging, "#!/bin/sh\nsleep 30\n");
 
