@@ -1,0 +1,350 @@
+/**
+ * The task board's rules (docs/specs/task-board.md) on a real SQLite file in a temporary directory: the board's own
+ * operations, the file and the lock. That the tools reach them is covered in `mcp.test.ts`.
+ */
+import { spawn } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, describe, expect, it } from "vitest";
+import { LOCK_WAIT_MS, TaskBoard, boardPath } from "../src/board.ts";
+import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
+
+afterEach(cleanUpTemporaryDirectories);
+
+function setUp(dispatcher?: string) {
+  const root = temporaryDirectory();
+  const directory = join(root, "project");
+  const path = boardPath(join(root, "state"), directory, dispatcher);
+  const board = new TaskBoard(path, directory, dispatcher);
+  const refusal = (action: () => unknown): string => {
+    try {
+      action();
+    } catch (error) {
+      return (error as Error).message;
+    }
+    throw new Error("the operation was not refused");
+  };
+  /** The tasks as the file holds them, read by another connection. */
+  const rows = (sql = "SELECT number, status FROM tasks ORDER BY number") => {
+    const db = new DatabaseSync(path, { readOnly: true });
+    try {
+      return db.prepare(sql).all().map((row) => ({ ...row }));
+    } finally {
+      db.close();
+    }
+  };
+  const statuses = () => rows().map((row) => `${String(row.number)}:${String(row.status)}`);
+  return { board, path, directory, refusal, rows, statuses, root };
+}
+
+describe("task_create", () => {
+  // task-board::US-001/AC-01
+  it("numbers tasks from 1 and makes a task ready unless one of its dependencies is not completed", () => {
+    const { board, statuses } = setUp();
+
+    expect(board.create({ title: "No dependency" })).toBe("Task #1 was added, ready.");
+    expect(board.create({ title: "On an uncompleted one", dependsOn: [1] })).toBe("Task #2 was added, pending.");
+    board.setStatus({ task: 1, status: "completed" });
+    expect(board.create({ title: "On a completed one", dependsOn: [1] })).toBe("Task #3 was added, ready.");
+    expect(board.create({ title: "On both", dependsOn: [1, 2, 1] })).toBe("Task #4 was added, pending.");
+
+    expect(statuses()).toEqual(["1:completed", "2:ready", "3:ready", "4:pending"]);
+  });
+
+  // task-board::US-001/AC-01: one more than the highest number the board has ever given
+  it("never gives a number twice, also after refused creates", () => {
+    const { board, refusal } = setUp();
+    board.create({ title: "one" });
+    refusal(() => board.create({ title: "", dependsOn: [] }));
+    refusal(() => board.create({ title: "bad", dependsOn: [7] }));
+
+    expect(board.create({ title: "two" })).toBe("Task #2 was added, ready.");
+  });
+
+  // task-board::US-001/AC-02
+  it.each([
+    { what: "an empty title", args: { title: "" }, reason: "The title is empty" },
+    { what: "a title of white space", args: { title: "  \n" }, reason: "The title is empty" },
+    { what: "a dependency that names no task", args: { title: "x", dependsOn: [1, 5] }, reason: "#5 is not on the board" },
+    { what: "a tier outside the three", args: { title: "x", tier: "heavy" }, reason: '"heavy" is not a risk tier' },
+  ])("refuses $what and adds nothing", ({ args, reason }) => {
+    const { board, refusal, statuses } = setUp();
+    board.create({ title: "existing" });
+    const before = board.list();
+
+    expect(refusal(() => board.create(args))).toContain(reason);
+
+    expect(board.list()).toBe(before);
+    expect(statuses()).toEqual(["1:ready"]);
+  });
+
+  // task-board::REQ-001
+  it("creates the board file at the pool's path with the first create, not with a listing", () => {
+    const { board, path, rows, root } = setUp();
+
+    expect(board.list()).toBe("The board has no tasks.");
+    expect(() => readFileSync(path)).toThrow(/ENOENT/);
+    board.create({ title: "first" });
+
+    expect(rows("SELECT directory, dispatcher, next_number FROM board")).toEqual([{ directory: join(root, "project"), dispatcher: null, next_number: 2 }]);
+    expect(rows("PRAGMA user_version")).toEqual([{ user_version: 1 }]);
+    expect(rows("PRAGMA journal_mode")).toEqual([{ journal_mode: "wal" }]);
+  });
+
+  // task-board, "Board file"
+  it("keeps the board of a dispatcher the desktop app started under group-boards, and the start-up command's under pool-boards", () => {
+    const { path: app } = setUp("atlas.d1");
+    const { path: startUp } = setUp();
+
+    expect(app).toMatch(/\/group-boards\/[0-9a-f]{16}\.sqlite$/);
+    expect(startUp).toMatch(/\/pool-boards\/[0-9a-f]{16}\.sqlite$/);
+  });
+});
+
+describe("task_update", () => {
+  // task-board::US-001/AC-03
+  it("changes the title, the description and the tier, and removes the description and the tier", () => {
+    const { board } = setUp();
+    board.create({ title: "Old", description: "why", tier: "core" });
+
+    board.update({ task: 1, title: "New", description: "different", tier: "light" });
+    expect(board.list()).toBe("#1 New\n  status: ready\n  tier: light\n  description: different");
+    board.update({ task: 1, description: "", tier: "none" });
+
+    expect(board.list()).toBe("#1 New\n  status: ready");
+  });
+
+  // task-board::US-001/AC-03
+  it("makes a pending or ready task pending or ready again after a change of dependencies, and leaves a task in another status", () => {
+    const { board, statuses } = setUp();
+    board.create({ title: "a" });
+    board.create({ title: "b", dependsOn: [1] });
+    board.create({ title: "c" });
+    board.create({ title: "d" });
+    board.setStatus({ task: 4, status: "failed" });
+
+    board.update({ task: 2, dependsOn: [] });
+    board.update({ task: 3, dependsOn: [1] });
+    board.update({ task: 4, dependsOn: [1] });
+
+    expect(statuses()).toEqual(["1:ready", "2:ready", "3:pending", "4:failed"]);
+  });
+
+  // task-board::US-001/AC-03
+  it.each([
+    { what: "a dependency on itself", task: 1, dependsOn: [1], reason: "#1 cannot depend on itself" },
+    { what: "a direct cycle", task: 1, dependsOn: [2], reason: "#2 already depends on #1" },
+    { what: "an indirect cycle", task: 1, dependsOn: [3], reason: "#3 already depends on #1" },
+    { what: "a task that is not on the board", task: 1, dependsOn: [8], reason: "#8 is not on the board" },
+    { what: "a task that is not on the board as the one to change", task: 9, dependsOn: [], reason: "#9 is not on the board" },
+  ])("refuses $what and changes nothing", ({ task, dependsOn, reason }) => {
+    const { board, refusal } = setUp();
+    board.create({ title: "one" });
+    board.create({ title: "two", dependsOn: [1] });
+    board.create({ title: "three", dependsOn: [2] });
+    const before = board.list();
+
+    expect(refusal(() => board.update({ task, dependsOn }))).toContain(reason);
+
+    expect(board.list()).toBe(before);
+  });
+
+  it("refuses an update that gives nothing to change, an empty title and a tier outside the three, and changes nothing", () => {
+    const { board, refusal } = setUp();
+    board.create({ title: "one" });
+    const before = board.list();
+
+    expect(refusal(() => board.update({ task: 1 }))).toContain("at least one");
+    expect(refusal(() => board.update({ task: 1, title: " " }))).toContain("The title is empty");
+    expect(refusal(() => board.update({ task: 1, title: "kept?", tier: "huge" }))).toContain("not a risk tier");
+
+    expect(board.list()).toBe(before);
+  });
+});
+
+describe("board", () => {
+  // task-board::US-001/AC-04
+  it("lists every task in number order with the fields this server writes", () => {
+    const { board } = setUp();
+    board.create({ title: "Alpha", description: "line one\nline two", tier: "standard" });
+    board.create({ title: "Beta", dependsOn: [1] });
+    board.create({ title: "Gamma", dependsOn: [2, 1], tier: "core" });
+    board.update({ task: 2, title: "Beta!" });
+
+    expect(board.list()).toBe(
+      [
+        "#1 Alpha\n  status: ready\n  tier: standard\n  description: line one\n    line two",
+        "#2 Beta!\n  status: pending\n  depends on: #1",
+        "#3 Gamma\n  status: pending\n  tier: core\n  depends on: #1, #2",
+      ].join("\n\n"),
+    );
+  });
+});
+
+describe("task_status", () => {
+  // task-board::US-004/AC-01
+  it("sets completed and failed, and sets ready only where every dependency is completed", () => {
+    const { board, statuses } = setUp();
+    board.create({ title: "a" });
+    board.create({ title: "b", dependsOn: [1] });
+
+    expect(board.setStatus({ task: 2, status: "ready" })).toBe("Task #2 is now pending.");
+    expect(board.setStatus({ task: 1, status: "failed" })).toBe("Task #1 is now failed.");
+    expect(board.setStatus({ task: 1, status: "completed" })).toBe("Task #1 is now completed. #2 is ready.");
+
+    expect(statuses()).toEqual(["1:completed", "2:ready"]);
+  });
+
+  it("refuses a status it does not set and a task that is not on the board, and changes nothing", () => {
+    const { board, refusal, statuses } = setUp();
+    expect(refusal(() => board.setStatus({ task: 1, status: "completed" }))).toContain("#1 is not on the board");
+    board.create({ title: "a" });
+
+    expect(refusal(() => board.setStatus({ task: 1, status: "gated" }))).toContain("use completed, failed or ready");
+    expect(refusal(() => board.setStatus({ task: 2, status: "completed" }))).toContain("#2 is not on the board");
+
+    expect(statuses()).toEqual(["1:ready"]);
+  });
+
+  // task-board::US-004/AC-02
+  it("makes the pending dependents of a completed task ready only when all their dependencies are completed", () => {
+    const { board, statuses } = setUp();
+    board.create({ title: "a" });
+    board.create({ title: "b" });
+    board.create({ title: "needs a" , dependsOn: [1] });
+    board.create({ title: "needs a and b", dependsOn: [1, 2] });
+    board.create({ title: "unrelated", dependsOn: [2] });
+
+    board.setStatus({ task: 1, status: "completed" });
+
+    expect(statuses()).toEqual(["1:completed", "2:ready", "3:ready", "4:pending", "5:pending"]);
+    board.setStatus({ task: 2, status: "completed" });
+    expect(statuses()).toEqual(["1:completed", "2:completed", "3:ready", "4:ready", "5:ready"]);
+  });
+
+  // task-board::US-004/AC-03
+  it.each(["ready", "failed"])("sends the ready dependents of a completed task back to pending when it is set %s, and leaves the others", (status) => {
+    const { board, statuses, path } = setUp();
+    board.create({ title: "base" });
+    board.setStatus({ task: 1, status: "completed" });
+    for (const title of ["ready", "completed", "dispatched", "failed"]) board.create({ title, dependsOn: [1] });
+    board.setStatus({ task: 3, status: "completed" });
+    board.setStatus({ task: 5, status: "failed" });
+    board.create({ title: "pending on the failed one", dependsOn: [1, 5] });
+    // A dispatch is made by a later part of the board; here the task is put in that status by hand.
+    const db = new DatabaseSync(path);
+    db.exec("UPDATE tasks SET status = 'dispatched' WHERE number = 4");
+    db.close();
+
+    board.setStatus({ task: 1, status });
+
+    expect(statuses()).toEqual(["1:" + (status === "ready" ? "ready" : "failed"), "2:pending", "3:completed", "4:dispatched", "5:failed", "6:pending"]);
+  });
+});
+
+describe("the board file", () => {
+  // task-board, "Failure modes and boundaries": a file that cannot be used is refused, named and left as it was
+  it.each([
+    { what: "is not a SQLite database", prepare: (path: string) => writeFileSync(path, "this is not a database, but it is more than a header ".repeat(40)), reason: "cannot be used" },
+    {
+      what: "carries another user_version",
+      prepare: (path: string, board: TaskBoard) => {
+        board.create({ title: "x" });
+        const db = new DatabaseSync(path);
+        db.exec("PRAGMA user_version = 2");
+        db.close();
+      },
+      reason: "its user_version is 2",
+    },
+    {
+      what: "belongs to another directory",
+      prepare: (path: string, board: TaskBoard) => {
+        board.create({ title: "x" });
+        const db = new DatabaseSync(path);
+        db.exec("UPDATE board SET directory = '/elsewhere'");
+        db.close();
+      },
+      reason: 'belongs to the directory "/elsewhere"',
+    },
+    {
+      what: "holds a task with a status outside the seven",
+      prepare: (path: string, board: TaskBoard) => {
+        board.create({ title: "x" });
+        const db = new DatabaseSync(path);
+        db.exec("PRAGMA ignore_check_constraints = ON; UPDATE tasks SET status = 'done'");
+        db.close();
+      },
+      reason: "a task in it is not in the expected form",
+    },
+  ])("refuses every tool, names the file and leaves it unchanged when it $what", ({ prepare, reason }) => {
+    const { board, path, refusal } = setUp();
+    mkdirSync(dirname(path), { recursive: true });
+    prepare(path, board);
+    const bytes = readFileSync(path);
+
+    const messages = [
+      refusal(() => board.create({ title: "y" })),
+      refusal(() => board.update({ task: 1, title: "y" })),
+      refusal(() => board.setStatus({ task: 1, status: "completed" })),
+      refusal(() => board.list()),
+    ];
+
+    for (const message of messages) {
+      expect(message).toContain(path);
+      expect(message).toContain(reason);
+      expect(message).toContain("left unchanged");
+    }
+    expect(readFileSync(path).equals(bytes)).toBe(true);
+  });
+});
+
+describe("writers at the same moment", { timeout: 60_000 }, () => {
+  // task-board::CON-001, task-board::REQ-005
+  it("keeps every task that several server processes create at the same moment, each with a number of its own", async () => {
+    const { board, path, directory, rows } = setUp();
+    board.create({ title: "so that the board exists" });
+    const writer = join(import.meta.dirname, "support", "board-writer.ts");
+    const results = await Promise.all(
+      [0, 1, 2, 3].map(
+        () =>
+          new Promise<{ numbers: number[]; refused: string[] }>((resolve, reject) => {
+            const child = spawn(process.execPath, [writer, path, directory, "15"], { stdio: ["ignore", "pipe", "inherit"] });
+            let out = "";
+            child.stdout.on("data", (chunk: Buffer) => (out += chunk.toString()));
+            child.on("error", reject);
+            child.on("close", (code) => (code === 0 ? resolve(JSON.parse(out) as { numbers: number[]; refused: string[] }) : reject(new Error(`writer exited ${code}`))));
+          }),
+      ),
+    );
+
+    const given = results.flatMap(({ numbers }) => numbers);
+    const refused = results.flatMap(({ refused: reasons }) => reasons);
+    const stored = rows("SELECT number FROM tasks ORDER BY number").map((row) => Number(row.number));
+    // Every create either got a number or an error that says why; none that got a number is lost, and no number was given twice.
+    expect(new Set(given).size).toBe(given.length);
+    expect(stored).toEqual([1, ...given].sort((a, b) => a - b));
+    expect(stored.length + refused.length).toBe(61);
+    for (const reason of refused) expect(reason).toContain("locked by another writer");
+  });
+
+  // task-board::REQ-005
+  it("refuses a change that waits 5 seconds for another writer's lock, with that reason, and changes nothing", () => {
+    const { board, path, refusal, statuses } = setUp();
+    board.create({ title: "held" });
+    const holder = new DatabaseSync(path);
+    holder.exec("BEGIN IMMEDIATE");
+    const start = Date.now();
+
+    const message = refusal(() => board.create({ title: "waits" }));
+    const waited = Date.now() - start;
+    holder.exec("ROLLBACK");
+    holder.close();
+
+    expect(message).toBe(`The task board ${path} was locked by another writer for 5 seconds. Nothing was changed.`);
+    expect(waited).toBeGreaterThanOrEqual(LOCK_WAIT_MS - 200);
+    expect(waited).toBeLessThan(LOCK_WAIT_MS + 3000);
+    expect(statuses()).toEqual(["1:ready"]);
+    expect(board.create({ title: "after" })).toBe("Task #2 was added, ready.");
+  });
+});

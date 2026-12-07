@@ -126,6 +126,7 @@ const EMPTY_ROSTER = "The roster has no slots.";
 /** Each tool the server offers a dispatcher session: the arguments its definition names, and those it requires. */
 const DEFINITIONS: Record<string, [names: string[], required: string[]]> = {
   adopt: [["name"], ["name"]],
+  board: [[], []],
   clear: [["name"], ["name"]],
   close: [["force", "name"], ["name"]],
   compact: [["name", "timeoutMinutes"], ["name"]],
@@ -136,6 +137,9 @@ const DEFINITIONS: Record<string, [names: string[], required: string[]]> = {
   release: [["name"], ["name"]],
   restore: [["model", "names", "permissionMode"], []],
   status: [[], []],
+  task_create: [["dependsOn", "description", "tier", "title"], ["title"]],
+  task_status: [["status", "task"], ["status", "task"]],
+  task_update: [["dependsOn", "description", "task", "tier", "title"], ["task"]],
 };
 
 /** The parts of a Messages API request that the checks read, as Claude Code 2.1.327 sends them. */

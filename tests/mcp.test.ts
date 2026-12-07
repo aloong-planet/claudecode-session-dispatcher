@@ -4,7 +4,7 @@
  * reach the operation and that its outcome comes back; the rules themselves are covered in
  * `claude-session-pool.test.ts` and `claude-session-pool-compact-self.test.ts`.
  */
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -71,12 +71,13 @@ async function connect({ dispatcher, app }: { dispatcher: boolean; app?: string 
 }
 
 describe("the MCP server", () => {
-  it("offers a dispatcher session the ten pool tools and compact_self", async () => {
+  // task-board::REQ-004/AC-01
+  it("offers a dispatcher session the ten pool tools, the task board tools task_create, task_update, task_status and board, and compact_self", async () => {
     const { toolNames, instructions } = await connect({ dispatcher: true });
     expect(instructions).toContain("mcp__plugin_cc-session-pool_pool__status");
     expect(instructions).toMatch(/report that pool status is unavailable/i);
 
-    expect(await toolNames()).toEqual(["adopt", "clear", "close", "compact", "compact_self", "init", "open", "recycle", "release", "restore", "status"]);
+    expect(await toolNames()).toEqual(["adopt", "board", "clear", "close", "compact", "compact_self", "init", "open", "recycle", "release", "restore", "status", "task_create", "task_status", "task_update"]);
   });
 
   // claude-session-pool::REQ-008/AC-01 to AC-04.
@@ -95,7 +96,7 @@ describe("the MCP server", () => {
   it("offers a dispatcher session the desktop app started assign in place of adopt", async () => {
     const { toolNames } = await connect({ dispatcher: true, app: "atlas.d1" });
 
-    expect(await toolNames()).toEqual(["assign", "clear", "close", "compact", "compact_self", "init", "open", "recycle", "release", "restore", "status"]);
+    expect(await toolNames()).toEqual(["assign", "board", "clear", "close", "compact", "compact_self", "init", "open", "recycle", "release", "restore", "status", "task_create", "task_status", "task_update"]);
   });
 
   // claude-session-pool::REQ-010/AC-04
@@ -137,7 +138,7 @@ describe("the MCP server", () => {
       placements.push({ name: tool.name, declaredDeferred, isDeferred: answer.isDeferred, breakPromptCache: answer.breakPromptCache === true });
     }
 
-    expect(placements.length).toBe(11);
+    expect(placements.length).toBe(15);
     expect(placements).toEqual(
       placements.map(({ name }) =>
         name === "compact_self"
@@ -145,6 +146,30 @@ describe("the MCP server", () => {
           : { name, declaredDeferred: true, isDeferred: false, breakPromptCache: true },
       ),
     );
+  });
+
+  // task-board::REQ-004/AC-01, task-board::REQ-005, task-board::REQ-001
+  it("runs the task board tools on the pool's board: a task_create is listed by board, and a refusal is an error that states its reason", async () => {
+    const { call, home } = await connect({ dispatcher: true });
+
+    const created = await call("task_create", { title: "First", tier: "core" });
+    const refused = await call("task_create", { title: "Second", dependsOn: [9] });
+    const listed = await call("board");
+
+    expect(created).toEqual({ isError: false, text: "Task #1 was added, ready." });
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toContain("#9 is not on the board");
+    expect(listed.isError).toBe(false);
+    expect(listed.text).toBe("#1 First\n  status: ready\n  tier: core");
+    expect(readdirSync(join(home, "rosters", "pool-boards"))).toHaveLength(1);
+  });
+
+  it("keeps the board of a dispatcher session the desktop app started apart, under group-boards", async () => {
+    const { call, home } = await connect({ dispatcher: true, app: "atlas.d1" });
+
+    await call("task_create", { title: "First" });
+
+    expect(readdirSync(join(home, "rosters", "group-boards"))).toHaveLength(1);
   });
 
   it("offers any other session compact_self alone, and answers a call to a pool tool with an error", async () => {

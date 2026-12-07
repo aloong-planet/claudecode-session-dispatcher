@@ -2,7 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { compactSelfDescription } from "../plugin/hooks/compaction-limit.ts";
 import { LIMITS, type Pool } from "./pool.ts";
-import type { Outcome } from "./report.ts";
+import { type Outcome, messageOf } from "./report.ts";
 import type { SelfCompaction } from "./self-compaction.ts";
 
 const name = z
@@ -219,6 +219,73 @@ function registerPoolTools(server: McpServer, pool: Pool): void {
     },
     async (args) => reply(await pool.release(args)),
   );
+  registerBoardTools(server, pool, placement);
+}
+
+const taskNumber = z.number().int().positive().describe("The task's number on the board.");
+
+/** task-board::REQ-004/AC-01: the tools with which a dispatcher session keeps its run's tasks on the pool's task board. */
+function registerBoardTools(server: McpServer, pool: Pool, placement: Record<string, unknown>): void {
+  const { board } = pool;
+  server.registerTool(
+    "task_create",
+    {
+      description:
+        "Add a task to the pool's task board and return its number. The task is pending while one of the tasks it depends on is not completed, and ready otherwise. A refusal adds nothing.",
+      _meta: placement,
+      inputSchema: {
+        title: z.string().describe("The task's title; not empty."),
+        description: z.string().optional().describe("What the task is."),
+        dependsOn: z.array(z.number().int().positive()).optional().describe("The numbers of the tasks this task depends on; each must be on the board."),
+        tier: z.string().optional().describe("The task's risk tier: light, standard or core."),
+      },
+    },
+    (args) => settle(() => board.create(args)),
+  );
+  server.registerTool(
+    "task_update",
+    {
+      description:
+        "Change a task's title, description, dependencies or tier; give at least one. An empty description removes the description, and the tier none removes the tier. A change of dependencies that names a task not on the board, or makes the task depend on itself directly or through other tasks, is refused and changes nothing. After a change of dependencies a pending or ready task is pending or ready as task_create decides; a task in another status keeps its status.",
+      _meta: placement,
+      inputSchema: {
+        task: taskNumber,
+        title: z.string().optional().describe("The new title; not empty."),
+        description: z.string().optional().describe("The new description; empty text removes it."),
+        dependsOn: z.array(z.number().int().positive()).optional().describe("The numbers of the tasks this task depends on from now on, in place of its present ones."),
+        tier: z.string().optional().describe("The new risk tier: light, standard or core; none removes it."),
+      },
+    },
+    (args) => settle(() => board.update(args)),
+  );
+  server.registerTool(
+    "task_status",
+    {
+      description:
+        "Set a task to completed, failed or ready. Ready gives pending instead while one of the task's dependencies is not completed. Completing a task makes the pending tasks that depend on it and have all their dependencies completed ready; reopening a completed task sends its ready dependents back to pending.",
+      _meta: placement,
+      inputSchema: { task: taskNumber, status: z.string().describe("completed, failed or ready.") },
+    },
+    (args) => settle(() => board.setStatus(args)),
+  );
+  server.registerTool(
+    "board",
+    {
+      description: "List every task on the pool's task board in number order, with its status, tier, dependencies and description.",
+      _meta: placement,
+      inputSchema: {},
+    },
+    () => settle(() => board.list()),
+  );
+}
+
+/** The outcome of a board operation, which returns its text or throws the reason it refused. */
+function settle(operation: () => string) {
+  try {
+    return reply({ ok: true, text: operation() });
+  } catch (error) {
+    return reply({ ok: false, text: messageOf(error) });
+  }
 }
 
 function reply(outcome: Outcome) {
