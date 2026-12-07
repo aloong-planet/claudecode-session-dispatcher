@@ -60,7 +60,7 @@ describe("the worker settings", () => {
     { typed: "a".repeat(129), checked: { refusal: "模型名只能用字母、数字和 . _ - [ ] / : @ +，最多 128 个字符。" } },
     { typed: "bad model", checked: { refusal: "模型名只能用字母、数字和 . _ - [ ] / : @ +，最多 128 个字符。" } },
     { typed: "magpie/claude-sonnet-4.5:beta@2+x", checked: { model: "magpie/claude-sonnet-4.5:beta@2+x" } },
-    { typed: "opus;touch x", checked: { refusal: "模型名只能用字母、数字和 . _ - [ ] / : @ +，最多 128 个字符。" } },
+    { typed: "opus;x", checked: { refusal: "模型名只能用字母、数字和 . _ - [ ] / : @ +，最多 128 个字符。" } },
     { typed: "opus$(id)", checked: { refusal: "模型名只能用字母、数字和 . _ - [ ] / : @ +，最多 128 个字符。" } },
   ])("take the typed model without the spaces around it, refused when it is empty or not allowed: %j", ({ typed, checked }) => {
     expect(checkModel(typed)).toEqual(checked);
