@@ -160,7 +160,7 @@ Applies to: the pools of dispatcher sessions the start-up command started; their
 Applies to: `init`, `open`, `adopt`, `assign`, `clear`, `compact`, `close`, `recycle`, `release`, `restore`.
 
 - claude-session-pool::CON-003/AC-01: A slot name must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`; any other name is refused before anything is run.
-- claude-session-pool::CON-003/AC-02: A `model` argument must match `^[A-Za-z0-9._\[\]-]{1,64}$`; any other value is refused before anything is run.
+- claude-session-pool::CON-003/AC-02: A `model` argument must match `^[A-Za-z0-9._\[\]/:@+-]{1,128}$`; any other value is refused before anything is run.
 - claude-session-pool::CON-003/AC-03: A `permissionMode` argument must be one of `auto`, `acceptEdits`, `default`, `plan` and `dontAsk`. Any other value, `bypassPermissions` included, is refused before anything is run.
 - claude-session-pool::CON-003/AC-04: A pool directory whose path contains spaces or quote characters is handled as that exact path.
 - claude-session-pool::CON-003/AC-07: An `effort` argument must be one of `auto`, `low`, `medium`, `high`, `xhigh` and `max`. Any other value is refused before anything is run.

@@ -209,10 +209,10 @@ fn not_allowed(values: &WorkerSettings) -> Option<(&'static str, String)> {
     None
 }
 
-/// `^[A-Za-z0-9._\[\]-]{1,64}$` (claude-session-pool::CON-003/AC-02).
+/// `^[A-Za-z0-9._\[\]/:@+-]{1,128}$` (claude-session-pool::CON-003/AC-02).
 fn model_allowed(model: &str) -> bool {
-    (1..=64).contains(&model.len())
+    (1..=128).contains(&model.len())
         && model
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"._[]-".contains(&byte))
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._[]/:@+-".contains(&byte))
 }
