@@ -246,13 +246,14 @@ export class TaskBoard {
   private inspect(db: DatabaseSync): void {
     const version = Number(db.prepare("PRAGMA user_version").get()!.user_version);
     if (version !== VERSION) throw this.unusable(`its user_version is ${version}, and this server reads version ${VERSION}`);
+    if (db.prepare("PRAGMA journal_mode").get()!.journal_mode !== "wal") throw this.unusable("it is not in WAL mode");
     const rows = db.prepare("SELECT directory, dispatcher, next_number FROM board").all();
     if (rows.length !== 1) throw this.unusable("it does not hold exactly one board row");
     const { directory, dispatcher } = rows[0]!;
     if (directory !== this.directory) throw this.unusable(`it belongs to the directory ${JSON.stringify(directory)}`);
     if ((dispatcher ?? undefined) !== this.dispatcher) throw this.unusable(`it belongs to the dispatcher session ${JSON.stringify(dispatcher)}`);
     // A row outside the forms of the file makes the whole file one that cannot be read.
-    this.tasks(db);
+    const taskNumbers = new Set(this.tasks(db).map((task) => task.number));
     const strays = Number(db.prepare("SELECT count(*) AS n FROM dependencies WHERE task NOT IN (SELECT number FROM tasks) OR depends_on NOT IN (SELECT number FROM tasks)").get()!.n);
     if (strays > 0) throw this.unusable("a dependency in it names a task that is not on the board");
     const highest = db.prepare("SELECT coalesce(max(number), 0) AS n FROM tasks").get()!.n;
@@ -261,7 +262,8 @@ export class TaskBoard {
     for (const row of db.prepare("SELECT created_at FROM tasks").iterate()) {
       if (!timestamp(row.created_at)) throw this.unusable("a creation time is not a UTC timestamp");
     }
-    for (const row of db.prepare("SELECT id,slot,dispatched_at,ended_at,ended_by FROM dispatches").iterate()) {
+    for (const row of db.prepare("SELECT id,task,slot,dispatched_at,ended_at,ended_by FROM dispatches").iterate()) {
+      if (typeof row.task !== "number" || !taskNumbers.has(row.task)) throw this.unusable("a dispatch references a missing task");
       if (typeof row.id !== "string" || !/^[0-9a-f]{12}$/.test(row.id) || typeof row.slot !== "string" || !SLOT_NAME.test(row.slot) || !timestamp(row.dispatched_at) ||
           !(row.ended_at === null && row.ended_by === null || timestamp(row.ended_at) && ["report", "status", "dispatch", "clear", "recycle", "close", "release"].includes(String(row.ended_by)))) throw this.unusable("a dispatch is not in the expected form");
     }
@@ -270,6 +272,7 @@ export class TaskBoard {
       if (row.ended_by !== "report" || !(row.outcome === "succeeded" || row.outcome === "failed") || typeof row.summary !== "string" || !row.summary.trim() || [...row.summary].length > 2000 || !timestamp(row.reported_at)) throw this.unusable("a report is not in the expected form");
     }
     for (const row of db.prepare("SELECT id,task,question,options,put_at,answer,answered_at FROM gates").iterate()) {
+      if (typeof row.task !== "number" || !taskNumbers.has(row.task)) throw this.unusable("a gate references a missing task");
       const options: unknown = row.options === null ? null : JSON.parse(String(row.options));
       if (typeof row.question !== "string" || !row.question.trim() || !timestamp(row.put_at) ||
           !(row.options === null || Array.isArray(options) && options.length >= 2 && options.every((o: unknown) => typeof o === "string")) ||

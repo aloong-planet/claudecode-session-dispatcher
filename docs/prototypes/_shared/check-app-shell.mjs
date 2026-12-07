@@ -2,7 +2,7 @@
 // A page that draws the window declares data-shared-block="app-shell"; a candidates page draws parts of it in
 // .proto-cell cells. Either must link the block's three stylesheets and its script; a page that links any of them must
 // be one of the two; the selector check examines the last component of each matched selector. On the first
-// AppShell.mount line, literal goto/href pairs are checked against the registry and filesystem, and goto requires the navigation helper.
+// AppShell.mount line, adjacent single-quoted pairs spelled goto:'…',href:'…' are checked against the registry and filesystem, and goto requires the navigation helper.
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'

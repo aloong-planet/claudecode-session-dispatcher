@@ -37,7 +37,6 @@ body{margin:0}
 .tb-progresstext{flex:none}
 /* The track; it does not clip, so the flash at the fill's end can spread beyond it */
 .tb-bar{flex:0 1 auto;position:relative;width:200px;min-width:60px;height:8px;border-radius:999px;background:var(--pill);box-shadow:inset 0 1px 2px var(--lift)}
-/* A fill of any completed task is at least as long as it is tall, so its rounded ends keep their shape */
 .tb-barfill{position:relative;height:100%;overflow:hidden;border-radius:inherit;background:linear-gradient(90deg,var(--tb-bar-start),var(--green));box-shadow:inset 0 1px 1px var(--tb-bar-highlight)}
 /* The light that sweeps along the fill while it grows */
 .tb-barsheen{position:absolute;top:0;bottom:0;left:-40%;width:40%;background:linear-gradient(90deg,var(--tb-bar-sheen-end),var(--tb-bar-sheen),var(--tb-bar-sheen-end));opacity:0}
@@ -46,7 +45,7 @@ body{margin:0}
 /* The energy a task brings to the completion: placed in the window rather than in the board, so no column's or board's scrolling clips it */
 .tb-energy{position:fixed;left:0;top:0;z-index:60;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;background:radial-gradient(circle,var(--tb-energy-core) 0 30%,var(--green) 80%);box-shadow:0 0 6px 3px var(--tb-energy-glow),0 0 18px 8px var(--tb-energy-halo);pointer-events:none}
 
-/* ---------- Columns: one per status, side by side; the row scrolls sideways when they do not fit, each column down ---------- */
+/* ---------- Columns: ready and pending share the first column, the other statuses each have their own, side by side; the row scrolls sideways when they do not fit, each column down ---------- */
 .tb-board{flex:1;min-height:0;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(216px,1fr);gap:10px;overflow-x:auto;overflow-y:hidden;padding-bottom:6px}
 .tb-col{min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--side);border:1px solid var(--line);border-radius:10px}
 .tb-colhead{flex:none;margin:0;display:flex;align-items:center;gap:8px;padding:10px 10px 8px 12px;font-size:12.5px;font-weight:650;color:var(--ink)}
@@ -110,7 +109,6 @@ body{margin:0}
 
 @media(max-width:760px){
   .tb-title{font-size:17px}
-  .tb-board{grid-auto-columns:minmax(208px,1fr)}
 }
 </style></head><body><div class="swdesk-app" data-shared-block="app-shell"></div>
 <script src="../_shared/app-shell.js"></script>
@@ -126,7 +124,7 @@ const groups=[
  {project:'harbor',name:'dispatcher',task:'发布调度',state:'offline',workers:[['worker-01','#3 打离线安装包','offline'],['worker-02','签名核验','offline']]}
 ];
 // Each dispatcher's task board: [number, title, status, waits on, slot, report summary or gate]
-const LONG_REPORT='已按 ADR-0012 用 node:sqlite 建好任务板数据库，所有写入都包在事务里，锁被占用时等待 5 秒，超时就拒绝并把原因原样返回给调用方。新增 18 个用例，覆盖派工、任务报告、验收和决策闸门的每一种状态迁移；两份任务报告同时到达时一份被应用、另一份被拒，没有一份静默丢失。\n复查时先让两名工位同时创建任务，再把其中一项设为另一项的前置任务。完成前置任务后，原本等待的任务变为可开工；重新打开前置任务后，它又回到等待列。两次都重新读取了任务板，逐项核对编号、依赖和状态。最后关闭并重开任务板，两个工位的结果都保留了下来。';
+const LONG_REPORT='已按 ADR-0012 用 node:sqlite 建好任务板数据库，所有写入都包在事务里，锁被占用时等待 5 秒，超时就拒绝并把原因原样返回给调用方。新增 18 个用例，覆盖派工、任务报告、验收和决策闸门的每一种状态迁移；两份任务报告同时到达时一份被应用、另一份被拒，没有一份静默丢失。\n复查时先用两个进程同时创建任务，再把其中一项设为另一项的前置任务。完成前置任务后，原本等待的任务变为可开工；重新打开前置任务后，它又回到等待列。两次都重新读取了任务板，逐项核对编号、依赖和状态。最后关闭并重开任务板，两个进程的结果都保留了下来。';
 const boards=[
  [
   [1,'建立任务板的数据库表结构','done'],[2,'派工前检查任务的依赖是否都已完成','done'],[3,'只接受当前派工所在工位的任务报告','done'],[4,'主会话清空工位时结束派工，任务回到可开工','done'],

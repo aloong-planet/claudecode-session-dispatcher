@@ -289,6 +289,8 @@ describe("the board file", () => {
   it.each([
     { what: "is an existing empty version-zero database", prepare: (path: string) => { const db = new DatabaseSync(path); db.exec("VACUUM"); db.close(); }, reason: "user_version is 0" },
     ...[
+      ["uses DELETE journal mode", "PRAGMA journal_mode=DELETE"],
+      ["has a gate referencing an absent task without a declared foreign key", "CREATE TABLE saved AS SELECT * FROM gates; DROP TABLE gates; ALTER TABLE saved RENAME TO gates; INSERT INTO gates VALUES (1,99,'Choose',NULL,'2026-12-07T01:02:03Z',NULL,NULL)"],
       ["lacks the gate’s task column", "ALTER TABLE gates DROP COLUMN task"],
       ["stores JSON null instead of an absent option list", "INSERT INTO gates VALUES (1,1,'Choose','null','2026-12-07T01:02:03Z',NULL,NULL)"],
       ["has a report on a still-active dispatch", "INSERT INTO dispatches VALUES ('012345abcdef',1,'w1','2026-12-07T01:02:03Z',NULL,NULL); INSERT INTO reports VALUES ('012345abcdef','failed','summary','2026-12-07T02:00:00Z')"],
