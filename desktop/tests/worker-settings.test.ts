@@ -1,8 +1,8 @@
 import { describe, expect, test } from "vitest";
 import type { SettingsFile, SettingsProblem, WorkerSettings } from "../src/backend.ts";
 import {
-  checkModel,
   efforts,
+  modelAllowed,
   permissionModes,
   saveFailureText,
   unusableText,
@@ -37,12 +37,12 @@ describe("the worker settings", () => {
     { file: { state: "missing" }, typed: opus, worth: false },
     { file: { state: "missing" }, typed: { ...opus, model: "sonnet" }, worth: true },
     { file: { state: "usable", values: sonnetPlan }, typed: sonnetPlan, worth: false },
-    { file: { state: "usable", values: sonnetPlan }, typed: { ...sonnetPlan, model: " sonnet  " }, worth: false },
     { file: { state: "usable", values: sonnetPlan }, typed: { ...sonnetPlan, model: "haiku" }, worth: true },
     { file: { state: "usable", values: sonnetPlan }, typed: { ...sonnetPlan, effort: "max" }, worth: true },
     { file: { state: "usable", values: sonnetPlan }, typed: { ...sonnetPlan, permissionMode: "default" }, worth: true },
     { file: unusable, typed: opus, worth: true },
     { file: unusable, typed: { ...opus, model: "bad model" }, worth: false },
+    { file: { state: "usable", values: sonnetPlan }, typed: { ...sonnetPlan, model: "magpie/claude-haiku-4.5" }, worth: true },
   ])(
     "offer Save while the model is allowed and a value differs from the file's, or the file cannot be used: $file.state, $typed",
     ({ file, typed, worth }) => {
@@ -50,20 +50,21 @@ describe("the worker settings", () => {
     },
   );
 
-  // session-workspace::US-004/AC-03
+  // claude-session-pool::CON-003/AC-02, as session-workspace::US-004/AC-09 offers a choice only when it is allowed
   test.each([
-    { typed: "", checked: { refusal: "请输入模型。" } },
-    { typed: "   ", checked: { refusal: "请输入模型。" } },
-    { typed: "  sonnet ", checked: { model: "sonnet" } },
-    { typed: "claude-sonnet-4-5[1m]", checked: { model: "claude-sonnet-4-5[1m]" } },
-    { typed: "a".repeat(128), checked: { model: "a".repeat(128) } },
-    { typed: "a".repeat(129), checked: { refusal: "模型名只能用字母、数字和 . _ - [ ] / : @ +，最多 128 个字符。" } },
-    { typed: "bad model", checked: { refusal: "模型名只能用字母、数字和 . _ - [ ] / : @ +，最多 128 个字符。" } },
-    { typed: "magpie/claude-sonnet-4.5:beta@2+x", checked: { model: "magpie/claude-sonnet-4.5:beta@2+x" } },
-    { typed: "opus;touch x", checked: { refusal: "模型名只能用字母、数字和 . _ - [ ] / : @ +，最多 128 个字符。" } },
-    { typed: "opus$(id)", checked: { refusal: "模型名只能用字母、数字和 . _ - [ ] / : @ +，最多 128 个字符。" } },
-  ])("take the typed model without the spaces around it, refused when it is empty or not allowed: %j", ({ typed, checked }) => {
-    expect(checkModel(typed)).toEqual(checked);
+    { model: "sonnet", allowed: true },
+    { model: "claude-sonnet-4-5[1m]", allowed: true },
+    { model: "magpie/claude-sonnet-4.5:beta@2+x", allowed: true },
+    { model: "a".repeat(128), allowed: true },
+    { model: "a".repeat(129), allowed: false },
+    { model: "", allowed: false },
+    { model: " sonnet", allowed: false },
+    { model: "bad model", allowed: false },
+    { model: "opus;touch x", allowed: false },
+    { model: "opus$(id)", allowed: false },
+    { model: "opus\nx", allowed: false },
+  ])("tell whether a model is allowed: %j", ({ model, allowed }) => {
+    expect(modelAllowed(model)).toBe(allowed);
   });
 
   // session-workspace::US-004/AC-07

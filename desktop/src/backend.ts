@@ -211,6 +211,16 @@ export function onTerminalOutput(handler: (bytes: Uint8Array) => void): Promise<
   return listen<number[]>("terminal-output", (event) => handler(Uint8Array.from(event.payload)));
 }
 
+/** What the worker settings card takes from Claude Code's model settings, read afresh. */
+export function modelSettings(): Promise<ModelSettings> {
+  return invoke<ModelSettings>("model_settings");
+}
+
+/** The model gateway's models, given up `budgetMs` from now; rejects with the `GatewayFailure`. */
+export function gatewayModels(budgetMs: number): Promise<GatewayModel[]> {
+  return invoke<GatewayModel[]>("gateway_models", { budgetMs });
+}
+
 export function workerSettings(): Promise<SettingsFile> {
   return invoke<SettingsFile>("worker_settings");
 }

@@ -12,6 +12,8 @@ import {
 import {
   checkTools,
   chooseFolder,
+  gatewayModels,
+  modelSettings,
   onRestoreProgress,
   resolveFolder,
   restoreAll,
@@ -19,6 +21,9 @@ import {
   startDispatcher,
   workerSettings,
   workspaceSnapshot,
+  type GatewayFailure,
+  type GatewayModel,
+  type ModelSettings,
   type Project,
   type RestoreProgress,
   type RestoreResult,
@@ -33,6 +38,7 @@ import {
 } from "./backend.ts";
 import { checkName, prefilledName } from "./dispatcherName.ts";
 import { CloseIcon, FolderIcon, PlusIcon, SearchIcon, SettingsIcon, WorkspaceIcon } from "./icons.tsx";
+import { gatewayNote, modelChoices, type Choice, type GatewayState } from "./modelChoices.ts";
 import {
   failureText,
   missingToolsReason,
@@ -45,7 +51,6 @@ import {
 import { ancestorsOf, rosterProjects, sessionKey, shownState, stateLabels, workspaceCounts } from "./roster.ts";
 import { TerminalView } from "./TerminalView.tsx";
 import {
-  checkModel,
   defaultWorkerSettings,
   efforts,
   permissionModes,
@@ -830,21 +835,28 @@ function isReturn(event: KeyboardEvent<HTMLInputElement>): boolean {
  * The worker settings card (session-workspace::US-004): the model, effort and permission mode that worker sessions
  * start with when their dispatcher passes none, as the worker settings file holds them when the card opens. **Cancel**
  * leaves it, dropping the changes not saved, and a save that succeeds leaves it as **Cancel** does
- * (session-workspace::US-004/AC-06).
+ * (session-workspace::US-004/AC-06). The model is chosen from the model choices (session-workspace::US-004/AC-09); the
+ * gateway's models are requested each time the card opens, and added when they arrive (session-workspace::US-004/AC-10).
  */
 function SettingsCard({ onLeave }: { onLeave: () => void }) {
   // What the file holds, as read when the card opened; undefined until it is read.
   const [file, setFile] = useState<SettingsFile>();
-  // The values the card shows, the model as typed.
+  // Claude Code's model settings, as read when the card opened; undefined until they are read.
+  const [modelSource, setModelSource] = useState<ModelSettings>();
+  const [gateway, setGateway] = useState<GatewayModel[]>([]);
+  const [gatewayState, setGatewayState] = useState<GatewayState>({ kind: "none" });
+  // The values the card shows.
   const [values, setValues] = useState<WorkerSettings>(defaultWorkerSettings);
   const [failure, setFailure] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const modelField = useRef<HTMLInputElement>(null);
+  const modelField = useRef<HTMLDivElement>(null);
+  const modelLabel = useId();
   const effortLabel = useId();
   const modeLabel = useId();
 
   useEffect(() => {
     let current = true;
+    const opened = performance.now();
     workerSettings().then(
       (read) => {
         if (!current) return;
@@ -853,6 +865,28 @@ function SettingsCard({ onLeave }: { onLeave: () => void }) {
       },
       (error: unknown) => console.error("Reading the worker settings failed:", error),
     );
+    void modelSettings()
+      .catch((error: unknown) => {
+        console.error("Reading the model settings failed:", error);
+        return noModelSettings;
+      })
+      .then((source) => {
+        if (!current) return;
+        setModelSource(source);
+        if (!source.gateway || source.replaceBuiltInOptions) return;
+        setGatewayState({ kind: "loading" });
+        // The request is given up GATEWAY_BUDGET_MS after the card opened.
+        gatewayModels(Math.max(0, GATEWAY_BUDGET_MS - (performance.now() - opened))).then(
+          (models) => {
+            if (!current) return;
+            setGateway(models);
+            setGatewayState({ kind: "loaded" });
+          },
+          (failed: unknown) => {
+            if (current) setGatewayState({ kind: "failed", failure: asGatewayFailure(failed) });
+          },
+        );
+      });
     return () => {
       current = false;
     };
@@ -867,12 +901,13 @@ function SettingsCard({ onLeave }: { onLeave: () => void }) {
     };
   }, []);
 
-  const loaded = file !== undefined;
+  const loaded = file !== undefined && modelSource !== undefined;
   useEffect(() => {
-    if (loaded) modelField.current?.focus();
+    if (loaded) modelField.current?.querySelector<HTMLElement>("[role=combobox]")?.focus();
   }, [loaded]);
 
-  const checked = checkModel(values.model);
+  const { groups, gatewayOffered } = modelChoices(values.model, modelSource ?? noModelSettings, gateway);
+  const note = gatewayNote(gatewayState, gatewayOffered);
   const canSave = loaded && !saving && worthSaving(file, values);
 
   // A change removes the message of a save that failed (session-workspace::US-004/AC-08).
@@ -882,11 +917,10 @@ function SettingsCard({ onLeave }: { onLeave: () => void }) {
   }
 
   async function save() {
-    const { model } = checked;
-    if (!canSave || model === undefined) return;
+    if (!canSave) return;
     setSaving(true);
     try {
-      await saveWorkerSettings({ ...values, model });
+      await saveWorkerSettings(values);
     } catch (error) {
       setFailure(saveFailureText(String(error)));
       setSaving(false);
@@ -897,7 +931,7 @@ function SettingsCard({ onLeave }: { onLeave: () => void }) {
 
   return (
     <section className="swdesk-create" aria-label="工作者设置">
-      {file && (
+      {loaded && (
         <Card className="swdesk-card">
           <div>
             <h2 className="swdesk-cardtitle">工作者设置</h2>
@@ -910,21 +944,20 @@ function SettingsCard({ onLeave }: { onLeave: () => void }) {
           {file.state === "unusable" && (
             <Alert aria-label="工作者设置文件无法使用" messages={[{ id: "unusable", text: unusableText(file.problem) }]} />
           )}
-          <div className="swdesk-field">
-            <TextField
-              ref={modelField}
-              label="模型"
+          <div className="swdesk-setting" ref={modelField}>
+            <span className="swdesk-label" id={modelLabel}>
+              模型
+            </span>
+            <Select
+              aria-labelledby={modelLabel}
+              groups={groups.map((group) => ({
+                heading: group.heading,
+                options: group.options.map((choice) => ({ value: choice.value, label: <ModelChoice choice={choice} /> })),
+              }))}
               value={values.model}
               onValueChange={(model) => change({ model })}
-              onKeyDown={(event) => {
-                if (isReturn(event)) void save();
-              }}
-              error={checked.refusal}
-              autoComplete="off"
-              spellCheck={false}
-              monospace
             />
-            <p className="swdesk-help">别名（如 opus、sonnet）或完整的型号名。</p>
+            {note && <p className="swdesk-help">{note}</p>}
           </div>
           <div className="swdesk-setting">
             <span className="swdesk-label" id={effortLabel}>
@@ -962,5 +995,39 @@ function SettingsCard({ onLeave }: { onLeave: () => void }) {
         </Card>
       )}
     </section>
+  );
+}
+
+/** How long after the card opened its request for the gateway's models is given up (session-workspace::US-004/AC-10). */
+const GATEWAY_BUDGET_MS = 3000;
+
+/** The model settings before they are read, or when they cannot be: none, and no gateway. */
+const noModelSettings: ModelSettings = { families: {}, pickerRows: [], replaceBuiltInOptions: false, gateway: false };
+
+/** The failure the Rust side rejected with; any other rejection is a failure to reach the gateway. */
+function asGatewayFailure(rejection: unknown): GatewayFailure {
+  if (typeof rejection === "object" && rejection !== null && "kind" in rejection) return rejection as GatewayFailure;
+  return { kind: "connect", text: String(rejection) };
+}
+
+/**
+ * A model choice: its label, and its value in grey. Each stays on one line, cut with …, and shows its full text on
+ * hover when it is cut (session-workspace.md, the failure-mode row for a model wider than the drop-down).
+ */
+function ModelChoice({ choice }: { choice: Choice }) {
+  const full = choice.detail === undefined ? choice.label : `${choice.label} ${choice.detail}`;
+  return (
+    <span
+      className="swdesk-choice"
+      onPointerEnter={(event) => {
+        const row = event.currentTarget;
+        const cut = [...row.children].some((part) => part.scrollWidth > part.clientWidth);
+        if (cut) row.title = full;
+        else row.removeAttribute("title");
+      }}
+    >
+      <span className="swdesk-choice-label">{choice.label}</span>
+      {choice.detail !== undefined && <span className="swdesk-choice-detail">{choice.detail}</span>}
+    </span>
   );
 }

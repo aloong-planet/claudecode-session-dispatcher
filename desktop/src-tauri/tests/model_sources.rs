@@ -347,6 +347,50 @@ fn a_model_list_gives_the_text_ids_with_their_display_names_and_ignores_other_fi
     }
 }
 
+// session-workspace::US-004/AC-10: the shapes the window reads (desktop/src/backend.ts: GatewayFailure, GatewayModel)
+#[test]
+fn a_failure_and_a_model_reach_the_window_in_the_shapes_it_reads() {
+    let shown = |failure: GatewayFailure| serde_json::to_value(failure).unwrap();
+    assert_eq!(
+        shown(GatewayFailure::Helper {
+            text: "no token".into()
+        }),
+        serde_json::json!({"kind": "helper", "text": "no token"})
+    );
+    assert_eq!(
+        shown(GatewayFailure::Timeout),
+        serde_json::json!({"kind": "timeout"})
+    );
+    assert_eq!(
+        shown(GatewayFailure::Connect {
+            text: "refused".into()
+        }),
+        serde_json::json!({"kind": "connect", "text": "refused"})
+    );
+    assert_eq!(
+        shown(GatewayFailure::Status { status: 401 }),
+        serde_json::json!({"kind": "status", "status": 401})
+    );
+    assert_eq!(
+        shown(GatewayFailure::NotList),
+        serde_json::json!({"kind": "notList"})
+    );
+    assert_eq!(
+        serde_json::to_value([
+            GatewayModel {
+                id: "a/b".into(),
+                display_name: Some("A B".into())
+            },
+            GatewayModel {
+                id: "c".into(),
+                display_name: None
+            },
+        ])
+        .unwrap(),
+        serde_json::json!([{"id": "a/b", "displayName": "A B"}, {"id": "c"}])
+    );
+}
+
 /// A gateway on a loopback port that accepts one connection, reads its request and answers it with `answer`.
 struct Stub {
     base: String,

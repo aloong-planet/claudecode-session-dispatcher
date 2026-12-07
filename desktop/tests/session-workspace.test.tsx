@@ -18,10 +18,23 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { page, userEvent, type Locator } from "vitest/browser";
 import { cleanup, render } from "vitest-browser-react";
 import { App } from "../src/App.tsx";
-import type { Project, RestoreResult, Session, SettingsFile, Tool, WorkerSettings } from "../src/backend.ts";
+import type {
+  GatewayFailure,
+  GatewayModel,
+  ModelSettings,
+  Project,
+  RestoreResult,
+  Session,
+  SettingsFile,
+  Tool,
+  WorkerSettings,
+} from "../src/backend.ts";
 import "../src/styles.css";
 
 type Call = { command: string; args: Record<string, unknown> };
+
+/** The model settings of an owner whose Claude Code has none, and no model gateway. */
+const noModelSource: ModelSettings = { families: {}, pickerRows: [], replaceBuiltInOptions: false, gateway: false };
 
 /** What `check_tools` answers when it finds every tool but `missing`. */
 function toolsWithout(missing: Tool[]) {
@@ -36,7 +49,9 @@ function toolsWithout(missing: Tool[]) {
  * renames it to `worker-settings.json.unreadable-20261205T081530Z`. A test can end a session, list others in place of
  * them, change what the folder resolves to, which a failure makes the resolution fail with, answer Restore all, which
  * waits until it does, change the worker settings file as from outside the app, make saves fail or succeed, and hold
- * saves until it answers them.
+ * saves until it answers them. Its model settings are `modelSource`, and its model gateway, which `modelSource` says is
+ * set or not, answers a request for the models with `gatewayAnswer` at once, or when the test answers it after
+ * `holdGateway`.
  */
 function backend({
   sessions = [],
@@ -46,6 +61,8 @@ function backend({
   serverAbsentAtOpen = false,
   settingsFile = { state: "missing" },
   saveFailure,
+  modelSource = noModelSource,
+  gatewayAnswer = [],
 }: {
   sessions?: Session[];
   chosen?: string | null;
@@ -54,6 +71,8 @@ function backend({
   serverAbsentAtOpen?: boolean;
   settingsFile?: SettingsFile;
   saveFailure?: string;
+  modelSource?: ModelSettings;
+  gatewayAnswer?: GatewayModel[] | GatewayFailure;
 }) {
   const listed = [...sessions];
   let file = settingsFile;
@@ -63,6 +82,8 @@ function backend({
   let answerRestore: ((result: RestoreResult) => void) | undefined;
   let savesHeld = false;
   let answerSave: (() => void) | undefined;
+  let gatewayHeld = false;
+  let answerGateway: ((answer: GatewayModel[] | GatewayFailure) => void) | undefined;
   const calls: Call[] = [];
   mockIPC(
     (command, payload) => {
@@ -78,6 +99,21 @@ function backend({
           return new Promise<RestoreResult>((resolve) => (answerRestore = resolve));
         case "worker_settings":
           return file;
+        case "model_settings":
+          return modelSource;
+        case "gateway_models": {
+          // The Rust side rejects with the failure.
+          const answer = (models: GatewayModel[] | GatewayFailure) =>
+            // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+            Array.isArray(models) ? Promise.resolve(models) : Promise.reject(models);
+          if (gatewayHeld) {
+            return new Promise((resolve, reject) => {
+              // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+              answerGateway = (models) => (Array.isArray(models) ? resolve(models) : reject(models));
+            });
+          }
+          return answer(gatewayAnswer);
+        }
         case "save_worker_settings": {
           // The Rust side rejects with its error's own text.
           // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
@@ -129,6 +165,8 @@ function backend({
     failSaves: (text: string | undefined) => (failure = text),
     holdSaves: () => (savesHeld = true),
     answerSave: () => answerSave?.(),
+    holdGateway: () => (gatewayHeld = true),
+    answerGateway: (answer: GatewayModel[] | GatewayFailure) => answerGateway?.(answer),
   };
 }
 
@@ -1138,7 +1176,7 @@ describe("the worker settings", () => {
   type Screen = Awaited<ReturnType<typeof showApp>>;
   const card = (screen: Screen) => screen.getByRole("region", { name: "工作者设置" });
   const railButton = (screen: Screen, name: "会话工作区" | "设置") => screen.getByRole("button", { name, exact: true });
-  const model = (screen: Screen) => screen.getByRole("textbox", { name: "模型" });
+  const model = (screen: Screen) => screen.getByRole("combobox", { name: "模型" });
   const effort = (screen: Screen, label: string) => screen.getByRole("radio", { name: label, exact: true });
   const mode = (screen: Screen) => screen.getByRole("combobox", { name: "权限模式" });
   const save = (screen: Screen) => screen.getByRole("button", { name: "保存" });
@@ -1153,13 +1191,19 @@ describe("the worker settings", () => {
     return { rust, screen };
   }
 
+  /** Chooses the model whose label starts with `label` in the model drop-down. */
+  async function chooseModel(screen: Screen, label: string) {
+    await model(screen).click();
+    await screen.getByRole("option", { name: new RegExp(`^${label}`) }).click();
+  }
+
   async function chooseMode(screen: Screen, label: string) {
     await mode(screen).click();
     await screen.getByRole("option", { name: label, exact: true }).click();
   }
 
   // session-workspace::US-004/AC-01, session-workspace::US-004/AC-02
-  test("opens from the rail's settings, marked as the current destination, with no row selected, the creation card closed and the model field focused", async () => {
+  test("opens from the rail's settings, marked as the current destination, with no row selected, the creation card closed and the model drop-down focused", async () => {
     backend({ sessions: workspace, chosen: "/wt/atlas/release", project: { name: "atlas", key: "/work/atlas", kind: "git", joins: true, renamedFrom: null } });
     const screen = await showApp();
     await screen.getByRole("button", { name: "新建主会话" }).click();
@@ -1206,7 +1250,7 @@ describe("the worker settings", () => {
     const screen = await showApp();
     if (sessions.length > 0) await screen.getByRole("button", { name: /^harbor \/ dispatcher · / }).click();
     await railButton(screen, "设置").click();
-    await model(screen).fill("haiku");
+    await chooseModel(screen, "Haiku");
 
     await leave(screen);
 
@@ -1220,23 +1264,23 @@ describe("the worker settings", () => {
     }
 
     await railButton(screen, "设置").click();
-    await expect.element(model(screen)).toHaveValue("sonnet");
+    await expect.element(model(screen)).toHaveTextContent("Sonnetsonnet");
     expect(rust.calls("save_worker_settings")).toEqual([]);
   });
 
   // session-workspace::US-004/AC-02, AC-04, AC-05
   test.each<{ file: SettingsFile; values: [string, string, string]; defaultsNamed: boolean; description: string }>([
-    { file: { state: "missing" }, values: ["opus", "自动", "自动"], defaultsNamed: true, description: "执行前由一个单独的模型检查，拦下它判为有风险的操作，其余不再询问。" },
-    { file: sonnetPlan, values: ["sonnet", "超高", "只做计划"], defaultsNamed: false, description: "只调研并写出计划，不改源码。" },
+    { file: { state: "missing" }, values: ["Opusopus", "自动", "自动"], defaultsNamed: true, description: "执行前由一个单独的模型检查，拦下它判为有风险的操作，其余不再询问。" },
+    { file: sonnetPlan, values: ["Sonnetsonnet", "超高", "只做计划"], defaultsNamed: false, description: "只调研并写出计划，不改源码。" },
   ])("shows the values the file holds as it opens, or the defaults without it: $values", async ({ file, values, defaultsNamed, description }) => {
     const { screen } = await opened({ settingsFile: file });
     const [shownModel, shownEffort, shownMode] = values;
 
-    await expect.element(model(screen)).toHaveValue(shownModel);
+    await expect.element(model(screen)).toHaveTextContent(shownModel);
     await expect.element(effort(screen, shownEffort)).toBeChecked();
     await expect.element(mode(screen)).toHaveTextContent(shownMode);
     await expect.element(screen.getByText(description)).toBeVisible();
-    await expect.element(screen.getByText("别名（如 opus、sonnet）或完整的型号名。")).toBeVisible();
+    expect(screen.getByText("别名（如 opus、sonnet）或完整的型号名。").query()).toBeNull();
     await expect.element(screen.getByText("自动：不指定强度，worker 用你在 Claude Code 里设定的。")).toBeVisible();
     const defaultsLine = screen.getByText("还没有保存过设置，下面是默认值。");
     if (defaultsNamed) await expect.element(defaultsLine).toBeVisible();
@@ -1247,34 +1291,148 @@ describe("the worker settings", () => {
   // session-workspace::US-004/AC-02
   test("reads the file again each time it opens", async () => {
     const { rust, screen } = await opened({ settingsFile: sonnetPlan });
-    await expect.element(model(screen)).toHaveValue("sonnet");
+    await expect.element(model(screen)).toHaveTextContent("Sonnetsonnet");
     await screen.getByRole("button", { name: "取消" }).click();
     rust.holdSettings({ state: "usable", values: { model: "haiku", effort: "low", permissionMode: "dontAsk" } });
 
     await railButton(screen, "设置").click();
 
-    await expect.element(model(screen)).toHaveValue("haiku");
+    await expect.element(model(screen)).toHaveTextContent("Haikuhaiku");
     await expect.element(effort(screen, "低")).toBeChecked();
     await expect.element(mode(screen)).toHaveTextContent("仅限已允许");
   });
 
-  // session-workspace::US-004/AC-03
-  test("refuses a model that is not allowed below the field, with Save unavailable", async () => {
-    const { rust, screen } = await opened({});
+  const gatewayOn: ModelSettings = { ...noModelSource, gateway: true };
+  const magpie: GatewayModel[] = [
+    { id: "claude/claude-opus-4-5", displayName: "Claude Opus 4.5" },
+    { id: "grok/grok-4" },
+  ];
+  const note = (screen: Screen, text: string) => screen.getByText(text, { exact: true });
 
-    await model(screen).fill("bad model");
-    await userEvent.keyboard("{Enter}");
+  // session-workspace::US-004/AC-03, session-workspace::US-004/AC-09
+  test("offers the model choices in groups under their headings, the model of the file in a group of its own when no other choice has it", async () => {
+    const { screen } = await opened({
+      settingsFile: { state: "usable", values: { model: "my-private-model", effort: "auto", permissionMode: "auto" } },
+      modelSource: {
+        ...noModelSource,
+        families: { opus: "claude-opus-5-5[1m]" },
+        customOption: { model: "custom-model", name: "Custom" },
+        pickerRows: [{ model: "row-a", label: "Row A" }],
+      },
+    });
+    await expect.element(model(screen)).toHaveTextContent("my-private-model");
 
-    await expect.element(model(screen)).toHaveAccessibleDescription("模型名只能用字母、数字和 . _ - [ ]，最多 64 个字符。");
-    await expect.element(model(screen)).toHaveAttribute("aria-invalid", "true");
-    await expect.element(save(screen)).toBeDisabled();
-    expect(rust.calls("save_worker_settings")).toEqual([]);
+    await model(screen).click();
+
+    for (const heading of ["当前设置", "别名", "设置中的模型"]) {
+      await expect.element(screen.getByRole("group", { name: heading })).toBeVisible();
+    }
+    await expect.element(screen.getByRole("option", { name: "my-private-model", exact: true })).toBeVisible();
+    await expect.element(screen.getByRole("option", { name: "Opus claude-opus-5-5[1m]", exact: true })).toBeVisible();
+    await expect.element(screen.getByRole("option", { name: "Custom custom-model", exact: true })).toBeVisible();
+    await expect.element(screen.getByRole("option", { name: "Row A row-a", exact: true })).toBeVisible();
+    expect(screen.getByRole("group", { name: "claude" }).query()).toBeNull();
+  });
+
+  // session-workspace::US-004/AC-10
+  test("says it is getting the gateway's models while the drop-down can be used, and adds them when they arrive, keeping the choice made meanwhile", async () => {
+    const { rust, screen } = await opened({ modelSource: gatewayOn });
+    rust.holdGateway();
+    await railButton(screen, "会话工作区").click();
+    await railButton(screen, "设置").click();
+    await expect.element(note(screen, "正在获取模型列表…")).toBeVisible();
+    await chooseModel(screen, "Haiku");
+
+    rust.answerGateway(magpie);
+
+    await expect.poll(() => note(screen, "正在获取模型列表…").query()).toBeNull();
+    await expect.element(model(screen)).toHaveTextContent("Haikuhaiku");
+    await model(screen).click();
+    await expect.element(screen.getByRole("group", { name: "claude" })).toBeVisible();
+    await expect.element(screen.getByRole("group", { name: "grok" })).toBeVisible();
+    await screen.getByRole("option", { name: "Claude Opus 4.5 claude/claude-opus-4-5", exact: true }).click();
+    await save(screen).click();
+    await expect.poll(() => card(screen).query()).toBeNull();
+    expect(rust.calls("save_worker_settings")).toEqual([
+      { values: { model: "claude/claude-opus-4-5", effort: "auto", permissionMode: "auto" } },
+    ]);
+  });
+
+  // session-workspace::US-004/AC-10: each rejection of the Rust side, worded as the spec words it
+  test.each<{ answer: GatewayModel[] | GatewayFailure; said: string }>([
+    { answer: { kind: "status", status: 401 }, said: "未能取得模型列表：模型网关返回 HTTP 401。" },
+    { answer: { kind: "timeout" }, said: "未能取得模型列表：模型网关 3 秒内没有应答。" },
+    { answer: { kind: "helper", text: "no token" }, said: "未能取得模型列表：apiKeyHelper 运行失败（no token）。" },
+    { answer: "boom" as unknown as GatewayFailure, said: "未能取得模型列表：无法连接模型网关（boom）。" },
+    { answer: [], said: "模型网关没有可用的模型。" },
+  ])("says why the gateway's models could not be had, and that it has none to offer: $said", async ({ answer, said }) => {
+    const { screen } = await opened({ modelSource: gatewayOn, gatewayAnswer: answer });
+
+    await expect.element(note(screen, said)).toBeVisible();
+    // What the card offers without the gateway's models is still offered.
+    await model(screen).click();
+    await expect.element(screen.getByRole("group", { name: "别名" })).toBeVisible();
+  });
+
+  // session-workspace::US-004/AC-10, AC-09
+  test.each<{ way: string; modelSource: ModelSettings }>([
+    { way: "without a model gateway", modelSource: noModelSource },
+    { way: "while replaceBuiltInOptions is set", modelSource: { ...gatewayOn, replaceBuiltInOptions: true, pickerRows: [{ model: "row-a" }] } },
+  ])("requests nothing and says nothing below the drop-down $way", async ({ modelSource }) => {
+    const { rust, screen } = await opened({ modelSource });
+
+    await expect.element(model(screen)).toBeVisible();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(rust.calls("gateway_models")).toEqual([]);
+    expect(screen.getByText("正在获取模型列表…").query()).toBeNull();
+    expect(screen.getByText(/模型网关没有可用的模型|未能取得模型列表/).query()).toBeNull();
+  });
+
+  // session-workspace::US-004/AC-10
+  test("requests the gateway's models each time it opens, giving up 3 s after it opened", async () => {
+    const { rust, screen } = await opened({ modelSource: gatewayOn, gatewayAnswer: magpie });
+    await expect.poll(() => rust.calls("gateway_models")).toHaveLength(1);
+    await screen.getByRole("button", { name: "取消" }).click();
+
+    await railButton(screen, "设置").click();
+
+    await expect.poll(() => rust.calls("gateway_models")).toHaveLength(2);
+    for (const call of rust.calls("gateway_models")) {
+      expect(call.budgetMs).toBeGreaterThan(2000);
+      expect(call.budgetMs).toBeLessThanOrEqual(3000);
+    }
+  });
+
+  // session-workspace.md, the failure-mode row for a model wider than the drop-down; session-workspace::US-004/AC-09
+  test("keeps a model wider than the drop-down on one line, cut with …, and shows its full text on hover", async () => {
+    const longId = `grok/${"a-very-long-model-name-".repeat(5)}end`;
+    const { screen } = await opened({
+      modelSource: gatewayOn,
+      gatewayAnswer: [{ id: longId, displayName: "A display name that is long as well, so that the label itself is cut" }],
+    });
+    await model(screen).click();
+    const option = screen.getByRole("option", { name: new RegExp(`${longId}$`) });
+    await expect.element(option).toBeVisible();
+
+    await userEvent.hover(option);
+
+    const parts = [...option.element().querySelectorAll<HTMLElement>(".swdesk-choice > span")];
+    expect(parts.map((part) => getComputedStyle(part).textOverflow)).toEqual(["ellipsis", "ellipsis"]);
+    expect(parts.some((part) => part.scrollWidth > part.clientWidth)).toBe(true);
+    await expect.poll(() => option.element().querySelector(".swdesk-choice")?.getAttribute("title")).toBe(
+      `A display name that is long as well, so that the label itself is cut ${longId}`,
+    );
+    // A short one has no hover text of its own.
+    const short = screen.getByRole("option", { name: "Haiku haiku", exact: true });
+    await userEvent.hover(short);
+    expect(short.element().querySelector(".swdesk-choice")?.hasAttribute("title")).toBe(false);
   });
 
   // session-workspace::US-004/AC-04, AC-05, AC-06
   test("saves the three values at once and then leaves the card as Cancel does", async () => {
     const { rust, screen } = await opened({});
-    await model(screen).fill("  sonnet ");
+    await chooseModel(screen, "Sonnet");
     await effort(screen, "最高").click();
     await chooseMode(screen, "免确认编辑");
     await expect.element(screen.getByText("读文件、改文件和常见的文件命令不再询问，其余照常询问。")).toBeVisible();
@@ -1291,7 +1449,7 @@ describe("the worker settings", () => {
   test("leaves alone a card opened again while the save of a card already left was still running", async () => {
     const { rust, screen } = await opened({});
     rust.holdSaves();
-    await model(screen).fill("sonnet");
+    await chooseModel(screen, "Sonnet");
     await save(screen).click();
     await expect.poll(() => rust.calls("save_worker_settings")).toHaveLength(1);
     await screen.getByRole("button", { name: "取消" }).click();
@@ -1305,36 +1463,6 @@ describe("the worker settings", () => {
     await expect.element(railButton(screen, "设置")).toHaveAttribute("aria-current", "page");
   });
 
-  // session-workspace::US-004/AC-06
-  test("saves on Return in the model field", async () => {
-    const { rust, screen } = await opened({ settingsFile: sonnetPlan });
-
-    await model(screen).fill("haiku");
-    await userEvent.keyboard("{Enter}");
-
-    await expect.poll(() => card(screen).query()).toBeNull();
-    expect(rust.calls("save_worker_settings")).toEqual([{ values: { model: "haiku", effort: "xhigh", permissionMode: "plan" } }]);
-  });
-
-  // session-workspace::US-004/AC-06: the two shapes of the Return that commits an input method's text, as for the
-  // creation card's name.
-  test.each([{ isComposing: true }, { keyCode: 229 }])(
-    "leaves a Return that commits an input method's text to the input method: %o",
-    async (composing) => {
-      const { rust, screen } = await opened({});
-      await model(screen).fill("sonnet");
-      const returnKey = (init: KeyboardEventInit) =>
-        model(screen).element().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, ...init }));
-
-      returnKey(composing);
-      expect(rust.calls("save_worker_settings")).toEqual([]);
-
-      // The same Return outside a composition saves, so the one above did reach the field.
-      returnKey({});
-      await expect.poll(() => rust.calls("save_worker_settings")).toEqual([{ values: { model: "sonnet", effort: "auto", permissionMode: "auto" } }]);
-    },
-  );
-
   // session-workspace::US-004/AC-07
   test("names a file that cannot be used, and saves the defaults over it", async () => {
     const { rust, screen } = await opened({ settingsFile: { state: "unusable", problem: { kind: "notAllowed", key: "effort", value: "huge" } } });
@@ -1345,7 +1473,7 @@ describe("the worker settings", () => {
       .toHaveTextContent(
         "工作者设置文件 ~/.claude-session-pool/worker-settings.json 无法使用：effort 的值 huge 不是允许的取值。主会话新开 worker 会被拒绝，直到在这里保存。保存时原文件会改名留在原处。",
       );
-    await expect.element(model(screen)).toHaveValue("opus");
+    await expect.element(model(screen)).toHaveTextContent("Opusopus");
     await expect.element(effort(screen, "自动")).toBeChecked();
     await expect.element(mode(screen)).toHaveTextContent("自动");
     expect(screen.getByText("还没有保存过设置，下面是默认值。").query()).toBeNull();
@@ -1360,12 +1488,12 @@ describe("the worker settings", () => {
   test("keeps the owner's values after a save that fails, with its reason, and Save available until a value changes", async () => {
     const { rust, screen } = await opened({ settingsFile: sonnetPlan, saveFailure: "Permission denied (os error 13)" });
     const failure = screen.getByText("保存失败：无法写入工作者设置文件（Permission denied (os error 13)）。设置没有改变。");
-    await model(screen).fill("haiku");
+    await chooseModel(screen, "Haiku");
 
     await save(screen).click();
 
     await expect.element(failure).toBeVisible();
-    await expect.element(model(screen)).toHaveValue("haiku");
+    await expect.element(model(screen)).toHaveTextContent("Haikuhaiku");
     await expect.element(save(screen)).toBeEnabled();
     await expect.element(card(screen)).toBeVisible();
     expect(rust.calls("save_worker_settings")).toHaveLength(1);
@@ -1378,7 +1506,7 @@ describe("the worker settings", () => {
   // session-workspace::US-004/AC-06, AC-08
   test("leaves the card when Save, pressed again after a failure, succeeds", async () => {
     const { rust, screen } = await opened({ settingsFile: sonnetPlan, saveFailure: "Permission denied (os error 13)" });
-    await model(screen).fill("haiku");
+    await chooseModel(screen, "Haiku");
     await save(screen).click();
     await expect.element(screen.getByText("保存失败：无法写入工作者设置文件（Permission denied (os error 13)）。设置没有改变。")).toBeVisible();
     rust.failSaves(undefined);

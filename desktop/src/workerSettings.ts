@@ -34,26 +34,14 @@ export function modelAllowed(model: string): boolean {
 }
 
 /**
- * What the owner typed, as the model (session-workspace::US-004/AC-03): the text without the spaces around it, or the
- * reason it is refused.
- */
-export function checkModel(typed: string): { model: string; refusal?: never } | { model?: never; refusal: string } {
-  const model = typed.trim();
-  if (model === "") return { refusal: "请输入模型。" };
-  if (!MODEL.test(model)) return { refusal: "模型名只能用字母、数字和 . _ - [ ] / : @ +，最多 128 个字符。" };
-  return { model };
-}
-
-/**
- * Whether **Save** has something to write (session-workspace::US-004/AC-06): the typed model is allowed, and a value
+ * Whether **Save** has something to write (session-workspace::US-004/AC-06): the chosen model is allowed, and a value
  * differs from what the file holds, or from the defaults without a usable file, or the file cannot be used.
  */
-export function worthSaving(file: SettingsFile, typed: WorkerSettings): boolean {
-  const { model } = checkModel(typed.model);
-  if (model === undefined) return false;
+export function worthSaving(file: SettingsFile, chosen: WorkerSettings): boolean {
+  if (!modelAllowed(chosen.model)) return false;
   if (file.state === "unusable") return true;
   const held = file.state === "usable" ? file.values : defaultWorkerSettings;
-  return model !== held.model || typed.effort !== held.effort || typed.permissionMode !== held.permissionMode;
+  return chosen.model !== held.model || chosen.effort !== held.effort || chosen.permissionMode !== held.permissionMode;
 }
 
 /** What the card says of a worker settings file the plugin's server refuses (session-workspace::US-004/AC-07). */
