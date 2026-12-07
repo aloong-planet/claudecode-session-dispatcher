@@ -688,7 +688,9 @@ describe("the known projects of Claude Code and Codex", () => {
   test.each([
     { chosen: "/Users/owner/play/atlas", marked: ["atlasClaude Code~/play/atlas"] },
     { chosen: "/Volumes/Elsewhere/sketches", marked: [] },
-  ])("marks the row of a folder chosen in the picker only when the list has it: $chosen", async ({ chosen, marked }) => {
+    // The same folder as the first row under another spelling of its path.
+    { chosen: "/Users/owner/play/../play/atlas", marked: [] },
+  ])("marks only the row whose path is the path the picker chose: $chosen", async ({ chosen, marked }) => {
     const { rust, screen } = await opened({ chosen, project: harbor });
 
     await picker(screen).click();
