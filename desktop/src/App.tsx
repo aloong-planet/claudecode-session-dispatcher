@@ -858,6 +858,15 @@ function SettingsCard({ onLeave }: { onLeave: () => void }) {
     };
   }, []);
 
+  // Whether the card is still shown: a save that ends after the owner left it must not leave the card opened since.
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
+
   const loaded = file !== undefined;
   useEffect(() => {
     if (loaded) modelField.current?.focus();
@@ -883,7 +892,7 @@ function SettingsCard({ onLeave }: { onLeave: () => void }) {
       setSaving(false);
       return;
     }
-    onLeave();
+    if (shown.current) onLeave();
   }
 
   return (
