@@ -10,7 +10,7 @@ import {
 } from "../src/workerSettings.ts";
 
 describe("the worker settings", () => {
-  // session-workspace::US-004/AC-04, AC-05
+  // worker-settings::US-004/AC-04, AC-05
   test("offer the efforts and the permission modes in their order, each named, and each mode described", () => {
     expect(efforts).toEqual([
       { value: "auto", label: "自动" },
@@ -29,7 +29,7 @@ describe("the worker settings", () => {
     ]);
   });
 
-  // session-workspace::US-004/AC-06
+  // worker-settings::US-004/AC-06
   const opus: WorkerSettings = { model: "opus", effort: "auto", permissionMode: "auto" };
   const sonnetPlan: WorkerSettings = { model: "sonnet", effort: "xhigh", permissionMode: "plan" };
   const unusable: SettingsFile = { state: "unusable", problem: { kind: "notJson" } };
@@ -50,7 +50,7 @@ describe("the worker settings", () => {
     },
   );
 
-  // claude-session-pool::CON-003/AC-02, as session-workspace::US-004/AC-09 offers a choice only when it is allowed
+  // claude-session-pool::CON-003/AC-02, as worker-settings::US-004/AC-09 offers a choice only when it is allowed
   test.each([
     { model: "sonnet", allowed: true },
     { model: "claude-sonnet-4-5[1m]", allowed: true },
@@ -67,7 +67,7 @@ describe("the worker settings", () => {
     expect(modelAllowed(model)).toBe(allowed);
   });
 
-  // session-workspace::US-004/AC-07
+  // worker-settings::US-004/AC-07
   test.each<{ problem: SettingsProblem; reason: string }>([
     { problem: { kind: "unreadable", text: "Is a directory (os error 21)" }, reason: "无法读取（Is a directory (os error 21)）" },
     { problem: { kind: "notJson" }, reason: "不是有效的 JSON" },
@@ -81,7 +81,7 @@ describe("the worker settings", () => {
     );
   });
 
-  // session-workspace::US-004/AC-08
+  // worker-settings::US-004/AC-08
   test("say why a save failed", () => {
     expect(saveFailureText("Permission denied (os error 13)")).toBe(
       "保存失败：无法写入工作者设置文件（Permission denied (os error 13)）。设置没有改变。",

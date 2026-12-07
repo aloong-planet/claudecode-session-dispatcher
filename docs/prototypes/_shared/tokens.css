@@ -1,0 +1,20 @@
+/* The app window's colour, type and radius tokens, which every prototype page that draws the window links (one light theme, as the app has) */
+:root{
+  --paper:#fbfafc;--side:#f4f2f6;--rail:#e9e6ed;--card:#fff;--ink:#242228;--muted:#6f6a76;--faint:#9a95a2;
+  --line:#e6e3ea;--purple:#6b4f92;--purple-deep:#523c71;--hover:#eae7ee;--rail-hover:rgba(60,40,90,.08);
+  --lift:rgba(40,30,60,.08);--lift-soft:rgba(40,30,60,.06);--lift-deep:rgba(40,30,60,.35);
+  --green:#2c8a57;--green-ink:#236b45;--green-wash:#e2f2e8;--green-pulse:rgba(44,138,87,.45);--green-pulse-end:rgba(44,138,87,0);
+  --amber:#b06a0c;--amber-dot:#d98a1c;--amber-ink:#7d4c0c;--amber-wash:#fbedd3;
+  --idle-ring:#b4b0bb;--pill:#e9e7ec;--pill-ink:#5b5662;--mark-dot:#fff;--mark-halo:rgba(255,255,255,.28);--dash:#d6d1dd;
+  --term:#1c1b21;--edge:#35333c;--term-shadow:rgba(30,20,50,.45);--output:#e9e7ee;--dim:#928e9c;--offline-ring:#aaa5b1;--offline-mark:#6a6674;
+  --t-amber:#ecc07f;--t-amber-wash:rgba(236,192,127,.09);--t-amber-line:rgba(236,192,127,.28);--t-green:#9fd4b4;
+  --wash:#ece5f4;--notice-line:#d9cde8;--notice-ink:#4a3962;--notice-x:#7a6a90;--notice-x-hover:#dccfeb;--notice-float:#f6f1fb;--notice-shadow:rgba(0,0,0,.55);
+  --mono:ui-monospace,SFMono-Regular,Menlo,monospace;
+  --sans:-apple-system,BlinkMacSystemFont,'PingFang SC','Helvetica Neue',sans-serif;
+  /* The UI kit's purple light tokens and type and radius steps, which its components use */
+  --background:#f7f8f9;--foreground:#37352f;--primary:#8a67ab;--primary-foreground:#fff;--muted-foreground:#787774;
+  --accent:#f0ebf6;--accent-foreground:#8a67ab;--border-strong:#d9dce0;--input:#d9dce0;--ring:#8a67ab;
+  --error:#fee2e2;--error-foreground:#991b1b;--font-mono:ui-monospace,Menlo,monospace;--primary-strong:#6b4f92;
+  --popover:#fff;--shadow-pop:0 8px 24px rgba(0,0,0,.14);
+  --text-xs:11px;--text-sm:12.5px;--radius-sm:5.25px;--radius-md:7px;--radius-lg:8.75px;
+}

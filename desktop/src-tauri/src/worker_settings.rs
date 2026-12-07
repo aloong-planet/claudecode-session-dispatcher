@@ -1,7 +1,7 @@
 //! The worker settings file, `~/.claude-session-pool/worker-settings.json`: the model, effort and permission mode that
 //! worker sessions start with when their dispatcher passes none (docs/specs/claude-session-pool.md, "Worker settings
 //! file"). The plugin's server only reads it; the app writes it from the worker settings card
-//! (session-workspace::US-004).
+//! (worker-settings::US-004).
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};

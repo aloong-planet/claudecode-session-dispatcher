@@ -23,7 +23,7 @@ const magpie: GatewayModel[] = [
 const headings = (groups: { heading: string }[]) => groups.map((group) => group.heading);
 
 describe("the model choices", () => {
-  // session-workspace::US-004/AC-09
+  // worker-settings::US-004/AC-09
   test("are the four aliases with their values in grey, and the model of the values shown when it is none of them", () => {
     expect(modelChoices("opus", bare)).toEqual({ groups: [aliases], gatewayOffered: 0 });
     expect(modelChoices("claude-sonnet-4-5[1m]", bare).groups).toEqual([
@@ -147,7 +147,7 @@ describe("the model choices", () => {
 });
 
 describe("what the card says of the gateway's models", () => {
-  // session-workspace::US-004/AC-10
+  // worker-settings::US-004/AC-10
   test.each<{ failure: GatewayFailure; reason: string }>([
     { failure: { kind: "helper", text: "exit 1: no token" }, reason: "apiKeyHelper 运行失败（exit 1: no token）" },
     { failure: { kind: "timeout" }, reason: "模型网关 3 秒内没有应答" },

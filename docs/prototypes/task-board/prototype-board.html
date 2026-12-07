@@ -1,0 +1,354 @@
+<!doctype html>
+<!-- prototype-board.md -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>任务板</title><script src="../manifest.js"></script><script src="../app-identity.js"></script>
+<link rel="stylesheet" href="../_shared/tokens.css"><link rel="stylesheet" href="../_shared/ui-kit.css"><link rel="stylesheet" href="../_shared/app-shell.css">
+<style>
+:root{
+  --tb-review:#f5f0fa;--tb-review-line:#e0d4ee;--tb-review-mark:#7d5ea6;
+  --tb-fail:#fcf0ee;--tb-fail-line:#f0cdc8;--tb-fail-mark:#c0392b;
+  --tb-done-mark:#b9b4c0;
+  /* Risk tiers: each a wash of its own hue with deep text of that hue */
+  --tb-tier-core:#ffe5dc;--tb-tier-core-line:#ffe5dc;--tb-tier-core-ink:#a2361a;
+  --tb-tier-standard:#dcefff;--tb-tier-standard-line:#dcefff;--tb-tier-standard-ink:#0f5a8a;
+  --tb-tier-light:#e2f0e4;--tb-tier-light-line:#e2f0e4;--tb-tier-light-ink:#2f6a3d;
+  /* The completion bar: its fill runs from a lighter green into the app's green; the energy is a light green core in a green glow */
+  --tb-bar-start:#4fb07c;--tb-bar-highlight:rgba(255,255,255,.38);--tb-bar-sheen:rgba(255,255,255,.6);--tb-bar-sheen-end:rgba(255,255,255,0);
+  --tb-energy-core:#effcf4;--tb-energy-glow:rgba(63,170,112,.7);--tb-energy-halo:rgba(63,170,112,.28);--tb-energy-end:rgba(63,170,112,0);
+}
+*{box-sizing:border-box}
+body{margin:0}
+
+/* ---------- Board header ---------- */
+.tb-head{flex:none;min-width:0}
+.tb-kicker{font:11.5px/1.5 var(--mono);color:var(--faint);overflow-wrap:anywhere}
+/* The title's row: the title, then the completion and the dispatcher's state at the right. When the completion does not fit
+   with its bar at its shortest, the page's script sets data-wrap and the completion takes its own line under the title */
+.tb-headrow{margin-top:1px;display:flex;align-items:center;gap:6px 14px;min-width:0}
+.tb-headrow[data-wrap=true]{flex-wrap:wrap}
+.tb-title{flex:none;margin:0;font:650 21px/1.3 var(--sans);letter-spacing:-.01em}
+/* The pill sits 3px above the title line's bottom; its negative top margin keeps that lift from making the row taller than the title */
+.tb-headrow .swdesk-pill{flex:none;align-self:flex-end;margin:-3px 0 3px}
+.tb-headrow[data-wrap=true] .swdesk-pill{margin-left:auto}
+/* Completion: the bar of completed tasks of all tasks on the board, then 「a/b 已完成，当前进度 x%」; the bar gives way first, down to its min-width */
+.tb-progress{flex:0 1 auto;min-width:0;margin-left:auto;display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12px;line-height:1.5;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tb-headrow[data-wrap=true] .tb-progress{order:1;flex-basis:100%;margin-left:0}
+.tb-progress strong{color:var(--ink);font-weight:600}
+.tb-pct{color:var(--ink)}
+.tb-progresstext{flex:none}
+/* The track; it does not clip, so the flash at the fill's end can spread beyond it */
+.tb-bar{flex:0 1 auto;position:relative;width:200px;min-width:60px;height:8px;border-radius:999px;background:var(--pill);box-shadow:inset 0 1px 2px var(--lift)}
+.tb-barfill{position:relative;height:100%;overflow:hidden;border-radius:inherit;background:linear-gradient(90deg,var(--tb-bar-start),var(--green));box-shadow:inset 0 1px 1px var(--tb-bar-highlight)}
+/* The light that sweeps along the fill while it grows */
+.tb-barsheen{position:absolute;top:0;bottom:0;left:-40%;width:40%;background:linear-gradient(90deg,var(--tb-bar-sheen-end),var(--tb-bar-sheen),var(--tb-bar-sheen-end));opacity:0}
+/* The flash at the fill's end when it takes in the energy */
+.tb-barflash{position:absolute;top:50%;width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:50%;background:radial-gradient(circle,var(--tb-energy-core) 0,var(--tb-energy-glow) 35%,var(--tb-energy-end) 70%);pointer-events:none}
+/* The energy a task brings to the completion: placed in the window rather than in the board, so no column's or board's scrolling clips it */
+.tb-energy{position:fixed;left:0;top:0;z-index:60;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;background:radial-gradient(circle,var(--tb-energy-core) 0 30%,var(--green) 80%);box-shadow:0 0 6px 3px var(--tb-energy-glow),0 0 18px 8px var(--tb-energy-halo);pointer-events:none}
+
+/* ---------- Columns: ready and pending share the first column, the other statuses each have their own, side by side; the row scrolls sideways when they do not fit, each column down ---------- */
+.tb-board{flex:1;min-height:0;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(216px,1fr);gap:10px;overflow-x:auto;overflow-y:hidden;padding-bottom:6px}
+.tb-col{min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--side);border:1px solid var(--line);border-radius:10px}
+.tb-colhead{flex:none;margin:0;display:flex;align-items:center;gap:8px;padding:10px 10px 8px 12px;font-size:12.5px;font-weight:650;color:var(--ink)}
+/* 待开工 keeps the plain hollow ring */
+.tb-mark{flex:none;width:8px;height:8px;border-radius:50%;border:1.5px solid var(--idle-ring)}
+.tb-mark[data-k=dispatched]{border-color:var(--green);background:var(--green)}
+.tb-mark[data-k=review]{border-color:var(--tb-review-mark);background:var(--tb-review-mark)}
+.tb-mark[data-k=gate]{border-color:var(--amber-dot);background:var(--amber-dot)}
+.tb-mark[data-k=failed]{border-color:var(--tb-fail-mark);background:var(--tb-fail-mark)}
+.tb-mark[data-k=done]{border-color:var(--tb-done-mark);background:var(--tb-done-mark)}
+.tb-count{margin-left:auto;min-width:20px;padding:0 6px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--muted);font:600 11px/1.6 var(--sans);font-variant-numeric:tabular-nums;text-align:center}
+/* A flex column rather than a grid: a closing slot's negative margin can then take back the gap after it */
+.tb-cards{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:2px 8px 10px}
+.tb-cards>*{flex:none}
+/* 待开工's two groups, 可开工 then 等待依赖, each under a heading with its count; an empty group shows its heading alone */
+.tb-group{margin:0;padding:2px 3px 0;font:600 11.5px/1.5 var(--sans);color:var(--muted)}
+.tb-group:not(:first-child){margin-top:6px}
+.tb-groupcount{color:var(--faint);font-variant-numeric:tabular-nums}
+.tb-none{padding:14px 8px;border:1px dashed var(--dash);border-radius:8px;text-align:center;color:var(--faint);font-size:12px}
+
+/* ---------- Cards ---------- */
+.tb-card{min-width:0;display:grid;align-content:start;gap:7px;padding:9px 11px 10px;background:var(--card);border:1px solid var(--line);border-radius:8px;box-shadow:0 1px 2px var(--lift-soft);font-size:12.5px;line-height:1.5}
+/* Number, tier and title run as one line of text, so a long title wraps back under the number */
+.tb-cardtop{min-width:0}
+.tb-num{margin-right:6px;font:600 11.5px/1.5 var(--mono);color:var(--faint)}
+/* A task's risk tier beside its number; a task without one has no label */
+.tb-tier{display:inline-block;margin-right:6px;vertical-align:1px;padding:0 5px;border:1px solid transparent;border-radius:5px;font:600 10.5px/1.5 var(--sans);white-space:nowrap}
+.tb-tier[data-tier=core]{background:var(--tb-tier-core);border-color:var(--tb-tier-core-line);color:var(--tb-tier-core-ink)}
+.tb-tier[data-tier=standard]{background:var(--tb-tier-standard);border-color:var(--tb-tier-standard-line);color:var(--tb-tier-standard-ink)}
+.tb-tier[data-tier=light]{background:var(--tb-tier-light);border-color:var(--tb-tier-light-line);color:var(--tb-tier-light-ink)}
+.tb-name{min-width:0;font-weight:600;color:var(--ink);overflow-wrap:anywhere}
+.tb-card[data-k=done] .tb-name{font-weight:500;color:var(--muted)}
+.tb-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;min-width:0;font-size:11.5px;color:var(--muted)}
+.tb-key{flex:none}
+.tb-dep{padding:0 6px;border-radius:5px;background:var(--pill);color:var(--pill-ink);font:600 11px/1.6 var(--mono)}
+.tb-slot{flex-wrap:nowrap}
+.tb-slotname{min-width:0;font:500 11.5px/1.5 var(--mono);color:var(--ink);overflow-wrap:anywhere}
+.tb-slotstate{flex:none;color:var(--muted)}
+.tb-report{display:grid;justify-items:start;gap:3px;min-width:0;padding:6px 9px 7px;border:1px solid var(--tb-review-line);border-radius:6px;background:var(--tb-review)}
+.tb-report[data-outcome=failed]{border-color:var(--tb-fail-line);background:var(--tb-fail)}
+/* A summary shows four lines; the rest is read by expanding it, which changes nothing on the board */
+.tb-summary{max-width:100%;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
+.tb-summary[data-open=true]{display:block;-webkit-line-clamp:none;overflow:visible}
+.tb-more{padding:0;border:0;background:transparent;color:var(--purple);font-size:11.5px;font-weight:600;cursor:pointer}
+.tb-more:hover{color:var(--purple-deep);text-decoration:underline}
+.tb-gate{display:grid;gap:4px;min-width:0;padding:6px 9px 7px;border:1px solid var(--amber-wash);border-radius:6px;background:var(--amber-wash);color:var(--amber-ink)}
+.tb-question{font-weight:600;overflow-wrap:anywhere}
+.tb-options{display:grid;gap:1px;margin:0;padding-left:18px;list-style:decimal;font-size:12px;overflow-wrap:anywhere}
+
+/* ---------- A card that changed column flies above the others from its old place to its new one, while its old slot closes and its new one opens ---------- */
+/* Holds a card while its slot opens or closes; its height is animated, so it clips what it holds */
+.tb-slotfill{overflow:hidden}
+/* The flying card is placed in the board rather than in a column, whose scrolling would clip it; the board's own edge clips it */
+.tb-board{position:relative}
+.tb-flyer{position:absolute;z-index:2;margin:0;overflow:hidden;box-shadow:0 10px 28px var(--lift),0 1px 2px var(--lift-soft)}
+
+/* ---------- An empty board, or one that cannot be read, in place of the columns ---------- */
+.tb-state{flex:1;min-height:0;display:grid;place-content:center;justify-items:center;gap:4px;padding:24px 16px;border:1px dashed var(--dash);border-radius:12px;background:var(--side);text-align:center;color:var(--muted);font-size:12.5px}
+.tb-state strong{color:var(--ink);font-size:13px;font-weight:600}
+.tb-state .kit-alert{max-width:420px;text-align:left}
+
+@media(max-width:760px){
+  .tb-title{font-size:17px}
+}
+</style></head><body><div class="swdesk-app" data-shared-block="app-shell"></div>
+<script src="../_shared/app-shell.js"></script>
+<script>AppShell.mount(document.querySelector('.swdesk-app'),{links:{workspace:{goto:'session-workspace/single-window',href:'../session-workspace/prototype-single-window.html'},settings:{goto:'session-workspace/single-window',href:'../session-workspace/prototype-single-window.html'},create:{goto:'session-workspace/single-window',href:'../session-workspace/prototype-single-window.html'}}})</script>
+<div data-demo-harness><span class="dh-tag">Demo ·</span><div class="dh-group"><span class="dh-title">任务板</span><div class="dh-opts" data-demo="load"><button type="button" class="dh-opt" data-v="loaded" aria-pressed="true">已读出</button><button type="button" class="dh-opt" data-v="empty" aria-pressed="false">还没有任务</button><button type="button" class="dh-opt" data-v="error" aria-pressed="false">读取失败</button></div></div><div class="dh-group dh-actions" id="changes"><span class="dh-title">模拟任务变化</span><div class="dh-acts"><button type="button" class="dh-act" data-change="report13">#13 回报完成</button><button type="button" class="dh-act" data-change="accept15">#15 验收通过</button><button type="button" class="dh-act" data-change="accept16">#16 验收通过</button><button type="button" class="dh-act" data-change="redispatch18">#18 重新派工</button><button type="button" class="dh-act" data-change="reset">复位</button></div></div><p class="dh-note">这些开关和动作是演示用，App 内没有：所选主会话的任务板读出什么，由它的任务板数据库决定——还没有建立任务时为空，数据库被锁住或已损坏时读取失败。卡片换列，是因为任务在任务板数据库里的状态变了（工位交回任务报告、主会话验收或派工），App 在后台重读任务板时随之移动。主会话在线还是已离线，由会话列表里选的是哪一个决定（harbor 的主会话已离线）。</p></div><script src="../demo-harness.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const {stateLabels,offlineLabels}=AppShell;
+// Each dispatcher with its state and its workers: slot, task name, state
+const groups=[
+ {project:'atlas',name:'dispatcher',task:'任务板接入桌面端',state:'idle',workers:[['worker-01','#13 桌面端只读打开任务板数据库','busy'],['worker-02','#15 任务板数据库与并发写入的端到端用例','idle'],['worker-03','#18 在 worktree 里安装桌面端依赖','idle'],['worker-search-regression-archive-2','#14 归档搜索回归的历史记录','waiting']]},
+ {project:'atlas',name:'dispatcher-qa',task:'验收调度',state:'busy',workers:[['worker-01','#1 验收会话列表的筛选','busy'],['worker-02','导航验收','idle']]},
+ {project:'harbor',name:'dispatcher',task:'发布调度',state:'offline',workers:[['worker-01','#3 打离线安装包','offline'],['worker-02','签名核验','offline']]}
+];
+// Each dispatcher's task board: [number, title, status, waits on, slot, report summary or gate]
+const LONG_REPORT='已按 ADR-0012 用 node:sqlite 建好任务板数据库，所有写入都包在事务里，锁被占用时等待 5 秒，超时就拒绝并把原因原样返回给调用方。新增 18 个用例，覆盖派工、任务报告、验收和决策闸门的每一种状态迁移；两份任务报告同时到达时一份被应用、另一份被拒，没有一份静默丢失。\n复查时先用两个进程同时创建任务，再把其中一项设为另一项的前置任务。完成前置任务后，原本等待的任务变为可开工；重新打开前置任务后，回到等待依赖组。两次都重新读取了任务板，逐项核对编号、依赖和状态。最后关闭并重开任务板，两个进程的结果都保留了下来。';
+const boards=[
+ [
+  [1,'建立任务板的数据库表结构','done'],[2,'派工前检查任务的依赖是否都已完成','done'],[3,'只接受当前派工所在工位的任务报告','done'],[4,'主会话清空工位时结束派工，任务回到可开工','done'],
+  [5,'决策闸门的提问与记录回答','done'],[6,'任务报告的摘要按原文保存','done'],[7,'验收后解除依赖它的任务','done'],[8,'插件服务器在事务里写入任务板','done'],
+  [9,'锁等待超时后拒绝并报告失败','done'],[10,'每个主会话的任务板各存一个数据库','done'],[11,'status 工具列出每个工位的派工','done'],[12,'为任务板的状态迁移补齐单元测试','done'],
+  [13,'桌面端只读打开任务板数据库','dispatched',[8,10],'worker-01'],
+  [14,'归档搜索回归的历史记录','dispatched',[],'worker-search-regression-archive-2'],
+  [15,'任务板数据库与并发写入的端到端用例','review',[],'worker-02',LONG_REPORT],
+  [16,'闸门问题的长度校验','review',[],'worker-01','已补上闸门问题的长度校验，相关用例通过。'],
+  [17,'任务报告摘要的长度上限','gate',[],null,{question:'任务报告的摘要要不要设长度上限？',options:['不设上限，界面里折叠显示','上限 2000 字，超出的报告被拒收','上限 2000 字，超出部分截断保存']}],
+  [18,'在 worktree 里安装桌面端依赖','failed',[],'worker-03','没能完成：pnpm install 一直卡在下载 @aloong-planet/ui，重试三次都在 60 秒后超时，可能是网络代理的设置不对。改动还没有提交，worktree 留在 ~/worktrees/atlas/board-reader。'],
+  [19,'在任务板每一列的标题旁显示任务数','pending',[13,15,17]],
+  [20,'把会话工作区离线原因的全部文案迁到共享的 offline 模块，补齐电脑重启后恢复失败时每一种原因的文案，并为每一种原因各写一条端到端用例','pending',[19]],
+  [21,'在发布说明里介绍任务板','pending',[16]]
+ ],
+ [
+  [1,'验收会话列表的筛选','dispatched',[],'worker-01'],
+  [2,'验收任务板在窄窗口下的横向滚动','ready'],
+  [3,'验收闸门问题的展示','ready'],
+  [4,'汇总验收结论','pending',[1,2,3]]
+ ],
+ [
+  [1,'准备离线安装包的字体','done'],[2,'核对离线安装包的语言资源','done'],
+  [3,'打离线安装包','dispatched',[1,2],'worker-01'],
+  [4,'离线安装包要不要带 Node','gate',[],null,{question:'离线安装包要不要带上 Node？',options:['带上 Node 22','不带，在安装说明里写明需要的版本']}]
+ ]
+];
+// Each dispatcher's tasks' risk tiers by number; a number not listed has none, as a closeout task
+const TIERS=[
+ {1:'core',3:'core',8:'core',9:'core',15:'core',2:'standard',4:'standard',5:'standard',6:'standard',7:'standard',10:'standard',11:'standard',13:'standard',16:'standard',17:'standard',18:'standard',19:'standard',12:'light',14:'light',21:'light'},
+ {1:'standard',2:'light',3:'light'},
+ {1:'light',2:'light',3:'core'}
+];
+const TIER_NAMES={core:'核心档',standard:'标准档',light:'轻档'};
+const STATUS_NAMES={pending:'等待依赖',ready:'可开工',dispatched:'进行中',review:'待验收',gate:'闸门',failed:'失败',done:'已完成'};
+// The columns in order, each with the statuses it holds; 待开工 holds the ready tasks, then the pending ones, as two groups
+const COLUMNS=[['todo','待开工',['ready','pending']],['dispatched','进行中',['dispatched']],['review','待验收',['review']],['gate','闸门',['gate']],['failed','失败',['failed']],['done','已完成',['done']]];
+const columnOf=status=>COLUMNS.find(c=>c[2].includes(status))[0];
+const countsOf=tasks=>{const n=Object.fromEntries(Object.keys(STATUS_NAMES).map(k=>[k,0]));for(const t of tasks)n[t[2]]++;return n};
+const demo={load:'loaded'};
+let selected={group:0,worker:null};const folded=new Set(),expanded=new Set();
+
+function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n}
+const shownOf=state=>state, labelOf=state=>state==='offline'?offlineLabels.offline:stateLabels[state];
+
+function render(){
+ dropEnergy();AppShell.setCurrent('board');
+ const sessions=groups.flatMap(g=>[g.state,...g.workers.map(w=>w[2])]);
+ AppShell.renderSummary($('summary'),{online:sessions.filter(s=>s!=='offline').length,waiting:sessions.filter(s=>s==='waiting').length});
+ const tree=$('projects');
+ AppShell.renderRoster(tree,{projects:[...new Set(groups.map(g=>g.project))].map(project=>({name:project,open:!folded.has(project),onToggle:open=>open?folded.delete(project):folded.add(project),
+  dispatchers:groups.map((g,gi)=>[g,gi]).filter(([g])=>g.project===project).map(([g,gi])=>[
+   {path:[project,g.name],name:g.name,task:g.task,shown:shownOf(g.state),label:labelOf(g.state),pressed:selected.group===gi&&selected.worker===null,onSelect:()=>choose(gi,null)},
+   ...g.workers.map(([slot,task,state],wi)=>({path:[project,g.name,slot],name:slot,task,shown:shownOf(state),label:labelOf(state),pressed:selected.group===gi&&selected.worker===wi,onSelect:()=>choose(gi,wi)}))])}))});
+ const detail=$('detail');detail.replaceChildren(header(),board());fit();layoutHead();syncChanges()}
+function choose(gi,wi){selected={group:gi,worker:wi};render();$('projects').querySelector('[aria-pressed=true]')?.focus({preventScroll:true})}
+
+function header(){const g=groups[selected.group],head=el('header','tb-head'),kicker=el('div','tb-kicker',`${g.project} / ${g.name}`),row=el('div','tb-headrow'),pill=el('span','swdesk-pill'),dot=el('span','swdesk-dot');
+ kicker.setAttribute('aria-label','所属主会话');row.append(el('h2','tb-title','任务板'));pill.dataset.s=dot.dataset.s=g.state;pill.append(dot,labelOf(g.state));
+ const tasks=demo.load==='loaded'?boards[selected.group]:[];
+ if(tasks.length)row.append(progress(countsOf(tasks).done,tasks.length));
+ row.append(pill);head.append(kicker,row);return head}
+// ---------- Completion: the bar of the completed share, then 「a/b 已完成，当前进度 x%」 ----------
+const BAR={grow:450,flashAt:160,flash:300,easing:'cubic-bezier(.2,.7,.3,1)'};
+function progress(done,total){const p=el('div','tb-progress'),bar=el('div','tb-bar'),fill=el('div','tb-barfill');p.setAttribute('aria-label','完成进度');
+ bar.setAttribute('role','progressbar');bar.setAttribute('aria-valuemin','0');bar.setAttribute('aria-valuemax','100');fill.append(el('span','tb-barsheen'));bar.append(fill);
+ p.append(bar,el('span','tb-progresstext'));p.dataset.total=total;showProgress(p,done);return p}
+// The text, rounded down, so it reads 100% only when every task is completed; the fill's length is the exact share
+function setProgressText(p,done){const total=+p.dataset.total,pct=Math.floor(done*100/total),bar=p.querySelector('.tb-bar');p.dataset.done=bar.dataset.done=done;
+ bar.setAttribute('aria-valuenow',String(pct));bar.setAttribute('aria-valuetext',`${done}/${total} 已完成`);
+ p.querySelector('.tb-progresstext').replaceChildren(el('strong','',`${done}/${total}`),' 已完成，当前进度 ',el('span','tb-pct',`${pct}%`));if(p.isConnected)layoutHead()}
+const shareOf=(p,done)=>done*100/+p.dataset.total+'%';
+function showProgress(p,done){const fill=p.querySelector('.tb-barfill');for(const a of fill.getAnimations({subtree:true}))a.cancel();setProgressText(p,done);fill.style.width=shareOf(p,done)}
+// Changes the completion by delta, the fill moving from wherever it is now; a growing fill carries a sheen along it
+function moveProgress(p,delta){if(!p.isConnected)return;const bar=p.querySelector('.tb-bar'),fill=p.querySelector('.tb-barfill'),from=fill.getBoundingClientRect().width/bar.clientWidth*100+'%',done=+p.dataset.done+delta;
+ for(const a of fill.getAnimations({subtree:true}))a.cancel();setProgressText(p,done);const to=shareOf(p,done);fill.style.width=to;
+ fill.animate([{width:from},{width:to}],{duration:BAR.grow,easing:BAR.easing});
+ if(delta>0)fill.querySelector('.tb-barsheen').animate([{left:'-40%',opacity:0},{opacity:1,offset:.25},{opacity:1,offset:.75},{left:'100%',opacity:0}],{duration:BAR.grow,easing:'ease-in-out'})}
+// On the energy's arrival the fill's end flashes, then the fill grows by the task it brought
+function absorb(p){if(!p.isConnected)return;const bar=p.querySelector('.tb-bar'),flash=el('span','tb-barflash');flash.style.left=p.querySelector('.tb-barfill').getBoundingClientRect().width+'px';bar.append(flash);
+ flash.animate([{transform:'scale(.4)',opacity:.4},{transform:'scale(1)',opacity:1,offset:.3},{transform:'scale(1.5)',opacity:0}],{duration:BAR.flash,easing:'ease-out'}).finished.then(()=>flash.remove());
+ setTimeout(()=>moveProgress(p,1),BAR.flashAt)}
+// The completion stays on the title's row while it fits there with its bar at its shortest; otherwise it takes its own line under the title
+function layoutHead(){const row=document.querySelector('.tb-headrow'),p=row?.querySelector('.tb-progress');if(!p)return;
+ const gap=parseFloat(getComputedStyle(row).columnGap),inner=parseFloat(getComputedStyle(p).columnGap),bar=parseFloat(getComputedStyle(p.querySelector('.tb-bar')).minWidth);
+ const w=s=>row.querySelector(s).getBoundingClientRect().width,need=w('.tb-title')+gap+bar+inner+w('.tb-progresstext')+gap+w('.swdesk-pill');
+ row.dataset.wrap=String(need>row.clientWidth)}
+
+function board(){
+ if(demo.load==='error'){const box=el('section','tb-state'),alert=el('div','kit-alert','无法读取任务板（database is locked）。');box.setAttribute('aria-label','任务板');alert.setAttribute('role','alert');box.append(alert);return box}
+ const tasks=demo.load==='empty'?[]:boards[selected.group];
+ if(!tasks.length){const box=el('section','tb-state');box.setAttribute('aria-label','任务板');box.append(el('strong','','还没有任务'),el('span','','主会话建立的任务会按状态列在这里。'));return box}
+ const g=groups[selected.group],byNum=new Map(tasks.map(t=>[t[0],t])),wrap=el('section','tb-board');wrap.setAttribute('aria-label','任务板');
+ for(const [k,name,statuses] of COLUMNS){const list=tasks.filter(t=>statuses.includes(t[2])),col=el('section','tb-col'),head=el('h3','tb-colhead'),mark=el('span','tb-mark'),cards=el('div','tb-cards');
+  mark.dataset.k=col.dataset.k=k;head.append(mark,name,el('span','tb-count',list.length));col.setAttribute('aria-label',`${name} ${list.length} 个`);col.append(head,cards);
+  // A column without tasks holds 无 alone; a column of two groups otherwise shows both headings, an empty group's with 0 and no card
+  if(!list.length)cards.append(el('div','tb-none','无'));
+  else if(statuses.length>1)for(const s of statuses){const items=list.filter(t=>t[2]===s),h=el('h4','tb-group');h.dataset.k=s;h.append(STATUS_NAMES[s],' ',el('span','tb-groupcount',items.length));cards.append(h);for(const t of items)cards.append(card(t,g,byNum))}
+  else for(const t of list)cards.append(card(t,g,byNum));
+  wrap.append(col)}
+ return wrap}
+
+function card([num,title,k,deps=[],slot,extra],g,byNum){const c=el('article','tb-card'),top=el('div','tb-cardtop');c.dataset.k=k;c.dataset.num=num;
+ top.append(el('span','tb-num','#'+num));const tier=TIERS[groups.indexOf(g)][num];if(tier){const label=el('span','tb-tier',TIER_NAMES[tier]);label.dataset.tier=tier;top.append(label)}
+ top.append(el('span','tb-name',title));c.append(top);
+ if(k==='pending'){const meta=el('div','tb-meta');meta.append(el('span','tb-key','等待'));for(const d of deps.filter(d=>byNum.get(d)[2]!=='done')){const t=byNum.get(d),chip=el('span','tb-dep','#'+d);chip.title=`#${d} ${t[1]} · ${STATUS_NAMES[t[2]]}`;meta.append(chip)}c.append(meta)}
+ if(k==='dispatched'){const w=g.workers.find(w=>w[0]===slot),row=el('div','tb-meta tb-slot'),dot=el('span','swdesk-dot');dot.dataset.s=w[2];row.append(el('span','tb-key','工位'),dot,el('span','tb-slotname',slot),el('span','tb-slotstate',labelOf(w[2])));c.append(row)}
+ if(k==='review'||k==='failed'){const by=el('div','tb-meta');by.append(el('span','tb-key','报告来自'),el('span','tb-slotname',slot));c.append(by);
+  const box=el('div','tb-report'),text=el('p','tb-summary',extra),more=el('button','tb-more');box.dataset.outcome=k==='failed'?'failed':'succeeded';text.dataset.open=String(expanded.has(num));text.id=`summary-${num}`;
+  more.type='button';more.setAttribute('aria-controls',text.id);more.onclick=()=>{expanded.has(num)?expanded.delete(num):expanded.add(num);text.dataset.open=String(expanded.has(num));fit()};box.append(text,more);c.append(box)}
+ if(k==='gate'){const box=el('div','tb-gate'),list=el('ol','tb-options');box.append(el('p','tb-question',extra.question));for(const o of extra.options)list.append(el('li','',o));box.append(list);c.append(box)}
+ return c}
+
+// The toggle is offered only for a summary longer than its four lines, measured at the width it now has
+function fit(){for(const text of document.querySelectorAll('.tb-summary')){const more=text.nextElementSibling,open=text.dataset.open==='true';
+ if(!open){more.hidden=text.scrollHeight<=text.clientHeight+1}else more.hidden=false;more.textContent=open?'收起':'展开全文';more.setAttribute('aria-expanded',String(open))}}
+addEventListener('resize',()=>{fit();layoutHead()});
+
+// The mock changes of a task in atlas / dispatcher's board, as its database would bring them
+const SAMPLE={tasks:structuredClone(boards[0]),workers:structuredClone(groups[0].workers)};
+const setTask=(num,row)=>{const tasks=boards[0];tasks[tasks.findIndex(t=>t[0]===num)]=row};
+const setWorker=(slot,state)=>{groups[0].workers.find(w=>w[0]===slot)[2]=state};
+const CHANGES={
+ report13:{num:13,from:'dispatched',apply(){setTask(13,[13,'桌面端只读打开任务板数据库','review',[],'worker-01','桌面端已能只读打开任务板数据库：写入方持锁时照常读出，读不出时显示原因。新增的用例都已通过。']);setWorker('worker-01','idle')}},
+ accept15:{num:15,from:'review',apply(){setTask(15,[15,'任务板数据库与并发写入的端到端用例','done'])}},
+ // #16 is the last task #21 waits on: accepting it makes #21 ready, so #21 moves up to 可开工 in the same column as #16 flies to 已完成
+ accept16:{num:16,from:'review',also:[21],apply(){setTask(16,[16,'闸门问题的长度校验','done']);setTask(21,[21,'在发布说明里介绍任务板','ready',[16]])}},
+ redispatch18:{num:18,from:'failed',apply(){setTask(18,[18,'在 worktree 里安装桌面端依赖','dispatched',[],'worker-03']);setWorker('worker-03','busy')}}
+};
+const statusOf=num=>boards[0].find(t=>t[0]===num)[2];
+function syncChanges(){const box=$('changes');box.hidden=demo.load!=='loaded'||selected.group!==0;let changed=false;
+ for(const b of box.querySelectorAll('[data-change]')){const c=CHANGES[b.dataset.change];if(c){const done=statusOf(c.num)!==c.from;changed||=done;b.hidden=done}}
+ box.querySelector('[data-change=reset]').hidden=!changed}
+$('changes').addEventListener('click',e=>{const b=e.target.closest('[data-change]');if(!b)return;
+ if(b.dataset.change==='reset'){boards[0]=structuredClone(SAMPLE.tasks);groups[0].workers=structuredClone(SAMPLE.workers);render();return}
+ // Under the system's reduced-motion setting the re-rendered board is the whole change: the card is in its new place at once, with the counts
+ const c=CHANGES[b.dataset.change],before=document.querySelector('.tb-board'),snap=before&&!matchMedia('(prefers-reduced-motion: reduce)').matches&&snapshot(before,[c.num,...(c.also||[])]);
+ // A re-read keeps where the owner has scrolled the board and each column
+ const scroll=before&&{left:before.scrollLeft,tops:readScrolls(before)};
+ c.apply();render();const after=document.querySelector('.tb-board');
+ if(scroll&&after){after.scrollLeft=scroll.left;for(const col of after.querySelectorAll('.tb-col'))col.querySelector('.tb-cards').scrollTop=scroll.tops.get(col.dataset.k)??0}
+ if(snap&&after)play(after,snap)});
+
+// ---------- How a card that changed status moves, to another column or to the other group of its column: the board is re-rendered in its new state, then the move is played over it ----------
+const FLY={duration:400,easing:'cubic-bezier(.2,.7,.3,1)'};
+// Finds again, in the re-rendered board, the card or group heading a card followed
+const keyOf=n=>!n?null:n.matches('.tb-card')?`.tb-card[data-num="${n.dataset.num}"]`:n.matches('.tb-group')?`.tb-group[data-k="${n.dataset.k}"]`:null;
+// What the move needs from the board before it is re-rendered: each card's look, status, place (what it followed, or its index), height and box
+function snapshot(root,nums){const cards=[];
+ for(const num of nums){const c=root.querySelector(`.tb-card[data-num="${num}"]`);if(!c)continue;const clone=c.cloneNode(true);clone.removeAttribute('style');clone.removeAttribute('data-num');clone.setAttribute('aria-hidden','true');
+  cards.push({num,clone,from:c.dataset.k,after:keyOf(c.previousElementSibling),index:[...c.parentElement.children].indexOf(c),height:c.offsetHeight,rect:c.getBoundingClientRect()})}
+ return {cards}}
+const readScrolls=root=>new Map([...root.querySelectorAll('.tb-col')].map(c=>[c.dataset.k,c.querySelector('.tb-cards').scrollTop]));
+// Counts are kept by status: a column counts its statuses together, a group its own
+function setCounts(root,counts){for(const c of root.querySelectorAll('.tb-col')){const statuses=COLUMNS.find(col=>col[0]===c.dataset.k)[2];
+ c.querySelector('.tb-count').textContent=statuses.reduce((a,s)=>a+counts[s],0);for(const h of c.querySelectorAll('.tb-group'))h.querySelector('.tb-groupcount').textContent=counts[h.dataset.k]}}
+const listOf=(root,k)=>root.querySelector(`.tb-col[data-k="${k}"] .tb-cards`);
+// The old slot goes back right after what the card followed, when that is still in the same list; otherwise at the card's old index
+function oldSlotPlace(list,m){const prev=m.after&&list.querySelector(m.after),at=prev&&(prev.parentElement.classList.contains('tb-slotfill')?prev.parentElement:prev);
+ return at&&at.parentElement===list?at.nextSibling:list.children[m.index]||null}
+// A slot's box: closing, from the card's height to nothing, its negative bottom margin taking back the list's gap; opening, the reverse
+const slotFrames=(h,open)=>{const f=[{height:h+'px',marginBottom:'0px'},{height:'0px',marginBottom:'-8px'}];return open?f.reverse():f};
+// The card flies from its old place to its new one while its old slot closes and its new one opens; the counts and the group counts change when it lands,
+// a card that lands in 已完成 sends its energy to the completion, and a card that leaves 已完成 shrinks it.
+// Nothing scrolls: a card bound for a place outside the visible part of the board or of its column flies towards it and out of view
+function play(root,snap){
+ const after=countsOf(boards[selected.group]);
+ const moves=snap.cards.map(m=>({...m,card:root.querySelector(`.tb-card[data-num="${m.num}"]`)})).filter(m=>m.card&&m.card.dataset.k!==m.from).sort((a,b)=>a.index-b.index);
+ if(!moves.length)return;
+ // Until the cards land, each status counts what it held without them; counted from the new board, so a move still in flight from an earlier change keeps its new counts
+ const before={...after};for(const m of moves){before[m.from]++;before[m.card.dataset.k]--}
+ setCounts(root,before);const p=document.querySelector('.tb-progress');if(p)showProgress(p,before.done);
+ // The flyer is placed in the board's scrolled content, so its position is the card's box relative to the board plus the board's scroll
+ const base=root.getBoundingClientRect(),dx=root.scrollLeft-base.left,dy=root.scrollTop-base.top;
+ for(const m of moves){m.to=m.card.getBoundingClientRect();m.h=m.card.offsetHeight}
+ const landed=moves.map(m=>{
+  const list=listOf(root,columnOf(m.from)),old=el('div','tb-slotfill');list.insertBefore(old,oldSlotPlace(list,m));
+  old.animate(slotFrames(m.height,false),{...FLY,fill:'both'}).finished.then(()=>old.remove());
+  // A column the card leaves empty shows 无 when the card lands
+  const none=list.querySelector('.tb-none');if(none)none.animate([{opacity:0},{opacity:0}],{duration:FLY.duration});
+  const box=el('div','tb-slotfill');m.card.before(box);box.append(m.card);m.card.style.visibility='hidden';
+  box.animate(slotFrames(m.h,true),{...FLY,fill:'backwards'});
+  const flyer=m.clone;flyer.classList.add('tb-flyer');flyer.style.left=m.rect.left+dx+'px';flyer.style.top=m.rect.top+dy+'px';flyer.style.width=m.rect.width+'px';root.append(flyer);
+  return flyer.animate([{transform:'translate(0,0)',height:m.height+'px'},{transform:`translate(${m.to.left-m.rect.left}px,${m.to.top-m.rect.top}px)`,height:m.h+'px'}],{...FLY,fill:'forwards'}).finished.then(()=>{flyer.remove();m.card.style.visibility='';if(box.isConnected)box.replaceWith(m.card);
+   if(root.isConnected&&m.card.dataset.k==='done')energy(root,m.card)})});
+ Promise.all(landed).then(()=>{if(!root.isConnected)return;setCounts(root,after);const left=moves.filter(m=>m.from==='done').length;if(left&&p)moveProgress(p,-left)})}
+
+// ---------- The energy a task that lands in 已完成 brings to the completion: a glowing dot flies from where the card landed to the end of the bar's fill ----------
+const ENERGY={fly:500};
+const energies=new Set();
+// A re-read of the board takes its completion as it is: energy still on its way is dropped with the bar it was flying to
+function dropEnergy(){for(const job of energies)job.cancel();energies.clear()}
+// The card's centre, or, when that is outside the visible part of the board or of its column, the nearest point of that visible part
+function energyStart(root,card){const b=root.getBoundingClientRect(),l=b.left+root.clientLeft,t=b.top+root.clientTop,board={l,t,r:l+root.clientWidth,b:t+root.clientHeight};
+ const list=card.closest('.tb-cards'),lb=list.getBoundingClientRect(),ll=lb.left+list.clientLeft,lt=lb.top+list.clientTop;
+ const seen={l:Math.max(board.l,ll),t:Math.max(board.t,lt),r:Math.min(board.r,ll+list.clientWidth),b:Math.min(board.b,lt+list.clientHeight)};
+ const area=seen.l<seen.r&&seen.t<seen.b?seen:board,c=card.getBoundingClientRect(),clamp=(v,a,z)=>Math.min(Math.max(v,a),z);
+ return {x:clamp((c.left+c.right)/2,area.l,area.r),y:clamp((c.top+c.bottom)/2,area.t,area.b)}}
+function fillEnd(p){const f=p.querySelector('.tb-barfill').getBoundingClientRect(),b=p.querySelector('.tb-bar').getBoundingClientRect();return {x:b.left+f.width,y:(b.top+b.bottom)/2}}
+// A quadratic curve whose control point stands off the straight line's middle, bowing upward (leftward for a vertical flight)
+function along(a,z,t){const dx=z.x-a.x,dy=z.y-a.y,len=Math.hypot(dx,dy)||1;let nx=dy/len,ny=-dx/len;if(Math.abs(ny)<.2?nx>0:ny>0){nx=-nx;ny=-ny}
+ const k=Math.min(Math.max(len*.22,24),110),cx=(a.x+z.x)/2+nx*k,cy=(a.y+z.y)/2+ny*k,u=1-t;
+ return {x:u*u*a.x+2*u*t*cx+t*t*z.x,y:u*u*a.y+2*u*t*cy+t*t*z.y}}
+const easeInOut=t=>t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;
+function energy(root,card){const p=document.querySelector('.tb-progress');if(!p)return;
+ const start=energyStart(root,card),dot=el('div','tb-energy');dot.setAttribute('aria-hidden','true');
+ // The dot is small as it appears and as it is taken in
+ const place=t=>{const e=easeInOut(t),at=along(start,fillEnd(p),e),s=t<.15?.55+t/.15*.45:t>.8?1-(t-.8)/.2*.35:1;dot.style.transform=`translate(${at.x}px,${at.y}px) scale(${s})`};
+ place(0);document.body.append(dot);
+ const job={cancel(){cancelAnimationFrame(job.raf);dot.remove()}},t0=performance.now();energies.add(job);
+ const step=now=>{const t=Math.min(1,(now-t0)/ENERGY.fly);place(t);if(t<1){job.raf=requestAnimationFrame(step);return}
+  dot.remove();energies.delete(job);absorb(p)};
+ job.raf=requestAnimationFrame(step)}
+
+for(const group of document.querySelectorAll('[data-demo]'))group.addEventListener('click',e=>{const b=e.target.closest('.dh-opt');if(!b)return;demo[group.dataset.demo]=b.dataset.v;for(const o of group.children)o.setAttribute('aria-pressed',String(o===b));render()});
+render();
+</script>
+<script>
+  // Cross-prototype navigation: inside the gallery ask the parent page to switch; when opened alone, go to the file directly
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-goto]');
+    if (!el) return;
+    if (window.parent !== window) parent.postMessage({ type: 'proto-nav', target: el.dataset.goto }, '*');
+    else if (el.dataset.gotoHref) location.href = el.dataset.gotoHref;
+  });
+</script>
+</body></html>

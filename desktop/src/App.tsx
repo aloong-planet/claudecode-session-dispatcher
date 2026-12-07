@@ -86,7 +86,7 @@ export function App() {
   // Whether the owner opened the creation card over the selected session.
   const [creating, setCreating] = useState(false);
   // Whether the rail's settings destination has the terminal area, with the worker settings card
-  // (session-workspace::US-004/AC-01).
+  // (worker-settings::US-004/AC-01).
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const sizeRef = useRef<TerminalSize>({ cols: 80, rows: 24 });
@@ -168,7 +168,7 @@ export function App() {
   }
 
   // Opening the worker settings card closes the creation card, dropping its folder and name; leaving it, which drops
-  // its changes, shows the selected session again (session-workspace::US-004/AC-01).
+  // its changes, shows the selected session again (worker-settings::US-004/AC-01).
   const openSettings = () => {
     setSettingsOpen(true);
     setCreating(false);
@@ -984,11 +984,11 @@ function isReturn(event: KeyboardEvent<HTMLInputElement>): boolean {
 }
 
 /**
- * The worker settings card (session-workspace::US-004): the model, effort and permission mode that worker sessions
+ * The worker settings card (worker-settings::US-004): the model, effort and permission mode that worker sessions
  * start with when their dispatcher passes none, as the worker settings file holds them when the card opens. **Cancel**
  * leaves it, dropping the changes not saved, and a save that succeeds leaves it as **Cancel** does
- * (session-workspace::US-004/AC-06). The model is chosen from the model choices (session-workspace::US-004/AC-09); the
- * gateway's models are requested each time the card opens, and added when they arrive (session-workspace::US-004/AC-10).
+ * (worker-settings::US-004/AC-06). The model is chosen from the model choices (worker-settings::US-004/AC-09); the
+ * gateway's models are requested each time the card opens, and added when they arrive (worker-settings::US-004/AC-10).
  */
 function SettingsCard({ onLeave }: { onLeave: () => void }) {
   // What the file holds, as read when the card opened; undefined until it is read.
@@ -1104,7 +1104,7 @@ function SettingsCard({ onLeave }: { onLeave: () => void }) {
   const note = gatewayNote(gatewayState, gatewayOffered);
   const canSave = loaded && !saving && worthSaving(file, values);
 
-  // A change removes the message of a save that failed (session-workspace::US-004/AC-08).
+  // A change removes the message of a save that failed (worker-settings::US-004/AC-08).
   function change(next: Partial<WorkerSettings>) {
     setValues((was) => ({ ...was, ...next }));
     setFailure(null);
@@ -1192,7 +1192,7 @@ function SettingsCard({ onLeave }: { onLeave: () => void }) {
   );
 }
 
-/** How long after the card opened its request for the gateway's models is given up (session-workspace::US-004/AC-10). */
+/** How long after the card opened its request for the gateway's models is given up (worker-settings::US-004/AC-10). */
 const GATEWAY_BUDGET_MS = 3000;
 
 /** The model settings before they are read, or when they cannot be: none, and no gateway. */
@@ -1206,7 +1206,7 @@ function asGatewayFailure(rejection: unknown): GatewayFailure {
 
 /**
  * A model choice: its label, and its value in grey. Each stays on one line, cut with …, and shows its full text on
- * hover when it is cut (session-workspace.md, the failure-mode row for a model wider than the drop-down).
+ * hover when it is cut (worker-settings.md, the failure-mode row for a model wider than the drop-down).
  */
 function ModelChoice({ choice }: { choice: Choice }) {
   const full = choice.detail === undefined ? choice.label : `${choice.label} ${choice.detail}`;

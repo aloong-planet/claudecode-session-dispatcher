@@ -3,7 +3,7 @@
 //!
 //! An app launched from Finder inherits launchd's PATH, which lacks Homebrew's directories and whatever the owner's
 //! shell profile adds. The PATH the owner's login shell sets up is therefore searched first, then the app's own PATH.
-//! The same run gives the environment the model list needs (session-workspace::US-004/AC-10).
+//! The same run gives the environment the model list needs (worker-settings::US-004/AC-10).
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};

@@ -6,7 +6,7 @@ import type { Effort, PermissionMode, SettingsFile, SettingsProblem, WorkerSetti
 /** The worker settings without a worker settings file (claude-session-pool::REQ-009/AC-01). */
 export const defaultWorkerSettings: WorkerSettings = { model: "opus", effort: "auto", permissionMode: "auto" };
 
-/** The efforts the card offers, in its order (session-workspace::US-004/AC-04). */
+/** The efforts the card offers, in its order (worker-settings::US-004/AC-04). */
 export const efforts: readonly { value: Effort; label: string }[] = [
   { value: "auto", label: "自动" },
   { value: "low", label: "低" },
@@ -16,7 +16,7 @@ export const efforts: readonly { value: Effort; label: string }[] = [
   { value: "max", label: "最高" },
 ];
 
-/** The permission modes the card offers, in its order, each with what it does (session-workspace::US-004/AC-05). */
+/** The permission modes the card offers, in its order, each with what it does (worker-settings::US-004/AC-05). */
 export const permissionModes: readonly { value: PermissionMode; label: string; description: string }[] = [
   { value: "auto", label: "自动", description: "执行前由一个单独的模型检查，拦下它判为有风险的操作，其余不再询问。" },
   { value: "acceptEdits", label: "免确认编辑", description: "读文件、改文件和常见的文件命令不再询问，其余照常询问。" },
@@ -34,7 +34,7 @@ export function modelAllowed(model: string): boolean {
 }
 
 /**
- * Whether **Save** has something to write (session-workspace::US-004/AC-06): the chosen model is allowed, and a value
+ * Whether **Save** has something to write (worker-settings::US-004/AC-06): the chosen model is allowed, and a value
  * differs from what the file holds, or from the defaults without a usable file, or the file cannot be used.
  */
 export function worthSaving(file: SettingsFile, chosen: WorkerSettings): boolean {
@@ -44,7 +44,7 @@ export function worthSaving(file: SettingsFile, chosen: WorkerSettings): boolean
   return chosen.model !== held.model || chosen.effort !== held.effort || chosen.permissionMode !== held.permissionMode;
 }
 
-/** What the card says of a worker settings file the plugin's server refuses (session-workspace::US-004/AC-07). */
+/** What the card says of a worker settings file the plugin's server refuses (worker-settings::US-004/AC-07). */
 export function unusableText(problem: SettingsProblem): string {
   return `工作者设置文件 ~/.claude-session-pool/worker-settings.json 无法使用：${reason(problem)}。主会话新开 worker 会被拒绝，直到在这里保存。保存时原文件会改名留在原处。`;
 }
@@ -66,7 +66,7 @@ function reason(problem: SettingsProblem): string {
   }
 }
 
-/** The message after a save that failed with the error text `text` (session-workspace::US-004/AC-08). */
+/** The message after a save that failed with the error text `text` (worker-settings::US-004/AC-08). */
 export function saveFailureText(text: string): string {
   return `保存失败：无法写入工作者设置文件（${text}）。设置没有改变。`;
 }

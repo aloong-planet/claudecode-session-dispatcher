@@ -1,5 +1,5 @@
 //! The sources of the worker settings card's model choices: the user settings of Claude Code, the gateway's address and
-//! credentials, and the request for the gateway's models (session-workspace::US-004/AC-09, session-workspace::US-004/AC-10).
+//! credentials, and the request for the gateway's models (worker-settings::US-004/AC-09, worker-settings::US-004/AC-10).
 //!
 //! Gaps:
 //! - That the token is in no process's argument list is not driven: the request goes to curl on standard input by
@@ -52,7 +52,7 @@ fn row(model: &str, label: Option<&str>) -> PickerRow {
     }
 }
 
-// session-workspace::US-004/AC-09, "Claude Code's model settings": a file shaped like the owner's own, with the keys
+// worker-settings::US-004/AC-09, "Claude Code's model settings": a file shaped like the owner's own, with the keys
 // the card does not read around the ones it does, and rows that carry a `description` beside `model` and `label`
 #[test]
 fn a_user_settings_file_gives_its_env_picker_rows_and_helper_among_keys_the_card_does_not_read() {
@@ -106,7 +106,7 @@ fn a_user_settings_file_gives_its_env_picker_rows_and_helper_among_keys_the_card
     assert_eq!(settings.available_models, None);
 }
 
-// session-workspace::US-004/AC-09, "Claude Code's model settings": a setting of another form is read as absent, and so
+// worker-settings::US-004/AC-09, "Claude Code's model settings": a setting of another form is read as absent, and so
 // is every setting of a file that cannot be read or is not a JSON object
 #[test]
 fn a_setting_of_another_form_is_absent_and_so_is_each_setting_of_a_file_that_is_not_an_object() {
@@ -156,7 +156,7 @@ fn a_setting_of_another_form_is_absent_and_so_is_each_setting_of_a_file_that_is_
     );
 }
 
-// session-workspace::US-004/AC-09, "The model gateway's models": the settings' env takes precedence over the login shell's
+// worker-settings::US-004/AC-09, "The model gateway's models": the settings' env takes precedence over the login shell's
 #[test]
 fn the_settings_env_takes_precedence_over_the_login_shells_environment() {
     let settings =
@@ -172,7 +172,7 @@ fn the_settings_env_takes_precedence_over_the_login_shells_environment() {
     );
 }
 
-// session-workspace::US-004/AC-09, "Claude Code's model settings"; session-workspace::US-004/AC-10
+// worker-settings::US-004/AC-09, "Claude Code's model settings"; worker-settings::US-004/AC-10
 #[test]
 fn the_model_settings_name_the_family_models_the_custom_option_the_rows_and_whether_a_gateway_is_set()
  {
@@ -209,7 +209,7 @@ fn the_model_settings_name_the_family_models_the_custom_option_the_rows_and_whet
     );
 }
 
-// session-workspace::US-004/AC-09, "The model gateway's models": a gateway is set while ANTHROPIC_BASE_URL is set and
+// worker-settings::US-004/AC-09, "The model gateway's models": a gateway is set while ANTHROPIC_BASE_URL is set and
 // its host is neither anthropic.com nor a name under it
 #[test]
 fn a_gateway_is_a_base_url_whose_host_is_not_anthropics() {
@@ -248,7 +248,7 @@ fn a_gateway_is_a_base_url_whose_host_is_not_anthropics() {
     assert_eq!(gateway_base_url(&env(&[])), None);
 }
 
-// session-workspace::US-004/AC-10, "The model gateway's models": the request's headers
+// worker-settings::US-004/AC-10, "The model gateway's models": the request's headers
 #[test]
 fn the_request_carries_the_version_the_token_the_key_and_the_custom_headers_which_replace_a_header_of_the_same_name()
  {
@@ -307,7 +307,7 @@ fn the_request_carries_the_version_the_token_the_key_and_the_custom_headers_whic
     );
 }
 
-// session-workspace::US-004/AC-10: a header value with a line break would make a second header
+// worker-settings::US-004/AC-10: a header value with a line break would make a second header
 #[test]
 fn a_credential_with_a_line_break_makes_no_request() {
     let failure =
@@ -323,7 +323,7 @@ fn a_credential_with_a_line_break_makes_no_request() {
     );
 }
 
-// session-workspace::US-004/AC-10, "The model gateway's models": the list as Magpie answers it, with fields besides
+// worker-settings::US-004/AC-10, "The model gateway's models": the list as Magpie answers it, with fields besides
 // `id` and `display_name`
 #[test]
 fn a_model_list_gives_the_text_ids_with_their_display_names_and_ignores_other_fields() {
@@ -382,7 +382,7 @@ fn a_model_list_gives_the_text_ids_with_their_display_names_and_ignores_other_fi
     }
 }
 
-// session-workspace::US-004/AC-10: the shapes the window reads (desktop/src/backend.ts: GatewayFailure, GatewayModel)
+// worker-settings::US-004/AC-10: the shapes the window reads (desktop/src/backend.ts: GatewayFailure, GatewayModel)
 #[test]
 fn a_failure_and_a_model_reach_the_window_in_the_shapes_it_reads() {
     let shown = |failure: GatewayFailure| serde_json::to_value(failure).unwrap();
@@ -503,7 +503,7 @@ fn an_invalid_gateway_or_an_expired_budget_is_reported_before_running_the_helper
     );
 }
 
-// session-workspace::US-004/AC-10
+// worker-settings::US-004/AC-10
 #[test]
 fn the_gateway_is_asked_for_its_models_with_the_headers_the_spec_names_and_its_list_is_given() {
     let stub = serve(reply("200 OK", magpie_list()));
@@ -543,7 +543,7 @@ fn the_gateway_is_asked_for_its_models_with_the_headers_the_spec_names_and_its_l
     }
 }
 
-// session-workspace::US-004/AC-10: no token, no key and no helper send no credential
+// worker-settings::US-004/AC-10: no token, no key and no helper send no credential
 #[test]
 fn an_anonymous_gateway_gets_no_credentials_and_can_return_models_after_large_metadata() {
     let body = format!(
@@ -575,7 +575,7 @@ fn an_anonymous_gateway_gets_no_credentials_and_can_return_models_after_large_me
     );
 }
 
-// session-workspace::US-004/AC-10 (the answers that are not a list)
+// worker-settings::US-004/AC-10 (the answers that are not a list)
 #[test]
 fn an_answer_other_than_200_is_its_status_a_redirect_is_not_followed_and_a_body_that_is_no_list_is_refused()
  {
@@ -624,7 +624,7 @@ fn an_answer_other_than_200_is_its_status_a_redirect_is_not_followed_and_a_body_
     );
 }
 
-// session-workspace::US-004/AC-10
+// worker-settings::US-004/AC-10
 #[test]
 fn a_gateway_that_cannot_be_reached_gives_curls_own_message_and_one_that_does_not_answer_times_out()
 {
@@ -657,7 +657,7 @@ fn a_gateway_that_cannot_be_reached_gives_curls_own_message_and_one_that_does_no
     );
 }
 
-// session-workspace::US-004/AC-10: a token with a quote and a backslash reaches the gateway as it is
+// worker-settings::US-004/AC-10: a token with a quote and a backslash reaches the gateway as it is
 #[test]
 fn a_token_with_a_quote_and_a_backslash_is_sent_unchanged() {
     let stub = serve(reply("200 OK", magpie_list()));
@@ -677,7 +677,7 @@ fn a_token_with_a_quote_and_a_backslash_is_sent_unchanged() {
     );
 }
 
-// session-workspace::US-004/AC-10, "The model gateway's models": the helper stands in for a token or a key
+// worker-settings::US-004/AC-10, "The model gateway's models": the helper stands in for a token or a key
 #[test]
 fn the_helper_runs_with_the_environment_and_its_output_is_the_token_and_the_key() {
     let stub = serve(reply("200 OK", magpie_list()));
@@ -703,7 +703,7 @@ fn the_helper_runs_with_the_environment_and_its_output_is_the_token_and_the_key(
     assert!(lines.contains(&"x-api-key: from-env-token"), "{lines:?}");
 }
 
-// session-workspace::US-004/AC-10: a helper is run only while a token or a key is missing
+// worker-settings::US-004/AC-10: a helper is run only while a token or a key is missing
 #[test]
 fn the_helper_is_not_run_while_a_token_and_a_key_are_both_set() {
     let stub = serve(reply("200 OK", magpie_list()));
@@ -715,7 +715,7 @@ fn the_helper_is_not_run_while_a_token_and_a_key_are_both_set() {
     assert!(fetch_models(&settings, &environment, BUDGET).is_ok());
 }
 
-// session-workspace::US-004/AC-10: no request is made after a helper failed, and the failure names the helper's error
+// worker-settings::US-004/AC-10: no request is made after a helper failed, and the failure names the helper's error
 #[test]
 fn a_helper_that_fails_or_does_not_finish_fails_the_request_before_any_is_made() {
     // A gateway that nothing listens on: a request made would be a failure to connect.
@@ -753,7 +753,7 @@ fn a_helper_that_fails_or_does_not_finish_fails_the_request_before_any_is_made()
     );
 }
 
-// session-workspace::US-004/AC-10: without a gateway, nothing is requested
+// worker-settings::US-004/AC-10: without a gateway, nothing is requested
 #[test]
 fn without_a_gateway_nothing_is_requested_and_no_model_is_given() {
     let settings = read(r#"{"apiKeyHelper": "exit 1"}"#);

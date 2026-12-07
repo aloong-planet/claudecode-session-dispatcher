@@ -1,5 +1,6 @@
 import { realpathSync } from "node:fs";
 import { type LiveSession, type LookEntry, type Resolved, type RestoreJudgement, judgeRestore, resolveSlot, sessionNamed } from "../plugin/hooks/pool-rule.ts";
+import { TaskBoard, boardPath } from "./board.ts";
 import { LookRecordStore } from "./look-records.ts";
 import type { Clock, Processes, SessionEntry, SessionLister, TabRef, Terminal, TranscriptMark, Transcripts } from "./ports.ts";
 import { type Outcome, attempt, describeSession, messageOf } from "./report.ts";
@@ -106,6 +107,8 @@ export class Pool {
   private readonly deps: PoolDeps;
   private readonly directory: string;
   private readonly roster: RosterStore;
+  /** The pool's task board (docs/specs/task-board.md). */
+  readonly board: TaskBoard;
   private readonly lookRecords: LookRecordStore;
   private readonly workerSettings: string;
   private readonly host: { window: string; tab: string };
@@ -116,6 +119,7 @@ export class Pool {
     this.deps = deps;
     this.directory = canonical(deps.directory);
     this.roster = new RosterStore(deps.rosterRoot, this.directory, deps.app?.sessionName);
+    this.board = new TaskBoard(boardPath(deps.rosterRoot, this.directory, deps.app?.sessionName), this.directory, deps.app?.sessionName);
     this.lookRecords = new LookRecordStore(deps.rosterRoot, this.directory, deps.app?.sessionName);
     this.workerSettings = workerSettingsPath(deps.rosterRoot);
     this.host = deps.app === undefined ? HOSTS.terminal : HOSTS.tmux;

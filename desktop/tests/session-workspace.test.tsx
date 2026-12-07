@@ -860,7 +860,7 @@ describe("the known projects of Claude Code and Codex", () => {
     },
   );
 
-  // session-workspace::US-001/AC-10, session-workspace::US-004/AC-01
+  // session-workspace::US-001/AC-10, worker-settings::US-004/AC-01
   test("reads the projects again each time the card opens, with the search box empty and the cursor in it", async () => {
     const rust = backend({ sessions: workspace, known });
     const screen = await showApp();
@@ -1497,7 +1497,7 @@ describe("the worker settings", () => {
     await screen.getByRole("option", { name: label, exact: true }).click();
   }
 
-  // session-workspace::US-004/AC-01, session-workspace::US-004/AC-02
+  // worker-settings::US-004/AC-01, worker-settings::US-004/AC-02
   test("opens from the rail's settings, marked as the current destination, with no row selected, the creation card closed and the model drop-down focused", async () => {
     backend({ sessions: workspace, chosen: "/wt/atlas/release", project: { name: "atlas", key: "/work/atlas", kind: "git", joins: true, renamedFrom: null } });
     const screen = await showApp();
@@ -1533,7 +1533,7 @@ describe("the worker settings", () => {
     await expect.element(screen.getByText("尚未选择文件夹")).toBeVisible();
   });
 
-  // session-workspace::US-004/AC-01
+  // worker-settings::US-004/AC-01
   test.each([
     { way: "Cancel", sessions: workspace, leave: (screen: Screen) => screen.getByRole("button", { name: "取消" }).click(), shown: "harbor" },
     { way: "the rail's workspace button", sessions: workspace, leave: (screen: Screen) => railButton(screen, "会话工作区").click(), shown: "harbor" },
@@ -1563,7 +1563,7 @@ describe("the worker settings", () => {
     expect(rust.calls("save_worker_settings")).toEqual([]);
   });
 
-  // session-workspace::US-004/AC-02, AC-04, AC-05
+  // worker-settings::US-004/AC-02, AC-04, AC-05
   test.each<{ file: SettingsFile; values: [string, string, string]; defaultsNamed: boolean; description: string }>([
     { file: { state: "missing" }, values: ["Opusopus", "自动", "自动"], defaultsNamed: true, description: "执行前由一个单独的模型检查，拦下它判为有风险的操作，其余不再询问。" },
     { file: sonnetPlan, values: ["Sonnetsonnet", "超高", "只做计划"], defaultsNamed: false, description: "只调研并写出计划，不改源码。" },
@@ -1583,7 +1583,7 @@ describe("the worker settings", () => {
     await expect.element(save(screen)).toBeDisabled();
   });
 
-  // session-workspace::US-004/AC-02
+  // worker-settings::US-004/AC-02
   test("reads the file again each time it opens", async () => {
     const { rust, screen } = await opened({ settingsFile: sonnetPlan });
     await expect.element(model(screen)).toHaveTextContent("Sonnetsonnet");
@@ -1604,7 +1604,7 @@ describe("the worker settings", () => {
   ];
   const note = (screen: Screen, text: string) => screen.getByText(text, { exact: true });
 
-  // session-workspace::US-004/AC-03, session-workspace::US-004/AC-09
+  // worker-settings::US-004/AC-03, worker-settings::US-004/AC-09
   test("offers the model choices in groups under their headings, the model of the file in a group of its own when no other choice has it", async () => {
     const { screen } = await opened({
       settingsFile: { state: "usable", values: { model: "my-private-model", effort: "auto", permissionMode: "auto" } },
@@ -1633,7 +1633,7 @@ describe("the worker settings", () => {
     await expect.element(model(screen)).toHaveTextContent("my-private-model");
   });
 
-  // session-workspace::US-004/AC-10
+  // worker-settings::US-004/AC-10
   test("says it is getting the gateway's models while the drop-down can be used, and adds them when they arrive, keeping the choice made meanwhile", async () => {
     const { rust, screen } = await opened({ modelSource: gatewayOn });
     rust.holdGateway();
@@ -1657,7 +1657,7 @@ describe("the worker settings", () => {
     ]);
   });
 
-  // session-workspace::US-004/AC-10: each rejection of the Rust side, worded as the spec words it
+  // worker-settings::US-004/AC-10: each rejection of the Rust side, worded as the spec words it
   test.each<{ answer: GatewayModel[] | GatewayFailure; said: string }>([
     { answer: { kind: "status", status: 401 }, said: "未能取得模型列表：模型网关返回 HTTP 401。" },
     { answer: { kind: "timeout" }, said: "未能取得模型列表：模型网关 3 秒内没有应答。" },
@@ -1673,7 +1673,7 @@ describe("the worker settings", () => {
     await expect.element(screen.getByRole("group", { name: "别名" })).toBeVisible();
   });
 
-  // session-workspace::US-004/AC-10
+  // worker-settings::US-004/AC-10
   test("gives up on a slow gateway and ignores its late answer", async () => {
     const rust = backend({ modelSource: gatewayOn });
     rust.holdGateway();
@@ -1688,7 +1688,7 @@ describe("the worker settings", () => {
     expect(timeout.query()).not.toBeNull();
   });
 
-  // session-workspace::US-004/AC-10, AC-09
+  // worker-settings::US-004/AC-10, AC-09
   test.each<{ way: string; modelSource: ModelSettings }>([
     { way: "without a model gateway", modelSource: noModelSource },
     { way: "while replaceBuiltInOptions is set", modelSource: { ...gatewayOn, replaceBuiltInOptions: true, pickerRows: [{ model: "row-a" }] } },
@@ -1703,7 +1703,7 @@ describe("the worker settings", () => {
     expect(screen.getByText(/模型网关没有可用的模型|未能取得模型列表/).query()).toBeNull();
   });
 
-  // session-workspace::US-004/AC-10
+  // worker-settings::US-004/AC-10
   test("requests the gateway's models each time it opens, giving up 3 s after it opened", async () => {
     const { rust, screen } = await opened({ modelSource: gatewayOn, gatewayAnswer: magpie });
     await expect.poll(() => rust.calls("gateway_models")).toHaveLength(1);
@@ -1719,7 +1719,7 @@ describe("the worker settings", () => {
     }
   });
 
-  // session-workspace.md, the failure-mode row for a model wider than the drop-down; session-workspace::US-004/AC-09
+  // worker-settings.md, the failure-mode row for a model wider than the drop-down; worker-settings::US-004/AC-09
   test("keeps a model wider than the drop-down on one line, cut with …, and shows its full text on hover", async () => {
     const longId = `grok/${"a-very-long-model-name-".repeat(5)}end`;
     const { screen } = await opened({
@@ -1744,7 +1744,7 @@ describe("the worker settings", () => {
     expect(short.element().querySelector(".swdesk-choice")?.hasAttribute("title")).toBe(false);
   });
 
-  // session-workspace::US-004/AC-04, AC-05, AC-06
+  // worker-settings::US-004/AC-04, AC-05, AC-06
   test("saves the three values at once and then leaves the card as Cancel does", async () => {
     const { rust, screen } = await opened({});
     await chooseModel(screen, "Sonnet");
@@ -1760,7 +1760,7 @@ describe("the worker settings", () => {
     await expect.element(screen.getByRole("region", { name: "新建主会话" })).toBeVisible();
   });
 
-  // session-workspace::US-004/AC-01, AC-06
+  // worker-settings::US-004/AC-01, AC-06
   test("leaves alone a card opened again while the save of a card already left was still running", async () => {
     const { rust, screen } = await opened({});
     rust.holdSaves();
@@ -1778,7 +1778,7 @@ describe("the worker settings", () => {
     await expect.element(railButton(screen, "设置")).toHaveAttribute("aria-current", "page");
   });
 
-  // session-workspace::US-004/AC-07
+  // worker-settings::US-004/AC-07
   test("names a file that cannot be used, and saves the defaults over it", async () => {
     const { rust, screen } = await opened({ settingsFile: { state: "unusable", problem: { kind: "notAllowed", key: "effort", value: "huge" } } });
     const alert = screen.getByRole("log", { name: "工作者设置文件无法使用" });
@@ -1799,7 +1799,7 @@ describe("the worker settings", () => {
     expect(rust.calls("save_worker_settings")).toEqual([{ values: { model: "opus", effort: "auto", permissionMode: "auto" } }]);
   });
 
-  // session-workspace::US-004/AC-08
+  // worker-settings::US-004/AC-08
   test("keeps the owner's values after a save that fails, with its reason, and Save available until a value changes", async () => {
     const { rust, screen } = await opened({ settingsFile: sonnetPlan, saveFailure: "Permission denied (os error 13)" });
     const failure = screen.getByText("保存失败：无法写入工作者设置文件（Permission denied (os error 13)）。设置没有改变。");
@@ -1818,7 +1818,7 @@ describe("the worker settings", () => {
     expect(failure.query()).toBeNull();
   });
 
-  // session-workspace::US-004/AC-06, AC-08
+  // worker-settings::US-004/AC-06, AC-08
   test("leaves the card when Save, pressed again after a failure, succeeds", async () => {
     const { rust, screen } = await opened({ settingsFile: sonnetPlan, saveFailure: "Permission denied (os error 13)" });
     await chooseModel(screen, "Haiku");

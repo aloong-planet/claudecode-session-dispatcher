@@ -1,5 +1,5 @@
 // The worker settings card's model choices: what the drop-down offers, in which groups and order, and what the card
-// says of the model gateway's models (session-workspace::US-004/AC-09, session-workspace::US-004/AC-10).
+// says of the model gateway's models (worker-settings::US-004/AC-09, worker-settings::US-004/AC-10).
 
 import type { GatewayFailure, GatewayModel, ModelSettings } from "./backend.ts";
 import { modelAllowed } from "./workerSettings.ts";
@@ -39,7 +39,7 @@ function gatewayGroups(models: readonly GatewayModel[]): ChoiceGroup[] {
 }
 
 /**
- * The model choices for the model `current` read on opening and the card's selection (session-workspace::US-004/AC-09), and how many of them
+ * The model choices for the model `current` read on opening and the card's selection (worker-settings::US-004/AC-09), and how many of them
  * are the gateway's models. `gateway` holds the models the gateway listed so far.
  */
 export function modelChoices(
@@ -99,7 +99,7 @@ export type GatewayState =
   | { kind: "failed"; failure: GatewayFailure }
   | { kind: "loaded" };
 
-/** The reason the gateway's models could not be had (session-workspace::US-004/AC-10). */
+/** The reason the gateway's models could not be had (worker-settings::US-004/AC-10). */
 export function gatewayFailureText(failure: GatewayFailure): string {
   switch (failure.kind) {
     case "helper":
@@ -115,7 +115,7 @@ export function gatewayFailureText(failure: GatewayFailure): string {
   }
 }
 
-/** The line below the drop-down, or none (session-workspace::US-004/AC-03, session-workspace::US-004/AC-10). */
+/** The line below the drop-down, or none (worker-settings::US-004/AC-03, worker-settings::US-004/AC-10). */
 export function gatewayNote(state: GatewayState, gatewayOffered: number): string | null {
   switch (state.kind) {
     case "none":

@@ -82,7 +82,7 @@ fn a_login_shell_that_never_finishes_is_abandoned_after_the_timeout() {
     assert_eq!(path.find("tmux"), Some(bin.join("tmux")));
 }
 
-// session-workspace::US-004/AC-10 ("The model gateway's models": the environment of the owner's login shell)
+// worker-settings::US-004/AC-10 ("The model gateway's models": the environment of the owner's login shell)
 #[test]
 fn the_login_shell_environment_is_read_whole_past_a_greeting_and_a_value_with_a_line_break() {
     let dir = tempfile::tempdir().unwrap();
@@ -117,7 +117,7 @@ fn the_login_shell_environment_is_read_whole_past_a_greeting_and_a_value_with_a_
     assert!(path.find("sh").is_some());
 }
 
-// session-workspace::US-004/AC-10: a shell that fails or does not finish gives no environment
+// worker-settings::US-004/AC-10: a shell that fails or does not finish gives no environment
 #[test]
 fn a_login_shell_that_fails_or_never_finishes_gives_no_environment() {
     let dir = tempfile::tempdir().unwrap();

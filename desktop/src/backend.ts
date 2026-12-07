@@ -128,7 +128,7 @@ export type SettingsFile =
   | { state: "unusable"; problem: SettingsProblem };
 
 /**
- * What the card takes from Claude Code's model settings (session-workspace::US-004/AC-09), as `model_settings` reads it:
+ * What the card takes from Claude Code's model settings (worker-settings::US-004/AC-09), as `model_settings` reads it:
  * a setting of another form is absent.
  */
 export type ModelSettings = {
@@ -147,7 +147,7 @@ export type ModelSettings = {
 /** A model the gateway lists. */
 export type GatewayModel = { id: string; displayName?: string };
 
-/** Why the gateway's models could not be had (session-workspace::US-004/AC-10), the first reason that applies. */
+/** Why the gateway's models could not be had (worker-settings::US-004/AC-10), the first reason that applies. */
 export type GatewayFailure =
   | { kind: "helper"; text: string }
   | { kind: "timeout" }

@@ -808,10 +808,10 @@ describe("the session workspace on a Mac without Claude Code", () => {
   });
 });
 
-// session-workspace::US-004: the worker settings card writes the file the plugin's server reads when it opens a worker
+// worker-settings::US-004: the worker settings card writes the file the plugin's server reads when it opens a worker
 // session; tests/claude-session-pool.test.ts shows the server starting a worker with what the file holds. No worker is
 // opened here, as a run never starts real Claude Code. The model gateway is a server of the case's own on 127.0.0.1,
-// named by the `env` of the run's `~/.claude/settings.json`, which lists models as Magpie does (session-workspace::US-004/AC-10).
+// named by the `env` of the run's `~/.claude/settings.json`, which lists models as Magpie does (worker-settings::US-004/AC-10).
 describe("the session workspace's worker settings", () => {
   let run: Run;
   let gateway: Server;
@@ -852,6 +852,9 @@ describe("the session workspace's worker settings", () => {
     );
     await run.driver.click("[data-e2e-target]");
   }
+
+  const modelNote = `const field = [...document.querySelectorAll('.swdesk-setting')].find(el => el.querySelector('.swdesk-label')?.textContent === '模型');
+    return field?.querySelector('.swdesk-help')?.textContent ?? '';`;
 
   /** Clicks the drop-down named `label` in the worker settings card. */
   async function clickDropDown(label: string): Promise<void> {
@@ -945,8 +948,7 @@ describe("the session workspace's worker settings", () => {
       const options = 'return [...document.querySelectorAll("[role=option]")].map(row => row.textContent)';
       expect(await run.driver.waitFor<string[]>(options, rows => rows.includes("Sonnetsonnet"), 1500)).toContain("Sonnetsonnet");
       await clickText("option", "Sonnetsonnet");
-      const help = "return document.querySelector('.swdesk-setting .swdesk-help')?.textContent ?? ''";
-      expect(await run.driver.waitFor<string>(help, text => text.includes("读取登录环境超时"), 3500)).toContain("读取登录环境超时");
+      expect(await run.driver.waitFor<string>(modelNote, text => text.includes("读取登录环境超时"), 3500)).toContain("读取登录环境超时");
       expect(asked).toHaveLength(requestsBefore);
       await clickText("button", "取消");
       const workerFile = workerSettingsPath(join(run.home, ".claude-session-pool"));
@@ -1008,7 +1010,7 @@ describe("the session workspace's worker settings", () => {
     }));
     await run.driver.click('.swdesk-rail button[aria-label="会话工作区"]');
     await run.driver.click('.swdesk-rail button[aria-label="设置"]');
-    const text = await run.driver.waitFor<string>("return document.querySelector('.swdesk-setting .swdesk-help')?.textContent ?? ''", s => s.includes("未能取得模型列表"));
+    const text = await run.driver.waitFor<string>(modelNote, s => s.includes("未能取得模型列表"));
     expect(text).toBe("未能取得模型列表：apiKeyHelper 运行失败（3 秒内没有结束）。");
 
     await clickText("button", "取消");
@@ -1016,7 +1018,7 @@ describe("the session workspace's worker settings", () => {
       env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${(gateway.address() as AddressInfo).port}/slow`, NO_PROXY: "*" }, apiKeyHelper: "printf fixture-token",
     }));
     await run.driver.click('.swdesk-rail button[aria-label="设置"]');
-    const slow = await run.driver.waitFor<string>("return document.querySelector('.swdesk-setting .swdesk-help')?.textContent ?? ''", s => s.includes("未能取得模型列表"));
+    const slow = await run.driver.waitFor<string>(modelNote, s => s.includes("未能取得模型列表"));
     expect(slow).toBe("未能取得模型列表：模型网关 3 秒内没有应答。");
     expect(asked.at(-1)).toBe("GET /slow/v1/models?limit=1000 Bearer fixture-token");
   });

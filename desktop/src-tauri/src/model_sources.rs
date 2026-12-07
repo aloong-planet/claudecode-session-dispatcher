@@ -1,5 +1,5 @@
 //! Where the worker settings card's model choices come from: the owner's user-level Claude Code settings, and the
-//! model gateway's model list (session-workspace::US-004/AC-09, session-workspace::US-004/AC-10; docs/adr/0013).
+//! model gateway's model list (worker-settings::US-004/AC-09, worker-settings::US-004/AC-10; docs/adr/0013).
 //!
 //! The gateway is asked through `/usr/bin/curl`, which takes its request on standard input, so the token is in no
 //! process's argument list.
@@ -28,7 +28,7 @@ const STATUS_MARK: &str = "\n__SESSION_WORKSPACE_HTTP__";
 const GRACE: Duration = Duration::from_millis(300);
 
 /// The settings of `~/.claude/settings.json` that the model choices use, each absent when the file does not hold it in
-/// its form (session-workspace.md, "Claude Code's model settings").
+/// its form (worker-settings.md, "Claude Code's model settings").
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct UserSettings {
     /// The entries of `env` whose values are texts.
@@ -239,7 +239,7 @@ fn present_name<'de, D: Deserializer<'de>>(input: D) -> Result<Option<String>, D
     String::deserialize(input).map(Some)
 }
 
-/// Why the gateway's models could not be had (session-workspace::US-004/AC-10); the window words it.
+/// Why the gateway's models could not be had (worker-settings::US-004/AC-10); the window words it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum GatewayFailure {

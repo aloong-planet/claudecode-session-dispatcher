@@ -15,16 +15,16 @@ The owner chooses a worker session's model from a list, and the models a worker 
 
 ## Decision
 
-We adopt option 1. The app uses Claude Code's public model settings and queries the owner's model gateway directly using the login environment and user-level settings. [session-workspace::US-004/AC-09 and session-workspace::US-004/AC-10](../specs/session-workspace.md) define the choices and when the app requests them.
+We adopt option 1. The app uses Claude Code's public model settings and queries the owner's model gateway directly using the login environment and user-level settings. [worker-settings::US-004/AC-09 and worker-settings::US-004/AC-10](../specs/worker-settings.md) define the choices and when the app requests them.
 
 ## Consequences
 
 - Positive: the models the owner set up in Claude Code and the models a gateway routes are both offered, without the owner turning on Claude Code's gateway discovery.
 - Negative: the app follows the names of Claude Code's model settings; when Claude Code renames or adds one, the card's list differs from `/model` without any error until the app follows.
-- Negative: opening the card can run the owner's configured `apiKeyHelper` on each gateway request that needs a credential. A helper failure prevents the gateway's models from appearing ([session-workspace::US-004/AC-10](../specs/session-workspace.md)).
+- Negative: opening the card can run the owner's configured `apiKeyHelper` on each gateway request that needs a credential. A helper failure prevents the gateway's models from appearing ([worker-settings::US-004/AC-10](../specs/worker-settings.md)).
 - Negative: connected to Anthropic directly, the card offers the aliases and the settings' rows but not the account's full model catalog, which `/model` takes from an Anthropic endpoint the app cannot call.
 - Negative: a project's own Claude Code settings are not read, so a project that sets another gateway sees the models of the user-level gateway in the card.
-- Negative: depends on the gateway answering in the Anthropic model-list format ([session-workspace](../specs/session-workspace.md), “The model gateway's models”). Other response formats leave the gateway's models unavailable.
+- Negative: depends on the gateway answering in the Anthropic model-list format ([worker-settings](../specs/worker-settings.md), “The model gateway's models”). Other response formats leave the gateway's models unavailable.
 - Negative: not yet verified: that Claude Code lets the `env` of its user settings override the login shell's variables of the same name, as the app does.
 - Neutral: models that are not Claude's are offered too; how they behave in Claude Code is up to the gateway and the capabilities it declares to Claude Code.
 

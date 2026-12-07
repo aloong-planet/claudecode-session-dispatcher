@@ -569,7 +569,7 @@ pub fn open_link(url: String) -> Result<(), String> {
     crate::links::open(&url)
 }
 
-/// What the worker settings file holds as the worker settings card opens (session-workspace::US-004/AC-02).
+/// What the worker settings file holds as the worker settings card opens (worker-settings::US-004/AC-02).
 #[tauri::command(async)]
 pub fn worker_settings(state: State<'_, AppState>) -> Result<Read, String> {
     let file = state
@@ -582,12 +582,12 @@ pub fn worker_settings(state: State<'_, AppState>) -> Result<Read, String> {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedSettings {
-    /// The name an unusable file was renamed to (session-workspace::US-004/AC-07).
+    /// The name an unusable file was renamed to (worker-settings::US-004/AC-07).
     renamed_to: Option<String>,
 }
 
-/// Saves the worker settings card's values (session-workspace::US-004/AC-06); errs with the error's own text
-/// (session-workspace::US-004/AC-08).
+/// Saves the worker settings card's values (worker-settings::US-004/AC-06); errs with the error's own text
+/// (worker-settings::US-004/AC-08).
 #[tauri::command(async)]
 pub fn save_worker_settings(
     state: State<'_, AppState>,
@@ -632,7 +632,7 @@ pub struct ModelDiscovery {
 }
 
 /// What the worker settings card takes from Claude Code's model settings as it opens
-/// (session-workspace::US-004/AC-09).
+/// (worker-settings::US-004/AC-09).
 #[tauri::command(async)]
 pub fn model_settings(
     state: State<'_, AppState>,
@@ -663,7 +663,7 @@ pub fn model_settings(
     Ok(ModelDiscovery { source, request })
 }
 
-/// Requests the model gateway's models, giving up `budget_ms` from now (session-workspace::US-004/AC-10).
+/// Requests the model gateway's models, giving up `budget_ms` from now (worker-settings::US-004/AC-10).
 #[tauri::command(async)]
 pub fn gateway_models(
     webview: Webview,
