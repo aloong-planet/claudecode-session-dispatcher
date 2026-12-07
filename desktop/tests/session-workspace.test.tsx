@@ -1374,6 +1374,21 @@ describe("the worker settings", () => {
     await expect.element(screen.getByRole("group", { name: "别名" })).toBeVisible();
   });
 
+  // session-workspace::US-004/AC-10
+  test("gives up on a slow gateway and ignores its late answer", async () => {
+    const rust = backend({ modelSource: gatewayOn });
+    rust.holdGateway();
+    const screen = await showApp();
+    await railButton(screen, "设置").click();
+    const timeout = note(screen, "未能取得模型列表：模型网关 3 秒内没有应答。");
+    await expect.element(timeout, { timeout: 4000 }).toBeVisible();
+    rust.answerGateway(magpie);
+    await model(screen).click();
+    await expect.element(screen.getByRole("group", { name: "别名" })).toBeVisible();
+    expect(screen.getByRole("group", { name: "claude" }).query()).toBeNull();
+    expect(timeout.query()).not.toBeNull();
+  });
+
   // session-workspace::US-004/AC-10, AC-09
   test.each<{ way: string; modelSource: ModelSettings }>([
     { way: "without a model gateway", modelSource: noModelSource },
@@ -1399,6 +1414,7 @@ describe("the worker settings", () => {
 
     await expect.poll(() => rust.calls("gateway_models")).toHaveLength(2);
     for (const call of rust.calls("gateway_models")) {
+      expect(Number.isInteger(call.budgetMs)).toBe(true);
       expect(call.budgetMs).toBeGreaterThan(2000);
       expect(call.budgetMs).toBeLessThanOrEqual(3000);
     }

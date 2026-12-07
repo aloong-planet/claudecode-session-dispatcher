@@ -185,8 +185,8 @@ pub fn model_settings(
 /// `anthropic.com` nor a name under it.
 pub fn gateway_base_url(environment: &BTreeMap<String, String>) -> Option<String> {
     let url = variable(environment, "ANTHROPIC_BASE_URL")?;
-    let host = host_of(&url);
-    if let Some(host) = host
+    if let Ok(parsed) = tauri::Url::parse(&url)
+        && let Some(host) = parsed.host_str().map(|host| host.trim_end_matches('.'))
         && (host == "anthropic.com" || host.ends_with(".anthropic.com"))
     {
         return None;
@@ -194,15 +194,28 @@ pub fn gateway_base_url(environment: &BTreeMap<String, String>) -> Option<String
     Some(url.trim_end_matches('/').to_string())
 }
 
-fn host_of(url: &str) -> Option<String> {
-    let rest = url.split_once("://")?.1;
-    let authority = rest.split(['/', '?', '#']).next()?;
-    let host_and_port = authority.rsplit('@').next()?;
-    let host = match host_and_port.strip_prefix('[') {
-        Some(inside) => inside.split(']').next()?,
-        None => host_and_port.split(':').next()?,
+/// Builds the HTTP endpoint before consulting the credential helper.
+fn models_endpoint(base: &str) -> Result<String, GatewayFailure> {
+    let invalid = || GatewayFailure::Connect {
+        text: "模型网关地址无效".into(),
     };
-    Some(host.trim_end_matches('.').to_ascii_lowercase())
+    if base.chars().any(char::is_control) {
+        return Err(invalid());
+    }
+    let mut url = tauri::Url::parse(base).map_err(|_| invalid())?;
+    if !matches!(url.scheme(), "https" | "http")
+        || url.host().is_none()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(invalid());
+    }
+    url.path_segments_mut()
+        .map_err(|_| invalid())?
+        .pop_if_empty()
+        .extend(["v1", "models"]);
+    url.set_query(Some("limit=1000"));
+    Ok(url.into())
 }
 
 /// A model the gateway lists.
@@ -276,20 +289,18 @@ fn is_header_name_byte(byte: u8) -> bool {
 pub fn models_from_body(body: &str) -> Option<Vec<GatewayModel>> {
     let value: Value = serde_json::from_str(body).ok()?;
     let data = value.as_object()?.get("data")?.as_array()?;
-    Some(
-        data.iter()
-            .filter_map(|entry| {
-                let entry = entry.as_object()?;
-                Some(GatewayModel {
-                    id: entry.get("id")?.as_str()?.to_string(),
-                    display_name: entry
-                        .get("display_name")
-                        .and_then(Value::as_str)
-                        .map(str::to_string),
-                })
+    data.iter()
+        .map(|entry| {
+            let entry = entry.as_object()?;
+            Some(GatewayModel {
+                id: entry.get("id")?.as_str()?.to_string(),
+                display_name: match entry.get("display_name") {
+                    Some(value) => Some(value.as_str()?.to_string()),
+                    None => None,
+                },
             })
-            .collect(),
-    )
+        })
+        .collect()
 }
 
 /// Requests the gateway's models, giving up `budget` from now. `environment` is
@@ -303,6 +314,10 @@ pub fn fetch_models(
     let Some(base) = gateway_base_url(environment) else {
         return Ok(Vec::new());
     };
+    if Instant::now() >= deadline {
+        return Err(GatewayFailure::Timeout);
+    }
+    let url = models_endpoint(&base)?;
     let missing_credential = variable(environment, "ANTHROPIC_AUTH_TOKEN").is_none()
         || variable(environment, "ANTHROPIC_API_KEY").is_none();
     let helper_output = match (&settings.api_key_helper, missing_credential) {
@@ -310,7 +325,6 @@ pub fn fetch_models(
         _ => None,
     };
     let headers = request_headers(environment, helper_output.as_deref())?;
-    let url = format!("{base}/v1/models?limit=1000");
     let left = deadline.saturating_duration_since(Instant::now());
     if left.is_zero() {
         return Err(GatewayFailure::Timeout);

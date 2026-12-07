@@ -310,11 +310,7 @@ fn a_model_list_gives_the_text_ids_with_their_display_names_and_ignores_other_fi
     let body = r#"{"data":[
         {"id":"auto/claude-sonnet-5-5","display_name":"Claude Sonnet 5.5","object":"model","owned_by":"claude","pricing":{"prompt":"0.000002"},"reasoning_levels":["low"]},
         {"id":"codex/gpt-6.2-astra","owned_by":"codex"},
-        {"id":"x","display_name":7},
-        {"display_name":"No id"},
-        {"id":5},
-        "text",
-        null
+        {"id":"x"}
     ],"object":"list"}"#;
     assert_eq!(
         models_from_body(body),
@@ -341,6 +337,10 @@ fn a_model_list_gives_the_text_ids_with_their_display_names_and_ignores_other_fi
         r#"{"models":[]}"#,
         r#"{"data":{}}"#,
         r#"{"data":"x"}"#,
+        r#"{"data":[{"id":"ok"},{"id":7}]}"#,
+        r#"{"data":[{}]}"#,
+        r#"{"data":[null]}"#,
+        r#"{"data":[{"id":"ok","display_name":7}]}"#,
         "null",
     ] {
         assert_eq!(models_from_body(not_a_list), None, "{not_a_list:?}");
@@ -445,6 +445,28 @@ fn gateway_env(base: &str, more: &[(&str, &str)]) -> BTreeMap<String, String> {
 }
 
 const BUDGET: Duration = Duration::from_secs(3);
+
+#[test]
+fn an_invalid_gateway_or_an_expired_budget_is_reported_before_running_the_helper() {
+    let settings = read(r#"{"apiKeyHelper":"exit 1"}"#);
+    for address in ["ftp://localhost", "http://localhost/a\nb", "missing-scheme"] {
+        assert!(
+            matches!(
+                fetch_models(&settings, &gateway_env(address, &[]), BUDGET),
+                Err(GatewayFailure::Connect { .. })
+            ),
+            "{address:?}"
+        );
+    }
+    assert_eq!(
+        fetch_models(
+            &settings,
+            &gateway_env("http://localhost", &[]),
+            Duration::ZERO
+        ),
+        Err(GatewayFailure::Timeout)
+    );
+}
 
 // session-workspace::US-004/AC-10
 #[test]

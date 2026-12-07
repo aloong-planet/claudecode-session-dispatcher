@@ -856,7 +856,9 @@ function SettingsCard({ onLeave }: { onLeave: () => void }) {
 
   useEffect(() => {
     let current = true;
-    const opened = performance.now();
+    const deadline = performance.now() + GATEWAY_BUDGET_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = () => setGatewayState({ kind: "failed", failure: { kind: "timeout" } });
     workerSettings().then(
       (read) => {
         if (!current) return;
@@ -874,21 +876,38 @@ function SettingsCard({ onLeave }: { onLeave: () => void }) {
         if (!current) return;
         setModelSource(source);
         if (!source.gateway || source.replaceBuiltInOptions) return;
+        const remaining = Math.floor(deadline - performance.now());
+        if (remaining <= 0) {
+          timedOut();
+          return;
+        }
         setGatewayState({ kind: "loading" });
-        // The request is given up GATEWAY_BUDGET_MS after the card opened.
-        gatewayModels(Math.max(0, GATEWAY_BUDGET_MS - (performance.now() - opened))).then(
+        let expired = false;
+        timer = setTimeout(() => {
+          expired = true;
+          timedOut();
+        }, remaining);
+        const canApply = () => {
+          if (!current || expired) return false;
+          clearTimeout(timer);
+          if (performance.now() < deadline) return true;
+          timedOut();
+          return false;
+        };
+        gatewayModels(remaining).then(
           (models) => {
-            if (!current) return;
+            if (!canApply()) return;
             setGateway(models);
             setGatewayState({ kind: "loaded" });
           },
           (failed: unknown) => {
-            if (current) setGatewayState({ kind: "failed", failure: asGatewayFailure(failed) });
+            if (canApply()) setGatewayState({ kind: "failed", failure: asGatewayFailure(failed) });
           },
         );
       });
     return () => {
       current = false;
+      clearTimeout(timer);
     };
   }, []);
 
