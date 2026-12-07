@@ -749,6 +749,7 @@ describe("the session workspace's worker settings", () => {
     run = await Run.start({});
     gateway = createServer((request, response) => {
       asked.push(`${request.method} ${request.url} ${request.headers.authorization ?? ""}`);
+      if (request.url?.startsWith("/slow/")) return;
       response.setHeader("content-type", "application/json");
       response.end(
         JSON.stringify({
@@ -855,16 +856,30 @@ describe("the session workspace's worker settings", () => {
     const original = readFileSync(profile, "utf8");
     await run.closeApp();
     // Leave the initial tool check in flight while the owner opens the settings card.
-    appendFileSync(profile, '\nprintf "login\\n" >> "$HOME/login-runs"\n/bin/sleep 1\n');
+    const release = join(run.home, "finish-login");
+    appendFileSync(profile, '\nprintf "login\\n" >> "$HOME/login-runs"\nwhile [ ! -e "$HOME/finish-login" ]; do /bin/sleep 0.05; done\n');
     try {
       writeFileSync(config, JSON.stringify({ env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`, NO_PROXY: "*" } }));
       await run.openApp();
       const settings = '.swdesk-rail button[aria-label="设置"]';
       await run.driver.waitFor(`return !!document.querySelector('${settings}')`, Boolean);
+      await expect.poll(() => readdirSync(run.home).includes("login-runs")).toBe(true);
+      const requestsBefore = asked.length;
       await run.driver.click(settings);
-      await run.driver.waitFor("return !!document.querySelector('.swdesk-card [role=combobox]')", Boolean);
+      const cardReady = "return !!document.querySelector('section[aria-label=工作者设置] [role=combobox]')";
+      expect(await run.driver.waitFor(cardReady, Boolean, 2000)).toBe(true);
       await clickDropDown("模型");
       const options = 'return [...document.querySelectorAll("[role=option]")].map(row => row.textContent)';
+      expect(await run.driver.waitFor<string[]>(options, rows => rows.includes("Sonnetsonnet"), 1500)).toContain("Sonnetsonnet");
+      await clickText("option", "Sonnetsonnet");
+      const help = "return document.querySelector('.swdesk-setting .swdesk-help')?.textContent ?? ''";
+      expect(await run.driver.waitFor<string>(help, text => text.includes("读取登录环境超时"), 3500)).toContain("读取登录环境超时");
+      expect(asked).toHaveLength(requestsBefore);
+      await clickText("button", "取消");
+      await run.driver.click(settings);
+      expect(await run.driver.waitFor(cardReady, Boolean, 2000)).toBe(true);
+      await clickDropDown("模型");
+      writeFileSync(release, "ready");
       expect(await run.driver.waitFor<string[]>(options, (rows) => rows.includes("bare-model"), 3500)).toContain("bare-model");
       expect(readFileSync(join(run.home, "login-runs"), "utf8")).toBe("login\n");
       await clickText("option", "bare-model");
@@ -887,6 +902,7 @@ describe("the session workspace's worker settings", () => {
       expect(await run.driver.waitFor("return !document.querySelector('section[aria-label=工作者设置]')", Boolean)).toBe(true);
       expect(readWorkerSettings(workerFile)).toEqual({ model: "route/h", effort: "low", permissionMode: "plan" });
     } finally {
+      writeFileSync(release, "ready");
       writeFileSync(profile, original);
     }
   });
@@ -901,5 +917,14 @@ describe("the session workspace's worker settings", () => {
     await run.driver.click('.swdesk-rail button[aria-label="设置"]');
     const text = await run.driver.waitFor<string>("return document.querySelector('.swdesk-setting .swdesk-help')?.textContent ?? ''", s => s.includes("未能取得模型列表"));
     expect(text).toBe("未能取得模型列表：apiKeyHelper 运行失败（3 秒内没有结束）。");
+
+    await clickText("button", "取消");
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({
+      env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${(gateway.address() as AddressInfo).port}/slow`, NO_PROXY: "*" }, apiKeyHelper: "printf fixture-token",
+    }));
+    await run.driver.click('.swdesk-rail button[aria-label="设置"]');
+    const slow = await run.driver.waitFor<string>("return document.querySelector('.swdesk-setting .swdesk-help')?.textContent ?? ''", s => s.includes("未能取得模型列表"));
+    expect(slow).toBe("未能取得模型列表：模型网关 3 秒内没有应答。");
+    expect(asked.at(-1)).toBe("GET /slow/v1/models?limit=1000 Bearer fixture-token");
   });
 });

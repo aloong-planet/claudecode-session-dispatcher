@@ -859,7 +859,14 @@ function SettingsCard({ onLeave }: { onLeave: () => void }) {
     const deadline = performance.now() + GATEWAY_BUDGET_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let helperRunning = false;
-    const timedOut = () => setGatewayState({ kind: "failed", failure: helperRunning ? { kind: "helper", text: "3 秒内没有结束" } : { kind: "timeout" } });
+    let sourceReady = false;
+    let requested = false;
+    const timedOut = () => {
+      let failure: GatewayFailure = { kind: "timeout" };
+      if (!requested) failure = { kind: "connect", text: "读取登录环境超时" };
+      else if (helperRunning) failure = { kind: "helper", text: "3 秒内没有结束" };
+      setGatewayState({ kind: "failed", failure });
+    };
     workerSettings().then(
       (read) => {
         if (!current) return;
@@ -868,20 +875,32 @@ function SettingsCard({ onLeave }: { onLeave: () => void }) {
       },
       (error: unknown) => console.error("Reading the worker settings failed:", error),
     );
-    void modelSettings()
+    void modelSettings((source) => {
+      if (!current || sourceReady) return;
+      setModelSource(source);
+      if (source.gateway && !source.replaceBuiltInOptions) {
+        timer = setTimeout(timedOut, Math.max(0, deadline - performance.now()));
+      }
+    })
       .catch((error: unknown) => {
         console.error("Reading the model settings failed:", error);
         return noModelSettings;
       })
       .then((source) => {
         if (!current) return;
+        sourceReady = true;
+        clearTimeout(timer);
         setModelSource(source);
-        if (!source.gateway || source.replaceBuiltInOptions) return;
+        if (!source.gateway || source.replaceBuiltInOptions) {
+          setGatewayState({ kind: "none" });
+          return;
+        }
         const remaining = Math.floor(deadline - performance.now());
         if (remaining <= 0) {
           timedOut();
           return;
         }
+        requested = true;
         setGatewayState({ kind: "loading" });
         let expired = false;
         timer = setTimeout(() => {

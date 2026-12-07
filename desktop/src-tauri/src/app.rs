@@ -604,9 +604,24 @@ impl AppState {
 /// What the worker settings card takes from Claude Code's model settings as it opens
 /// (session-workspace::US-004/AC-09).
 #[tauri::command(async)]
-pub fn model_settings(state: State<'_, AppState>) -> Result<ModelSettings, String> {
+pub fn model_settings(
+    state: State<'_, AppState>,
+    file_choices: tauri::ipc::Channel<ModelSettings>,
+) -> Result<ModelSettings, String> {
     let settings = user_settings();
-    let environment = settings.effective_environment(&state.login_environment()?);
+    let cached = state
+        .tool_check
+        .try_lock()
+        .ok()
+        .and_then(|held| held.as_ref().map(|check| check.environment.clone()));
+    let login = match cached {
+        Some(login) => login,
+        None => {
+            let _ = file_choices.send(model_sources::model_settings(&settings, &settings.env));
+            state.login_environment()?
+        }
+    };
+    let environment = settings.effective_environment(&login);
     Ok(model_sources::model_settings(&settings, &environment))
 }
 

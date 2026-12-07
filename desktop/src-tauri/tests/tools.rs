@@ -144,6 +144,19 @@ fn a_login_shell_that_fails_or_never_finishes_gives_no_environment() {
     assert!(after_failure.is_empty());
     assert!(after_hang.is_empty());
     assert!(started.elapsed() < Duration::from_secs(5));
+
+    write_executable(
+        &hanging,
+        "#!/bin/zsh\n/bin/sh -c \"${argv[-1]}\"\nexec 1>&-\nexec /bin/sleep 2\n",
+    );
+    let started = Instant::now();
+    let (_, after_logout) = SearchPath::discover_with_environment(
+        &hanging,
+        OsStr::new(MINIMAL_PATH),
+        Duration::from_millis(300),
+    );
+    assert!(started.elapsed() < Duration::from_secs(1));
+    assert!(after_logout.is_empty());
 }
 
 /// A search path of `dirs` only: the login shell in `dir` fails, so it adds nothing.

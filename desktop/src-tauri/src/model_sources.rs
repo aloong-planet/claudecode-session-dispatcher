@@ -297,13 +297,58 @@ pub fn models_from_body(body: impl Read) -> Option<Vec<GatewayModel>> {
     struct List {
         data: Vec<JsonObject<GatewayModel>>,
     }
-    let JsonObject(list): JsonObject<List> = serde_json::from_reader(body).ok()?;
+    let input = Utf8Reader {
+        body,
+        pending: Vec::new(),
+    };
+    let JsonObject(list): JsonObject<List> = serde_json::from_reader(BufReader::new(input)).ok()?;
     Some(
         list.data
             .into_iter()
             .map(|JsonObject(model)| model)
             .collect(),
     )
+}
+
+// Serde skips the bytes of unknown strings. Validate those too, carrying incomplete UTF-8
+// sequences across reads without retaining the response body.
+struct Utf8Reader<R> {
+    body: R,
+    pending: Vec<u8>,
+}
+
+impl<R: Read> Read for Utf8Reader<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        if buffer.is_empty() {
+            return Ok(0);
+        }
+        let n = self.body.read(buffer)?;
+        let mut chunk = &buffer[..n];
+        if !self.pending.is_empty() {
+            if n == 0 {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
+            while let Some((&byte, rest)) = chunk.split_first() {
+                self.pending.push(byte);
+                chunk = rest;
+                match std::str::from_utf8(&self.pending) {
+                    Ok(_) => {
+                        self.pending.clear();
+                        break;
+                    }
+                    Err(e) if e.error_len().is_none() => continue,
+                    Err(e) => return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, e)),
+                }
+            }
+        }
+        if let Err(e) = std::str::from_utf8(chunk) {
+            if e.error_len().is_some() {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, e));
+            }
+            self.pending.extend_from_slice(&chunk[e.valid_up_to()..]);
+        }
+        Ok(n)
+    }
 }
 
 // Serde also decodes a struct from a positional array. The gateway protocol requires JSON objects.

@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
@@ -166,6 +166,7 @@ fn login_shell_environment(shell: &Path, timeout: Duration) -> Option<LoginEnvir
     // Profiles may print greetings, so the environment is read between markers; `env -0` ends each variable with a NUL,
     // as a value may hold a line break.
     let script = format!("printf '%s' '{START}'; /usr/bin/env -0; printf '%s' '{END}'");
+    let deadline = Instant::now() + timeout;
     let mut child = Command::new(shell)
         .args(["-l", "-i", "-c", &script])
         .stdin(Stdio::null())
@@ -182,18 +183,25 @@ fn login_shell_environment(shell: &Path, timeout: Duration) -> Option<LoginEnvir
         let _ = stdout.read_to_end(&mut output);
         let _ = sender.send(output);
     });
-    let output = match receiver.recv_timeout(timeout) {
-        Ok(output) => output,
-        Err(_) => {
+    let remaining = || deadline.saturating_duration_since(Instant::now());
+    let output = receiver.recv_timeout(remaining()).ok();
+    // EOF can precede logout. The same deadline covers both the pipe and the shell's exit.
+    let status = loop {
+        if output.is_none() || remaining().is_zero() {
             // SAFETY: kill(2) with the negated id of the process group the shell leads; no memory is shared.
             unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
             let _ = child.wait();
             return None;
         }
+        if let Some(status) = child.try_wait().ok()? {
+            break status;
+        }
+        thread::sleep(remaining().min(Duration::from_millis(5)));
     };
-    if !child.wait().ok()?.success() {
+    if !status.success() {
         return None;
     }
+    let output = output?;
     let output = String::from_utf8_lossy(&output);
     let start = output.find(START)? + START.len();
     let end = start + output[start..].find(END)?;

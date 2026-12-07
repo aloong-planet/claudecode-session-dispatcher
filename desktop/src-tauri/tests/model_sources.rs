@@ -354,6 +354,8 @@ fn a_model_list_gives_the_text_ids_with_their_display_names_and_ignores_other_fi
         "",
         "<html>",
         "[]",
+        r#"[[{"id":"a"}]]"#,
+        r#"{"data":[["a"]]}"#,
         r#"{"models":[]}"#,
         r#"{"data":{}}"#,
         r#"{"data":"x"}"#,
@@ -364,6 +366,19 @@ fn a_model_list_gives_the_text_ids_with_their_display_names_and_ignores_other_fi
         "null",
     ] {
         assert_eq!(models_from_body(not_a_list), None, "{not_a_list:?}");
+    }
+    // The read boundary may fall inside a multibyte character, including an ignored string.
+    let body = "{\"metadata\":\"模型\",\"data\":[]}".as_bytes();
+    let split = body.iter().position(|b| !b.is_ascii()).unwrap() + 1;
+    assert_eq!(
+        model_sources::models_from_body(body[..split].chain(&body[split..])),
+        Some(vec![])
+    );
+    for invalid in [
+        b"{\"metadata\":\"\xff\",\"data\":[{\"id\":\"a\"}]}".as_slice(),
+        b"{\"data\":[{\"id\":\"a\",\"extra\":\"\xff\"}]}",
+    ] {
+        assert_eq!(model_sources::models_from_body(invalid), None);
     }
 }
 
@@ -672,8 +687,12 @@ fn the_helper_runs_with_the_environment_and_its_output_is_the_token_and_the_key(
         r#"{"apiKeyHelper": "test -z \"${CARGO_MANIFEST_DIR+x}\" || exit 7; echo \"$HELPER_PREFIX-token\"; echo ignored-noise >&2"}"#,
     );
     let environment = gateway_env(&stub.base, &[("HELPER_PREFIX", "from-env")]);
-
-    fetch_models(&settings, &environment, BUDGET).unwrap();
+    let phases = std::cell::RefCell::new(Vec::new());
+    model_sources::fetch_models(&settings, &environment, BUDGET, |running| {
+        phases.borrow_mut().push(running);
+    })
+    .unwrap();
+    assert_eq!(phases.into_inner(), [true, false]);
 
     let request = stub.requests.recv_timeout(Duration::from_secs(5)).unwrap();
     let lines: Vec<&str> = request.lines().collect();

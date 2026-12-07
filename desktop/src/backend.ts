@@ -212,8 +212,8 @@ export function onTerminalOutput(handler: (bytes: Uint8Array) => void): Promise<
 }
 
 /** What the worker settings card takes from Claude Code's model settings, read afresh. */
-export function modelSettings(): Promise<ModelSettings> {
-  return invoke<ModelSettings>("model_settings");
+export function modelSettings(onFileChoices: (source: ModelSettings) => void): Promise<ModelSettings> {
+  return invoke<ModelSettings>("model_settings", { fileChoices: new Channel<ModelSettings>(onFileChoices) });
 }
 
 /** The model gateway's models, given up `budgetMs` from now; rejects with the `GatewayFailure`. */
