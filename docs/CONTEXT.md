@@ -40,6 +40,10 @@ _Avoid_: title, ticket (the work need not be a ticket)
 The model, effort and permission mode with which the server starts a worker session when its dispatcher session passes none. They are not Claude Code's settings, which the owner's settings files hold.
 _Avoid_: worker defaults, worker config
 
+**Model gateway**:
+The service that `ANTHROPIC_BASE_URL` sends Claude Code's requests to when it is not Anthropic's own, such as Magpie, which routes each model to a provider. Claude Code's documentation calls it an LLM gateway; it is not the plugin's server, which serves the plugin's tools.
+_Avoid_: proxy, router, model provider (a gateway may route to several)
+
 **Clear order**:
 What the server leaves for a worker session so that the plugin's mod, running in that session, runs `/clear` itself instead of the server typing it. It names the conversation to clear by its session ID, so it does not apply to the conversation that the clear starts; it is neither a typed command nor a wake request.
 _Avoid_: clear request (a wake request is the other thing the server leaves), clear message (it is not a cross-session message)
