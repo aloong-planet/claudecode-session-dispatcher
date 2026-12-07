@@ -14,6 +14,7 @@ use tauri::{AppHandle, Emitter, State};
 use crate::dispatcher::{Workspace, dispatchers, worker_panes};
 use crate::group::group_key;
 use crate::group_command::{self, GroupCommand, Restoring};
+use crate::model_sources::{self, GatewayFailure, GatewayModel, ModelSettings};
 use crate::plugin::PluginCopy;
 use crate::project::Placement;
 use crate::restore::{
@@ -23,7 +24,7 @@ use crate::snapshot::{Group, Judged, SessionView, Sources, plan, session_views};
 use crate::status::Agents;
 use crate::terminal::Terminal;
 use crate::tmux::Tmux;
-use crate::tools::{Found, GIT_STAND_IN, SearchPath, Tool, developer_dir};
+use crate::tools::{Found, GIT_STAND_IN, LoginEnvironment, SearchPath, Tool, developer_dir};
 use crate::transcript::Transcripts;
 use crate::worker_settings::{Read, WorkerSettings, WorkerSettingsFile};
 use crate::workspace_file::WorkspaceFile;
@@ -53,6 +54,9 @@ pub struct AppState {
     socket: String,
     /// The tools the latest check found, while it found tmux.
     tools: Mutex<Option<Arc<Tools>>>,
+    /// The environment of the owner's login shell as the latest check read it, for the model choices
+    /// (session-workspace::US-004/AC-10); none before the first check.
+    login_environment: Mutex<Option<LoginEnvironment>>,
     terminal: Mutex<Option<Terminal>>,
     /// `~/.claude-session-pool/workspace.json`.
     saved: Arc<WorkspaceFile>,
@@ -75,6 +79,7 @@ impl AppState {
             plugin_dir,
             socket,
             tools: Mutex::new(None),
+            login_environment: Mutex::new(None),
             terminal: Mutex::new(None),
             saved: Arc::new(WorkspaceFile::new(&home.join(".claude-session-pool"))),
             worker_settings: Mutex::new(WorkerSettingsFile::new(
@@ -100,7 +105,13 @@ impl AppState {
         if let Some(taken) = held.as_ref().and_then(&part) {
             return Ok(taken);
         }
-        let missing = find_tools(&self.plugin_dir, &self.socket, &self.saved, &mut held)?;
+        let missing = find_tools(
+            &self.plugin_dir,
+            &self.socket,
+            &self.saved,
+            &self.login_environment,
+            &mut held,
+        )?;
         held.as_ref().and_then(&part).ok_or_else(|| {
             let programs: Vec<&str> = missing.iter().map(|tool| tool.program()).collect();
             format!("找不到 {}", programs.join("、"))
@@ -144,11 +155,17 @@ fn find_tools(
     plugin_dir: &Path,
     socket: &str,
     saved: &Arc<WorkspaceFile>,
+    environment: &Mutex<Option<LoginEnvironment>>,
     held: &mut Option<Arc<Tools>>,
 ) -> Result<Vec<Tool>, String> {
     *held = None;
     let process_path = std::env::var_os("PATH").unwrap_or_default();
-    let path = SearchPath::discover(&login_shell(), &process_path, Duration::from_secs(10));
+    let (path, login_environment) = SearchPath::discover_with_environment(
+        &login_shell(),
+        &process_path,
+        Duration::from_secs(10),
+    );
+    *environment.lock().map_err(|error| error.to_string())? = Some(login_environment);
     let found = Found::search(&path, Path::new(GIT_STAND_IN), developer_dir().as_deref());
     let missing = found.missing();
     let Found {
@@ -215,7 +232,13 @@ fn login_shell() -> PathBuf {
 #[tauri::command(async)]
 pub fn check_tools(state: State<'_, AppState>) -> Result<Vec<ToolState>, String> {
     let mut held = state.tools.lock().map_err(|error| error.to_string())?;
-    let missing = find_tools(&state.plugin_dir, &state.socket, &state.saved, &mut held)?;
+    let missing = find_tools(
+        &state.plugin_dir,
+        &state.socket,
+        &state.saved,
+        &state.login_environment,
+        &mut held,
+    )?;
     Ok(Tool::ALL
         .into_iter()
         .map(|tool| ToolState {
@@ -555,4 +578,68 @@ pub fn save_worker_settings(
         .map_err(|error| error.to_string())?;
     file.save(&values, SystemTime::now())
         .map(|renamed_to| SavedSettings { renamed_to })
+}
+
+/// The owner's user-level Claude Code settings, `~/.claude/settings.json`, read afresh.
+fn user_settings() -> model_sources::UserSettings {
+    match std::env::home_dir() {
+        Some(home) => {
+            model_sources::read_user_settings(&home.join(".claude").join("settings.json"))
+        }
+        None => model_sources::UserSettings::default(),
+    }
+}
+
+impl AppState {
+    /// The login shell's environment as the latest tools check read it; reads it first when no check has.
+    fn login_environment(&self) -> Result<LoginEnvironment, String> {
+        if let Some(read) = self
+            .login_environment
+            .lock()
+            .map_err(|error| error.to_string())?
+            .clone()
+        {
+            return Ok(read);
+        }
+        let mut held = self.tools.lock().map_err(|error| error.to_string())?;
+        find_tools(
+            &self.plugin_dir,
+            &self.socket,
+            &self.saved,
+            &self.login_environment,
+            &mut held,
+        )?;
+        drop(held);
+        Ok(self
+            .login_environment
+            .lock()
+            .map_err(|error| error.to_string())?
+            .clone()
+            .unwrap_or_default())
+    }
+}
+
+/// What the worker settings card takes from Claude Code's model settings as it opens
+/// (session-workspace::US-004/AC-09).
+#[tauri::command(async)]
+pub fn model_settings(state: State<'_, AppState>) -> Result<ModelSettings, String> {
+    let settings = user_settings();
+    let environment = settings.effective_environment(&state.login_environment()?);
+    Ok(model_sources::model_settings(&settings, &environment))
+}
+
+/// Requests the model gateway's models, giving up `budget_ms` from now (session-workspace::US-004/AC-10).
+#[tauri::command(async)]
+pub fn gateway_models(
+    state: State<'_, AppState>,
+    budget_ms: u64,
+) -> Result<Vec<GatewayModel>, GatewayFailure> {
+    let started = std::time::Instant::now();
+    let settings = user_settings();
+    let login = state
+        .login_environment()
+        .map_err(|text| GatewayFailure::Connect { text })?;
+    let environment = settings.effective_environment(&login);
+    let budget = Duration::from_millis(budget_ms).saturating_sub(started.elapsed());
+    model_sources::fetch_models(&settings, &environment, budget)
 }
