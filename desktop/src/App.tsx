@@ -50,7 +50,6 @@ import {
   efforts,
   permissionModes,
   saveFailureText,
-  savedNote,
   unusableText,
   worthSaving,
 } from "./workerSettings.ts";
@@ -166,7 +165,7 @@ export function App() {
     setSettingsOpen(true);
     setCreating(false);
   };
-  const settings = <SettingsCard onCancel={() => setSettingsOpen(false)} />;
+  const settings = <SettingsCard onLeave={() => setSettingsOpen(false)} />;
   const rail = { settingsOpen, onWorkspace: () => setSettingsOpen(false), onSettings: openSettings };
 
   if (!tools || (listable && !snapshot)) return <Shell {...rail} roster={null} detail={settingsOpen ? settings : null} />;
@@ -829,15 +828,15 @@ function isReturn(event: KeyboardEvent<HTMLInputElement>): boolean {
 
 /**
  * The worker settings card (session-workspace::US-004): the model, effort and permission mode that worker sessions
- * start with when their dispatcher passes none, as the worker settings file holds them when the card opens. Leaving it
- * drops the changes not saved.
+ * start with when their dispatcher passes none, as the worker settings file holds them when the card opens. **Cancel**
+ * leaves it, dropping the changes not saved, and a save that succeeds leaves it as **Cancel** does
+ * (session-workspace::US-004/AC-06).
  */
-function SettingsCard({ onCancel }: { onCancel: () => void }) {
-  // What the file holds, as read when the card opened or as last saved; undefined until it is read.
+function SettingsCard({ onLeave }: { onLeave: () => void }) {
+  // What the file holds, as read when the card opened; undefined until it is read.
   const [file, setFile] = useState<SettingsFile>();
   // The values the card shows, the model as typed.
   const [values, setValues] = useState<WorkerSettings>(defaultWorkerSettings);
-  const [note, setNote] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const modelField = useRef<HTMLInputElement>(null);
@@ -867,30 +866,24 @@ function SettingsCard({ onCancel }: { onCancel: () => void }) {
   const checked = checkModel(values.model);
   const canSave = loaded && !saving && worthSaving(file, values);
 
-  // A change removes what the last save said (session-workspace::US-004/AC-06, AC-08).
+  // A change removes the message of a save that failed (session-workspace::US-004/AC-08).
   function change(next: Partial<WorkerSettings>) {
     setValues((was) => ({ ...was, ...next }));
-    setNote(null);
     setFailure(null);
   }
 
   async function save() {
     const { model } = checked;
     if (!canSave || model === undefined) return;
-    const saved = { ...values, model };
     setSaving(true);
     try {
-      const renamedTo = await saveWorkerSettings(saved);
-      setFile({ state: "usable", values: saved });
-      setValues(saved);
-      setNote(savedNote(renamedTo));
-      // A failure before this save no longer holds (session-workspace::US-004/AC-08).
-      setFailure(null);
+      await saveWorkerSettings({ ...values, model });
     } catch (error) {
       setFailure(saveFailureText(String(error)));
-    } finally {
       setSaving(false);
+      return;
     }
+    onLeave();
   }
 
   return (
@@ -951,11 +944,8 @@ function SettingsCard({ onCancel }: { onCancel: () => void }) {
             </p>
           </div>
           {failure && <p className="swdesk-error">{failure}</p>}
-          <p className="swdesk-saved" aria-live="polite" hidden={note === null}>
-            {note}
-          </p>
           <div className="swdesk-actions">
-            <Button onClick={onCancel}>取消</Button>
+            <Button onClick={onLeave}>取消</Button>
             <Button variant="primary" disabled={!canSave} onClick={() => void save()}>
               保存
             </Button>

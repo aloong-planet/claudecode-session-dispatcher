@@ -5,7 +5,6 @@ import {
   efforts,
   permissionModes,
   saveFailureText,
-  savedNote,
   unusableText,
   worthSaving,
 } from "../src/workerSettings.ts";
@@ -79,12 +78,8 @@ describe("the worker settings", () => {
     );
   });
 
-  // session-workspace::US-004/AC-06, AC-07, AC-08
-  test("say what a save did, naming the file an unusable one was renamed to", () => {
-    expect(savedNote(null)).toBe("已保存。之后新开的 worker 按此启动。");
-    expect(savedNote("worker-settings.json.unreadable-20261205T081530Z")).toBe(
-      "已保存。原文件已改名为 worker-settings.json.unreadable-20261205T081530Z，留在原处。",
-    );
+  // session-workspace::US-004/AC-08
+  test("say why a save failed", () => {
     expect(saveFailureText("Permission denied (os error 13)")).toBe(
       "保存失败：无法写入工作者设置文件（Permission denied (os error 13)）。设置没有改变。",
     );

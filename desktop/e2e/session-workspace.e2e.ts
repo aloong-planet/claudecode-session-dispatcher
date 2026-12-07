@@ -782,18 +782,19 @@ describe("the session workspace's worker settings", () => {
     await clickText("option", "免确认编辑");
     await clickText("button", "保存");
 
-    const note = await run.driver.waitFor<string | null>(
-      "return document.querySelector('.swdesk-saved:not([hidden])')?.textContent ?? null",
-      (shown) => shown !== null,
-    );
-    expect(note).toMatch(/^已保存。原文件已改名为 worker-settings\.json\.unreadable-\d{8}T\d{6}Z，留在原处。$/);
-    const aside = note!.slice("已保存。原文件已改名为 ".length, -"，留在原处。".length);
-    expect(readdirSync(state).filter((name) => name.startsWith("worker-settings.json")).sort()).toEqual(["worker-settings.json", aside]);
-    expect(readFileSync(join(state, aside), "utf8")).toBe(refused);
+    // A save that succeeds leaves the card for the creation card of the empty workspace.
+    expect(
+      await run.driver.waitFor<boolean>(
+        "return document.querySelector('section[aria-label=\"工作者设置\"]') === null && document.querySelector('[aria-label=\"新建主会话\"]') !== null",
+        (left) => left,
+      ),
+    ).toBe(true);
+    const files = readdirSync(state).filter((name) => name.startsWith("worker-settings.json")).sort();
+    expect(files).toHaveLength(2);
+    expect(files[0]).toBe("worker-settings.json");
+    expect(files[1]).toMatch(/^worker-settings\.json\.unreadable-\d{8}T\d{6}Z$/);
+    expect(readFileSync(join(state, files[1]!), "utf8")).toBe(refused);
     expect(readWorkerSettings(workerSettingsPath(state))).toEqual({ model: "sonnet", effort: "max", permissionMode: "acceptEdits" });
-    expect(await run.driver.execute<string | null>("return document.querySelector('[role=log]')?.textContent ?? null")).toBeNull();
     await run.driver.screenshot(join(OUTPUT, "us-004-worker-settings-saved.png"));
-    await run.driver.resize(720, 780);
-    await run.driver.screenshot(join(OUTPUT, "us-004-worker-settings-saved-720.png"));
   });
 });
