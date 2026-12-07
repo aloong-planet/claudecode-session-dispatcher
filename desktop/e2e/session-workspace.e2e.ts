@@ -15,6 +15,8 @@
 //   which would bring it to the front.
 
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { groupKey, poolKey } from "../../plugin/hooks/pool-rule.ts";
@@ -735,15 +737,35 @@ describe("the session workspace on a Mac without Claude Code", () => {
 
 // session-workspace::US-004: the worker settings card writes the file the plugin's server reads when it opens a worker
 // session; tests/claude-session-pool.test.ts shows the server starting a worker with what the file holds. No worker is
-// opened here, as a run never starts real Claude Code.
+// opened here, as a run never starts real Claude Code. The model gateway is a server of the case's own on 127.0.0.1,
+// named by the `env` of the run's `~/.claude/settings.json`, which lists models as Magpie does (session-workspace::US-004/AC-10).
 describe("the session workspace's worker settings", () => {
   let run: Run;
+  let gateway: Server;
+  /** The requests the gateway got: the request line and the Authorization header. */
+  const asked: string[] = [];
 
   beforeAll(async () => {
     run = await Run.start({});
+    gateway = createServer((request, response) => {
+      asked.push(`${request.method} ${request.url} ${request.headers.authorization ?? ""}`);
+      response.setHeader("content-type", "application/json");
+      response.end(
+        JSON.stringify({
+          object: "list",
+          data: [
+            { id: "auto/claude-sonnet-5-5", display_name: "Claude Sonnet 5.5", owned_by: "claude" },
+            { id: "codex/gpt-6.2-astra", display_name: "GPT 6.2 Astra", owned_by: "codex" },
+            { id: "bare-model", owned_by: "other" },
+          ],
+        }),
+      );
+    });
+    await new Promise<void>((resolve) => gateway.listen(0, "127.0.0.1", resolve));
   });
 
   afterAll(async () => {
+    gateway?.close();
     await run?.finish();
   });
 
@@ -757,8 +779,24 @@ describe("the session workspace's worker settings", () => {
     await run.driver.click("[data-e2e-target]");
   }
 
+  /** Clicks the drop-down named `label` in the worker settings card. */
+  async function clickDropDown(label: string): Promise<void> {
+    await run.driver.execute(
+      "document.querySelector('[data-e2e-target]')?.removeAttribute('data-e2e-target'); [...document.querySelectorAll('[role=combobox]')].find((box) => document.getElementById(box.getAttribute('aria-labelledby'))?.textContent === arguments[0]).setAttribute('data-e2e-target', '')",
+      label,
+    );
+    await run.driver.click("[data-e2e-target]");
+  }
+
   it("names a worker settings file the server refuses, and saves the owner's values in its place for the server", async () => {
     await run.driver.resize(1200, 780);
+    const claudeDir = join(run.home, ".claude");
+    mkdirSync(claudeDir, { recursive: true });
+    const { port } = gateway.address() as AddressInfo;
+    writeFileSync(
+      join(claudeDir, "settings.json"),
+      JSON.stringify({ env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}/`, ANTHROPIC_AUTH_TOKEN: "e2e-token", NO_PROXY: "*" } }),
+    );
     // The workspace the card is opened over has loaded.
     expect(await run.driver.waitFor<string | null>(EMPTY_ROSTER, (shown) => shown !== null)).toBe("还没有项目新建的主会话会按项目列在这里。");
     const state = join(run.home, ".claude-session-pool");
@@ -776,9 +814,17 @@ describe("the session workspace's worker settings", () => {
     );
     await run.driver.screenshot(join(OUTPUT, "us-004-worker-settings-unusable.png"));
 
-    await run.driver.type(".swdesk-card .swdesk-field input", "sonnet");
+    // The gateway's models are added to the model drop-down, under a group for each route.
+    await clickDropDown("模型");
+    const groups = await run.driver.waitFor<string[]>(
+      "return [...document.querySelectorAll('[role=group]')].map((group) => group.firstElementChild?.textContent)",
+      (shown) => shown.length === 4,
+    );
+    expect(groups).toEqual(["别名", "auto", "codex", "其他"]);
+    await run.driver.screenshot(join(OUTPUT, "us-004-worker-settings-model-list.png"));
+    await clickText("option", "Claude Sonnet 5.5auto/claude-sonnet-5-5");
     await clickText("radio", "最高");
-    await run.driver.click("[role=combobox]");
+    await clickDropDown("权限模式");
     await clickText("option", "免确认编辑");
     await clickText("button", "保存");
 
@@ -794,7 +840,9 @@ describe("the session workspace's worker settings", () => {
     expect(files[0]).toBe("worker-settings.json");
     expect(files[1]).toMatch(/^worker-settings\.json\.unreadable-\d{8}T\d{6}Z$/);
     expect(readFileSync(join(state, files[1]!), "utf8")).toBe(refused);
-    expect(readWorkerSettings(workerSettingsPath(state))).toEqual({ model: "sonnet", effort: "max", permissionMode: "acceptEdits" });
+    // The plugin's server reads the file back, so it allows a model of a gateway's form.
+    expect(readWorkerSettings(workerSettingsPath(state))).toEqual({ model: "auto/claude-sonnet-5-5", effort: "max", permissionMode: "acceptEdits" });
+    expect(asked).toEqual(["GET /v1/models?limit=1000 Bearer e2e-token"]);
     await run.driver.screenshot(join(OUTPUT, "us-004-worker-settings-saved.png"));
   });
 });
