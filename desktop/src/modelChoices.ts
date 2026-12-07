@@ -39,13 +39,14 @@ function gatewayGroups(models: readonly GatewayModel[]): ChoiceGroup[] {
 }
 
 /**
- * The model choices for the model `current` of the values shown (session-workspace::US-004/AC-09), and how many of them
+ * The model choices for the model `current` read on opening and the card's selection (session-workspace::US-004/AC-09), and how many of them
  * are the gateway's models. `gateway` holds the models the gateway listed so far.
  */
 export function modelChoices(
   current: string,
   settings: ModelSettings,
   gateway: readonly GatewayModel[] = [],
+  selected = current,
 ): { groups: ChoiceGroup[]; gatewayOffered: number } {
   const { families, customOption, pickerRows, replaceBuiltInOptions, availableModels } = settings;
   const pickerChoices = pickerRows.map((row) => choice(row.model, row.label));
@@ -86,7 +87,8 @@ export function modelChoices(
     .filter((group) => group.options.length > 0);
 
   const offeredValues = new Set(groups.flatMap((group) => group.options.map((option) => option.value)));
-  if (!offeredValues.has(current)) groups.unshift({ heading: "当前设置", options: [{ value: current, label: current }] });
+  const retained = [...new Set([current, selected])].filter(value => !offeredValues.has(value));
+  if (retained.length) groups.unshift({ heading: "当前设置", options: retained.map(value => ({ value, label: value })) });
   return { groups, gatewayOffered };
 }
 

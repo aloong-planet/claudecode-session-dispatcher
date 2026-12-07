@@ -879,11 +879,22 @@ describe("the session workspace's worker settings", () => {
       await run.driver.click(settings);
       expect(await run.driver.waitFor(cardReady, Boolean, 2000)).toBe(true);
       await clickDropDown("模型");
+      // This opening already showed the file choices. Change both the destination and picker policy before login ends.
+      writeFileSync(config, JSON.stringify({ env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}/changed`, NO_PROXY: "*" }, modelPicker: { options: [{ model: "replacement" }], replaceBuiltInOptions: true } }));
       writeFileSync(release, "ready");
       expect(await run.driver.waitFor<string[]>(options, (rows) => rows.includes("bare-model"), 3500)).toContain("bare-model");
+      expect(asked.slice(requestsBefore)).toEqual(["GET /v1/models?limit=1000 "]);
       expect(readFileSync(join(run.home, "login-runs"), "utf8")).toBe("login\n");
       await clickText("option", "bare-model");
       await clickText("button", "取消");
+      await run.driver.click(settings);
+      expect(await run.driver.waitFor(cardReady, Boolean)).toBe(true);
+      await clickDropDown("模型");
+      const replacement = "replacementreplacement";
+      expect(await run.driver.waitFor<string[]>(options, rows => rows.includes(replacement))).toHaveLength(2);
+      await clickText("option", replacement);
+      await clickText("button", "取消");
+      expect(asked).toHaveLength(requestsBefore + 1);
       writeFileSync(config, JSON.stringify({ env: {
         ANTHROPIC_DEFAULT_FABLE_MODEL: "route/f", ANTHROPIC_DEFAULT_OPUS_MODEL: "route/o",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "route/s", ANTHROPIC_DEFAULT_HAIKU_MODEL: "route/h",

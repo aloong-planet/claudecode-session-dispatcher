@@ -1,7 +1,7 @@
 // The Rust side of the app, as the window reaches it: its commands, the macOS folder picker and the terminal's
 // output. The names and argument shapes here are the contract with `src-tauri/src/app.rs`.
 
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { Channel, Resource, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 
@@ -212,14 +212,15 @@ export function onTerminalOutput(handler: (bytes: Uint8Array) => void): Promise<
 }
 
 /** What the worker settings card takes from Claude Code's model settings, read afresh. */
-export function modelSettings(onFileChoices: (source: ModelSettings) => void): Promise<ModelSettings> {
-  return invoke<ModelSettings>("model_settings", { fileChoices: new Channel<ModelSettings>(onFileChoices) });
+export async function modelSettings(onFileChoices: (source: ModelSettings) => void) {
+  const { source, request } = await invoke<{ source: ModelSettings; request: number | null }>("model_settings", { fileChoices: new Channel<ModelSettings>(onFileChoices) });
+  return { source, request: request === null ? null : new Resource(request) };
 }
 
 /** The model gateway's models, given up `budgetMs` from now; rejects with the `GatewayFailure`. */
-export function gatewayModels(budgetMs: number, onHelperRunning: (running: boolean) => void): Promise<GatewayModel[]> {
+export function gatewayModels(request: Resource, budgetMs: number, onHelperRunning: (running: boolean) => void): Promise<GatewayModel[]> {
   const helperRunning = new Channel<boolean>(onHelperRunning);
-  return invoke<GatewayModel[]>("gateway_models", { budgetMs, helperRunning });
+  return invoke<GatewayModel[]>("gateway_models", { request: request.rid, budgetMs, helperRunning });
 }
 
 export function workerSettings(): Promise<SettingsFile> {

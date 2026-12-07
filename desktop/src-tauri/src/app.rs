@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, ResourceId, State, Webview};
 
 use crate::dispatcher::{Workspace, dispatchers, worker_panes};
 use crate::group::group_key;
@@ -601,13 +601,27 @@ impl AppState {
     }
 }
 
+// The webview gets a single-use handle. Credentials stay with the settings that supplied the choices.
+struct GatewayRequest {
+    settings: model_sources::UserSettings,
+    environment: LoginEnvironment,
+}
+impl tauri::Resource for GatewayRequest {}
+
+#[derive(Serialize)]
+pub struct ModelDiscovery {
+    source: ModelSettings,
+    request: Option<ResourceId>,
+}
+
 /// What the worker settings card takes from Claude Code's model settings as it opens
 /// (session-workspace::US-004/AC-09).
 #[tauri::command(async)]
 pub fn model_settings(
     state: State<'_, AppState>,
+    webview: Webview,
     file_choices: tauri::ipc::Channel<ModelSettings>,
-) -> Result<ModelSettings, String> {
+) -> Result<ModelDiscovery, String> {
     let settings = user_settings();
     let cached = state
         .tool_check
@@ -622,24 +636,38 @@ pub fn model_settings(
         }
     };
     let environment = settings.effective_environment(&login);
-    Ok(model_sources::model_settings(&settings, &environment))
+    let source = model_sources::model_settings(&settings, &environment);
+    let request = source.requests_gateway().then(|| {
+        webview.resources_table().add(GatewayRequest {
+            settings,
+            environment,
+        })
+    });
+    Ok(ModelDiscovery { source, request })
 }
 
 /// Requests the model gateway's models, giving up `budget_ms` from now (session-workspace::US-004/AC-10).
 #[tauri::command(async)]
 pub fn gateway_models(
-    state: State<'_, AppState>,
+    webview: Webview,
+    request: ResourceId,
     budget_ms: u64,
     helper_running: tauri::ipc::Channel<bool>,
 ) -> Result<Vec<GatewayModel>, GatewayFailure> {
     let started = std::time::Instant::now();
-    let settings = user_settings();
-    let login = state
-        .login_environment()
-        .map_err(|text| GatewayFailure::Connect { text })?;
-    let environment = settings.effective_environment(&login);
+    let snapshot = webview
+        .resources_table()
+        .take::<GatewayRequest>(request)
+        .map_err(|error| GatewayFailure::Connect {
+            text: error.to_string(),
+        })?;
     let budget = Duration::from_millis(budget_ms).saturating_sub(started.elapsed());
-    model_sources::fetch_models(&settings, &environment, budget, |running| {
-        let _ = helper_running.send(running);
-    })
+    model_sources::fetch_models(
+        &snapshot.settings,
+        &snapshot.environment,
+        budget,
+        |running| {
+            let _ = helper_running.send(running);
+        },
+    )
 }

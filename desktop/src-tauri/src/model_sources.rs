@@ -125,6 +125,12 @@ pub struct ModelSettings {
     gateway: bool,
 }
 
+impl ModelSettings {
+    pub fn requests_gateway(&self) -> bool {
+        self.gateway && !self.replace_built_in_options
+    }
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
 pub struct Families {
     #[serde(skip_serializing_if = "Option::is_none")]

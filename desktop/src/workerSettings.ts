@@ -1,4 +1,4 @@
-// The worker settings card's rules: the values it offers, how it takes the model the owner types, and what it says of
+// The worker settings card's rules: the values it offers, which model IDs it accepts, and what it says of
 // the worker settings file.
 
 import type { Effort, PermissionMode, SettingsFile, SettingsProblem, WorkerSettings } from "./backend.ts";

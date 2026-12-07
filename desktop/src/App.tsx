@@ -884,21 +884,23 @@ function SettingsCard({ onLeave }: { onLeave: () => void }) {
     })
       .catch((error: unknown) => {
         console.error("Reading the model settings failed:", error);
-        return noModelSettings;
+        return { source: noModelSettings, request: null };
       })
-      .then((source) => {
-        if (!current) return;
+      .then(({ source, request }) => {
+        if (!current) {
+          return request?.close();
+        }
         sourceReady = true;
         clearTimeout(timer);
         setModelSource(source);
-        if (!source.gateway || source.replaceBuiltInOptions) {
+        if (!request) {
           setGatewayState({ kind: "none" });
           return;
         }
         const remaining = Math.floor(deadline - performance.now());
         if (remaining <= 0) {
           timedOut();
-          return;
+          return request.close();
         }
         requested = true;
         setGatewayState({ kind: "loading" });
@@ -914,7 +916,7 @@ function SettingsCard({ onLeave }: { onLeave: () => void }) {
           timedOut();
           return false;
         };
-        gatewayModels(remaining, (running) => { helperRunning = running; }).then(
+        gatewayModels(request, remaining, (running) => { helperRunning = running; }).then(
           (models) => {
             if (!canApply()) return;
             setGateway(models);
@@ -924,7 +926,7 @@ function SettingsCard({ onLeave }: { onLeave: () => void }) {
             if (canApply()) setGatewayState({ kind: "failed", failure: asGatewayFailure(failed) });
           },
         );
-      });
+      }).catch((error: unknown) => console.error("Releasing the model request failed:", error));
     return () => {
       current = false;
       clearTimeout(timer);
@@ -945,7 +947,8 @@ function SettingsCard({ onLeave }: { onLeave: () => void }) {
     if (loaded) modelField.current?.querySelector<HTMLElement>("[role=combobox]")?.focus();
   }, [loaded]);
 
-  const { groups, gatewayOffered } = modelChoices(values.model, modelSource ?? noModelSettings, gateway);
+  const initialModel = file?.state === "usable" ? file.values.model : defaultWorkerSettings.model;
+  const { groups, gatewayOffered } = modelChoices(initialModel, modelSource ?? noModelSettings, gateway, values.model);
   const note = gatewayNote(gatewayState, gatewayOffered);
   const canSave = loaded && !saving && worthSaving(file, values);
 

@@ -100,7 +100,9 @@ function backend({
         case "worker_settings":
           return file;
         case "model_settings":
-          return modelSource;
+          return { source: modelSource, request: modelSource.gateway && !modelSource.replaceBuiltInOptions ? 1 : null };
+        case "plugin:resources|close":
+          return;
         case "gateway_models": {
           // The Rust side rejects with the failure.
           const answer = (models: GatewayModel[] | GatewayFailure) =>
@@ -1332,6 +1334,10 @@ describe("the worker settings", () => {
     await expect.element(screen.getByRole("option", { name: "Custom custom-model", exact: true })).toBeVisible();
     await expect.element(screen.getByRole("option", { name: "Row A row-a", exact: true })).toBeVisible();
     expect(screen.getByRole("group", { name: "claude" }).query()).toBeNull();
+    await screen.getByRole("option", { name: "Haiku haiku", exact: true }).click();
+    await model(screen).click();
+    await screen.getByRole("option", { name: "my-private-model", exact: true }).click();
+    await expect.element(model(screen)).toHaveTextContent("my-private-model");
   });
 
   // session-workspace::US-004/AC-10
