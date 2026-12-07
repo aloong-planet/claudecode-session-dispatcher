@@ -140,7 +140,7 @@ Applies to: every task board. Only the plugin's servers write it, through Node's
 - **A task that others depend on is reopened** (task-board::US-004/AC-03) while a dependent is `dispatched`: the dependent's dispatch stays in force.
   > Pending: a task can be `dispatched`.
 - **The board's file is missing**: `board` shows an empty board without creating a file. The first successful `task_create` creates the board with its first task. A refused `task_create` does not create a board file. `task_update` and `task_status` refuse an unknown task.
-- **The existing board file cannot be opened, is not a regular file, is not a SQLite database, or carries a `user_version` other than 1**: every task tool refuses, names the file and changes nothing. This includes an empty SQLite database with `user_version` 0. The file is not rewritten.
+- **An existing board file is unusable**: if the file cannot be opened, is not a regular SQLite file, or has a different journal mode or `user_version` from the one specified under [Board file](#board-file), any task tool that accesses it refuses, names the file and leaves it unchanged. This also applies to an existing empty database with `user_version` 0.
 - **The notices cannot be listed or read by the mod**: nothing is reported, and the board still holds the reports; the dispatcher session reads them with `board`.
   > Pending: the plugin's mod reports the task reports of a pool to its dispatcher session.
 - **The mod does not run in the dispatcher session**: no task report is reported (ADR-0011).
@@ -185,12 +185,12 @@ Task numbers and dependency numbers are positive integers. A dispatch ID is 12 l
 | `tasks` | `created_at` | text | ISO 8601 in UTC. |
 | `dependencies` | `task`, `depends_on` | integers | One row per dependency; both name tasks of the board. |
 | `dispatches` | `id` | text, key | The dispatch ID. |
-| `dispatches` | `task`, `slot`, `dispatched_at` | integer, text, text | |
+| `dispatches` | `task`, `slot`, `dispatched_at` | integer, text, text | `task` names a task on this board. |
 | `dispatches` | `ended_at`, `ended_by` | text or null | When and how it ended: `report`, `status`, `dispatch`, `clear`, `recycle`, `close` or `release`; null while in force. |
 | `reports` | `dispatch` | text, key | The dispatch it ended. |
 | `reports` | `outcome`, `summary`, `reported_at` | text | |
 | `gates` | `id` | integer, key | |
-| `gates` | `task`, `question`, `options`, `put_at` | integer, text, JSON list or null, text | |
+| `gates` | `task`, `question`, `options`, `put_at` | integer, text, JSON list or null, text | `task` names a task on this board. |
 | `gates` | `answer`, `answered_at` | text or null | Null while unanswered. |
 
 A dispatch is in force while `ended_at` is null; a task has at most one. A row whose values are outside these forms makes the file one that cannot be read under "Failure modes and boundaries".
