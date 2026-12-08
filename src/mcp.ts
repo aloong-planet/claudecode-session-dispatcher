@@ -2,7 +2,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { compactSelfDescription } from "../plugin/hooks/compaction-limit.ts";
 import { LIMITS, type Pool } from "./pool.ts";
-import { type Outcome, messageOf } from "./report.ts";
+import { type Outcome, attempt, messageOf } from "./report.ts";
+import type { taskReporter } from "./task-reporter.ts";
 import type { SelfCompaction } from "./self-compaction.ts";
 
 const name = z
@@ -56,6 +57,7 @@ function poolInstructions(pool: Pool): string {
         "which init, open, recycle and restore give. Name the work you give a worker with assign before you send the worker that work. ";
   return (
     RESPONSIBILITIES +
+    "Keep the run's tasks on the board. Dispatch with task_dispatch and pass its returned text in the message handing over the work. Once work is merged under the authorization rules in place, accept it with task_status. Answer a gate only with the owner's decision or under the owner's authorization. " +
     STATUS_ONLY +
     pooled +
     "A pool tool acts only on slots in the pool's roster. compact_self compacts the conversation of this session itself. " +
@@ -64,15 +66,15 @@ function poolInstructions(pool: Pool): string {
 }
 
 const SELF_INSTRUCTIONS =
-  "Offers one tool, compact_self, with which the session this server is attached to compacts its own conversation. It " +
+  "Offers task_report to settle the dispatch held by this session, and compact_self to compact its own conversation. It " +
   "reaches no other session. " +
   REPORTING;
 
 /** What a server offers: the self-compaction of the attached session, and a pool's operations when that session is a dispatcher session. */
-export type Offer = { selfCompaction: SelfCompaction; pool?: Pool };
+export type Offer = { selfCompaction: SelfCompaction; report: ReturnType<typeof taskReporter>; pool?: Pool };
 
 /** The MCP server that offers these operations as tools. */
-export function createServer({ selfCompaction, pool }: Offer): McpServer {
+export function createServer({ selfCompaction, pool, report }: Offer): McpServer {
   const server = new McpServer(
     { name: "claude-session-pool", version: "0.1.0" },
     { instructions: pool ? poolInstructions(pool) : SELF_INSTRUCTIONS },
@@ -87,6 +89,10 @@ export function createServer({ selfCompaction, pool }: Offer): McpServer {
     async () => reply(await selfCompaction.request()),
   );
   if (pool) registerPoolTools(server, pool);
+  else server.registerTool("task_report", {
+    description: "Report failed only when you could not finish the task. Report finished work whose checks found problems as succeeded, with the problems in the summary.",
+    inputSchema: { dispatch: z.string(), outcome: z.string(), summary: z.string() },
+  }, async (args) => reply(await attempt(() => report(args))));
 
   return server;
 }
@@ -227,6 +233,10 @@ const taskNumber = z.number().int().positive().describe("The task's number on th
 /** task-board::REQ-004/AC-01: the tools with which a dispatcher session keeps its run's tasks on the pool's task board. */
 function registerBoardTools(server: McpServer, pool: Pool, placement: Record<string, unknown>): void {
   const { board } = pool;
+  server.registerTool("task_dispatch", {
+    description: "Dispatch a task to a registered slot. Returns the dispatch ID and text for you to send; the server sends nothing to the worker.",
+    _meta: placement, inputSchema: { task: taskNumber, slot: name },
+  }, async (args) => reply(await pool.dispatch(args)));
   server.registerTool(
     "task_create",
     {
@@ -240,7 +250,7 @@ function registerBoardTools(server: McpServer, pool: Pool, placement: Record<str
         tier: z.string().optional().describe("The task's risk tier: light, standard or core."),
       },
     },
-    (args) => settle(() => board.create(args)),
+    async (args) => reply(await pool.writeBoard(() => board.create(args))),
   );
   server.registerTool(
     "task_update",
@@ -256,7 +266,7 @@ function registerBoardTools(server: McpServer, pool: Pool, placement: Record<str
         tier: z.string().optional().describe("The new risk tier: light, standard or core; none removes it."),
       },
     },
-    (args) => settle(() => board.update(args)),
+    async (args) => reply(await pool.writeBoard(() => board.update(args))),
   );
   server.registerTool(
     "task_status",
@@ -266,7 +276,7 @@ function registerBoardTools(server: McpServer, pool: Pool, placement: Record<str
       _meta: placement,
       inputSchema: { task: taskNumber, status: z.string().describe("completed, failed or ready.") },
     },
-    (args) => settle(() => board.setStatus(args)),
+    async (args) => reply(await pool.writeBoard(() => board.setStatus(args))),
   );
   server.registerTool(
     "gate_put",
@@ -275,7 +285,7 @@ function registerBoardTools(server: McpServer, pool: Pool, placement: Record<str
       _meta: placement,
       inputSchema: { task: taskNumber, question: z.string(), options: z.array(z.string()).min(2).optional() },
     },
-    (args) => settle(() => board.putGate(args)),
+    async (args) => reply(await pool.writeBoard(() => board.putGate(args))),
   );
   server.registerTool(
     "gate_answer",
@@ -284,12 +294,12 @@ function registerBoardTools(server: McpServer, pool: Pool, placement: Record<str
       _meta: placement,
       inputSchema: { task: taskNumber, answer: z.string() },
     },
-    (args) => settle(() => board.answerGate(args)),
+    async (args) => reply(await pool.writeBoard(() => board.answerGate(args))),
   );
   server.registerTool(
     "board",
     {
-      description: "List every task on the pool's task board in number order, with its status, tier, dependencies, description and decision gates.",
+      description: "List every task on the pool's task board in number order, with its status, tier, dependencies, description, active slot, latest task report and decision gates.",
       _meta: placement,
       inputSchema: {},
     },

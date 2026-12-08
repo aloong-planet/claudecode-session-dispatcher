@@ -1,10 +1,12 @@
 // A pool's task board (docs/specs/task-board.md): a SQLite database that the plugin's servers change, each change in one
 // transaction (task-board::CON-001, ADR-0012). Every operation opens the file, acts and closes it, so that no state is
 // kept between two calls and every process sees what the others committed.
+import { randomBytes } from "node:crypto";
 import { linkSync, lstatSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { SLOT_NAME, groupKey, poolKey } from "../plugin/hooks/pool-rule.ts";
+import { writeJsonFile } from "./json-file.ts";
 import { Refusal } from "./validate.ts";
 
 /** The board's file for a pool: under `pool-boards` for a dispatcher session the start-up command started, else under `group-boards` (task-board, "Board file"). */
@@ -14,6 +16,10 @@ export function boardPath(root: string, directory: string, dispatcher?: string):
 
 /** task-board::REQ-005: how long a change waits for another writer's lock. */
 export const LOCK_WAIT_MS = 5000;
+
+class BoardBusy extends Refusal {}
+
+export type SlotAction = "clear" | "close" | "release" | "recycle";
 
 const VERSION = 1;
 const STATUSES = ["pending", "ready", "dispatched", "awaiting_acceptance", "gated", "failed", "completed"] as const;
@@ -81,7 +87,7 @@ export class TaskBoard {
   create(args: { title: string; description?: string; dependsOn?: number[]; tier?: string }): string {
     const title = checkTitle(args.title);
     const tier = args.tier === undefined ? null : checkTier(args.tier);
-    const description = args.description === undefined || args.description.trim() === "" ? null : args.description;
+    const description = args.description === undefined ? null : checkDescription(args.description);
     const dependsOn = [...new Set(args.dependsOn ?? [])];
     return this.change((db) => {
       const unknown = dependsOn.filter((number) => this.task(db, number) === undefined);
@@ -101,6 +107,7 @@ export class TaskBoard {
       throw new Refusal("task_update needs at least one of title, description, dependsOn and tier. Nothing was changed.");
     }
     const title = args.title === undefined ? undefined : checkTitle(args.title);
+    const description = args.description === undefined ? undefined : checkDescription(args.description);
     const tier = args.tier === undefined ? undefined : args.tier === "none" ? null : checkTier(args.tier);
     const dependsOn = args.dependsOn === undefined ? undefined : [...new Set(args.dependsOn)];
     return this.change((db) => {
@@ -122,10 +129,81 @@ export class TaskBoard {
         }
       }
       if (title !== undefined) db.prepare("UPDATE tasks SET title = ? WHERE number = ?").run(title, task.number);
-      if (args.description !== undefined) db.prepare("UPDATE tasks SET description = ? WHERE number = ?").run(args.description.trim() === "" ? null : args.description, task.number);
+      if (description !== undefined) db.prepare("UPDATE tasks SET description = ? WHERE number = ?").run(description, task.number);
       if (tier !== undefined) db.prepare("UPDATE tasks SET tier = ? WHERE number = ?").run(tier, task.number);
       return `Task #${task.number} was changed, ${this.task(db, task.number)!.status}.`;
     }, args.task);
+  }
+
+  report(args: { dispatch: string; outcome: string; summary: string }, slot: string, sessionId: string | null): string {
+    const { dispatch, outcome, summary } = args;
+    if (outcome !== "succeeded" && outcome !== "failed") throw new Refusal("The outcome must be succeeded or failed.");
+    if (!summary.trim() || [...summary].length > 2000) throw new Refusal("The summary must be nonempty and at most 2,000 characters.");
+    checkUnicode(summary, "summary");
+    const unknown = () => new Refusal(`Unknown dispatch ${dispatch} in this pool. Nothing was changed.`);
+    if (!this.present()) throw unknown();
+    const notice = this.change((db) => {
+      const row = db.prepare("SELECT d.task, d.slot, d.ended_at, t.title FROM dispatches d JOIN tasks t ON t.number = d.task WHERE d.id = ?").get(dispatch);
+      if (!row) throw unknown();
+      if (row.ended_at !== null) throw new Refusal(`Dispatch ${dispatch} has ended. Nothing was changed.`);
+      if (row.slot !== slot) throw new Refusal(`This session does not hold the dispatched slot ${String(row.slot)}. Nothing was changed.`);
+      const reportedAt = new Date().toISOString();
+      db.prepare("UPDATE dispatches SET ended_at = ?, ended_by = 'report' WHERE id = ?").run(reportedAt, dispatch);
+      db.prepare("INSERT INTO reports (dispatch, outcome, summary, reported_at) VALUES (?, ?, ?, ?)").run(dispatch, outcome, summary, reportedAt);
+      db.prepare("UPDATE tasks SET status = ? WHERE number = ?").run(outcome === "succeeded" ? "awaiting_acceptance" : "failed", row.task!);
+      return { version: 1, task: row.task, title: row.title, slot, sessionId, outcome, summary, reportedAt };
+    });
+    const result = `Task #${String(notice.task)}: report accepted (${outcome}).`;
+    try { writeJsonFile(join(this.path.replace(/\.sqlite$/, ".notices"), `${dispatch}.json`), notice); }
+    catch { return `${result} The notice could not be written; the dispatcher session will not be told of it.`; }
+    return result;
+  }
+
+  /** Reserve the write before acting on a slot. A failed step rolls back; later cleanup cannot undo the commit. */
+  async changeSlot(slot: string, reason: SlotAction, step: () => void | Promise<void>, boardFailed: (error: unknown) => void): Promise<void> {
+    let db: DatabaseSync | undefined;
+    try {
+      const active = this.read(reader => reader?.prepare("SELECT 1 FROM dispatches WHERE slot = ? AND ended_at IS NULL").get(slot));
+      if (!active) return Promise.resolve().then(step);
+      db = this.guarded(() => new DatabaseSync(this.path, { timeout: LOCK_WAIT_MS }));
+      const writer = db;
+      this.guarded(() => {
+        writer.exec("BEGIN IMMEDIATE");
+        this.inspect(writer);
+        const active = writer.prepare("SELECT task FROM dispatches WHERE slot = ? AND ended_at IS NULL").get(slot);
+        if (!active) return;
+        const task = this.task(writer, Number(active.task))!;
+        writer.prepare("UPDATE dispatches SET ended_at = ?, ended_by = ? WHERE task = ? AND ended_at IS NULL").run(new Date().toISOString(), reason, task.number);
+        writer.prepare("UPDATE tasks SET status = ? WHERE number = ?").run(this.allCompleted(writer, task.dependsOn) ? "ready" : "pending", task.number);
+      });
+    } catch (error) {
+      db?.close();
+      if (error instanceof BoardBusy) throw error;
+      boardFailed(error);
+      return step();
+    }
+    try {
+      await step();
+      try { db.exec("COMMIT"); }
+      catch (error) { boardFailed(error); }
+    } finally { db.close(); }
+  }
+
+  dispatch(number: number, slot: string): { id: string; taskName: string; text: string } {
+    return this.change((db) => {
+      const task = this.task(db, number);
+      if (!task) throw notOnTheBoard(number);
+      const held = db.prepare("SELECT task FROM dispatches WHERE slot = ? AND ended_at IS NULL").get(slot);
+      if (held) throw new Refusal(`Slot ${slot} already holds task #${String(held.task)}. Nothing was changed.`);
+      if (db.prepare("SELECT 1 FROM gates WHERE task = ? AND answer IS NULL").get(number)) throw new Refusal(`Task #${number} has an unanswered gate. Nothing was changed.`);
+      if (!this.allCompleted(db, task.dependsOn)) throw new Refusal(`Task #${number} has an uncompleted dependency. Nothing was changed.`);
+      if (!["ready", "awaiting_acceptance", "failed"].includes(task.status)) throw new Refusal(`Task #${number} is ${task.status}; dispatch requires ready, awaiting_acceptance or failed. Nothing was changed.`);
+      const id = randomBytes(6).toString("hex");
+      db.prepare("INSERT INTO dispatches (id, task, slot, dispatched_at) VALUES (?, ?, ?, ?)").run(id, number, slot, new Date().toISOString());
+      db.prepare("UPDATE tasks SET status = 'dispatched' WHERE number = ?").run(number);
+      const taskName = `#${number} ${task.title}`;
+      return { id, taskName, text: `Dispatch ${id}. Pass this text to ${slot}: ${taskName}. End the task with task_report naming dispatch ${id}.` };
+    }, number);
   }
 
   /** task-board::US-004/AC-01 to AC-03. */
@@ -139,6 +217,7 @@ export class TaskBoard {
       if (task === undefined) throw notOnTheBoard(args.task);
       if (task.status === "gated") throw new Refusal(`Task #${task.number} is gated. Answer its gate first. Nothing was changed.`);
       const status: Status = requested === "ready" ? (this.allCompleted(db, task.dependsOn) ? "ready" : "pending") : requested;
+      if (task.status === "dispatched") db.prepare("UPDATE dispatches SET ended_at = ?, ended_by = 'status' WHERE task = ? AND ended_at IS NULL").run(new Date().toISOString(), task.number);
       db.prepare("UPDATE tasks SET status = ? WHERE number = ?").run(status, task.number);
       const dependents = this.tasks(db).filter((other) => other.dependsOn.includes(task.number));
       const moved: string[] = [];
@@ -205,7 +284,13 @@ export class TaskBoard {
         lines.push(`    answer: ${row.answer === null ? "(unanswered)" : JSON.stringify(row.answer)}`);
         gates.set(number, lines);
       }
-      return tasks.map((task) => [describeTask(task), ...(gates.get(task.number) ?? [])].join("\n")).join("\n\n");
+      const active = db.prepare("SELECT slot FROM dispatches WHERE task = ? AND ended_at IS NULL");
+      const latest = db.prepare("SELECT slot, outcome, summary, reported_at FROM dispatches d JOIN reports r ON r.dispatch = d.id WHERE d.task = ? ORDER BY r.rowid DESC LIMIT 1");
+      return tasks.map((task) => {
+        const dispatch = active.get(task.number);
+        const report = latest.get(task.number);
+        return [describeTask(task), ...(gates.get(task.number) ?? [])].join("\n") + (dispatch ? `\n  slot: ${String(dispatch.slot)}` : "") + (report ? `\n  latest report: ${String(report.outcome)} from ${String(report.slot)} at ${String(report.reported_at)}: ${String(report.summary)}` : "");
+      }).join("\n\n");
     });
   }
 
@@ -281,7 +366,7 @@ export class TaskBoard {
       const { errcode, message } = error as { errcode?: number; message?: string };
       // SQLITE_BUSY and SQLITE_LOCKED: another writer held the lock for the whole wait.
       if (errcode === 5 || errcode === 6) {
-        throw new Refusal(`The task board ${this.path} was locked by another writer for ${LOCK_WAIT_MS / 1000} seconds. Nothing was changed.`);
+        throw new BoardBusy(`The task board ${this.path} was locked by another writer for ${LOCK_WAIT_MS / 1000} seconds. Nothing was changed. You can retry this call.`);
       }
       throw this.unusable(`it cannot be read (${message ?? String(error)})`);
     }
@@ -300,6 +385,7 @@ export class TaskBoard {
     const taskNumbers = new Set(this.tasks(db).map((task) => task.number));
     const strays = Number(db.prepare("SELECT count(*) AS n FROM dependencies WHERE task NOT IN (SELECT number FROM tasks) OR depends_on NOT IN (SELECT number FROM tasks)").get()!.n);
     if (strays > 0) throw this.unusable("a dependency in it names a task that is not on the board");
+    if (db.prepare("SELECT 1 FROM dependencies GROUP BY task, depends_on HAVING count(*) > 1").get()) throw this.unusable("a dependency is repeated");
     const highest = db.prepare("SELECT coalesce(max(number), 0) AS n FROM tasks").get()!.n;
     if (rows[0]!.next_number !== Number(highest) + 1 || !Number.isSafeInteger(rows[0]!.next_number)) throw this.unusable("its next task number does not follow its highest number");
     if (db.prepare("PRAGMA foreign_key_check").get()) throw this.unusable("a row references a missing record");
@@ -315,6 +401,12 @@ export class TaskBoard {
     for (const row of db.prepare("SELECT outcome,summary,reported_at,ended_by FROM reports LEFT JOIN dispatches ON dispatches.id = reports.dispatch").iterate()) {
       if (row.ended_by !== "report" || !(row.outcome === "succeeded" || row.outcome === "failed") || typeof row.summary !== "string" || !row.summary.trim() || [...row.summary].length > 2000 || !timestamp(row.reported_at)) throw this.unusable("a report is not in the expected form");
     }
+    if (db.prepare(`SELECT number FROM tasks WHERE (status = 'gated') !=
+      (number IN (SELECT task FROM gates WHERE answer IS NULL))`).get()) throw this.unusable("a task's status and its unanswered gate disagree");
+    if (db.prepare(`SELECT number FROM tasks WHERE (status = 'dispatched') !=
+      (number IN (SELECT task FROM dispatches WHERE ended_at IS NULL))`).get()) throw this.unusable("a task's status and its dispatch in force disagree");
+    if (db.prepare(`SELECT number FROM tasks WHERE status = 'awaiting_acceptance' AND number NOT IN
+      (SELECT d.task FROM reports r JOIN dispatches d ON d.id = r.dispatch)`).get()) throw this.unusable("a task awaiting acceptance has no report");
     for (const row of db.prepare("SELECT id,task,question,options,put_at,answer,answered_at FROM gates").iterate()) {
       if (typeof row.task !== "number" || !taskNumbers.has(row.task)) throw this.unusable("a gate references a missing task");
       const options: unknown = row.options === null ? null : JSON.parse(String(row.options));
@@ -392,7 +484,17 @@ function timestamp(value: unknown): boolean {
   return Number.isFinite(time) && new Date(time).toISOString().slice(0, 19) === value.slice(0, 19);
 }
 
+function checkUnicode(text: string, field: string): void {
+  if (/\p{Surrogate}/u.test(text)) throw new Refusal(`The ${field} is not well-formed Unicode. Nothing was changed.`);
+}
+
+function checkDescription(text: string): string | null {
+  checkUnicode(text, "description");
+  return text.trim() === "" ? null : text;
+}
+
 function checkTitle(title: string): string {
+  checkUnicode(title, "title");
   const trimmed = title.trim();
   if (trimmed === "") throw new Refusal("The title is empty. Nothing was changed.");
   return trimmed;
@@ -406,7 +508,7 @@ function checkTier(tier: string): Tier {
 function gateText(text: string, field: string): string {
   const trimmed = text.trim();
   if (!trimmed) throw new Refusal(`The gate ${field} is empty. Nothing was changed.`);
-  if (/\p{Surrogate}/u.test(text)) throw new Refusal(`The gate ${field} is not well-formed Unicode. Nothing was changed.`);
+  checkUnicode(text, `gate ${field}`);
   return trimmed;
 }
 
