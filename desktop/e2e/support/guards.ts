@@ -125,3 +125,12 @@ function isExecutable(path: string): boolean {
     return false;
   }
 }
+
+/** Read one complete line of the frontmost application's lsappinfo output. */
+export function frontmostPid(line: string): number | undefined {
+  const field = line.trim();
+  const match = /^"pid"=([1-9]\d*)$/.exec(field)
+    ?? /^pid = ([1-9]\d*) !cgsConnection !signalled type=\[ NULL \] +flavor=\[ NULL \] +Version=\[ NULL \] +Arch=!!none$/.exec(field);
+  const pid = Number(match?.[1]);
+  return Number.isSafeInteger(pid) ? pid : undefined;
+}

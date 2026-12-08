@@ -10,6 +10,7 @@ import {
   assertClaudeFound,
   assertNodeFound,
   frontmostFailure,
+  frontmostPid,
   leftoverFailure,
   ownerServerFailure,
   privateSocket,
@@ -191,5 +192,23 @@ describe("the node a run's app finds", () => {
     const { home, own, ownDir, env } = directories();
     for (const profile of [".zprofile", ".bash_profile"]) writeFileSync(join(home, profile), `export PATH='${ownDir}':"$PATH"\n`);
     expect(() => assertNodeFound(userInfo().shell!, env, own)).not.toThrow();
+  });
+});
+
+describe("the frontmost pid from lsappinfo", () => {
+  const record = `[ NULL ]  [ NULL ]
+    bundleID=[ NULL ]
+    bundle path=[ NULL ]
+    executable path=[ NULL ]
+    pid = 1919 !cgsConnection !signalled type=[ NULL ]  flavor=[ NULL ]  Version=[ NULL ]  Arch=!!none`;
+
+  it.each([['"pid"=677', 677], [record, 1919]] as const)("reads one pid from %s", (output, pid) => {
+    const samples = output.split("\n").map(frontmostPid).filter((n) => n !== undefined);
+    expect(samples).toEqual([pid]);
+    expect(frontmostFailure(samples, pid)).toBe(`The app (process ${pid}) was the frontmost app in 1 of 1 samples.`);
+  });
+
+  it.each(["diagnostic: pid = 1919", "pid = 1919 !cgsConnection", `${record.split("\n").at(-1)} trailing`, '"pid"=677 trailing', '"pid"=0', '"pid"=99999999999999999999'])("ignores unrecognised output: %s", (line) => {
+    expect(frontmostPid(line)).toBeUndefined();
   });
 });
