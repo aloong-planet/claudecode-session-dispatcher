@@ -171,7 +171,7 @@ export function App() {
   // In an empty workspace the creation card opens implicitly. Keep that draft open across destinations
   // even if a session appears before the owner returns.
   function visit(next: "settings" | "board") {
-    if (destination === "workspace" && !snapshot?.sessions.length) setCreating(true);
+    if (destination === "workspace" && tools && (!listable || snapshot?.sessions.length === 0)) setCreating(true);
     setDestination(next);
   }
   const settings = <SettingsCard onLeave={() => setDestination("workspace")} />;

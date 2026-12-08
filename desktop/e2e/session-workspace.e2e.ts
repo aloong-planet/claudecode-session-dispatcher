@@ -184,6 +184,8 @@ boardScenario("distinguishes no selection, a missing board and an unreadable boa
   expect(await run.driver.execute(`
     const area = document.querySelector('main');
     const message = [...area.querySelectorAll('*')].find(el => el.childElementCount === 0 && el.textContent === '先选一个主会话');
+    const box = message.closest('.swboard-message');
+    if (!box || getComputedStyle(box).borderTopStyle === 'none') throw new Error('No visible board message box');
     const range = document.createRange(); range.selectNodeContents(message);
     const a = area.getBoundingClientRect(), t = range.getBoundingClientRect();
     return Math.max(Math.abs((t.left+t.right-a.left-a.right)/2), Math.abs((t.top+t.bottom-a.top-a.bottom)/2));

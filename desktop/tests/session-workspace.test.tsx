@@ -57,6 +57,7 @@ function toolsWithout(missing: Tool[]) {
  */
 function backend({
   sessions = [],
+  waitForSnapshot,
   known = [],
   chosen = null,
   project,
@@ -68,6 +69,7 @@ function backend({
   gatewayAnswer = [],
 }: {
   sessions?: Session[];
+  waitForSnapshot?: Promise<void>;
   known?: KnownProject[];
   chosen?: string | null;
   project?: Project;
@@ -99,7 +101,9 @@ function backend({
           return toolsWithout(missing[Math.min(checks++, missing.length - 1)]!);
         case "workspace_snapshot":
           // A new list each time, as from the Rust side.
-          return { sessions: [...listed], serverAbsentAtOpen };
+          return Promise.resolve(waitForSnapshot).then(() => ({ sessions: [...listed], serverAbsentAtOpen }));
+        case "read_task_board":
+          return [];
         case "known_projects":
           // A new list each time, as from the Rust side.
           return [...projects];
@@ -1462,6 +1466,33 @@ describe("a workspace with offline sessions", () => {
     await expect.element(screen.getByText("atlas 已有名为 dispatcher 的主会话。")).toBeVisible();
     await expect.element(screen.getByRole("button", { name: "启动" })).toBeDisabled();
     expect(rust.calls("start_dispatcher")).toEqual([]);
+  });
+});
+
+describe.each(["设置", "任务板"])("creation drafts while visiting %s", destination => {
+  test("does not open a draft before the workspace has been listed", async () => {
+    let release!: () => void;
+    const waitForSnapshot = new Promise<void>(resolve => { release = resolve; });
+    const rust = backend({ sessions: workspace, waitForSnapshot });
+    const screen = await showApp();
+    await expect.poll(() => rust.calls("workspace_snapshot").length).toBeGreaterThan(0);
+    await screen.getByRole("button", { name: destination, exact: true }).click();
+    release();
+    await expect.element(screen.getByRole("button", { name: /^atlas \/ dispatcher-qa ·/ })).toBeVisible();
+    await screen.getByRole("button", { name: "会话工作区", exact: true }).click();
+    await expect.element(screen.getByLabelText("当前会话位置")).toBeVisible();
+  });
+
+  test("keeps an implicit creation draft when the first dispatcher appears while away", async () => {
+    const rust = backend({ chosen: "/work/atlas", project: { name: "atlas", key: "/work/atlas", kind: "git", joins: false, renamedFrom: null } });
+    const screen = await showApp();
+    await screen.getByRole("button", { name: "选择…" }).click();
+    await screen.getByRole("textbox", { name: "名称" }).fill("unfinished");
+    await screen.getByRole("button", { name: destination, exact: true }).click();
+    rust.list(workspace);
+    await expect.element(screen.getByRole("button", { name: /^atlas \/ dispatcher-qa ·/ })).toBeVisible();
+    await screen.getByRole("button", { name: "会话工作区", exact: true }).click();
+    await expect.element(screen.getByRole("textbox", { name: "名称" })).toHaveValue("unfinished");
   });
 });
 
