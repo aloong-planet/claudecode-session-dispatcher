@@ -185,7 +185,7 @@ fn find_tools(
     let home = std::env::home_dir().ok_or("the home folder is unknown")?;
     // The sessions the app starts, and the workers the plugin opens for them, are given the board socket
     // (docs/specs/task-board.md, "Board messages").
-    let board_socket = crate::board_socket::path(&home.join(".claude-session-pool"));
+    let board_socket = crate::board_socket::path(&std::env::temp_dir());
     // Node runs the sessions' plugin, and the plugin's command with which the app judges and restores their slots.
     let group_command = node.as_ref().map(|node| {
         GroupCommand::new(node.clone(), plugin_dir, path.as_os_str().to_os_string())
@@ -576,13 +576,9 @@ pub fn open_link(url: String) -> Result<(), String> {
 
 /// Listens on the board socket and passes each board a message names to the window as the event `board-message`
 /// (session-workspace::US-005/AC-07). An app that cannot listen goes on without messages: it reads a board when it
-/// starts to show it.
+/// starts to show it (docs/specs/session-workspace.md, the failure-mode row "The app cannot listen on the board socket").
 pub fn listen_for_board_messages(app: &AppHandle) {
-    let Some(home) = std::env::home_dir() else {
-        eprintln!("The board socket was not opened: the home folder is unknown.");
-        return;
-    };
-    let path = crate::board_socket::path(&home.join(".claude-session-pool"));
+    let path = crate::board_socket::path(&std::env::temp_dir());
     let handle = app.clone();
     if let Err(error) = crate::board_socket::listen(&path, move |board| {
         let _ = handle.emit("board-message", board);

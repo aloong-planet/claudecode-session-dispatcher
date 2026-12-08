@@ -24,6 +24,18 @@ pub mod workspace_file;
 
 pub fn run() {
     let builder = tauri::Builder::default();
+    // docs/specs/session-workspace.md, the failure-mode row "The owner starts the app while it is running". The test
+    // build leaves it out: the plugin goes by the app's identifier, and test runs of two checkouts at once would
+    // otherwise end one another's app.
+    #[cfg(not(feature = "e2e"))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        use tauri::Manager;
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.show();
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+        }
+    }));
     #[cfg(feature = "e2e")]
     let builder = builder
         .plugin(tauri_plugin_wdio_webdriver::init())

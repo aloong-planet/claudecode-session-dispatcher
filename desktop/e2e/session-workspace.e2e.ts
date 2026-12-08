@@ -366,7 +366,7 @@ boardScenario("reads the board on entry, including for an offline dispatcher and
 /** The plugin's board of a dispatcher the app started, as its server changes it: telling the app's board socket of each change. */
 function liveBoard(run: Run, folder: string, dispatcher: string): TaskBoard {
   const state = join(run.home, ".claude-session-pool");
-  return new TaskBoard(boardPath(state, folder, dispatcher), folder, dispatcher, join(state, "board.sock"));
+  return new TaskBoard(boardPath(state, folder, dispatcher), folder, dispatcher, join(run.temporary, "claude-session-pool-board.sock"));
 }
 
 /** Runs the page's clock `slower` times slower, so that a move lasts long enough for a sequence of screenshots. */
@@ -440,7 +440,7 @@ describe("the task board while the owner watches it", () => {
     board.create({ title: "运行搜索回归" });
     board.create({ title: "下载依赖" });
     await startDispatcher(run, atlas, "dispatcher");
-    const socket = join(run.home, ".claude-session-pool", "board.sock");
+    const socket = join(run.temporary, "claude-session-pool-board.sock");
     expect(run.tmuxCommand("show-environment", "-t", dispatcherSession(run, "atlas.dispatcher"), "CLAUDE_SESSION_POOL_BOARD_SOCKET").trim()).toBe(`CLAUDE_SESSION_POOL_BOARD_SOCKET=${socket}`);
     await selectBoardRow(run, "atlas / dispatcher");
     await run.driver.click(BOARD_BUTTON);

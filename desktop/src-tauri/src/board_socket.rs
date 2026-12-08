@@ -17,9 +17,10 @@ const LIMIT: u64 = 4096;
 /// How long a connection may take to send its line.
 const READ_WAIT: Duration = Duration::from_secs(1);
 
-/// The socket's path in `state`, the folder `~/.claude-session-pool`.
-pub fn path(state: &Path) -> PathBuf {
-    state.join("board.sock")
+/// The socket's path in `temporary`, the user's own temporary folder (`$TMPDIR`), whose path is short enough for a
+/// socket's.
+pub fn path(temporary: &Path) -> PathBuf {
+    temporary.join("claude-session-pool-board.sock")
 }
 
 /// The key of the board that `line` names, a line with its line feed; nothing for a line not in the form of a message.
@@ -39,10 +40,18 @@ pub fn board_named(line: &str) -> Option<String> {
     is_key.then(|| board.to_string())
 }
 
-/// Listens at `path`, replacing a file left there, and hands `heard` the board each message names, as it arrives.
+/// Listens at `path` and hands `heard` the board each message names, as it arrives. A socket file found there is first
+/// connected to: one that answers belongs to another app, which keeps it, and nothing listens; one that does not answer
+/// was left there and is replaced.
 pub fn listen(path: &Path, heard: impl Fn(String) + Send + Sync + 'static) -> io::Result<()> {
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)?;
+    }
+    if UnixStream::connect(path).is_ok() {
+        return Err(io::Error::new(
+            io::ErrorKind::AddrInUse,
+            "another app answers on it",
+        ));
     }
     match std::fs::remove_file(path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),

@@ -10,7 +10,7 @@ Whichever way a run ends, at its end, on a failed start or when the suite is int
 
 ## Never the owner's tmux server
 
-A run must never use the tmux socket `session-dispatcher`: the owner's own dispatchers run on it, and closing its sessions or restarting its server ends their work. Every run has a private tmux server and a home folder of its own. The suite checks this on three levels:
+A run must never use the tmux socket `session-dispatcher`: the owner's own dispatchers run on it, and closing its sessions or restarting its server ends their work. Every run has a private tmux server, a home folder and a temporary folder (`TMPDIR`) of its own, so that the app's board socket is never the owner's app's. The suite checks this on three levels:
 
 - The test build refuses to start without a socket name in `SESSION_WORKSPACE_E2E_SOCKET`, or with `session-dispatcher` (`src-tauri/src/e2e.rs`).
 - The harness refuses such a name for any tmux command it runs (`support/guards.ts`).
@@ -22,7 +22,7 @@ The app runs `claude` from the PATH its owner's login shell sets up, so a run st
 
 ## The test build
 
-`pnpm tauri build --debug --no-bundle --features e2e --config src-tauri/tauri.e2e.conf.json`, into `src-tauri/target/e2e/`. Only the `e2e` feature adds the WebDriver plugin (`tauri-plugin-wdio-webdriver`), the socket from the environment, the folders the creation card's list of known projects leaves out in place of macOS's temporary folders (a run's own folders are in one), the quiet start and animation frames from a timer: a hidden window's web view runs no `requestAnimationFrame` callbacks, on which the terminal draws. The release build has none of them. The WebDriver server listens only when the app is started with `TAURI_WEBDRIVER_PORT`, only on 127.0.0.1, and refuses requests with an `Origin` header or a foreign `Host`.
+`pnpm tauri build --debug --no-bundle --features e2e --config src-tauri/tauri.e2e.conf.json`, into `src-tauri/target/e2e/`. Only the `e2e` feature adds the WebDriver plugin (`tauri-plugin-wdio-webdriver`), the socket from the environment, the folders the creation card's list of known projects leaves out in place of macOS's temporary folders (a run's own folders are in one), the quiet start and animation frames from a timer: a hidden window's web view runs no `requestAnimationFrame` callbacks, on which the terminal draws. The release build has none of them. The test build in turn leaves out the release build's guard against a second start of the app, which goes by the app's identifier: with it, runs from two checkouts at once would end one another's app. The WebDriver server listens only when the app is started with `TAURI_WEBDRIVER_PORT`, only on 127.0.0.1, and refuses requests with an `Origin` header or a foreign `Host`.
 
 ## Writing a case
 

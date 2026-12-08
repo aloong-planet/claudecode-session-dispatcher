@@ -26,7 +26,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
-import { tmpdir, userInfo } from "node:os";
+import { userInfo } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
@@ -119,8 +119,8 @@ export class Run {
   static async start(sessions: Record<string, SessionScript>, options: RunOptions = {}): Promise<Run> {
     const socket = privateSocket(`sw-e2e-${process.pid}-${Date.now()}`);
     const installed = installedTmux();
-    // Under /tmp rather than the temporary folder of macOS, whose path is long: the app's board socket in the run's home
-    // must stay within the 104 bytes a Unix socket's path may have.
+    // Under /tmp rather than the temporary folder of macOS, whose path is long: the app's board socket in the run's own
+    // temporary folder must stay within the 104 bytes a Unix socket's path may have.
     const root = realpathSync(mkdtempSync("/tmp/sw-e2e-"));
     const home = join(root, "home");
     const bin = join(root, "bin");
@@ -132,7 +132,8 @@ export class Run {
       PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`,
       USER: userInfo().username,
       LOGNAME: userInfo().username,
-      TMPDIR: tmpdir(),
+      // The run's own: the app's board socket is in it, never beside the owner's app's.
+      TMPDIR: join(root, "tmp"),
       LANG: "en_US.UTF-8",
       SESSION_WORKSPACE_E2E_SOCKET: socket,
       // The run's folders are in a temporary folder of macOS, whose projects the app's list leaves out; the test build
@@ -143,6 +144,7 @@ export class Run {
     const ending = new Ending(root, installed, socket, env);
     try {
       mkdirSync(join(home, ".claude-session-pool"), { recursive: true });
+      mkdirSync(join(root, "tmp"));
       mkdirSync(bin);
       if (!options.tmuxHidden) symlinkSync(installed, tmux);
       // Node, which the app looks for: its program alone, as the folder that holds it may hold the real Claude Code.
@@ -168,6 +170,11 @@ export class Run {
       ending.now();
       throw error;
     }
+  }
+
+  /** The run's own temporary folder, the app's `$TMPDIR`, which holds its board socket. */
+  get temporary(): string {
+    return join(this.root, "tmp");
   }
 
   /** A new folder `name` for a project, its symbolic links resolved. */
