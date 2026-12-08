@@ -1,3 +1,4 @@
+import { Alert } from "@aloong-planet/ui";
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { readTaskBoard, type BoardTask, type Session, type SessionState } from "./backend.ts";
 import { shownState } from "./roster.ts";
@@ -120,6 +121,6 @@ export function TaskBoard({ dispatcher, stateLabel, state, workers, workerStateL
           return <Fragment key={status}><h4>{statusLabels[status]} {group.length}</h4>{group.map(renderCard)}</Fragment>;
         })}</div>
       </section>;
-    })}</div> : <div className="swboard-message">{"error" in result ? `无法读取任务板（${result.error}）。` : <><strong>还没有任务</strong><span>主会话建立的任务会按状态列在这里。</span></>}</div>)}
+    })}</div> : <div className="swboard-message">{"error" in result ? <Alert aria-label="无法读取任务板" messages={[{id: "read-error", text: `无法读取任务板（${result.error}）。`}]} /> : <><strong>还没有任务</strong><span>主会话建立的任务会按状态列在这里。</span></>}</div>)}
   </div>;
 }

@@ -177,6 +177,8 @@ function boardScenario(name: string, check: (run: Run) => Promise<void>): void {
 boardScenario("distinguishes no selection, a missing board and an unreadable board", async (run) => {
   const atlas = run.folder("atlas");
   const board = temporaryBoard(run, atlas, "atlas.dispatcher");
+  await run.driver.click('.swdesk-rail button[aria-label="设置"]');
+  expect(await run.driver.waitFor<boolean>("return !!document.querySelector('[aria-label=设置][aria-current=page]')", Boolean)).toBe(true);
   await run.driver.click(BOARD_BUTTON);
   await expectBoardText(run, "先选一个主会话");
   expect(await run.driver.execute("return document.querySelector('main h2')?.textContent === '任务板'")).toBe(false);
@@ -202,6 +204,7 @@ boardScenario("distinguishes no selection, a missing board and an unreadable boa
   writeFileSync(board.path, "broken SQLite database");
   await run.driver.click(BOARD_BUTTON);
   const error = await expectBoardText(run, "无法读取任务板");
+  expect(await run.driver.execute("return document.querySelector('main [aria-label=无法读取任务板]')?.textContent")).toContain("file is not a database");
   expect(error).toMatch(/无法读取任务板（[^（）]*file is not a database[^（）]*）。/i);
   expect(error).not.toMatch(/当前进度|还没有任务|待开工/);
   expect(await run.driver.execute("return document.querySelectorAll('main article, main [role=progressbar], main button').length")).toBe(0);
@@ -265,6 +268,7 @@ boardScenario("shows each card of the selected pool and keeps report controls re
   expect(await run.driver.waitFor<{ below: boolean }>(headerGeometry, geometry => geometry.below)).toMatchObject({ below: true, stateBesideTitle: true });
   await run.driver.resize(600, 780);
   expect(await run.driver.waitFor<number>("return innerWidth", w => w === 600)).toBe(600);
+  expect(await run.driver.execute("return getComputedStyle(document.querySelector('main h2')).fontSize")).toBe("17px");
   await run.driver.screenshot(join(OUTPUT, "us-005-board-600.png"));
   for (const [index, name] of ["todo", "running", "acceptance", "gate", "failed", "completed"].entries()) {
     const visible = await run.driver.execute<boolean>(columns + `

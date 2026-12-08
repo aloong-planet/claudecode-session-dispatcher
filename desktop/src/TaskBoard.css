@@ -48,3 +48,6 @@
 .swboard-gate ol { margin: 0; padding-left: 18px; list-style: decimal; font-size: 12px; }
 .swboard-message { flex: 1; display: grid; place-content: center; gap: 4px; min-height: 0; padding: 24px 16px; border: 1px dashed var(--dash); border-radius: 12px; background: var(--side); color: var(--muted); text-align: center; font-size: 12.5px; overflow-wrap: anywhere; }
 .swboard-message strong { color: var(--ink); font-size: 13px; }
+
+.swboard-message [role="log"] { max-width: 420px; text-align: left; }
+@media (max-width: 760px) { .swboard-header h2 { font-size: 17px; } }

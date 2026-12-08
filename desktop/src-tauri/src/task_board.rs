@@ -33,6 +33,7 @@ struct Gate {
 type Error = Box<dyn std::error::Error>;
 
 fn open(path: &Path) -> rusqlite::Result<Connection> {
+    // A plugin writer can commit new WAL frames. Do not mark the file immutable: that disables change detection.
     let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     db.busy_timeout(Duration::from_secs(5))?;
     Ok(db)
