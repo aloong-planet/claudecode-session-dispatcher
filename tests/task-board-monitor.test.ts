@@ -1,4 +1,5 @@
-import { chmodSync, unlinkSync } from "node:fs";
+import { chmodSync, mkdirSync, symlinkSync, unlinkSync } from "node:fs";
+import { dirname } from "node:path";
 import { settle } from "./support/mod-engine.ts";
 import { afterEach, expect, it } from "vitest";
 import { dispatcher } from "./support/dispatcher-mod.ts";
@@ -84,4 +85,21 @@ it.each([true, false])("reports new notices with an unwritable ledger; retry bef
   await looks(3);
   expect(mod.prompts).toHaveLength(retry ? 2 : 3);
   if (!retry) expect(mod.prompts[2]).toMatch(/First[\s\S]*Second/);
+});
+
+it("a second dispatcher skips a notice already reported into their shared directory", async () => {
+  const first = await dispatcher([]);
+  const second = await dispatcher([]);
+  await first.mod.fileChanged(first.leaveNotice("aaaaaaaaaaaa"));
+  mkdirSync(dirname(second.noticeDirectory), { recursive: true });
+  symlinkSync(first.noticeDirectory, second.noticeDirectory);
+  first.mod.time.now += 30_000;
+  await first.mod.runTimers(30_000);
+  expect(first.mod.prompts).toHaveLength(1);
+  await second.looks(2);
+  expect(second.mod.prompts).toEqual([]);
+  await second.mod.fileChanged(second.leaveNotice("bbbbbbbbbbbb"));
+  second.mod.time.now += 30_000;
+  await second.mod.runTimers(30_000);
+  expect(second.mod.prompts).toHaveLength(1);
 });
