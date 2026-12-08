@@ -1,14 +1,12 @@
 /**
  * The task board's rules (docs/specs/task-board.md) on a real SQLite file in a temporary directory: the board's own
- * Coverage gap: once task_dispatch is available, reopen a prerequisite of a genuinely dispatched task and verify
- * its dispatch remains in force. Status alone is not evidence of an active dispatch.
  * Tests exercise its operations, the file and the lock. That the tools reach them is covered in `mcp.test.ts`.
  */
 import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { LOCK_WAIT_MS, TaskBoard, boardPath } from "../src/board.ts";
 import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
 
@@ -39,6 +37,32 @@ function setUp(dispatcher?: string) {
   const statuses = () => rows().map((row) => `${String(row.number)}:${String(row.status)}`);
   return { board, path, directory, refusal, rows, statuses, root };
 }
+
+describe("task title and description text", () => {
+  it.each(["title", "description"])("refuses a malformed %s without changing or creating a board", field => {
+    const { board, path, refusal } = setUp();
+    const invalid = { title: "Changed", description: "Changed description", [field]: "a\ud800b" };
+    const reason = `The ${field} is not well-formed Unicode`;
+    const empty = board.list();
+    expect(refusal(() => board.create(invalid))).toContain(reason);
+    expect(board.list()).toBe(empty);
+    expect(existsSync(path)).toBe(false);
+    board.create({ title: "Original", description: "Original description" });
+    const before = board.list();
+    expect(refusal(() => board.create(invalid))).toContain(reason);
+    expect(board.list()).toBe(before);
+    expect(refusal(() => board.update({ task: 1, ...invalid }))).toContain(reason);
+    expect(board.list()).toBe(before);
+  });
+
+  it("lists supplementary characters in both fields after creation and update", () => {
+    const { board } = setUp();
+    board.create({ title: "A🌱", description: "B𐐀" });
+    expect(board.list()).toBe("#1 A🌱\n  status: ready\n  description: B𐐀");
+    board.update({ task: 1, title: "C𐐀", description: "D🌱" });
+    expect(board.list()).toBe("#1 C𐐀\n  status: ready\n  description: D🌱");
+  });
+});
 
 describe("task_create", () => {
   // task-board::US-001/AC-01
@@ -101,6 +125,52 @@ describe("task_create", () => {
 
     expect(app).toMatch(/\/group-boards\/[0-9a-f]{16}\.sqlite$/);
     expect(startUp).toMatch(/\/pool-boards\/[0-9a-f]{16}\.sqlite$/);
+  });
+});
+
+describe("dispatches", () => {
+  it("refuses stale IDs after manual settlement and redispatch to the same slot, and lists the last report written even if the clock moves backwards", ({ onTestFinished }) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const { board } = setUp();
+    board.create({ title: "Review" });
+    const first = board.dispatch(1, "worker");
+    board.setStatus({ task: 1, status: "failed" });
+    const second = board.dispatch(1, "worker");
+    const report = (dispatch: string, summary: string) => board.report({ dispatch, outcome: "succeeded", summary }, "worker", "01234567-0123-4123-8123-0123456789ab");
+    expect(() => report(first.id, "stale")).toThrow(/has ended/);
+    vi.setSystemTime(new Date("2026-12-08T10:00:00Z"));
+    report(second.id, "first result");
+    const third = board.dispatch(1, "worker");
+    const before = board.list();
+    expect(before).toContain("slot: worker");
+    expect(before).toContain("2026-12-08T10:00:00.000Z: first result");
+    expect(() => report(second.id, "duplicate")).toThrow(/has ended/);
+    expect(board.list()).toBe(before);
+    vi.setSystemTime(new Date("2026-12-08T09:00:00Z"));
+    report(third.id, "second result");
+    expect(board.list()).toContain("2026-12-08T09:00:00.000Z: second result");
+    expect(board.list()).not.toContain("first result");
+    board.setStatus({ task: 1, status: "completed" });
+    expect(() => board.dispatch(1, "worker")).toThrow(/is completed/);
+  });
+
+  it("keeps the dependent's slot when a prerequisite reopens, until the dispatcher settles the task", () => {
+    const { board } = setUp();
+    board.create({ title: "base" });
+    board.create({ title: "follow-up", dependsOn: [1] });
+    board.setStatus({ task: 1, status: "completed" });
+    const dispatch = board.dispatch(2, "worker");
+    expect(dispatch.id).toMatch(/^[0-9a-f]{12}$/);
+    expect(dispatch.text).toContain(`#2 follow-up`);
+    expect(dispatch.text).toContain(`task_report naming dispatch ${dispatch.id}`);
+    board.setStatus({ task: 1, status: "ready" });
+    expect(board.list()).toMatch(/#2 follow-up\n {2}status: dispatched[\s\S]*slot: worker/);
+    expect(() => board.dispatch(1, "worker")).toThrow(/already holds task #2/);
+    board.setStatus({ task: 2, status: "ready" });
+    expect(board.list()).not.toContain("slot: worker");
+    expect(() => board.dispatch(2, "worker")).toThrow(/uncompleted dependency/);
+    expect(board.dispatch(1, "worker").taskName).toBe("#1 base");
   });
 });
 
@@ -182,6 +252,82 @@ describe("board", () => {
         "#3 Gamma\n  status: pending\n  tier: core\n  depends on: #1, #2",
       ].join("\n\n"),
     );
+  });
+});
+
+describe("decision gates", () => {
+  describe.each([
+    ["putGate", (board: TaskBoard) => board.putGate({ task: 9, question: "Proceed?" })],
+    ["answerGate", (board: TaskBoard) => board.answerGate({ task: 9, answer: "Yes" })],
+  ] as const)("%s on an unknown task", (_name, call) => {
+    it("refuses without creating a missing board file", () => {
+      const { board, path } = setUp();
+      expect(() => call(board)).toThrow("#9 is not on the board");
+      expect(existsSync(path)).toBe(false);
+    });
+
+    it("refuses without changing an existing board", () => {
+      const { board } = setUp();
+      board.create({ title: "Other task" });
+      const before = board.list();
+      expect(() => call(board)).toThrow("#9 is not on the board");
+      expect(board.list()).toBe(before);
+    });
+  });
+
+  it.each(["ready", "failed", "pending"])("holds a %s task until its decision", (initial) => {
+    const { board } = setUp();
+    board.create({ title: "Base" });
+    board.create({ title: "Target", dependsOn: initial === "pending" ? [1] : [] });
+    if (initial === "failed") board.setStatus({ task: 2, status: "failed" });
+    board.putGate({ task: 2, question: "Which version?" });
+    expect(board.list()).toContain("#2 Target\n  status: gated");
+    if (initial === "ready") board.update({ task: 2, dependsOn: [1] });
+    if (initial === "pending") board.setStatus({ task: 1, status: "completed" });
+    board.answerGate({ task: 2, answer: "The next version" });
+    const listed = board.list();
+    expect(listed).toContain(`#2 Target\n  status: ${initial === "ready" ? "pending" : "ready"}`);
+    expect(listed).toContain('answer: "The next version"');
+  });
+
+  it.each([
+    ["completed", "Next?", undefined, /completed/],
+    ["gated", "Again?", undefined, /gated/],
+    ["ready", "  ", undefined, /question.*empty/],
+    ["ready", "Next?", ["only"], /at least two/],
+    ["ready", "Next?", ["valid", "  "], /option.*empty/],
+    ["ready", "Next?", ["valid", "\ud800"], /Unicode/],
+    ["ready", "\udc00", undefined, /Unicode/],
+  ] as const)("refuses an invalid gate (%s, %j, %j) without changing the board", (initial, question, choices, reason) => {
+    const { board } = setUp();
+    board.create({ title: "Target" });
+    if (initial === "completed") board.setStatus({ task: 1, status: "completed" });
+    if (initial === "gated") board.putGate({ task: 1, question: "Original?" });
+    const before = board.list();
+    expect(() => board.putGate({ task: 1, question, ...(choices && { options: [...choices] }) })).toThrow(reason);
+    expect(board.list()).toBe(before);
+  });
+
+  it("refuses a manual status while a gate is open", () => {
+    const { board } = setUp();
+    board.create({ title: "Target" });
+    board.putGate({ task: 1, question: "Proceed?" });
+    const before = board.list();
+    expect(() => board.setStatus({ task: 1, status: "completed" })).toThrow(/gated/);
+    expect(board.list()).toBe(before);
+  });
+
+  it.each([
+    ["absent", "yes", /no unanswered gate/], ["open", " ", /answer.*empty/],
+    ["open", "\ud800", /Unicode/], ["open", "YES", /not one of/], ["answered", "no", /no unanswered gate/],
+  ] as const)("refuses answer %j / %j without changing the board", (gate, answer, reason) => {
+    const { board } = setUp();
+    board.create({ title: "Target" });
+    if (gate !== "absent") board.putGate({ task: 1, question: "Proceed?", options: ["yes", "no"] });
+    if (gate === "answered") board.answerGate({ task: 1, answer: "yes" });
+    const before = board.list();
+    expect(() => board.answerGate({ task: 1, answer })).toThrow(reason);
+    expect(board.list()).toBe(before);
   });
 });
 
@@ -294,6 +440,12 @@ describe("the board file", () => {
       ["lacks the gate’s task column", "ALTER TABLE gates DROP COLUMN task"],
       ["stores JSON null instead of an absent option list", "INSERT INTO gates VALUES (1,1,'Choose','null','2026-12-07T01:02:03Z',NULL,NULL)"],
       ["has a report on a still-active dispatch", "INSERT INTO dispatches VALUES ('012345abcdef',1,'w1','2026-12-07T01:02:03Z',NULL,NULL); INSERT INTO reports VALUES ('012345abcdef','failed','summary','2026-12-07T02:00:00Z')"],
+      ["has a dispatched task without an active dispatch", "UPDATE tasks SET status='dispatched'"],
+      ["has an active dispatch on a ready task", "INSERT INTO dispatches VALUES ('012345abcdef',1,'w1','2026-12-07T01:02:03Z',NULL,NULL)"],
+      ["awaits acceptance without a report", "UPDATE tasks SET status='awaiting_acceptance'"],
+      ["has a gated task without an unanswered gate", "UPDATE tasks SET status='gated'"],
+      ["has an unanswered gate on a ready task", "INSERT INTO gates VALUES (1,1,'Choose',NULL,'2026-12-07T01:02:03Z',NULL,NULL)"],
+      ["has a repeated dependency row", "INSERT INTO tasks VALUES (2,'dependent',NULL,NULL,'pending','2026-12-07T01:02:03Z'); UPDATE board SET next_number=3; DROP TABLE dependencies; CREATE TABLE dependencies (task INTEGER, depends_on INTEGER); INSERT INTO dependencies VALUES (2,1),(2,1)"],
       ["has a skipped next number", "UPDATE board SET next_number=8"],
       ["has an invalid creation timestamp", "UPDATE tasks SET created_at='yesterday'"],
       ["has a nonexistent calendar date", "UPDATE tasks SET created_at='2026-02-30T00:00:00Z'"],
@@ -346,6 +498,10 @@ describe("the board file", () => {
       refusal(() => board.create({ title: "y" })),
       refusal(() => board.update({ task: 1, title: "y" })),
       refusal(() => board.setStatus({ task: 1, status: "completed" })),
+      refusal(() => board.putGate({ task: 1, question: "Choose?" })),
+      refusal(() => board.answerGate({ task: 1, answer: "Yes" })),
+      refusal(() => board.dispatch(1, "worker")),
+      refusal(() => board.report({ dispatch: "012345abcdef", outcome: "failed", summary: "unfinished" }, "worker", null)),
       refusal(() => board.list()),
     ];
 
@@ -400,7 +556,7 @@ describe("writers at the same moment", { timeout: 60_000 }, () => {
     holder.exec("ROLLBACK");
     holder.close();
 
-    expect(message).toBe(`The task board ${path} was locked by another writer for 5 seconds. Nothing was changed.`);
+    expect(message).toBe(`The task board ${path} was locked by another writer for 5 seconds. Nothing was changed. You can retry this call.`);
     expect(waited).toBeGreaterThanOrEqual(LOCK_WAIT_MS - 200);
     expect(waited).toBeLessThan(LOCK_WAIT_MS + 3000);
     expect(statuses()).toEqual(["1:ready"]);

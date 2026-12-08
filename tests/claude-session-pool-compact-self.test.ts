@@ -948,7 +948,7 @@ describe("the option that sets the floor", () => {
 
     const tools = await withServer({ cwd: repository, env: { PATH: path, HOME: temporaryDirectory() }, options, args }, async (client) => (await client.listTools()).tools);
 
-    expect(tools.map((tool) => [tool.name, tool.description])).toEqual([["compact_self", description]]);
+    expect(tools.find(tool => tool.name === "compact_self")?.description).toBe(description);
   });
 });
 

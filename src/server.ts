@@ -8,6 +8,7 @@ import { createServer } from "./mcp.ts";
 import { Pool } from "./pool.ts";
 import { SelfCompaction } from "./self-compaction.ts";
 import { STATE_DIRECTORY } from "./state-directory.ts";
+import { taskReporter } from "./task-reporter.ts";
 import { WakeState } from "./wake.ts";
 
 /** The argument in which the plugin's manifest hands the server the value of the option compact_self_min_input_tokens. */
@@ -32,5 +33,6 @@ function poolFor(kind: NonNullable<typeof dispatcher>): Pool {
 
 await createServer({
   selfCompaction: new SelfCompaction({ sessionPid, wake, floor, ...adapters }),
+  report: taskReporter(STATE_DIRECTORY, adapters.sessions, sessionPid),
   pool: dispatcher === undefined ? undefined : poolFor(dispatcher),
 }).connect(new StdioServerTransport());
