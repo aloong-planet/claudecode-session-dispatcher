@@ -324,15 +324,16 @@ async function look($: Engine, state: State): Promise<void> {
   const { due, progressed } = await lookAtSubagents($, state.watch);
   await lookAtActivity($, state.activity, { turnRunning: state.isTurnRunning, subagentProgressed: progressed });
   const sight = await pool;
+  const candidates = await judgePool($, state.monitor, sight, acting);
+  // Session listing and transcript reads can both wait. Take the notice snapshot after them.
   const batch = await boardBatch($, state);
-  const lines = await judgePool($, state.monitor, sight, acting, batch?.notices ?? []);
+  const lines = candidates.filter(line => {
+    if (!line.toldByNotice || !batch?.notices.some(line.toldByNotice)) return true;
+    line.reported();
+    return false;
+  });
   if (!mayReport(state)) return;
-  if (!lines.length && batch?.pending.length) {
-    // Judging a stop can wait for transcript reads. Do not submit notices removed in the meantime.
-    const latest = await boardBatch($, state);
-    if (!mayReport(state)) return;
-    if (latest?.ready) return submitBoard($, state, latest);
-  }
+  if (!lines.length && batch?.ready) return submitBoard($, state, batch);
   if (!lines.length && !due.length) return;
   state.reporting = true;
   try {
