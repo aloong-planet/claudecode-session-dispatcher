@@ -1493,6 +1493,9 @@ describe.each(["设置", "任务板"])("creation drafts while visiting %s", dest
     await expect.element(screen.getByRole("button", { name: /^atlas \/ dispatcher-qa ·/ })).toBeVisible();
     await screen.getByRole("button", { name: "会话工作区", exact: true }).click();
     await expect.element(screen.getByRole("textbox", { name: "名称" })).toHaveValue("unfinished");
+    await screen.getByRole("button", { name: "取消", exact: true }).click();
+    await expect.element(screen.getByRole("button", { name: /^atlas \/ dispatcher ·/ })).toHaveAttribute("aria-pressed", "true");
+    await expect.element(screen.getByLabelText("当前会话位置")).toHaveTextContent("atlas /");
   });
 });
 
