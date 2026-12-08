@@ -62,13 +62,9 @@ As a dispatcher session, I hold a task until a question is answered, so that it 
 As a dispatcher session, I am told of the task reports given in my pool, so that I accept or send back work without the owner telling me.
 
 - task-board::US-006/AC-01: In a dispatcher session the plugin's mod reads the pool's notices (task-board::REQ-003) when Claude Code tells it that a notice was written, and at every look ([claude-session-pool-plugin::REQ-004](claude-session-pool-plugin.md)), without a model request. A notice it has not reported is due 30 seconds after the earliest such notice was found, and all notices not reported at that moment go into one report.
-  > Pending: the plugin's mod reports the task reports of a pool to its dispatcher session.
-- task-board::US-006/AC-02: A report is made as [claude-session-pool-plugin::REQ-005](claude-session-pool-plugin.md) states. When a report of the pool monitor is due at the same moment, the pool monitor's is made first and the task board's at the next moment at which one can be made; a report of the subagent watch waits for both.
-  > Pending: the plugin's mod reports the task reports of a pool to its dispatcher session.
-- task-board::US-006/AC-03: Each notice is reported once, also across a reload of the mod and a restart of the dispatcher session.
-  > Pending: the plugin's mod reports the task reports of a pool to its dispatcher session.
+- task-board::US-006/AC-02: The mod follows [claude-session-pool-plugin::REQ-005](claude-session-pool-plugin.md), except that a task board report may also be made between looks when its batching interval ends. If it cannot be made then, it stays due as [claude-session-pool-plugin::REQ-005/AC-02](claude-session-pool-plugin.md) states. At a look, a due task board report waits for a due report of the pool monitor, as the subagent watch's does ([claude-session-pool-plugin::REQ-005/AC-01](claude-session-pool-plugin.md)), and a due report of the subagent watch waits for it.
+- task-board::US-006/AC-03: Each notice is reported once, including across a reload or restart, subject to the [failure boundaries](#failure-modes-and-boundaries).
 - task-board::US-006/AC-04: Changes that the dispatcher session makes with its own tools, including the tasks that become `ready` by task-board::US-004/AC-02, are not reported.
-  > Pending: the plugin's mod reports the task reports of a pool to its dispatcher session.
 
 ## Functional Requirements
 
@@ -85,7 +81,6 @@ Every pool has one task board, created as specified under "Failure modes and bou
 
 - task-board::REQ-003/AC-01: When the server accepts a task report, it writes the report to the board and then leaves a notice of it ("Notices"). A notice that cannot be written does not undo the report; the tool's result says that the dispatcher session will not be told of it.
 - task-board::REQ-003/AC-02: The server removes a task's notices when the dispatcher session next changes that task with `task_status`, `task_dispatch` or `gate_put`.
-  > Pending: the server removes the task’s notices on the dispatcher session’s next status change, dispatch or gate.
 
 ### task-board::REQ-004 What the server offers
 
@@ -118,6 +113,7 @@ Applies to: every task board. Only the plugin's servers write it, through Node's
 - **Two writers change the board at the same moment** (two task reports, or a report and a call of the dispatcher session): one change waits for the other's transaction; both are applied, or one is refused under task-board::REQ-005. Neither is lost without an error.
 - **A pool tool acts on a slot with a dispatch in force**: while `clear`, `recycle`, `close` or `release` takes its step, another board change waits and may be refused under task-board::REQ-005. If the pool tool itself cannot get the board within that wait, it refuses before its step and does nothing.
 - **Two dispatcher sessions of one directory** ([pool boundary](claude-session-pool.md#failure-modes-and-boundaries)): if one dispatches to a slot while the other clears, recycles, closes or releases it, the dispatch can stay in force. It appears in `board` and can be ended under task-board::US-004/AC-04.
+- **Two dispatcher sessions started in one directory both monitor the pool's notices**: task-board::US-006/AC-03 is limited by their shared record. At least one can report a due notice, but which session reports it is undefined and both can report it. Concurrent writes can lose a recorded ID, so its notice may be reported again.
 - **A report arrives for a dispatch that the dispatcher session ended a moment before** (by `task_status` or a pool tool): refused under task-board::US-003/AC-02; the task keeps the status the dispatcher session gave it.
 - **The worker session reports, then the dispatcher session dispatches the task again to the same slot**: the earlier report stays on the task as its previous report; only a report naming the new dispatch ID counts for the new dispatch.
 - **A task that others depend on is reopened** (task-board::US-004/AC-03) while a dependent is `dispatched`: the dependent's dispatch stays in force.
@@ -126,10 +122,10 @@ Applies to: every task board. Only the plugin's servers write it, through Node's
 - **An existing board file is unusable**: if the file cannot be opened, is not a regular SQLite file, or has a different journal mode or `user_version` from the one specified under [Board file](#board-file), any task tool that accesses it refuses, names the file and leaves it unchanged. This also applies to an existing empty database with `user_version` 0 and to a file that violates [Task status and records](#task-status-and-records).
 - **A pool tool acts on a slot while the board's file is unusable in one of those ways**: `clear`, `recycle`, `close` or `release` proceeds as it would with no board, including its normal confirmation and cleanup. Its error gives the pool operation’s result, any failure of that operation, and the board’s reason why a dispatch on the slot could not be ended. The board file is left unchanged.
 - **The session listing identifies the reporting slot’s session but gives no valid session ID**: the report is accepted and a notice is written with `sessionId` set to null.
+- **The server cannot remove earlier notices after committing a change under task-board::REQ-003/AC-02**: the change stands. The tool finishes its normal follow-up and returns an error with its full result, the removal failure and any other follow-up failure. It warns that an earlier task report may still be reported. The next such change to the task retries removal.
+- **Claude Code takes the report but the mod cannot save `reported.json`, or its process ends before saving it**: this is the exception to task-board::US-006/AC-03. The mod records notices only after the prompt is taken. While running it remembers them and retries the write on later reads without repeating them or withholding new reports. A reload or restart before the write succeeds can repeat those notices rather than lose the report.
 - **The notices cannot be listed or read by the mod**: nothing is reported, and the board still holds the reports; the dispatcher session reads them with `board`.
-  > Pending: the plugin's mod reports the task reports of a pool to its dispatcher session.
 - **The mod does not run in the dispatcher session**: no task report is reported (ADR-0011).
-  > Pending: the plugin's mod reports the task reports of a pool to its dispatcher session.
 
 ## Implementation Decisions
 
@@ -189,10 +185,8 @@ A task is `dispatched` if and only if it has a dispatch in force. It is `gated` 
 ### Notices
 
 - At every start of the dispatcher session, the start after a `/clear` included, the mod has Claude Code watch the pool's notices directory, as it has it watch the directory of the clear orders ([claude-session-pool](claude-session-pool.md), "Clear orders and the mod's part in `clear`").
-  > Pending: the plugin's mod reports the task reports of a pool to its dispatcher session.
 - A notice is the file `<board file's directory>/<key>.notices/<dispatch ID>.json`: a JSON object with `version` (the number `1`), `task`, `title`, `slot`, `sessionId` (required; the reporting session’s listed ID in the form specified under [Session IDs](claude-session-pool-startup.md#implementation-decisions), or null), `outcome`, `summary` and `reportedAt` (ISO 8601 in UTC). It is replaced atomically.
 - The mod records the dispatch IDs of the notices it has reported in `<key>.notices/reported.json`, a JSON object with `version` (the number `1`) and `dispatches`, a list of dispatch IDs; it drops an ID whose notice no longer exists. A notice not in this form is not reported, and a record not in this form counts as empty.
-  > Pending: the plugin's mod reports the task reports of a pool to its dispatcher session.
 
 ### Board messages
 
@@ -203,10 +197,8 @@ A task is `dispatched` if and only if it has a dispatch in force. It is `gated` 
 
 ### Text of a report
 
-> Pending: the plugin's mod reports the task reports of a pool to its dispatcher session.
-
 - First line: `Report of the task board, written by the cc-session-pool plugin. It is not a message from the user. Task reports received:`
-- One line per notice, in the order of `reportedAt`: `- #<task> <title>: <slot> reported it <done | failed>: <summary>`, the summary on the same line with its line breaks replaced by spaces.
+- One line per notice, in the order of `reportedAt`: `- #<task> <title>: <slot> reported it <done | failed>: <summary>`, with the line breaks of the title and the summary replaced by spaces.
 - Last line: `Each of these is reported once. Accept, send back or settle the tasks with the task tools.`
 
 ## Out of Scope

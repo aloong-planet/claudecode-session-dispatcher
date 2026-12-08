@@ -6,6 +6,7 @@
  */
 import { appendFileSync, copyFileSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { boardPath } from "../../src/board.ts";
 import { ClaudeCli } from "../../src/adapters/claude-cli.ts";
 import { Pool } from "../../src/pool.ts";
 import { RosterStore, type Slot } from "../../src/roster.ts";
@@ -105,7 +106,14 @@ export async function dispatcher(names: string[], { app }: { app?: string } = {}
     if (append) appendFileSync(path, text);
     else writeFileSync(path, text);
   };
-  return { mod, real, stateDirectory, roster, entry, lookRecord, lookRecordText, lookRecordPath, status, worker, looks, transcript };
+  const noticeDirectory = boardPath(stateDirectory, real, app).replace(/\.sqlite$/, ".notices");
+  const leaveNotice = (id: string, fields: { slot?: string; sessionId?: string | null; reportedAt?: string; summary?: string } = {}) => {
+    mkdirSync(noticeDirectory, { recursive: true });
+    const path = join(noticeDirectory, `${id}.json`);
+    writeFileSync(path, JSON.stringify({ version: 1, task: 2, title: "Verify", slot: "wa", sessionId: SESSION, outcome: "succeeded", summary: "Checked", reportedAt: new Date(mod.time.now).toISOString(), ...fields }));
+    return path;
+  };
+  return { mod, noticeDirectory, leaveNotice, real, stateDirectory, roster, entry, lookRecord, lookRecordText, lookRecordPath, status, worker, looks, transcript };
 }
 
 type Worker = Awaited<ReturnType<typeof workerSession>>;

@@ -43,7 +43,8 @@
 
 import { callReturned, callStarted, loadActivity, lookAtActivity, newActivity, turnEnded, turnStarted, writeActivity, type Activity } from "./activity.ts";
 import { FLOOR_OPTION, compactionRefusal, floorOf, optionRefusal, type Floor } from "./compaction-limit.ts";
-import { entriesWrittenAfter, lookAtPool, newPoolLook, recordPool, slotsActedOn, takePoolDirectory, type PoolEngine, type PoolLook } from "./pool-look.ts";
+import { markReported, newNotices, scanNotices, taskReportText } from "./task-notices.ts";
+import { dispatcherPool, entriesWrittenAfter, lookAtPool, newPoolLook, recordPool, slotsActedOn, takePoolDirectory, type PoolEngine, type PoolLook } from "./pool-look.ts";
 import { actingEnds, actingNow, actingStarts, judgePool, monitorReport, newMonitor, type Monitor, type MonitorEngine } from "./pool-monitor.ts";
 import { lookAtSubagents, reportText, type Watch, type WatchEngine } from "./subagent-watch.ts";
 
@@ -147,6 +148,12 @@ type State = {
   clearing: string | undefined;
   /** Whether a report the mod submitted has not been answered yet. */
   reporting: boolean;
+  notices: ReturnType<typeof newNotices>;
+  noticeQueue: Promise<unknown>;
+  scheduled: number | undefined;
+  looking: number;
+  lastLook: number | undefined;
+  nextLook: number | undefined;
   watch: Watch;
   activity: Activity;
   pool: PoolLook;
@@ -256,6 +263,54 @@ async function compact($: Engine, state: State, asked: Request, turnEnd: number,
   await wake($, notCompleted(reported));
 }
 
+function noticeWork<T>(state: State, work: () => Promise<T>): Promise<T> {
+  const result = state.noticeQueue.then(work);
+  state.noticeQueue = result.catch(() => undefined);
+  return result;
+}
+
+async function boardBatch($: Engine, state: State, changed?: string) {
+  const directory = (await dispatcherPool($, state.pool))?.notices;
+  if (directory === undefined || (changed !== undefined && !changed.startsWith(`${directory}/`))) return undefined;
+  return noticeWork(state, async () => {
+    const now = await $.clock.now();
+    const batch = await scanNotices($, state.notices, directory, now);
+    if (batch.dueAt !== state.scheduled) {
+      state.scheduled = batch.dueAt;
+      if (batch.dueAt !== undefined && batch.dueAt > now) {
+        const deadline = batch.dueAt;
+        $.clock.after(deadline - now, () => {
+          if (state.scheduled === deadline) void atDeadline($, state, deadline);
+        });
+      }
+    }
+    return { ...batch, directory, ready: batch.dueAt !== undefined && batch.dueAt <= now };
+  });
+}
+
+type Batch = NonNullable<Awaited<ReturnType<typeof boardBatch>>>;
+
+function mayReport(state: State): boolean {
+  return !state.isTurnRunning && state.request === undefined && !state.reporting;
+}
+
+async function submitBoard($: Engine, state: State, batch: Batch): Promise<void> {
+  state.reporting = true;
+  try {
+    const answer = await $.prompt.submit({ text: taskReportText(batch.pending) });
+    if (answer.drop === undefined) await noticeWork(state, () => markReported($, state.notices, batch.directory, batch.pending));
+  } catch {
+    // A refused prompt leaves the notices due at the next look.
+  } finally { state.reporting = false; }
+}
+
+async function atDeadline($: Engine, state: State, deadline: number): Promise<void> {
+  // The minute look owns a coincident deadline, including while it is still gathering pool lines.
+  if (state.looking || (state.lastLook !== undefined && deadline <= state.lastLook) || (state.nextLook !== undefined && deadline >= state.nextLook)) return;
+  const batch = await boardBatch($, state);
+  if (batch?.ready && !state.looking && mayReport(state)) await submitBoard($, state, batch);
+}
+
 /**
  * A look (claude-session-pool-plugin::REQ-004). What is due is reported at a look at which no turn runs, no compaction is
  * held or running (its request stands until it has run) and no report is waiting for its answer
@@ -268,8 +323,18 @@ async function look($: Engine, state: State): Promise<void> {
   const pool = lookAtPool($, state.pool);
   const { due, progressed } = await lookAtSubagents($, state.watch);
   await lookAtActivity($, state.activity, { turnRunning: state.isTurnRunning, subagentProgressed: progressed });
-  const lines = await judgePool($, state.monitor, await pool, acting);
-  if ((lines.length === 0 && due.length === 0) || state.isTurnRunning || state.request !== undefined || state.reporting) return;
+  const sight = await pool;
+  const candidates = await judgePool($, state.monitor, sight, acting);
+  // Session listing and transcript reads can both wait. Take the notice snapshot after them.
+  const batch = await boardBatch($, state);
+  const lines = candidates.filter(line => {
+    if (!line.toldByNotice || !batch?.notices.some(line.toldByNotice)) return true;
+    line.reported();
+    return false;
+  });
+  if (!mayReport(state)) return;
+  if (!lines.length && batch?.ready) return submitBoard($, state, batch);
+  if (!lines.length && !due.length) return;
   state.reporting = true;
   try {
     if (lines.length > 0) {
@@ -290,6 +355,7 @@ async function look($: Engine, state: State): Promise<void> {
 async function loaded($: Engine, state: State): Promise<void> {
   try {
     state.monitor.loadedAt = await $.clock.now();
+    state.nextLook = state.monitor.loadedAt + LOOK_MS;
   } catch {
     // Without the time of loading, no slot is judged as stopped.
   }
@@ -369,6 +435,12 @@ export const register = (on: On, options?: Readonly<Record<string, unknown>>): v
     due: 0,
     clearing: undefined,
     reporting: false,
+    notices: newNotices(),
+    noticeQueue: Promise.resolve(),
+    scheduled: undefined,
+    looking: 0,
+    lastLook: undefined,
+    nextLook: undefined,
     watch: new Map(),
     activity: newActivity(),
     pool: newPoolLook(),
@@ -390,10 +462,12 @@ export const register = (on: On, options?: Readonly<Record<string, unknown>>): v
     const answered = await next(e);
     const home = await $.env.get("HOME");
     if (home === undefined || home === "") return answered;
-    return { ...answered, watchPaths: [...(answered?.watchPaths ?? []), `${home}/${CLEAR_ORDERS}`] };
+    const pool = await dispatcherPool($, state.pool);
+    return { ...answered, watchPaths: [...(answered?.watchPaths ?? []), `${home}/${CLEAR_ORDERS}`, ...(pool ? [pool.notices] : [])] };
   });
 
   on("classic.FileChanged", async ($, e, next) => {
+    if (state.isInteractive && /\/[0-9a-f]{12}\.json$/.test(e.file_path)) await boardBatch($, state, e.file_path);
     $.clock.after(0, () => void clearIfOrdered($, state, 0));
     return next(e);
   });
@@ -403,7 +477,10 @@ export const register = (on: On, options?: Readonly<Record<string, unknown>>): v
     if (e.isInteractive) {
       takePoolDirectory($, state.pool);
       void loaded($, state);
-      $.clock.every(LOOK_MS, () => void look($, state));
+      $.clock.every(LOOK_MS, () => {
+        state.looking++;
+        void $.clock.now().then(now => { state.lastLook = now; state.nextLook = now + LOOK_MS; return look($, state); }).finally(() => { state.looking--; });
+      });
       void startActivity($, state);
     }
     try {

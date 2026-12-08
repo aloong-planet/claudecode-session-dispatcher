@@ -475,6 +475,70 @@ describe("the MCP server", () => {
     expect((await call("board")).text).toContain("status: awaiting_acceptance");
   });
 
+  it.each([
+    ["task_status", { status: "completed" }, { status: "dispatched" }],
+    ["task_dispatch", { slot: "a" }, { slot: "unknown" }],
+    ["gate_put", { question: "Accept?" }, { question: " " }],
+  ] as const)("%s removes only the changed task's notices and leaves no notice of its own", async (tool, args, refused) => {
+    const { mac, home, directory, call, worker } = await connect();
+    const notices = boardPath(join(home, "rosters"), directory).replace(/\.sqlite$/, ".notices");
+    await call("open", { name: "a" });
+    const report = await worker(mac.session("a").pid!);
+    const ids: string[] = [];
+    for (const task of [1, 2]) {
+      await call("task_create", { title: `Work ${task}` });
+      const sent = await call("task_dispatch", { task, slot: "a" });
+      const id = sent.text.match(/Dispatch ([a-f0-9]{12})/)![1]!;
+      expect((await report(id, "succeeded", "Done")).error).toBe(false);
+      ids.push(`${id}.json`);
+    }
+    await call("task_create", { title: "Dependent", dependsOn: [1] });
+    expect((await call(tool, { task: 1, ...refused })).isError).toBe(true);
+    expect(readdirSync(notices).sort()).toEqual([...ids].sort());
+
+    const changed = await call(tool, { task: 1, ...args });
+    expect(changed.isError).toBe(false);
+    if (tool === "task_status") expect(changed.text).toContain("#3 is ready");
+    expect(readdirSync(notices)).toEqual([ids[1]]);
+  });
+
+  it.each(["task_status", "gate_put", "task_dispatch", "dispatch with unwritable roster"])("returns the committed result and retries failed notice removal: %s", async operation => {
+    const app = "atlas.d1";
+    const { call, worker, mac, directory, home } = await connect({ dispatcher: true, app });
+    await call("open", { name: "a" });
+    await call("task_create", { title: "Work" });
+    const original = (await call("task_dispatch", { task: 1, slot: "a" })).text.match(/Dispatch ([a-f0-9]{12})/)![1]!;
+    const report = await worker(mac.session(`${app}.a`).pid!);
+    expect((await report(original, "succeeded", "Done")).error).toBe(false);
+    await call("task_update", { task: 1, title: "Revised" });
+    const root = join(home, "rosters");
+    const roster = new RosterStore(root, directory, app);
+    const notices = boardPath(root, directory, app).replace(/\.sqlite$/, ".notices");
+    const rosterFails = operation === "dispatch with unwritable roster";
+    chmodSync(notices, 0o500);
+    if (rosterFails) chmodSync(dirname(roster.path), 0o500);
+    try {
+      const answer = operation === "gate_put" ? await call(operation, { task: 1, question: "Ship?" }) : operation === "task_status" ? await call(operation, { task: 1, status: "completed" }) : await call("task_dispatch", { task: 1, slot: "a" });
+      expect(answer.isError).toBe(true);
+      expect(answer.text).toMatch(/earlier notices could not be removed.*permission denied/is);
+      expect(answer.text).toContain("may still be reported");
+      if (operation === "gate_put") expect(answer.text).toContain("Task #1 is now gated.");
+      else if (operation === "task_status") expect(answer.text).toContain("Task #1 is now completed.");
+      else {
+        const id = answer.text.match(/Dispatch ([a-f0-9]{12})/)![1]!;
+        expect(answer.text).toContain(`#1 Revised. End the task with task_report naming dispatch ${id}`);
+        expect(roster.read()[0]?.task).toBe(rosterFails ? "#1 Work" : "#1 Revised");
+        if (rosterFails) expect(answer.text).toContain("task name could not be recorded");
+      }
+    } finally {
+      chmodSync(notices, 0o700);
+      if (rosterFails) chmodSync(dirname(roster.path), 0o700);
+    }
+    if (operation === "gate_put") await call("gate_answer", { task: 1, answer: "Yes" });
+    expect((await call("task_status", { task: 1, status: "ready" })).isError).toBe(false);
+    expect(readdirSync(notices)).toEqual([]);
+  });
+
   it.each([undefined, "not-a-uuid"])("settles work and writes a notice with an explicit null when the listed ID is %s", async listedId => {
     const { mac, home, call, worker } = await connect();
     await call("open", { name: "a" });

@@ -2,7 +2,7 @@
 // transaction (task-board::CON-001, ADR-0012). Every operation opens the file, acts and closes it, so that no state is
 // kept between two calls and every process sees what the others committed.
 import { randomBytes } from "node:crypto";
-import { linkSync, lstatSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { linkSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { SLOT_NAME, groupKey, poolKey } from "../plugin/hooks/pool-rule.ts";
@@ -142,7 +142,8 @@ export class TaskBoard {
     checkUnicode(summary, "summary");
     const unknown = () => new Refusal(`Unknown dispatch ${dispatch} in this pool. Nothing was changed.`);
     if (!this.present()) throw unknown();
-    const notice = this.change((db) => {
+    const path = this.noticePath(dispatch);
+    const { task, staged } = this.change((db) => {
       const row = db.prepare("SELECT d.task, d.slot, d.ended_at, t.title FROM dispatches d JOIN tasks t ON t.number = d.task WHERE d.id = ?").get(dispatch);
       if (!row) throw unknown();
       if (row.ended_at !== null) throw new Refusal(`Dispatch ${dispatch} has ended. Nothing was changed.`);
@@ -151,12 +152,19 @@ export class TaskBoard {
       db.prepare("UPDATE dispatches SET ended_at = ?, ended_by = 'report' WHERE id = ?").run(reportedAt, dispatch);
       db.prepare("INSERT INTO reports (dispatch, outcome, summary, reported_at) VALUES (?, ?, ?, ?)").run(dispatch, outcome, summary, reportedAt);
       db.prepare("UPDATE tasks SET status = ? WHERE number = ?").run(outcome === "succeeded" ? "awaiting_acceptance" : "failed", row.task!);
-      return { version: 1, task: row.task, title: row.title, slot, sessionId, outcome, summary, reportedAt };
+      // Stage under the board lock. A later dispatcher change can cancel publication even
+      // if it runs between this commit and the rename that makes the notice visible.
+      try {
+        writeJsonFile(`${path}.pending`, { version: 1, task: row.task, title: row.title, slot, sessionId, outcome, summary, reportedAt });
+        return { task: row.task, staged: true };
+      } catch { return { task: row.task, staged: false }; }
     });
-    const result = `Task #${String(notice.task)}: report accepted (${outcome}).`;
-    try { writeJsonFile(join(this.path.replace(/\.sqlite$/, ".notices"), `${dispatch}.json`), notice); }
-    catch { return `${result} The notice could not be written; the dispatcher session will not be told of it.`; }
-    return result;
+    const result = `Task #${String(task)}: report accepted (${outcome}).`;
+    if (staged) {
+      try { renameSync(`${path}.pending`, path); return result; }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return result; }
+    }
+    return `${result} The notice could not be written; the dispatcher session will not be told of it.`;
   }
 
   /** Reserve the write before acting on a slot. A failed step rolls back; later cleanup cannot undo the commit. */
@@ -189,8 +197,8 @@ export class TaskBoard {
     } finally { db.close(); }
   }
 
-  dispatch(number: number, slot: string): { id: string; taskName: string; text: string } {
-    return this.change((db) => {
+  dispatch(number: number, slot: string) {
+    const { result, cleanupFailure } = this.changeAndClearNotices(number, (db) => {
       const task = this.task(db, number);
       if (!task) throw notOnTheBoard(number);
       const held = db.prepare("SELECT task FROM dispatches WHERE slot = ? AND ended_at IS NULL").get(slot);
@@ -203,7 +211,8 @@ export class TaskBoard {
       db.prepare("UPDATE tasks SET status = 'dispatched' WHERE number = ?").run(number);
       const taskName = `#${number} ${task.title}`;
       return { id, taskName, text: `Dispatch ${id}. Pass this text to ${slot}: ${taskName}. End the task with task_report naming dispatch ${id}.` };
-    }, number);
+    });
+    return { ...result, cleanupFailure };
   }
 
   /** task-board::US-004/AC-01 to AC-03. */
@@ -212,7 +221,7 @@ export class TaskBoard {
     if (requested !== "completed" && requested !== "failed" && requested !== "ready") {
       throw new Refusal(`"${requested}" is not a status task_status sets: use completed, failed or ready. Nothing was changed.`);
     }
-    return this.change((db) => {
+    const { result, cleanupFailure } = this.changeAndClearNotices(args.task, (db) => {
       const task = this.task(db, args.task);
       if (task === undefined) throw notOnTheBoard(args.task);
       if (task.status === "gated") throw new Refusal(`Task #${task.number} is gated. Answer its gate first. Nothing was changed.`);
@@ -233,11 +242,13 @@ export class TaskBoard {
         }
       }
       return `Task #${task.number} is now ${status}.${moved.length === 0 ? "" : ` ${moved.join("; ")}.`}`;
-    }, args.task);
+    });
+    if (cleanupFailure) throw new Refusal(`${result} ${cleanupFailure}`);
+    return result;
   }
 
   putGate(args: { task: number; question: string; options?: string[] }): string {
-    return this.change((db) => {
+    const { result, cleanupFailure } = this.changeAndClearNotices(args.task, (db) => {
       const task = this.task(db, args.task);
       if (!task) throw notOnTheBoard(args.task);
       if (!["pending", "ready", "awaiting_acceptance", "failed"].includes(task.status)) {
@@ -249,7 +260,9 @@ export class TaskBoard {
       db.prepare("INSERT INTO gates (task, question, options, put_at) VALUES (?, ?, ?, ?)").run(task.number, question, options === undefined ? null : JSON.stringify(options), new Date().toISOString());
       db.prepare("UPDATE tasks SET status = 'gated' WHERE number = ?").run(task.number);
       return `Task #${task.number} is now gated.`;
-    }, args.task);
+    });
+    if (cleanupFailure) throw new Refusal(`${result} ${cleanupFailure}`);
+    return result;
   }
 
   answerGate(args: { task: number; answer: string }): string {
@@ -295,6 +308,31 @@ export class TaskBoard {
   }
 
   // --- reading and changing the file ---
+
+  private noticePath(dispatch: string): string {
+    return join(this.path.replace(/\.sqlite$/, ".notices"), `${dispatch}.json`);
+  }
+
+  private changeAndClearNotices<T>(task: number, action: (db: DatabaseSync) => T) {
+    const { result, reports } = this.change(db => {
+      const result = action(db);
+      const reports = db.prepare("SELECT id FROM dispatches WHERE task = ? AND ended_by = 'report'").all(task);
+      return { result, reports };
+    }, task);
+    // Only remove reports preceding this commit. A new dispatch may have reported since.
+    const failures: string[] = [];
+    for (const { id } of reports) {
+      const path = this.noticePath(String(id));
+      for (const file of [`${path}.pending`, path]) {
+        try { unlinkSync(file); }
+        catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (code !== "ENOENT" && code !== "ENOTDIR") failures.push(error instanceof Error ? error.message : String(error));
+        }
+      }
+    }
+    return { result, cleanupFailure: failures.length ? `The change stands. The task’s earlier notices could not be removed: ${failures.join("; ")}. An earlier task report may still be reported.` : undefined };
+  }
 
   /** Runs `action` in one transaction on the board, created if it is missing, and commits it unless it throws. */
   private change<T>(action: (db: DatabaseSync) => T, existingTask?: number): T {

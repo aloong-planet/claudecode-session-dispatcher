@@ -71,7 +71,8 @@ export type Monitor = {
 type Transcript = { path: string; offset: number; passingOver: boolean; received: Received };
 
 /** A line that is due, and what to keep once the report that holds it has been taken. */
-export type Line = { text: string; reported: () => void };
+type Notice = { slot: string; sessionId: string | null; reportedAt: string };
+export type Line = { text: string; reported: () => void; toldByNotice?: (notice: Notice) => boolean };
 
 /** Which calls were acting on the slots as a look began, to be compared with the moment it judges. */
 export type Acting = { acting: ReadonlySet<string>; returned: ReadonlyMap<string, number> };
@@ -284,7 +285,7 @@ async function slotLines(slot: Slot, seen: SlotSight, at: number, loadedAt: numb
         const idle = `- ${name}: idle for ${minutes(at - endedAt)} minutes since its last turn ended`;
         const text =
           told === "not told" ? `${idle}, and it sent this session no message since 5 minutes before that.` : `${idle}. Whether it sent this session a message could not be read.`;
-        lines.push({ text, reported: () => (slot.stop = stop) });
+        lines.push({ text, reported: () => (slot.stop = stop), toldByNotice: n => n.slot === name && n.sessionId === record.sessionId && Date.parse(n.reportedAt) >= endedAt - STOPPED_MS });
       }
     }
   }

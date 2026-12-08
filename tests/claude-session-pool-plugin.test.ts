@@ -361,7 +361,7 @@ describe("a report of the mod", () => {
     ]);
   });
 
-  it("of the pool monitor is made first when the subagent watch's is due at the same look, and that one at the first look after the turn the first started (claude-session-pool-plugin::REQ-005/AC-01)", async () => {
+  it("orders simultaneous reports from the pool monitor, task board and subagent watch (claude-session-pool-plugin::REQ-005/AC-01)", async () => {
     const pool = await dispatcher(["wa"]);
     const worker = "0b6f4c1e-3d2a-4f5b-9c8d-7e6f5a4b3c21";
     await (await pool.worker(worker)).loads();
@@ -369,7 +369,11 @@ describe("a report of the mod", () => {
     pool.mod.startSubagent(SUBAGENT);
     await pool.looks(11);
     pool.mod.listing.text = "[]";
-    await pool.looks();
+    pool.mod.time.now += 30_000;
+    await pool.mod.fileChanged(pool.leaveNotice("aabbccddeeff"));
+    pool.mod.time.now += 30_000;
+    await pool.mod.runTimers(30_000);
+    await pool.mod.look();
     const atOneLook = [...pool.mod.prompts];
     await pool.mod.turnStarts();
     await pool.looks();
@@ -381,8 +385,10 @@ describe("a report of the mod", () => {
       "Report of the pool monitor, written by the cc-session-pool plugin. It is not a message from the user. What it found:\n- wa: gone. No live session in the pool directory answers to this name any more.\nNothing was done to any slot. Each of these is reported once.",
     ]);
     expect(duringTurn).toBe(1);
-    expect(pool.mod.prompts).toHaveLength(2);
-    expect(pool.mod.prompts[1]).toMatch(new RegExp(`^Report of the subagent watch[^\n]*\n- ${SUBAGENT} \\(general-purpose, "Run the test suite"\\): running, .* for 13 minutes\\.\n`));
+    expect(pool.mod.prompts[1]).toMatch(/^Report of the task board/);
+    await pool.looks();
+    expect(pool.mod.prompts).toHaveLength(3);
+    expect(pool.mod.prompts[2]).toMatch(new RegExp(`^Report of the subagent watch[^\n]*\n- ${SUBAGENT} \\(general-purpose, "Run the test suite"\\): running, .* for 14 minutes\\.\n`));
   });
 
   it.each([
