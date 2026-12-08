@@ -80,7 +80,7 @@ async function connect({ dispatcher, app }: { dispatcher: boolean; app?: string 
       return { error: result.isError === true, text: (result.content as { text: string }[])[0]?.text };
     };
   };
-  return { mac, call, worker, directory, home, attached, toolNames, tools, instructions: client.getInstructions() };
+  return { pool, mac, call, worker, directory, home, attached, toolNames, tools, instructions: client.getInstructions() };
 }
 
 describe("the MCP server", () => {
@@ -293,6 +293,23 @@ describe("the MCP server", () => {
     expect(await creating).toEqual({ isError: false, text: "Task #2 was added, ready." });
   });
 
+  it("refuses a dispatch queued while closing its slot", async () => {
+    const { pool, call, mac } = await connect();
+    await call("open", { name: "a" });
+    await call("task_create", { title: "Closing" });
+    await call("task_dispatch", { task: 1, slot: "a" });
+    await call("task_create", { title: "Next" });
+    const terminate = mac.processes.terminate.bind(mac.processes);
+    let dispatch!: ReturnType<Pool["dispatch"]>;
+    mac.processes.terminate = pid => {
+      terminate(pid);
+      dispatch = pool!.dispatch({ task: 2, slot: "a" });
+    };
+    expect((await call("close", { name: "a" })).isError).toBe(false);
+    expect((await dispatch).ok).toBe(false);
+    expect((await call("board")).text).toContain("#2 Next\n  status: ready");
+  });
+
   it("does not dispatch from the same server between the clear's board check and its typed step", async () => {
     const { call, mac } = await connect();
     mac.hooks = undefined;
@@ -319,6 +336,10 @@ describe("the MCP server", () => {
     const id = original.sessionId;
     const root = join(home, "rosters");
     const file = boardPath(root, directory);
+    if (board === "unusable" && operation === "recycle") {
+      mac.appendTurnRecord(id!);
+      writeLookRecord(root, directory, { version: 1, directory, slots: [{ name: "a", sessionId: id!, state: "idle", worked: true, seenAt: "2026-12-01T00:00:00.000Z" }] });
+    }
     if (board !== "absent") await call("task_create", { title: "Not held by a" });
     if (board === "unusable") writeFileSync(file, "not a board");
     const lock = board === "no active dispatch" ? new DatabaseSync(file) : undefined;
@@ -332,11 +353,29 @@ describe("the MCP server", () => {
       }
       if (operation === "release") expect(new RosterStore(root, directory).read()).toEqual([]);
       else if (operation === "clear") {
-        if (board === "unusable") expect(existsSync(join(home, "state", "clear-orders", `${id!}.json`))).toBe(true);
-        else expect(mac.session("a").sessionId).not.toBe(id);
+        expect(existsSync(join(home, "state", "clear-orders", `${id!}.json`))).toBe(false);
+        expect(mac.session("a").sessionId).not.toBe(id);
       } else expect(mac.processes.isAlive(original.pid!)).toBe(false);
+      if (operation === "recycle" && board === "unusable") {
+        expect((await call("restore", { names: ["a"] })).text).toContain("is the one recycle ended for it; nothing was opened");
+      }
       if (board === "absent") expect(existsSync(file)).toBe(false);
     } finally { lock?.close(); }
+  });
+
+  it("withdraws an unconfirmed clear order when its task board is unusable", async () => {
+    const { call, directory, home, mac } = await connect();
+    await call("open", { name: "a" });
+    const id = mac.session("a").sessionId!;
+    mac.modWatches = undefined;
+    await call("task_create", { title: "Work" });
+    writeFileSync(boardPath(join(home, "rosters"), directory), "not a board");
+    const result = await call("clear", { name: "a" });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("its board could not be updated");
+    expect(result.text).toContain("after 30 seconds: not confirmed. The order was removed.");
+    expect(existsSync(join(home, "state", "clear-orders", `${id}.json`))).toBe(false);
+    expect(mac.session("a").sessionId).toBe(id);
   });
 
   it("lets the restored session settle an adopted slot's dispatch even when its notice cannot be written", async () => {

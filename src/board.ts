@@ -19,6 +19,8 @@ export const LOCK_WAIT_MS = 5000;
 
 class BoardBusy extends Refusal {}
 
+export class BoardErrorAfterSlotStep extends Refusal {}
+
 const VERSION = 1;
 const STATUSES = ["pending", "ready", "dispatched", "awaiting_acceptance", "gated", "failed", "completed"] as const;
 type Status = (typeof STATUSES)[number];
@@ -177,12 +179,12 @@ export class TaskBoard {
       db?.close();
       if (error instanceof BoardBusy) throw error;
       await step();
-      throw new Refusal(`The ${reason} step on ${slot} was done, but its board could not be updated: ${String(error)}`);
+      throw new BoardErrorAfterSlotStep(`The ${reason} step on ${slot} was done, but its board could not be updated: ${String(error)}`);
     }
     try {
       await step();
       try { db.exec("COMMIT"); }
-      catch (error) { throw new Refusal(`The ${reason} step on ${slot} was done, but its board change could not be committed: ${String(error)}`); }
+      catch (error) { throw new BoardErrorAfterSlotStep(`The ${reason} step on ${slot} was done, but its board change could not be committed: ${String(error)}`); }
     } finally { db.close(); }
   }
 
