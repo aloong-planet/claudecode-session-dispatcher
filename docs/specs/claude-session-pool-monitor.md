@@ -53,7 +53,7 @@ As a dispatcher session, I am woken with a report when a slot stops, stalls, wai
 
 ### claude-session-pool-monitor::CON-001 Worker sessions are read, never written to (direct acceptance)
 
-Applies to: the looks, the reports, and the writes that claude-session-pool-monitor::REQ-004/AC-03 makes. The mod of the dispatcher session reads the session listing, the roster, the activity records of the slots' sessions and the dispatcher session's transcript, and writes the pool's look record. It types into, sends a message to, leaves a file for, ends and changes no worker session, and it reports to no session but the dispatcher session it runs in.
+Applies to: the looks, the reports, and the writes that claude-session-pool-monitor::REQ-004/AC-03 makes. The mod of the dispatcher session reads the session listing, the roster, the activity records of the slots' sessions, the dispatcher session's transcript and the pool's notices ([task-board::REQ-003](task-board.md)), and writes the pool's look record. It types into, sends a message to, leaves a file for, ends and changes no worker session, and it reports to no session but the dispatcher session it runs in.
 
 ## Failure modes and boundaries
 
