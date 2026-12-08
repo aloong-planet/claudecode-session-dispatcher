@@ -164,8 +164,9 @@ export class TaskBoard {
       if (!["pending", "ready", "awaiting_acceptance", "failed"].includes(task.status)) {
         throw new Refusal(`Task #${task.number} is ${task.status}; it cannot take a gate. Nothing was changed.`);
       }
-      if (!args.question.trim()) throw new Refusal("The gate question is empty. Nothing was changed.");
+      requireGateText(args.question, "question");
       if (args.options !== undefined && args.options.length < 2) throw new Refusal("Give at least two options or omit them. Nothing was changed.");
+      for (const option of args.options ?? []) requireGateText(option, "option");
       db.prepare("INSERT INTO gates (task, question, options, put_at) VALUES (?, ?, ?, ?)").run(task.number, args.question, args.options === undefined ? null : JSON.stringify(args.options), new Date().toISOString());
       db.prepare("UPDATE tasks SET status = 'gated' WHERE number = ?").run(task.number);
       return `Task #${task.number} is now gated.`;
@@ -178,7 +179,7 @@ export class TaskBoard {
       if (!task) throw notOnTheBoard(args.task);
       const gate = db.prepare("SELECT id, options FROM gates WHERE task = ? AND answer IS NULL").get(task.number);
       if (!gate) throw new Refusal(`Task #${task.number} has no unanswered gate. Nothing was changed.`);
-      if (!args.answer.trim()) throw new Refusal("The gate answer is empty. Nothing was changed.");
+      requireGateText(args.answer, "answer");
       if (gate.options !== null && !(JSON.parse(String(gate.options)) as string[]).includes(args.answer)) {
         throw new Refusal("The answer is not one of the gate's options. Nothing was changed.");
       }
@@ -400,6 +401,11 @@ function checkTitle(title: string): string {
 function checkTier(tier: string): Tier {
   if (!TIERS.includes(tier as Tier)) throw new Refusal(`"${tier}" is not a risk tier: use light, standard or core. Nothing was changed.`);
   return tier as Tier;
+}
+
+function requireGateText(text: string, field: string): void {
+  if (!text.trim()) throw new Refusal(`The gate ${field} is empty. Nothing was changed.`);
+  if (/\p{Surrogate}/u.test(text)) throw new Refusal(`The gate ${field} is not well-formed Unicode. Nothing was changed.`);
 }
 
 function notOnTheBoard(number: number): Refusal {

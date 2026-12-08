@@ -207,6 +207,9 @@ describe("decision gates", () => {
     ["gated", "Again?", undefined, /gated/],
     ["ready", "  ", undefined, /question.*empty/],
     ["ready", "Next?", ["only"], /at least two/],
+    ["ready", "Next?", ["valid", "  "], /option.*empty/],
+    ["ready", "Next?", ["valid", "\ud800"], /Unicode/],
+    ["ready", "\udc00", undefined, /Unicode/],
   ] as const)("refuses an invalid gate (%s, %j, %j) without changing the board", (initial, question, choices, reason) => {
     const { board } = setUp();
     board.create({ title: "Target" });
@@ -228,7 +231,7 @@ describe("decision gates", () => {
 
   it.each([
     ["absent", "yes", /no unanswered gate/], ["open", " ", /answer.*empty/],
-    ["open", "YES", /not one of/], ["answered", "no", /no unanswered gate/],
+    ["open", "\ud800", /Unicode/], ["open", "YES", /not one of/], ["answered", "no", /no unanswered gate/],
   ] as const)("refuses answer %j / %j without changing the board", (gate, answer, reason) => {
     const { board } = setUp();
     board.create({ title: "Target" });

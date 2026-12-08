@@ -184,14 +184,16 @@ describe("the MCP server", () => {
 
   it("lists a task's earlier decision beside its next unanswered question", async () => {
     const { call } = await connect();
-    await call("task_create", { title: "Target" });
     await call("task_create", { title: "Other" });
-    expect((await call("gate_put", { task: 1, question: "Colour?", options: ["red", "green"] })).isError).toBe(false);
-    expect((await call("gate_answer", { task: 1, answer: "green" })).isError).toBe(false);
-    expect((await call("gate_put", { task: 1, question: "Why?" })).isError).toBe(false);
+    await call("task_create", { title: "Target" });
+    expect((await call("gate_put", { task: 1, question: "Other decision?" })).isError).toBe(false);
+    expect((await call("gate_put", { task: 2, question: "Colour?", options: ["red", "green"] })).isError).toBe(false);
+    expect((await call("gate_answer", { task: 2, answer: "green" })).isError).toBe(false);
+    expect((await call("gate_put", { task: 2, question: "Why?" })).isError).toBe(false);
     expect((await call("board")).text).toBe([
-      "#1 Target", "  status: gated", '  gate: "Colour?"', '    options: ["red","green"]', '    answer: "green"',
-      '  gate: "Why?"', "    answer: (unanswered)", "", "#2 Other", "  status: ready",
+      "#1 Other", "  status: gated", '  gate: "Other decision?"', "    answer: (unanswered)", "",
+      "#2 Target", "  status: gated", '  gate: "Colour?"', '    options: ["red","green"]', '    answer: "green"',
+      '  gate: "Why?"', "    answer: (unanswered)",
     ].join("\n"));
   });
 
