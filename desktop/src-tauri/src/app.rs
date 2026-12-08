@@ -569,6 +569,16 @@ pub fn open_link(url: String) -> Result<(), String> {
     crate::links::open(&url)
 }
 
+#[tauri::command(async)]
+pub fn read_task_board(
+    state: State<'_, AppState>,
+    folder: PathBuf,
+    dispatcher: String,
+) -> Result<Vec<crate::task_board::Task>, String> {
+    let root = state.tools(|tools| Some(tools.pool_state.clone()))?;
+    crate::task_board::read(&root, &folder, &dispatcher)
+}
+
 /// What the worker settings file holds as the worker settings card opens (worker-settings::US-004/AC-02).
 #[tauri::command(async)]
 pub fn worker_settings(state: State<'_, AppState>) -> Result<Read, String> {

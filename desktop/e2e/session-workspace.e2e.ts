@@ -15,11 +15,13 @@
 // - The app is closed by closing its window, after which it quits on its own; no case quits it with ⌘Q or its menu,
 //   which would bring it to the front.
 
-import { appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmdirSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { DatabaseSync } from "node:sqlite";
+import { boardPath, TaskBoard } from "../../src/board.ts";
 import { groupKey, poolKey } from "../../plugin/hooks/pool-rule.ts";
 import { TmuxTerminal } from "../../src/adapters/tmux.ts";
 import { runWith } from "../../src/adapters/exec.ts";
@@ -108,6 +110,257 @@ async function openWorkers(run: Run, folder: string, dispatcher: string, slots: 
   new RosterStore(join(run.home, ".claude-session-pool"), folder, dispatcher).write(roster);
   return ids;
 }
+
+const BOARD_BUTTON = 'nav[aria-label="主导航"] button[aria-label="任务板"]';
+const WORKSPACE_BUTTON = 'nav[aria-label="主导航"] button[aria-label="会话工作区"]';
+const BOARD_TEXT = "return document.querySelector('main')?.innerText ?? ''";
+const LONG_SUMMARY = "已逐项复核任务状态和依赖关系，全部记录与预期一致。".repeat(12) + "最后一项也已完成。";
+
+function temporaryBoard(run: Run, folder: string, dispatcher: string): TaskBoard {
+  return new TaskBoard(boardPath(join(run.home, ".claude-session-pool"), folder, dispatcher), folder, dispatcher);
+}
+
+function populateBoard(board: TaskBoard): void {
+  board.create({ title: "已核对的清单" });
+  board.setStatus({ task: 1, status: "completed" });
+  board.create({ title: "整理验收步骤", tier: "light" });
+  board.create({ title: "运行搜索回归", tier: "core" });
+  board.create({ title: "依赖清单与搜索", dependsOn: [1, 3] });
+  board.create({ title: "核对最后一次回报", tier: "standard" });
+  board.create({ title: "选择发布方式" });
+  board.create({ title: "下载依赖" });
+  board.create({ title: "手动标记失败" });
+  const db = new DatabaseSync(board.path);
+  try {
+    db.exec(`BEGIN;
+      UPDATE tasks SET status='dispatched' WHERE number=3;
+      UPDATE tasks SET status='awaiting_acceptance' WHERE number=5;
+      UPDATE tasks SET status='gated' WHERE number=6;
+      UPDATE tasks SET status='failed' WHERE number IN (7,8);
+      INSERT INTO dispatches VALUES
+        ('000000000001',5,'worker-02','2026-12-01T10:00:00Z','2026-12-01T10:01:00Z','report'),
+        ('000000000002',5,'worker-01','2026-12-01T09:00:00Z','2026-12-01T09:01:00Z','report'),
+        ('000000000003',7,'worker-02','2026-12-01T11:00:00Z','2026-12-01T11:01:00Z','report'),
+        ('000000000004',3,'worker-01','2026-12-01T12:00:00Z',NULL,NULL);
+      INSERT INTO reports VALUES ('000000000001','failed','旧回报','2026-12-01T10:01:00Z');
+      INSERT INTO gates VALUES (1,6,'怎样发布？','["分批发布","一次发布"]','2026-12-01T11:00:00Z',NULL,NULL);`);
+    db.prepare("INSERT INTO reports VALUES ('000000000002','succeeded',?,'2026-12-01T09:01:00Z')").run(LONG_SUMMARY);
+    db.exec("INSERT INTO reports VALUES ('000000000003','failed','依赖下载超时','2026-12-01T11:01:00Z'); COMMIT");
+  } finally {
+    db.close();
+  }
+}
+
+async function expectBoardText(run: Run, text: string): Promise<string> {
+  const shown = await run.driver.waitFor<string>(BOARD_TEXT, (value) => value.includes(text));
+  expect(shown).toContain(text);
+  return shown;
+}
+
+async function selectBoardRow(run: Run, label: string): Promise<void> {
+  const selector = `button.swdesk-row[aria-label^="${label} · "]`;
+  expect(await run.driver.waitFor<boolean>(`return !!document.querySelector('${selector}')`, Boolean)).toBe(true);
+  await run.driver.click(selector);
+}
+
+// Each scenario owns a home and a dispatcher roster; none inherits a board or a selection from another.
+function boardScenario(name: string, check: (run: Run) => Promise<void>): void {
+  describe(name, () => {
+    let run: Run;
+    beforeAll(async () => { run = await Run.start(SESSIONS); });
+    afterAll(async () => { await run?.finish(); });
+    it(name, () => check(run));
+  });
+}
+
+// session-workspace::US-005/AC-01 and session-workspace::US-005/AC-05.
+boardScenario("distinguishes no selection, a missing board and an unreadable board", async (run) => {
+  const atlas = run.folder("atlas");
+  const board = temporaryBoard(run, atlas, "atlas.dispatcher");
+  await run.driver.click('.swdesk-rail button[aria-label="设置"]');
+  expect(await run.driver.waitFor<boolean>("return !!document.querySelector('[aria-label=设置][aria-current=page]')", Boolean)).toBe(true);
+  await run.driver.click(BOARD_BUTTON);
+  await expectBoardText(run, "先选一个主会话");
+  expect(await run.driver.execute(`
+    const area = document.querySelector('main');
+    const message = [...area.querySelectorAll('*')].find(el => el.childElementCount === 0 && el.textContent === '先选一个主会话');
+    const box = message.closest('.swboard-message');
+    if (!box || getComputedStyle(box).borderTopStyle === 'none') throw new Error('No visible board message box');
+    const range = document.createRange(); range.selectNodeContents(message);
+    const a = area.getBoundingClientRect(), t = range.getBoundingClientRect();
+    return Math.max(Math.abs((t.left+t.right-a.left-a.right)/2), Math.abs((t.top+t.bottom-a.top-a.bottom)/2));
+  `)).toBeLessThan(4);
+  expect(await run.driver.execute("return document.querySelector('main h2')?.textContent === '任务板'")).toBe(false);
+  await run.driver.screenshot(join(OUTPUT, "us-005-no-selection.png"));
+  await startDispatcher(run, atlas, "dispatcher");
+  await selectBoardRow(run, "atlas / dispatcher");
+  expect(await expectBoardText(run, "还没有任务")).toContain("主会话建立的任务会按状态列在这里。");
+  expect(await run.driver.execute(BOARD_TEXT)).not.toContain("当前进度");
+  expect(await run.driver.execute("return [...document.querySelectorAll('main article, main [role=progressbar], main button')].filter(el => el.checkVisibility()).length")).toBe(0);
+  expect(existsSync(board.path)).toBe(false);
+  await run.driver.click(WORKSPACE_BUTTON);
+  board.create({ title: "临时板" });
+  const malformed = new DatabaseSync(board.path);
+  try {
+    malformed.exec(`UPDATE tasks SET status='dispatched';
+      INSERT INTO dispatches VALUES ('running',1,'worker-01','2026-12-01T12:00:00Z',NULL,NULL)`);
+  } finally {
+    malformed.close();
+  }
+  await run.driver.click(BOARD_BUTTON);
+  expect(await expectBoardText(run, "无法读取任务板")).toContain("invalid task board records");
+  await run.driver.click(WORKSPACE_BUTTON);
+  writeFileSync(board.path, "broken SQLite database");
+  await run.driver.click(BOARD_BUTTON);
+  const error = await expectBoardText(run, "无法读取任务板");
+  expect(await run.driver.execute("return document.querySelector('main [aria-label=无法读取任务板]')?.textContent")).toContain("file is not a database");
+  expect(error).toMatch(/无法读取任务板（[^（）]*file is not a database[^（）]*）。/i);
+  expect(error).not.toMatch(/当前进度|还没有任务|待开工/);
+  expect(await run.driver.execute("return [...document.querySelectorAll('main article, main [role=progressbar], main button')].filter(el => el.checkVisibility()).length")).toBe(0);
+  expect(readFileSync(board.path, "utf8")).toBe("broken SQLite database");
+});
+
+// session-workspace::US-005/AC-01, session-workspace::US-005/AC-02, session-workspace::US-005/AC-03,
+// session-workspace::US-005/AC-04 and session-workspace::US-005/AC-06.
+boardScenario("shows each card of the selected pool and keeps report controls read-only", async (run) => {
+  const atlas = run.folder("atlas");
+  const board = temporaryBoard(run, atlas, "atlas.dispatcher");
+  populateBoard(board);
+  // Exercise the producer's own inspection before presenting this sample to the independent reader.
+  const initialListing = board.list();
+  expect(initialListing).toContain("#8 手动标记失败");
+  const original = readFileSync(board.path);
+  await startDispatcher(run, atlas, "dispatcher");
+  await openWorkers(run, atlas, "atlas.dispatcher", [["worker-01", "搜索回归"]]);
+  await run.driver.resize(1200, 780);
+  const workerLabel = "atlas / dispatcher / worker-01 · 搜索回归 · 工作中";
+  expect(await run.driver.waitFor<string[]>(ROW_LABELS, labels => labels.includes(workerLabel))).toContain(workerLabel);
+  await selectBoardRow(run, "atlas / dispatcher");
+  await run.driver.click(BOARD_BUTTON);
+  const main = await expectBoardText(run, "1/8 已完成，当前进度 12%");
+  expect(main).toMatch(/atlas\s*\/\s*dispatcher/);
+  expect(main).toContain("空闲");
+  expect(await run.driver.execute("return document.querySelector('main h2')?.textContent")).toBe("任务板");
+  expect(await run.driver.execute("return [...document.querySelectorAll('nav[aria-label=主导航] button')].slice(0,2).map(b=>[b.ariaLabel,b.getAttribute('aria-current')])")).toEqual([["会话工作区", null], ["任务板", "page"]]);
+  expect(await run.driver.execute("return document.querySelector('.swdesk-row[aria-pressed=true]')?.ariaLabel")).toMatch(/^atlas \/ dispatcher ·/);
+  const columns = `const columns = [...document.querySelectorAll('main section')].filter(s => s.querySelector('article')?.closest('section') === s);`;
+  const layout = await run.driver.execute<{ titles: string[]; cards: string[][]; widths: number[] }>(columns + `
+    const headings = s => [...s.querySelectorAll('h3,h4,h5,h6,[role=heading]')].map(h=>h.textContent.replace(/\\s+/g,''));
+    return {titles: columns.flatMap(headings), widths: columns.map(s=>s.getBoundingClientRect().width),
+      cards: columns.map(s=>[...s.querySelectorAll('article')].map(c=>c.innerText.replace(/\\s+/g,'')))};`);
+  expect(layout.titles).toEqual(["待开工2", "可开工1", "等待依赖1", "进行中1", "待验收1", "闸门1", "失败2", "已完成1"]);
+  expect(Math.min(...layout.widths)).toBeGreaterThanOrEqual(216);
+  expect(layout.cards).toEqual([
+    ["#2轻档整理验收步骤", expect.stringMatching(/^#4依赖清单与搜索.*#3$/)],
+    [expect.stringMatching(/^#3核心档运行搜索回归.*worker-01.*工作中$/)],
+    [expect.stringContaining("#5标准档核对最后一次回报报告来自worker-01")],
+    [expect.stringMatching(/^#6选择发布方式.*怎样发布？.*分批发布.*一次发布/)],
+    ["#7下载依赖报告来自worker-02依赖下载超时", "#8手动标记失败"], ["#1已核对的清单"],
+  ]);
+  expect(layout.cards[0]![1]).not.toContain("#1");
+  expect(await run.driver.execute("return [...document.querySelectorAll('article [title]')].filter(e=>e.textContent.trim()==='#3').map(e=>e.title).join(' ')")).toMatch(/运行搜索回归.*进行中/);
+  expect(main).not.toContain("旧回报");
+  expect(await run.driver.execute("return [...document.querySelectorAll('article ol li')].map(item=>item.innerText)")).toEqual(["分批发布", "一次发布"]);
+  const headerGeometry = `const bounds = node => node.getBoundingClientRect();
+    const title = bounds(document.querySelector('main h2'));
+    const bar = document.querySelector('main [role=progressbar]');
+    const progress = bounds(bar), state = bounds(document.querySelector('main .swdesk-pill'));
+    return { sameRow: progress.top < title.bottom && progress.bottom > title.top,
+      below: progress.top >= title.bottom, stateBesideTitle: state.left > title.right && state.top < title.bottom,
+      ordered: title.right <= progress.left && progress.right <= state.left,
+      fill: bounds(bar.firstElementChild).width / progress.width, value: bar.getAttribute('aria-valuenow') };`;
+  const wide = await run.driver.execute<{ fill: number }>(headerGeometry);
+  expect(wide).toMatchObject({ sameRow: true, stateBesideTitle: true, ordered: true, value: "12" });
+  expect(wide.fill).toBeCloseTo(0.125, 2);
+  await run.driver.screenshot(join(OUTPUT, "us-005-board-1200.png"));
+  await run.driver.resize(410, 780);
+  expect(await run.driver.waitFor<{ below: boolean }>(headerGeometry, geometry => geometry.below)).toMatchObject({ below: true, stateBesideTitle: true });
+  await run.driver.resize(600, 780);
+  expect(await run.driver.waitFor<number>("return innerWidth", w => w === 600)).toBe(600);
+  expect(await run.driver.execute("return getComputedStyle(document.querySelector('main h2')).fontSize")).toBe("17px");
+  await run.driver.screenshot(join(OUTPUT, "us-005-board-600.png"));
+  for (const [index, name] of ["todo", "running", "acceptance", "gate", "failed", "completed"].entries()) {
+    const visible = await run.driver.execute<boolean>(columns + `
+      const col = columns[arguments[0]];
+      col.scrollIntoView({block:'nearest',inline:'center',behavior:'instant'});
+      return [...col.querySelectorAll('article')].every(card=>{const r=card.getBoundingClientRect();
+        return card.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));});`, index);
+    expect(visible, name).toBe(true);
+    await run.driver.screenshot(join(OUTPUT, `us-005-card-${name}.png`));
+  }
+  const report = `const card=[...document.querySelectorAll('main article')].find(c=>c.textContent.includes('核对最后一次回报'));
+    const button=card.querySelector('button');`;
+  const toggle = 'main article button';
+  expect(await run.driver.execute("return [...document.querySelectorAll('main button, main input, main select, main textarea, main a[href]')].filter(e=>e.checkVisibility()).map(e=>e.innerText)")).toEqual(["展开全文"]);
+  expect(await run.driver.execute(report + `const text=document.getElementById(button.getAttribute('aria-controls'));
+    return Math.round(text.clientHeight / parseFloat(getComputedStyle(text).lineHeight));`)).toBe(4);
+  const before = await run.driver.execute<number>(report + "return card.offsetHeight");
+  expect(await run.driver.execute(report + "return button.innerText")).toBe("展开全文");
+  await run.driver.click(toggle);
+  expect(await run.driver.execute(report + "return button.innerText")).toBe("收起");
+  expect(await run.driver.execute(report + "return card.innerText")).toContain(LONG_SUMMARY);
+  expect(await run.driver.execute(report + `const text=document.getElementById(button.getAttribute('aria-controls'));
+    return text.clientHeight >= text.scrollHeight;`)).toBe(true);
+  expect(await run.driver.execute<number>(report + "return card.offsetHeight")).toBeGreaterThan(before);
+  expect(readFileSync(board.path)).toEqual(original);
+  expect(board.list()).toBe(initialListing);
+  await run.driver.click(toggle);
+  expect(await run.driver.execute(report + "return [button.innerText,card.offsetHeight]")).toEqual(["展开全文", before]);
+  expect(readFileSync(board.path)).toEqual(original);
+  expect(board.list()).toBe(initialListing);
+});
+
+// session-workspace::US-005/AC-01 and session-workspace::US-005/AC-03.
+boardScenario("reads the board on entry, including for an offline dispatcher and another pool's worker", async (run) => {
+  const folder = run.folder("atlas");
+  const first = temporaryBoard(run, folder, "atlas.dispatcher");
+  const second = temporaryBoard(run, folder, "atlas.dispatcher-qa");
+  first.create({ title: "初次打开" });
+  for (let number = 2; number <= 41; number++) {
+    first.create({ title: `清单项目 ${number}` });
+    if (number % 2 === 0) first.setStatus({ task: number, status: "completed" });
+  }
+  second.create({ title: "另一个主会话的任务" });
+  second.setStatus({ task: 1, status: "completed" });
+  await startDispatcher(run, folder, "dispatcher");
+  await startDispatcher(run, folder, "dispatcher-qa");
+  await openWorkers(run, folder, "atlas.dispatcher-qa", [["worker-01", "键盘验收"]]);
+  await selectBoardRow(run, "atlas / dispatcher");
+  await run.driver.click(BOARD_BUTTON);
+  await expectBoardText(run, "初次打开");
+  expect(await run.driver.execute("return [...document.querySelectorAll('main section h4')].map(h=>h.innerText.trim())")).toEqual(["可开工 21", "等待依赖 0"]);
+  const scroll = await run.driver.execute<{ ready: number[]; done: number[]; independent: boolean }>(`
+    const columns = [...document.querySelectorAll('main section')].filter(s=>s.querySelector('h3'));
+    const cards = s => [...s.querySelectorAll('article')];
+    const numbers = s => cards(s).map(c=>Number(c.innerText.match(/#(\\d+)/)[1]));
+    const viewportTop = s => cards(s)[0].getBoundingClientRect().top - s.getBoundingClientRect().top;
+    const ready = columns[0], done = columns[5], readyBefore = viewportTop(ready), doneBefore = viewportTop(done);
+    cards(ready).at(-1).scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
+    return {ready:numbers(ready), done:numbers(done), independent:viewportTop(ready)<readyBefore && viewportTop(done)===doneBefore};`);
+  expect(scroll.ready).toEqual(Array.from({ length: 21 }, (_, i) => 2*i + 1));
+  expect(scroll.done).toEqual(Array.from({ length: 20 }, (_, i) => 2*i + 2));
+  expect(scroll.independent).toBe(true);
+  first.update({ task: 1, title: "再次打开可见" });
+  const updated = readFileSync(first.path);
+  run.tmuxCommand("kill-session", "-t", dispatcherSession(run, "atlas.dispatcher"));
+  const snapshot = await expectBoardText(run, "已离线");
+  expect(snapshot).toContain("初次打开");
+  expect(snapshot).not.toContain("再次打开可见");
+  await run.driver.click(WORKSPACE_BUTTON);
+  await run.driver.click(BOARD_BUTTON);
+  expect(await expectBoardText(run, "再次打开可见")).toContain("已离线");
+  await run.driver.screenshot(join(OUTPUT, "us-005-offline.png"));
+  await selectBoardRow(run, "atlas / dispatcher-qa / worker-01");
+  const other = await expectBoardText(run, "另一个主会话的任务");
+  expect(other).toMatch(/atlas\s*\/\s*dispatcher-qa/);
+  expect(other).not.toContain("再次打开可见");
+  const empty = await run.driver.execute<string[]>("return [...document.querySelectorAll('main section')].filter(s=>s.querySelector('h3') && !s.querySelector('article')).map(s=>s.innerText.replace(/\\s+/g,''))");
+  expect(empty).toEqual(["待开工0无", "进行中0无", "待验收0无", "闸门0无", "失败0无"]);
+  await run.driver.click(WORKSPACE_BUTTON);
+  const terminal = await run.driver.waitFor<string>("return document.querySelector('.xterm-rows')?.innerText ?? ''", text => text.includes("finished the keyboard acceptance"));
+  expect(terminal).toContain("worker-01 of dispatcher-qa finished the keyboard acceptance");
+  expect(readFileSync(first.path)).toEqual(updated);
+});
 
 describe("the session workspace", () => {
   let run: Run;
@@ -696,6 +949,7 @@ describe("the session workspace's known projects", () => {
     );
     expect(chosen).toEqual({ marked: [`atlasClaude Code${atlas}`], folder: atlas, name: "dispatcher" });
     await run.driver.screenshot(join(OUTPUT, "us-001-known-projects-chosen.png"));
+
     await run.driver.click(".swdesk-actions button:last-child");
 
     await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => labels.some((label) => label.startsWith("atlas / dispatcher · ")));
@@ -703,6 +957,139 @@ describe("the session workspace's known projects", () => {
     expect(folders).toEqual([`atlas.dispatcher ${atlas}`, `first.dispatcher ${run.folder("first")}`]);
   });
 });
+
+const SETTINGS_BUTTON = '.swdesk-rail button[aria-label="设置"]';
+const SEARCH = 'input[placeholder="搜索项目名或路径…"]';
+const CREATE = 'section[aria-label="新建主会话"]';
+const START = `${CREATE} .swdesk-actions button:last-child`;
+const SETTINGS = 'section[aria-label="工作者设置"]';
+const TERMINAL_TEXT = "return document.querySelector('.xterm-rows')?.innerText ?? ''";
+
+async function fillDraft(run: Run, empty = false): Promise<string> {
+  const folder = run.folder("draft-01");
+  const projects = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [run.folder(`draft-${String(i + 1).padStart(2, "0")}`), {}]));
+  writeFileSync(join(run.home, ".claude.json"), JSON.stringify({ projects }));
+  if (empty) {
+    // The automatic card reads known projects when the empty workspace opens.
+    await run.restartApp();
+  } else {
+    await startDispatcher(run, run.folder("beacon"), "dispatcher");
+    await selectBoardRow(run, "beacon / dispatcher");
+    await run.driver.click("button.swdesk-add");
+  }
+  expect(await run.driver.waitFor<string[]>(KNOWN_ROWS, rows => rows.length === 12)).toHaveLength(12);
+  await run.driver.click('[role=option]:first-child');
+  expect(await run.driver.waitFor("return document.querySelector('.swdesk-wherepath')?.textContent", path => path === folder)).toBe(folder);
+  await run.driver.type(`${CREATE} input:not([placeholder="搜索项目名或路径…"])`, "release");
+  await run.driver.type(SEARCH, "draft-");
+  await run.driver.execute(`const search = document.querySelector(arguments[0]);
+    search.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true}));`, SEARCH);
+  return folder;
+}
+
+async function expectDraft(run: Run, folder: string): Promise<void> {
+  const shown = await run.driver.waitFor(`const search = document.querySelector('${SEARCH}');
+    if (!search?.checkVisibility()) return null;
+    return [search.value, document.querySelector('.swdesk-wherepath')?.textContent,
+      document.querySelector('[role=option][aria-selected=true] .swdesk-knownname')?.textContent,
+      document.getElementById(search.getAttribute('aria-activedescendant'))?.querySelector('.swdesk-knownname')?.textContent,
+      document.querySelector('${CREATE} input:not([placeholder="搜索项目名或路径…"])')?.value];`, value => value !== null);
+  expect(shown).toEqual(["draft-", folder, "draft-01", "draft-02", "release"]);
+}
+
+async function expectTerminal(run: Run, line: string): Promise<void> {
+  expect(await run.driver.waitFor<string>(TERMINAL_TEXT, text => text.includes(line))).toContain(line);
+}
+
+async function openDraftSettings(run: Run): Promise<void> {
+  await run.driver.click(SETTINGS_BUTTON);
+  expect(await run.driver.waitFor(`return !!document.querySelector('${SETTINGS} [role=radio][aria-checked=true]')`, Boolean)).toBe(true);
+  expect(await run.driver.execute(`return document.querySelector('${SEARCH}')?.checkVisibility() ?? false`)).toBe(false);
+}
+
+boardScenario("keeps the creation draft while inspecting other pools and cancels to the last selected worker", async run => {
+  const folder = await fillDraft(run);
+  await startDispatcher(run, run.folder("atlas"), "dispatcher");
+  await openWorkers(run, run.folder("atlas"), "atlas.dispatcher", [["worker-01", "搜索回归"]]);
+  const scroll = await run.driver.execute<number>("const list = document.querySelector('.swdesk-known'); list.scrollTop = 64; return list.scrollTop");
+  expect(scroll).toBeGreaterThan(0);
+  for (const label of ["atlas / dispatcher", "atlas / dispatcher / worker-01"]) {
+    await run.driver.click(BOARD_BUTTON);
+    await selectBoardRow(run, label);
+    expect(await expectBoardText(run, "atlas / dispatcher")).toContain("任务板");
+    expect(await run.driver.execute("return document.querySelector('.swdesk-row[aria-pressed=true]')?.ariaLabel")).toContain(`${label} ·`);
+    expect(await run.driver.execute(`return document.querySelector('${SEARCH}')?.checkVisibility() ?? false`)).toBe(false);
+    await run.driver.click(WORKSPACE_BUTTON);
+    await expectDraft(run, folder);
+    expect(await run.driver.execute("return document.querySelector('.swdesk-known').scrollTop")).toBe(scroll);
+  }
+  await run.driver.click(`${CREATE} .swdesk-actions button:first-child`);
+  await expectTerminal(run, "worker-01 of dispatcher is running the search regression");
+});
+
+boardScenario("keeps an empty workspace's creation draft through the board, settings Cancel, workspace and Save", async run => {
+  const folder = await fillDraft(run, true);
+  await run.driver.click(BOARD_BUTTON);
+  await expectBoardText(run, "先选一个主会话");
+  await openDraftSettings(run);
+  const selectMax = `const max = [...document.querySelectorAll('${SETTINGS} [role=radio]')].find(r => r.textContent === '最高'); max.click();`;
+  await run.driver.execute(selectMax);
+  const effort = `return document.querySelector('${SETTINGS} [role=radio][aria-checked=true]')?.textContent`;
+  expect(await run.driver.execute(effort)).toBe("最高");
+  await run.driver.click(BOARD_BUTTON);
+  await expectBoardText(run, "先选一个主会话");
+  await run.driver.click(WORKSPACE_BUTTON);
+  await expectDraft(run, folder);
+  for (const exit of [`${SETTINGS} .swdesk-actions button:first-child`, WORKSPACE_BUTTON, `${SETTINGS} .swdesk-actions button:last-child`]) {
+    await openDraftSettings(run);
+    expect(await run.driver.execute(effort)).toBe("自动");
+    await run.driver.execute(selectMax);
+    await run.driver.click(exit);
+    await expectDraft(run, folder);
+  }
+});
+
+boardScenario("selecting a roster row in settings discards the creation draft", async run => {
+  await fillDraft(run);
+  await openDraftSettings(run);
+  await selectBoardRow(run, "beacon / dispatcher");
+  await expectTerminal(run, "beacon.dispatcher is waiting for the next task");
+  await run.driver.click("button.swdesk-add");
+  expect(await run.driver.waitFor<string[]>(KNOWN_ROWS, rows => rows.length === 12)).toHaveLength(12);
+  expect(await run.driver.execute(`return [document.querySelector('${SEARCH}').value, document.querySelector('.swdesk-wherepath')?.textContent ?? null]`)).toEqual(["", null]);
+});
+
+for (const [destination, button] of [["任务板", BOARD_BUTTON], ["设置", SETTINGS_BUTTON]] as const) {
+  for (const fails of [false, true]) {
+    boardScenario(`stays on ${destination} when a pending start ${fails ? "fails and can be retried" : "succeeds and selects the new dispatcher"}`, async run => {
+      const folder = await fillDraft(run);
+      if (fails) rmdirSync(folder);
+      // Both clicks run on the same JS stack: the await of the native start cannot resume between them.
+      await run.driver.execute(`const start = document.querySelector(arguments[0]);
+        if (start.disabled) throw Error('Start is disabled');
+        start.click(); document.querySelector(arguments[1]).click();`, START, button);
+      if (fails) {
+        const reason = `文件夹 ${folder} 已不存在。`;
+        // Wait until the start has actually settled before testing where it left the owner.
+        expect(await run.driver.waitFor(`return document.querySelector('${CREATE} .swdesk-error')?.textContent ?? ''`, text => text === reason)).toBe(reason);
+        expect(await run.driver.execute(`return document.querySelector(arguments[0]).getAttribute('aria-current')`, button)).toBe("page");
+        await run.driver.click(WORKSPACE_BUTTON);
+        await expectDraft(run, folder);
+        expect(await run.driver.execute(`return document.querySelector('${CREATE}').innerText`)).toContain(reason);
+        mkdirSync(folder);
+        await run.driver.click(START);
+      } else {
+        expect(await run.driver.waitFor<string[]>(ROW_LABELS, rows => rows.some(label => label.startsWith("draft-01 / release ·")))).toContainEqual(expect.stringMatching(/^draft-01 \/ release ·/));
+        expect(await run.driver.waitFor(`return !document.querySelector('${START}')`, Boolean)).toBe(true);
+        if (button === BOARD_BUTTON) expect(await expectBoardText(run, "draft-01 / release")).toContain("任务板");
+        expect(await run.driver.execute(`return document.querySelector(arguments[0]).getAttribute('aria-current')`, button)).toBe("page");
+        await run.driver.click(WORKSPACE_BUTTON);
+      }
+      await expectTerminal(run, "draft-01.release");
+      expect(await run.driver.execute("return document.querySelector('.swdesk-row[aria-pressed=true]')?.ariaLabel")).toMatch(/^draft-01 \/ release ·/);
+    });
+  }
+}
 
 // session-workspace::US-001/AC-02: the app looks for the tools it needs when it opens and when the owner chooses Recheck.
 describe("the session workspace on a Mac without tmux", () => {

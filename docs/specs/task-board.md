@@ -107,8 +107,6 @@ Every refusal and failure of these tools is a tool error that states the reason,
 
 ### task-board::CON-001 Writers of the board (direct acceptance)
 
-> Pending: the desktop app opens a board read-only.
-
 Applies to: every task board. Only the plugin's servers write it, through Node's built-in SQLite module, each change in one transaction ([ADR-0012](../adr/0012-the-task-board-is-a-sqlite-database.md)); the desktop app opens it read-only, and the plugin's mod does not open it.
 
 ## Failure modes and boundaries

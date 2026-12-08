@@ -40,6 +40,20 @@ export interface Session {
   offline: OfflineReason | null;
 }
 
+export interface BoardTask {
+  number: number;
+  title: string;
+  tier: "core" | "standard" | "light" | null;
+  status: "ready" | "pending" | "dispatched" | "awaiting_acceptance" | "gated" | "failed" | "completed";
+  dependencies: number[];
+  slot: string | null;
+  report: { slot: string; summary: string } | null;
+  gate: { question: string; options: string[] } | null;
+}
+
+export const readTaskBoard = (folder: string, dispatcher: string) =>
+  invoke<BoardTask[]>("read_task_board", { folder, dispatcher });
+
 /** The workspace as `workspace_snapshot` gives it. */
 export interface Snapshot {
   /** The dispatchers in the order the app first started or found them, each followed by its workers. */

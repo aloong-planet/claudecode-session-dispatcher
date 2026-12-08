@@ -57,6 +57,7 @@ function toolsWithout(missing: Tool[]) {
  */
 function backend({
   sessions = [],
+  waitForSnapshot,
   known = [],
   chosen = null,
   project,
@@ -68,6 +69,7 @@ function backend({
   gatewayAnswer = [],
 }: {
   sessions?: Session[];
+  waitForSnapshot?: Promise<void>;
   known?: KnownProject[];
   chosen?: string | null;
   project?: Project;
@@ -99,7 +101,9 @@ function backend({
           return toolsWithout(missing[Math.min(checks++, missing.length - 1)]!);
         case "workspace_snapshot":
           // A new list each time, as from the Rust side.
-          return { sessions: [...listed], serverAbsentAtOpen };
+          return Promise.resolve(waitForSnapshot).then(() => ({ sessions: [...listed], serverAbsentAtOpen }));
+        case "read_task_board":
+          return [];
         case "known_projects":
           // A new list each time, as from the Rust side.
           return [...projects];
@@ -860,7 +864,7 @@ describe("the known projects of Claude Code and Codex", () => {
     },
   );
 
-  // session-workspace::US-001/AC-10, worker-settings::US-004/AC-01
+  // session-workspace::US-001/AC-10
   test("reads the projects again each time the card opens, with the search box empty and the cursor in it", async () => {
     const rust = backend({ sessions: workspace, known });
     const screen = await showApp();
@@ -871,9 +875,7 @@ describe("the known projects of Claude Code and Codex", () => {
     await expect.poll(() => shownPaths(screen)).toEqual(["~/work/harbor"]);
     rust.listKnown([{ name: "sketches", path: "/Users/owner/sketches", display: "~/sketches", sources: ["codex"] }]);
 
-    // The settings card takes the card's place and drops what it held; opening the card again reads the files again.
-    await screen.getByRole("button", { name: "设置", exact: true }).click();
-    await expect.element(screen.getByRole("region", { name: "工作者设置" })).toBeVisible();
+    await screen.getByRole("button", { name: "取消", exact: true }).click();
     expect(search(screen).query()).toBeNull();
     await plus.click();
 
@@ -1467,6 +1469,36 @@ describe("a workspace with offline sessions", () => {
   });
 });
 
+describe.each(["设置", "任务板"])("creation drafts while visiting %s", destination => {
+  test("does not open a draft before the workspace has been listed", async () => {
+    let release!: () => void;
+    const waitForSnapshot = new Promise<void>(resolve => { release = resolve; });
+    const rust = backend({ sessions: workspace, waitForSnapshot });
+    const screen = await showApp();
+    await expect.poll(() => rust.calls("workspace_snapshot").length).toBeGreaterThan(0);
+    await screen.getByRole("button", { name: destination, exact: true }).click();
+    release();
+    await expect.element(screen.getByRole("button", { name: /^atlas \/ dispatcher-qa ·/ })).toBeVisible();
+    await screen.getByRole("button", { name: "会话工作区", exact: true }).click();
+    await expect.element(screen.getByLabelText("当前会话位置")).toBeVisible();
+  });
+
+  test("keeps an implicit creation draft when the first dispatcher appears while away", async () => {
+    const rust = backend({ chosen: "/work/atlas", project: { name: "atlas", key: "/work/atlas", kind: "git", joins: false, renamedFrom: null } });
+    const screen = await showApp();
+    await screen.getByRole("button", { name: "选择…" }).click();
+    await screen.getByRole("textbox", { name: "名称" }).fill("unfinished");
+    await screen.getByRole("button", { name: destination, exact: true }).click();
+    rust.list(workspace);
+    await expect.element(screen.getByRole("button", { name: /^atlas \/ dispatcher-qa ·/ })).toBeVisible();
+    await screen.getByRole("button", { name: "会话工作区", exact: true }).click();
+    await expect.element(screen.getByRole("textbox", { name: "名称" })).toHaveValue("unfinished");
+    await screen.getByRole("button", { name: "取消", exact: true }).click();
+    await expect.element(screen.getByRole("button", { name: /^atlas \/ dispatcher ·/ })).toHaveAttribute("aria-pressed", "true");
+    await expect.element(screen.getByLabelText("当前会话位置")).toHaveTextContent("atlas /");
+  });
+});
+
 describe("the worker settings", () => {
   type Screen = Awaited<ReturnType<typeof showApp>>;
   const card = (screen: Screen) => screen.getByRole("region", { name: "工作者设置" });
@@ -1498,7 +1530,7 @@ describe("the worker settings", () => {
   }
 
   // worker-settings::US-004/AC-01, worker-settings::US-004/AC-02
-  test("opens from the rail's settings, marked as the current destination, with no row selected, the creation card closed and the model drop-down focused", async () => {
+  test("opens from the rail's settings, marked as the current destination, with no row selected, the creation card hidden and the model drop-down focused", async () => {
     backend({ sessions: workspace, chosen: "/wt/atlas/release", project: { name: "atlas", key: "/work/atlas", kind: "git", joins: true, renamedFrom: null } });
     const screen = await showApp();
     await screen.getByRole("button", { name: "新建主会话" }).click();
@@ -1528,9 +1560,8 @@ describe("the worker settings", () => {
       await expect.element(row).toHaveAttribute("aria-pressed", "false");
     }
 
-    // The creation card it closed comes back without its folder.
     await screen.getByRole("button", { name: "新建主会话" }).click();
-    await expect.element(screen.getByText("尚未选择文件夹")).toBeVisible();
+    await expect.element(screen.getByText("/wt/atlas/release", { exact: true })).toBeVisible();
   });
 
   // worker-settings::US-004/AC-01
