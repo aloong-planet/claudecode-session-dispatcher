@@ -87,7 +87,7 @@ export class TaskBoard {
   create(args: { title: string; description?: string; dependsOn?: number[]; tier?: string }): string {
     const title = checkTitle(args.title);
     const tier = args.tier === undefined ? null : checkTier(args.tier);
-    const description = args.description === undefined || args.description.trim() === "" ? null : args.description;
+    const description = args.description === undefined ? null : checkDescription(args.description);
     const dependsOn = [...new Set(args.dependsOn ?? [])];
     return this.change((db) => {
       const unknown = dependsOn.filter((number) => this.task(db, number) === undefined);
@@ -107,6 +107,7 @@ export class TaskBoard {
       throw new Refusal("task_update needs at least one of title, description, dependsOn and tier. Nothing was changed.");
     }
     const title = args.title === undefined ? undefined : checkTitle(args.title);
+    const description = args.description === undefined ? undefined : checkDescription(args.description);
     const tier = args.tier === undefined ? undefined : args.tier === "none" ? null : checkTier(args.tier);
     const dependsOn = args.dependsOn === undefined ? undefined : [...new Set(args.dependsOn)];
     return this.change((db) => {
@@ -128,7 +129,7 @@ export class TaskBoard {
         }
       }
       if (title !== undefined) db.prepare("UPDATE tasks SET title = ? WHERE number = ?").run(title, task.number);
-      if (args.description !== undefined) db.prepare("UPDATE tasks SET description = ? WHERE number = ?").run(args.description.trim() === "" ? null : args.description, task.number);
+      if (description !== undefined) db.prepare("UPDATE tasks SET description = ? WHERE number = ?").run(description, task.number);
       if (tier !== undefined) db.prepare("UPDATE tasks SET tier = ? WHERE number = ?").run(tier, task.number);
       return `Task #${task.number} was changed, ${this.task(db, task.number)!.status}.`;
     }, args.task);
@@ -138,7 +139,7 @@ export class TaskBoard {
     const { dispatch, outcome, summary } = args;
     if (outcome !== "succeeded" && outcome !== "failed") throw new Refusal("The outcome must be succeeded or failed.");
     if (!summary.trim() || [...summary].length > 2000) throw new Refusal("The summary must be nonempty and at most 2,000 characters.");
-    if (/\p{Surrogate}/u.test(summary)) throw new Refusal("The summary is not well-formed Unicode. Nothing was changed.");
+    checkUnicode(summary, "summary");
     const unknown = () => new Refusal(`Unknown dispatch ${dispatch} in this pool. Nothing was changed.`);
     if (!this.present()) throw unknown();
     const notice = this.change((db) => {
@@ -483,7 +484,17 @@ function timestamp(value: unknown): boolean {
   return Number.isFinite(time) && new Date(time).toISOString().slice(0, 19) === value.slice(0, 19);
 }
 
+function checkUnicode(text: string, field: string): void {
+  if (/\p{Surrogate}/u.test(text)) throw new Refusal(`The ${field} is not well-formed Unicode. Nothing was changed.`);
+}
+
+function checkDescription(text: string): string | null {
+  checkUnicode(text, "description");
+  return text.trim() === "" ? null : text;
+}
+
 function checkTitle(title: string): string {
+  checkUnicode(title, "title");
   const trimmed = title.trim();
   if (trimmed === "") throw new Refusal("The title is empty. Nothing was changed.");
   return trimmed;
@@ -497,7 +508,7 @@ function checkTier(tier: string): Tier {
 function gateText(text: string, field: string): string {
   const trimmed = text.trim();
   if (!trimmed) throw new Refusal(`The gate ${field} is empty. Nothing was changed.`);
-  if (/\p{Surrogate}/u.test(text)) throw new Refusal(`The gate ${field} is not well-formed Unicode. Nothing was changed.`);
+  checkUnicode(text, `gate ${field}`);
   return trimmed;
 }
 

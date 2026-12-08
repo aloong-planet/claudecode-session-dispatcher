@@ -38,6 +38,32 @@ function setUp(dispatcher?: string) {
   return { board, path, directory, refusal, rows, statuses, root };
 }
 
+describe("task title and description text", () => {
+  it.each(["title", "description"])("refuses a malformed %s without changing or creating a board", field => {
+    const { board, path, refusal } = setUp();
+    const invalid = { title: "Changed", description: "Changed description", [field]: "a\ud800b" };
+    const reason = `The ${field} is not well-formed Unicode`;
+    const empty = board.list();
+    expect(refusal(() => board.create(invalid))).toContain(reason);
+    expect(board.list()).toBe(empty);
+    expect(existsSync(path)).toBe(false);
+    board.create({ title: "Original", description: "Original description" });
+    const before = board.list();
+    expect(refusal(() => board.create(invalid))).toContain(reason);
+    expect(board.list()).toBe(before);
+    expect(refusal(() => board.update({ task: 1, ...invalid }))).toContain(reason);
+    expect(board.list()).toBe(before);
+  });
+
+  it("lists supplementary characters in both fields after creation and update", () => {
+    const { board } = setUp();
+    board.create({ title: "A🌱", description: "B𐐀" });
+    expect(board.list()).toBe("#1 A🌱\n  status: ready\n  description: B𐐀");
+    board.update({ task: 1, title: "C𐐀", description: "D🌱" });
+    expect(board.list()).toBe("#1 C𐐀\n  status: ready\n  description: D🌱");
+  });
+});
+
 describe("task_create", () => {
   // task-board::US-001/AC-01
   it("numbers tasks from 1 and makes a task ready unless one of its dependencies is not completed", () => {
