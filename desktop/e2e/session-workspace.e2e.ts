@@ -34,6 +34,7 @@ const SESSIONS: Record<string, SessionScript> = {
   "atlas.dispatcher": { status: "idle", screen: "atlas.dispatcher is waiting for the next task" },
   "atlas.dispatcher-qa": { status: "idle", screen: "atlas.dispatcher-qa is waiting for the next task" },
   "beacon.dispatcher": { status: "idle", screen: "beacon.dispatcher is waiting for the next task" },
+  "beacon.dispatcher-qa": { status: "idle", screen: "beacon.dispatcher-qa is waiting for the next task" },
   "atlas.dispatcher.worker-01": { status: "busy", screen: "worker-01 of dispatcher is running the search regression" },
   "atlas.dispatcher.worker-02": { status: "waiting", screen: "Do you want to make this edit to RELEASE.md?\n> 1. Yes\n  2. No" },
   "atlas.dispatcher-qa.worker-01": { status: "idle", screen: "worker-01 of dispatcher-qa finished the keyboard acceptance" },
@@ -398,7 +399,30 @@ const COLUMN_COUNTS = "return Object.fromEntries([...document.querySelectorAll('
 const COMPLETION = "return document.querySelector('.swboard-progress-text')?.textContent ?? null";
 const MOVING = "return !!document.querySelector('.swboard-flyer, .swboard-energy, .swboard-flash')";
 const SETTLED = "return !document.querySelector('.swboard-flyer, .swboard-energy, .swboard-flash')";
-const SCROLLS = "const board = document.querySelector('.swboard-columns'); return [board.scrollLeft, board.scrollTop, ...[...board.querySelectorAll('.swboard-cards')].map((list) => list.scrollTop)]";
+const FILL_SHARE = "const bar = document.querySelector('.swboard-bar'); return Math.round(100 * bar.querySelector('.swboard-fill').getBoundingClientRect().width / bar.clientWidth)";
+/**
+ * Records in `window.__completions` each completion text the board shows from now on, with whether a card was in flight,
+ * and the fill's share of the bar at that moment; `window.__dots` counts the dots sent, and
+ * `window.__sheen` the brightest the fill's light was.
+ */
+const RECORD_COMPLETIONS = `
+  // A later recording ends this one: its observers and its watch stop counting.
+  const id = (window.__recording = (window.__recording ?? 0) + 1);
+  window.__completions = []; window.__dots = 0; window.__sheen = 0;
+  const text = document.querySelector('.swboard-progress-text');
+  let last = text.textContent;
+  new MutationObserver(() => {
+    if (window.__recording !== id || text.textContent === last) return;
+    last = text.textContent;
+    const bar = document.querySelector('.swboard-bar');
+    window.__completions.push({ text: last, flying: !!document.querySelector('.swboard-flyer'),
+      share: Math.round(100 * bar.querySelector('.swboard-fill').getBoundingClientRect().width / bar.clientWidth) });
+  }).observe(text, { childList: true, subtree: true, characterData: true });
+  new MutationObserver((records) => { if (window.__recording === id) for (const record of records) for (const node of record.addedNodes)
+    if (node.nodeType === 1 && node.matches('.swboard-energy')) window.__dots += 1; }).observe(document.body, { childList: true, subtree: true });
+  const watch = () => { if (window.__recording !== id) return; window.__sheen = Math.max(window.__sheen, Number(getComputedStyle(document.querySelector('.swboard-sheen')).opacity)); requestAnimationFrame(watch); };
+  requestAnimationFrame(watch);`;
+const SCROLLS ="const board = document.querySelector('.swboard-columns'); return [board.scrollLeft, board.scrollTop, ...[...board.querySelectorAll('.swboard-cards')].map((list) => list.scrollTop)]";
 
 describe("the task board while the owner watches it", () => {
   let run: Run;
@@ -463,7 +487,7 @@ describe("the task board while the owner watches it", () => {
 
     expect(await run.driver.waitFor<boolean>("return !!document.querySelector('.swboard-energy')", Boolean)).toBe(true);
     expect(await run.driver.execute<string | null>(COMPLETION)).toBe("1/4 已完成，当前进度 25%");
-    const share = "const bar = document.querySelector('.swboard-bar'); return Math.round(100 * bar.querySelector('.swboard-fill').getBoundingClientRect().width / bar.clientWidth)";
+    const share = FILL_SHARE;
     // Until the dot has been taken in and the fill has grown to its new length.
     expect(await frames(run, "ac-08-energy", `${SETTLED.replace("return ", "return (")}) && (() => { ${share} })() === 50`, 600)).toBeGreaterThan(2);
     expect(await run.driver.waitFor<string | null>(COMPLETION, (text) => text === "2/4 已完成，当前进度 50%")).toBe("2/4 已完成，当前进度 50%");
@@ -478,6 +502,51 @@ describe("the task board while the owner watches it", () => {
     await realPageClock(run);
   });
 
+  // session-workspace::US-005/AC-08: several cards in one read, one of them leaving 已完成.
+  it("sends a dot for each card a read lands in 已完成, and shrinks the fill when a card leaving it lands, with no dot", async () => {
+    const beacon = run.folder("beacon");
+    const board = liveBoard(run, beacon, "beacon.dispatcher-qa");
+    for (const title of ["已核对的清单", "核对最后一次回报", "选择发布方式", "下载依赖", "整理截图"]) board.create({ title });
+    board.setStatus({ task: 1, status: "completed" });
+    const db = new DatabaseSync(board.path);
+    try {
+      db.exec(`BEGIN;
+        UPDATE tasks SET status='awaiting_acceptance' WHERE number IN (2, 3);
+        INSERT INTO dispatches VALUES ('000000000003',2,'worker-01','2026-12-01T09:00:00Z','2026-12-01T09:01:00Z','report'),
+          ('000000000004',3,'worker-02','2026-12-01T09:00:00Z','2026-12-01T09:01:00Z','report');
+        INSERT INTO reports VALUES ('000000000003','succeeded','清单已核对','2026-12-01T09:01:00Z'),
+          ('000000000004','succeeded','发布方式已列出','2026-12-01T09:01:00Z');
+        COMMIT`);
+    } finally {
+      db.close();
+    }
+    await startDispatcher(run, beacon, "dispatcher-qa");
+    await selectBoardRow(run, "beacon / dispatcher-qa");
+    await run.driver.click(BOARD_BUTTON);
+    expect(await run.driver.waitFor<string | null>(COMPLETION, (text) => text === "1/5 已完成，当前进度 20%")).toBe("1/5 已完成，当前进度 20%");
+    await run.driver.execute(RECORD_COMPLETIONS);
+    await slowPageClock(run, 10);
+
+    // While task 4's card flies, the board reads no more: the three changes after it come in one read once it lands.
+    board.setStatus({ task: 4, status: "failed" });
+    expect(await run.driver.waitFor<boolean>("return !!document.querySelector('.swboard-flyer')", Boolean)).toBe(true);
+    board.setStatus({ task: 1, status: "failed" });
+    board.setStatus({ task: 2, status: "completed" });
+    board.setStatus({ task: 3, status: "completed" });
+    await realPageClock(run);
+
+    expect(await run.driver.waitFor<number>(FILL_SHARE, (value) => value === 40)).toBe(40);
+    expect(await run.driver.waitFor<boolean>(SETTLED, Boolean)).toBe(true);
+    const completions = await run.driver.execute<{ text: string; flying: boolean }[]>("return window.__completions");
+    // Nothing changed while the cards flew; the fill shrank as they landed, then grew by each dot that arrived (the
+    // two dots leave together, so they may arrive in one frame).
+    expect(completions.every(({ flying }) => !flying)).toBe(true);
+    expect(completions[0]?.text).toBe("0/5 已完成，当前进度 0%");
+    expect(completions.at(-1)?.text).toBe("2/5 已完成，当前进度 40%");
+    expect(await run.driver.execute<number>("return window.__dots")).toBe(2);
+    expect([await run.driver.execute<string | null>(COLUMN_OF(1)), await run.driver.execute<string | null>(COLUMN_OF(2)), await run.driver.execute<string | null>(COLUMN_OF(3))]).toEqual(["失败", "已完成", "已完成"]);
+  });
+
   // session-workspace::US-005/AC-09
   it("under reduced motion puts every card in its new place at once, with the counts and the completion, and no dot", async () => {
     const atlas = run.folder("atlas");
@@ -487,6 +556,11 @@ describe("the task board while the owner watches it", () => {
     await selectBoardRow(run, "atlas / dispatcher-qa");
     await run.driver.click(BOARD_BUTTON);
     expect(await run.driver.waitFor<string | null>(COMPLETION, (text) => text === "0/3 已完成，当前进度 0%")).toBe("0/3 已完成，当前进度 0%");
+    // A completion with motion first, so that what follows starts from a fill that last grew with its light.
+    board.setStatus({ task: 3, status: "completed" });
+    expect(await run.driver.waitFor<number>(FILL_SHARE, (value) => value === 33)).toBe(33);
+    expect(await run.driver.waitFor<boolean>(SETTLED, Boolean)).toBe(true);
+    await run.driver.execute(RECORD_COMPLETIONS);
     // The page takes the system's reduced-motion setting from this query; the Mac's own setting is left as it is.
     await run.driver.execute(`
       const real = window.matchMedia.bind(window);
@@ -499,11 +573,15 @@ describe("the task board while the owner watches it", () => {
     board.setStatus({ task: 1, status: "completed" });
     board.setStatus({ task: 2, status: "failed" });
 
-    expect(await run.driver.waitFor<string | null>(COMPLETION, (text) => text === "1/3 已完成，当前进度 33%")).toBe("1/3 已完成，当前进度 33%");
-    expect(await run.driver.waitFor<Record<string, string>>(COLUMN_COUNTS, (counts) => counts["失败"] === "1")).toMatchObject({ 待开工: "1", 失败: "1", 已完成: "1" });
+    expect(await run.driver.waitFor<string | null>(COMPLETION, (text) => text === "2/3 已完成，当前进度 66%")).toBe("2/3 已完成，当前进度 66%");
+    expect(await run.driver.waitFor<Record<string, string>>(COLUMN_COUNTS, (counts) => counts["失败"] === "1")).toMatchObject({ 待开工: "0", 失败: "1", 已完成: "2" });
     expect([await run.driver.execute<string | null>(COLUMN_OF(1)), await run.driver.execute<string | null>(COLUMN_OF(2))]).toEqual(["已完成", "失败"]);
     await run.driver.screenshot(join(OUTPUT, "us-005-ac-09-reduced-motion.png"));
     expect(await run.driver.execute<string[]>("return window.__motionSeen")).toEqual([]);
+    // The fill had its new length as the completion changed, and its light never showed.
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(await run.driver.execute<{ text: string; share: number }[]>("return window.__completions")).toEqual([{ text: "2/3 已完成，当前进度 66%", flying: false, share: 67 }]);
+    expect(await run.driver.execute<number>("return window.__sheen")).toBe(0);
   });
 });
 
