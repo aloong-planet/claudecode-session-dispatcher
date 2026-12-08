@@ -187,6 +187,25 @@ describe("board", () => {
 });
 
 describe("decision gates", () => {
+  describe.each([
+    ["putGate", (board: TaskBoard) => board.putGate({ task: 9, question: "Proceed?" })],
+    ["answerGate", (board: TaskBoard) => board.answerGate({ task: 9, answer: "Yes" })],
+  ] as const)("%s on an unknown task", (_name, call) => {
+    it("refuses without creating a missing board file", () => {
+      const { board, path } = setUp();
+      expect(() => call(board)).toThrow("#9 is not on the board");
+      expect(existsSync(path)).toBe(false);
+    });
+
+    it("refuses without changing an existing board", () => {
+      const { board } = setUp();
+      board.create({ title: "Other task" });
+      const before = board.list();
+      expect(() => call(board)).toThrow("#9 is not on the board");
+      expect(board.list()).toBe(before);
+    });
+  });
+
   it.each(["ready", "failed", "pending"])("holds a %s task until its decision", (initial) => {
     const { board } = setUp();
     board.create({ title: "Base" });
