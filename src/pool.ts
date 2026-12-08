@@ -196,6 +196,20 @@ export class Pool {
     });
   }
 
+  dispatch(args: { task: number; slot: string }): Promise<Outcome> {
+    return attempt(() => this.exclusive(() => {
+      checkSlotName(args.slot);
+      const slots = this.roster.read();
+      if (!slots.some(({ name }) => name === args.slot)) throw new Refusal(`"${args.slot}" is not a slot in this pool's roster. Nothing was changed.`);
+      const dispatch = this.board.dispatch(args.task, args.slot);
+      if (this.startedByApp) {
+        try { this.roster.write(slots.map((slot) => slot.name === args.slot ? { ...slot, task: dispatch.taskName } : slot)); }
+        catch (error) { throw new Refusal(`${dispatch.text} The dispatch stands, but its task name could not be recorded: ${messageOf(error)}`); }
+      }
+      return dispatch.text;
+    }));
+  }
+
   compact(args: { name: string; timeoutMinutes?: number }): Promise<Outcome> {
     return attempt(() => this.compactSlot(args.name, args.timeoutMinutes ?? LIMITS.compactDefaultMinutes));
   }
@@ -365,6 +379,7 @@ export class Pool {
       checkSlotName(args.name);
       this.requireSlot(args.name);
       await this.removeSlot(args.name);
+      this.endDispatch(args.name, "release", "The slot was removed from the roster.");
       return `Released "${args.name}": it was removed from the roster. Its session was not touched.`;
     });
   }
@@ -495,6 +510,7 @@ export class Pool {
     }
     await this.typeIntoIdle(name, before, "/clear");
     const typed = `"/clear" was typed into the slot "${name}"`;
+    this.endDispatch(name, "clear", typed);
     const replacedBy = await this.confirmClear(name, before, typed, () => "The command was not typed again.");
     return `${replacedBy} Delivered by typing "/clear", because no hook record shows that the plugin's hooks run in this session.`;
   }
@@ -502,6 +518,7 @@ export class Pool {
   /** Leaves a clear order for the mod in the idle session `before`, and waits for the session ID to change. */
   private async clearByOrder(name: string, before: LiveSession, sessionId: string): Promise<string> {
     await this.exclusive(() => this.deps.wake.writeClearOrder(sessionId, this.deps.clock.now()));
+    this.endDispatch(name, "clear", "The clear order was written.");
     let removal: string | undefined;
     const removeOrder = () =>
       (removal ??= ((): string => {
@@ -601,6 +618,7 @@ export class Pool {
     }
     if (resolved.state === "gone") {
       if (!keepSlot) await this.removeSlot(name);
+      this.endDispatch(name, keepSlot ? "recycle" : "close", keepSlot ? "The close step found no live session." : "The slot was removed from the roster.");
       return `No live session answered to "${name}"${keepSlot ? "." : "; it was removed from the roster."}`;
     }
     const session = resolved.session;
@@ -625,6 +643,7 @@ export class Pool {
       await this.deps.clock.sleep(LIMITS.pollMs);
     }
     const ended = `Closed "${name}": its session (pid ${session.pid}) ended.`;
+    this.endDispatch(name, keepSlot ? "recycle" : "close", ended);
     // recycle: until a new session is recorded for the slot, the roster says which conversation was ended, so that
     // `restore` does not resume it (docs/specs/claude-session-pool.md, "Roster file").
     if (keepSlot && session.sessionId !== undefined) {
@@ -700,6 +719,11 @@ export class Pool {
     if (session.pid === this.deps.dispatcherPid) {
       throw new Refusal(`The slot "${name}" is answered by the dispatcher session itself; ${consequence}.`);
     }
+  }
+
+  private endDispatch(name: string, reason: "release" | "recycle" | "clear" | "close", step: string): void {
+    try { this.board.endSlotDispatch(name, reason); }
+    catch (error) { throw new Refusal(`${step} Its dispatch could not be ended: ${messageOf(error)}`); }
   }
 
   private requireSlot(name: string): Slot {

@@ -4,7 +4,7 @@
  * reach the operation and that its outcome comes back; the rules themselves are covered in
  * `claude-session-pool.test.ts` and `claude-session-pool-compact-self.test.ts`.
  */
-import { mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -16,6 +16,7 @@ import { createServer } from "../src/mcp.ts";
 import { Pool } from "../src/pool.ts";
 import { RosterStore } from "../src/roster.ts";
 import { SelfCompaction } from "../src/self-compaction.ts";
+import { taskReporter } from "../src/task-reporter.ts";
 import { WakeState } from "../src/wake.ts";
 import { FakeMac } from "./support/fake-mac.ts";
 import { modSetup } from "./support/mod-engine.ts";
@@ -57,7 +58,7 @@ async function connect({ dispatcher, app }: { dispatcher: boolean; app?: string 
   const appPool = app === undefined ? undefined : { sessionName: app, workerArguments: () => [] };
   const pool = dispatcher ? new Pool({ directory, dispatcherPid: ATTACHED_PID, rosterRoot: join(home, "rosters"), wake, ...adapters, app: appPool }) : undefined;
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-  await createServer({ selfCompaction, pool }).connect(serverSide);
+  await createServer({ selfCompaction, pool, report: taskReporter(join(home, "rosters"), mac.lister, ATTACHED_PID) }).connect(serverSide);
   const client = new Client({ name: "test", version: "0" });
   await client.connect(clientSide);
   const call = async (name: string, args: Record<string, unknown> = {}) => {
@@ -67,7 +68,17 @@ async function connect({ dispatcher, app }: { dispatcher: boolean; app?: string 
   };
   const toolNames = async () => (await client.listTools()).tools.map((tool) => tool.name).sort();
   const tools = async () => (await client.listTools()).tools;
-  return { mac, call, directory, home, attached, toolNames, tools, instructions: client.getInstructions() };
+  const worker = async (pid: number) => {
+    const [calling, serving] = InMemoryTransport.createLinkedPair();
+    await createServer({ selfCompaction, report: taskReporter(join(home, "rosters"), mac.lister, pid) }).connect(serving);
+    const client = new Client({ name: "worker", version: "0" });
+    await client.connect(calling);
+    return async (dispatch: string, outcome: string, summary: string) => {
+      const result = await client.callTool({ name: "task_report", arguments: { dispatch, outcome, summary } });
+      return { error: result.isError === true, text: (result.content as { text: string }[])[0]?.text };
+    };
+  };
+  return { mac, call, worker, directory, home, attached, toolNames, tools, instructions: client.getInstructions() };
 }
 
 describe("the MCP server", () => {
@@ -76,8 +87,9 @@ describe("the MCP server", () => {
     const { toolNames, instructions } = await connect({ dispatcher: true });
     expect(instructions).toContain("mcp__plugin_cc-session-pool_pool__status");
     expect(instructions).toMatch(/report that pool status is unavailable/i);
+    expect(instructions).toMatch(/keep the run's tasks on the board.*task_dispatch.*pass its returned text.*message.*merged under the authorization rules.*accept it with task_status.*gate only with the owner's decision or under the owner's authorization/is);
 
-    expect(await toolNames()).toEqual(["adopt", "board", "clear", "close", "compact", "compact_self", "init", "open", "recycle", "release", "restore", "status", "task_create", "task_status", "task_update"]);
+    expect(await toolNames()).toEqual(["adopt", "board", "clear", "close", "compact", "compact_self", "init", "open", "recycle", "release", "restore", "status", "task_create", "task_dispatch", "task_status", "task_update"]);
   });
 
   // claude-session-pool::REQ-008/AC-01 to AC-04.
@@ -96,7 +108,7 @@ describe("the MCP server", () => {
   it("offers a dispatcher session the desktop app started assign in place of adopt", async () => {
     const { toolNames } = await connect({ dispatcher: true, app: "atlas.d1" });
 
-    expect(await toolNames()).toEqual(["assign", "board", "clear", "close", "compact", "compact_self", "init", "open", "recycle", "release", "restore", "status", "task_create", "task_status", "task_update"]);
+    expect(await toolNames()).toEqual(["assign", "board", "clear", "close", "compact", "compact_self", "init", "open", "recycle", "release", "restore", "status", "task_create", "task_dispatch", "task_status", "task_update"]);
   });
 
   // claude-session-pool::REQ-010/AC-04
@@ -138,7 +150,7 @@ describe("the MCP server", () => {
       placements.push({ name: tool.name, declaredDeferred, isDeferred: answer.isDeferred, breakPromptCache: answer.breakPromptCache === true });
     }
 
-    expect(placements.length).toBe(15);
+    expect(placements.length).toBe(16);
     expect(placements).toEqual(
       placements.map(({ name }) =>
         name === "compact_self"
@@ -182,6 +194,92 @@ describe("the MCP server", () => {
     expect(listed.text).toBe("#1 base\n  status: completed\n  description: foundation\n\n#2 renamed\n  status: ready\n  tier: core\n  depends on: #1\n  description: why");
   });
 
+  it.each([
+    ["clear", false], ["clear", true], ["close", false], ["close", true], ["recycle", false], ["recycle", true], ["release", false],
+  ] as const)("%s ends the dispatch after its step (later failure: %s)", async (operation, lateFailure) => {
+    const { call, mac } = await connect();
+    await call("open", { name: "a" });
+    await call("task_create", { title: "Ship" });
+    expect((await call("task_dispatch", { task: 1, slot: "a" })).isError).toBe(false);
+    if (lateFailure && operation === "clear") mac.modWatches = undefined;
+    if (lateFailure && operation === "recycle") mac.openFailure = "no window";
+    if (lateFailure && operation === "close") mac.closeFailure = "window refused";
+    const result = await call(operation, { name: "a" });
+    expect(result.isError).toBe(lateFailure);
+    expect((await call("board")).text).toBe("#1 Ship\n  status: ready");
+  });
+
+  it("lets the restored session settle an adopted slot's dispatch even when its notice cannot be written", async () => {
+    const { call, mac, worker, home, directory } = await connect();
+    const initial = mac.addSession({ cwd: directory, name: "a" });
+    expect((await call("adopt", { name: "a" })).isError).toBe(false);
+    await call("task_create", { title: "Resume" });
+    const id = (await call("task_dispatch", { task: 1, slot: "a" })).text.match(/Dispatch ([a-f0-9]{12})/)![1]!;
+    mac.appendTurnRecord(initial.sessionId!);
+    mac.endSession(initial.pid!);
+    writeLookRecord(join(home, "rosters"), directory, { version: 1, directory, slots: [{ name: "a", sessionId: initial.sessionId!, state: "idle", worked: true, seenAt: "2026-12-01T00:00:00.000Z" }] });
+    expect((await call("board")).text).toContain("slot: a");
+    expect((await call("restore", { names: ["a"] })).isError).toBe(false);
+    const resumed = mac.session("a");
+    expect(resumed.sessionId).toBe(initial.sessionId);
+    const parent = join(home, "rosters", "pool-boards");
+    const key = readdirSync(parent).find(file => file.endsWith(".sqlite"))!.replace(/\.sqlite$/, "");
+    writeFileSync(join(parent, `${key}.notices`), "not a directory");
+    expect(await (await worker(resumed.pid!))(id, "succeeded", "ready to merge")).toMatchObject({ error: false, text: expect.stringContaining("dispatcher session will not be told") as unknown });
+    expect((await call("board")).text).toContain("status: awaiting_acceptance");
+  });
+
+  it.each([undefined, "not-a-uuid"])("settles work and writes a notice with an explicit null when the listed ID is %s", async listedId => {
+    const { mac, home, call, worker } = await connect();
+    await call("open", { name: "a" });
+    await call("task_create", { title: "Ship" });
+    const dispatch = (await call("task_dispatch", { task: 1, slot: "a" })).text.match(/Dispatch ([a-f0-9]{12})/)![1]!;
+    const session = mac.session("a");
+    // SessionStart has already recorded an ID for this process. The notice must not borrow it.
+    session.sessionId = listedId;
+    expect(await (await worker(session.pid!))(dispatch, "succeeded", "finished")).toEqual({ error: false, text: "Task #1: report accepted (succeeded)." });
+    expect((await call("board")).text).toContain("status: awaiting_acceptance");
+    const parent = join(home, "rosters", "pool-boards");
+    const notices = readdirSync(parent).find(file => file.endsWith(".notices"))!;
+    expect(JSON.parse(readFileSync(join(parent, notices, `${dispatch}.json`), "utf8"))).toHaveProperty("sessionId", null);
+  });
+
+  it.each([undefined, "atlas.d1"])('accepts reports only from the dispatched slot, including after redispatch (dispatcher %s)', async (app) => {
+    const { call, worker, mac, home, directory } = await connect({ dispatcher: true, app });
+    await call("task_create", { title: "Ship" });
+    expect(await call("task_dispatch", { task: 1, slot: "a" })).toMatchObject({ isError: true, text: expect.stringContaining("not a slot") as unknown });
+    for (const name of ["a", "b"]) expect((await call("open", { name })).isError).toBe(false);
+    const entries = await mac.lister.list();
+    const entry = (slot: string) => entries.find(e => e.name === (app ? `${app}.${slot}` : slot))!;
+    const report = await worker(entry("a").pid!);
+    const other = await worker(entry("b").pid!);
+    for (const outcome of ["succeeded", "failed", "succeeded"]) {
+      const sent = await call("task_dispatch", { task: 1, slot: "a" });
+      expect(sent.isError).toBe(false);
+      expect(mac.typed).toEqual([]);
+      const id = sent.text.match(/Dispatch ([a-f0-9]{12})/)![1]!;
+      if (app) expect(new RosterStore(join(home, "rosters"), directory, app).read().find(s => s.name === "a")?.task).toBe("#1 Ship");
+      const before = await call("board");
+      for (const [result, reason] of [
+        [await other(id, outcome, "wrong worker"), /does not hold/],
+        [await report("missing", outcome, "wrong id"), /unknown dispatch/i],
+        [await report(id, "done", "finished"), /outcome/],
+        [await report(id, outcome, " "), /nonempty/],
+        [await report(id, outcome, "x".repeat(2001)), /2,000/],
+      ] as const) { expect(result.error).toBe(true); expect(result.text).toMatch(reason); }
+      expect(await call("board")).toEqual(before);
+      const summary = "🚀".repeat(2000);
+      expect((await report(id, outcome, summary)).error).toBe(false);
+      expect((await report(id, outcome, "duplicate")).text).toMatch(/has ended/);
+      const listed = (await call("board")).text;
+      expect(listed).toContain(`status: ${outcome === "succeeded" ? "awaiting_acceptance" : "failed"}`);
+      expect(listed).toContain(`latest report: ${outcome} from a at `);
+      const parent = join(home, "rosters", app ? "group-boards" : "pool-boards");
+      const notices = readdirSync(parent).find(file => file.endsWith(".notices"))!;
+      expect(JSON.parse(readFileSync(join(parent, notices, `${id}.json`), "utf8"))).toEqual({ version: 1, task: 1, title: "Ship", slot: "a", sessionId: entry("a").sessionId, outcome, summary, reportedAt: expect.stringMatching(/Z$/) as unknown });
+    }
+  });
+
   it("keeps the board of a dispatcher session the desktop app started apart, under group-boards", async () => {
     const { call, home } = await connect({ dispatcher: true, app: "atlas.d1" });
 
@@ -190,8 +288,10 @@ describe("the MCP server", () => {
     expect(readdirSync(join(home, "rosters", "group-boards")).filter((file) => file.endsWith(".sqlite"))).toHaveLength(1);
   });
 
-  it("offers any other session compact_self alone, and answers a call to a pool tool with an error", async () => {
-    const { mac, call, directory, toolNames, instructions } = await connect({ dispatcher: false });
+  it("offers any other session compact_self and task_report, and answers a call to a pool tool with an error", async () => {
+    const { mac, call, directory, toolNames, tools, instructions } = await connect({ dispatcher: false });
+    expect((await tools()).find(tool => tool.name === "task_report")?.description).toMatch(/failed only when you could not finish.*finished work whose checks found problems as succeeded.*problems in the summary/is);
+    expect((await call("task_report", { dispatch: "123456789abc", outcome: "failed", summary: "not mine" })).isError).toBe(true);
     mac.addSession({ name: "w1", cwd: directory });
 
     const names = await toolNames();
@@ -200,9 +300,9 @@ describe("the MCP server", () => {
     const closed = await call("close", { name: "w1", force: true });
     const restored = await call("restore", { names: ["w1"] });
 
-    expect(names).toEqual(["compact_self"]);
+    expect(names).toEqual(["compact_self", "task_report"]);
     // claude-session-pool::REQ-008/AC-05
-    expect(instructions).toMatch(/^Offers one tool, compact_self/);
+    expect(instructions).toMatch(/^Offers task_report.*compact_self/);
     expect(instructions).not.toMatch(/Define the goal|Dispatch the implementation|Handle exceptions|Accept the result/);
     expect(status.isError).toBe(true);
     expect(status.text).toContain("Tool status not found");

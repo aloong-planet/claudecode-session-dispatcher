@@ -1,10 +1,12 @@
 // A pool's task board (docs/specs/task-board.md): a SQLite database that the plugin's servers change, each change in one
 // transaction (task-board::CON-001, ADR-0012). Every operation opens the file, acts and closes it, so that no state is
 // kept between two calls and every process sees what the others committed.
+import { randomBytes } from "node:crypto";
 import { linkSync, lstatSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { SLOT_NAME, groupKey, poolKey } from "../plugin/hooks/pool-rule.ts";
+import { writeJsonFile } from "./json-file.ts";
 import { Refusal } from "./validate.ts";
 
 /** The board's file for a pool: under `pool-boards` for a dispatcher session the start-up command started, else under `group-boards` (task-board, "Board file"). */
@@ -128,6 +130,57 @@ export class TaskBoard {
     }, args.task);
   }
 
+  report(args: { dispatch: string; outcome: string; summary: string }, slot: string, sessionId: string | null): string {
+    const { dispatch, outcome, summary } = args;
+    if (outcome !== "succeeded" && outcome !== "failed") throw new Refusal("The outcome must be succeeded or failed.");
+    if (!summary.trim() || [...summary].length > 2000) throw new Refusal("The summary must be nonempty and at most 2,000 characters.");
+    const unknown = () => new Refusal(`Unknown dispatch ${dispatch} in this pool. Nothing was changed.`);
+    if (!this.present()) throw unknown();
+    const notice = this.change((db) => {
+      const row = db.prepare("SELECT d.task, d.slot, d.ended_at, t.title FROM dispatches d JOIN tasks t ON t.number = d.task WHERE d.id = ?").get(dispatch);
+      if (!row) throw unknown();
+      if (row.ended_at !== null) throw new Refusal(`Dispatch ${dispatch} has ended. Nothing was changed.`);
+      if (row.slot !== slot) throw new Refusal(`This session does not hold the dispatched slot ${String(row.slot)}. Nothing was changed.`);
+      const reportedAt = new Date().toISOString();
+      db.prepare("UPDATE dispatches SET ended_at = ?, ended_by = 'report' WHERE id = ?").run(reportedAt, dispatch);
+      db.prepare("INSERT INTO reports (dispatch, outcome, summary, reported_at) VALUES (?, ?, ?, ?)").run(dispatch, outcome, summary, reportedAt);
+      db.prepare("UPDATE tasks SET status = ? WHERE number = ?").run(outcome === "succeeded" ? "awaiting_acceptance" : "failed", row.task!);
+      return { version: 1, task: row.task, title: row.title, slot, sessionId, outcome, summary, reportedAt };
+    });
+    const result = `Task #${String(notice.task)}: report accepted (${outcome}).`;
+    try { writeJsonFile(join(this.path.replace(/\.sqlite$/, ".notices"), `${dispatch}.json`), notice); }
+    catch { return `${result} The notice could not be written; the dispatcher session will not be told of it.`; }
+    return result;
+  }
+
+  endSlotDispatch(slot: string, reason: "clear" | "close" | "release" | "recycle"): void {
+    if (!this.present()) return;
+    this.change((db) => {
+      const active = db.prepare("SELECT task FROM dispatches WHERE slot = ? AND ended_at IS NULL").get(slot);
+      if (!active) return;
+      const task = this.task(db, Number(active.task))!;
+      db.prepare("UPDATE dispatches SET ended_at = ?, ended_by = ? WHERE task = ? AND ended_at IS NULL").run(new Date().toISOString(), reason, task.number);
+      db.prepare("UPDATE tasks SET status = ? WHERE number = ?").run(this.allCompleted(db, task.dependsOn) ? "ready" : "pending", task.number);
+    });
+  }
+
+  dispatch(number: number, slot: string): { id: string; taskName: string; text: string } {
+    return this.change((db) => {
+      const task = this.task(db, number);
+      if (!task) throw notOnTheBoard(number);
+      const held = db.prepare("SELECT task FROM dispatches WHERE slot = ? AND ended_at IS NULL").get(slot);
+      if (held) throw new Refusal(`Slot ${slot} already holds task #${String(held.task)}. Nothing was changed.`);
+      if (db.prepare("SELECT 1 FROM gates WHERE task = ? AND answer IS NULL").get(number)) throw new Refusal(`Task #${number} has an unanswered gate. Nothing was changed.`);
+      if (!this.allCompleted(db, task.dependsOn)) throw new Refusal(`Task #${number} has an uncompleted dependency. Nothing was changed.`);
+      if (!["ready", "awaiting_acceptance", "failed"].includes(task.status)) throw new Refusal(`Task #${number} is ${task.status}; dispatch requires ready, awaiting_acceptance or failed. Nothing was changed.`);
+      const id = randomBytes(6).toString("hex");
+      db.prepare("INSERT INTO dispatches (id, task, slot, dispatched_at) VALUES (?, ?, ?, ?)").run(id, number, slot, new Date().toISOString());
+      db.prepare("UPDATE tasks SET status = 'dispatched' WHERE number = ?").run(number);
+      const taskName = `#${number} ${task.title}`;
+      return { id, taskName, text: `Dispatch ${id}. Pass this text to ${slot}: ${taskName}. End the task with task_report naming dispatch ${id}.` };
+    }, number);
+  }
+
   /** task-board::US-004/AC-01 to AC-03. */
   setStatus(args: { task: number; status: string }): string {
     const requested = args.status;
@@ -138,6 +191,7 @@ export class TaskBoard {
       const task = this.task(db, args.task);
       if (task === undefined) throw notOnTheBoard(args.task);
       const status: Status = requested === "ready" ? (this.allCompleted(db, task.dependsOn) ? "ready" : "pending") : requested;
+      if (task.status === "dispatched") db.prepare("UPDATE dispatches SET ended_at = ?, ended_by = 'status' WHERE task = ? AND ended_at IS NULL").run(new Date().toISOString(), task.number);
       db.prepare("UPDATE tasks SET status = ? WHERE number = ?").run(status, task.number);
       const dependents = this.tasks(db).filter((other) => other.dependsOn.includes(task.number));
       const moved: string[] = [];
@@ -161,7 +215,13 @@ export class TaskBoard {
     return this.read((db) => {
       const tasks = db === undefined ? [] : this.tasks(db);
       if (tasks.length === 0) return "The board has no tasks.";
-      return tasks.map(describeTask).join("\n\n");
+      const active = db!.prepare("SELECT slot FROM dispatches WHERE task = ? AND ended_at IS NULL");
+      const latest = db!.prepare("SELECT slot, outcome, summary, reported_at FROM dispatches d JOIN reports r ON r.dispatch = d.id WHERE d.task = ? ORDER BY r.rowid DESC LIMIT 1");
+      return tasks.map((task) => {
+        const dispatch = active.get(task.number);
+        const report = latest.get(task.number);
+        return describeTask(task) + (dispatch ? `\n  slot: ${String(dispatch.slot)}` : "") + (report ? `\n  latest report: ${String(report.outcome)} from ${String(report.slot)} at ${String(report.reported_at)}: ${String(report.summary)}` : "");
+      }).join("\n\n");
     });
   }
 
@@ -271,6 +331,10 @@ export class TaskBoard {
     for (const row of db.prepare("SELECT outcome,summary,reported_at,ended_by FROM reports LEFT JOIN dispatches ON dispatches.id = reports.dispatch").iterate()) {
       if (row.ended_by !== "report" || !(row.outcome === "succeeded" || row.outcome === "failed") || typeof row.summary !== "string" || !row.summary.trim() || [...row.summary].length > 2000 || !timestamp(row.reported_at)) throw this.unusable("a report is not in the expected form");
     }
+    if (db.prepare(`SELECT number FROM tasks WHERE (status = 'dispatched') !=
+      (number IN (SELECT task FROM dispatches WHERE ended_at IS NULL))`).get()) throw this.unusable("a task's status and its dispatch in force disagree");
+    if (db.prepare(`SELECT number FROM tasks WHERE status = 'awaiting_acceptance' AND number NOT IN
+      (SELECT d.task FROM reports r JOIN dispatches d ON d.id = r.dispatch)`).get()) throw this.unusable("a task awaiting acceptance has no report");
     for (const row of db.prepare("SELECT id,task,question,options,put_at,answer,answered_at FROM gates").iterate()) {
       if (typeof row.task !== "number" || !taskNumbers.has(row.task)) throw this.unusable("a gate references a missing task");
       const options: unknown = row.options === null ? null : JSON.parse(String(row.options));

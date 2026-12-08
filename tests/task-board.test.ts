@@ -1,14 +1,12 @@
 /**
  * The task board's rules (docs/specs/task-board.md) on a real SQLite file in a temporary directory: the board's own
- * Coverage gap: once task_dispatch is available, reopen a prerequisite of a genuinely dispatched task and verify
- * its dispatch remains in force. Status alone is not evidence of an active dispatch.
  * Tests exercise its operations, the file and the lock. That the tools reach them is covered in `mcp.test.ts`.
  */
 import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { LOCK_WAIT_MS, TaskBoard, boardPath } from "../src/board.ts";
 import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
 
@@ -101,6 +99,52 @@ describe("task_create", () => {
 
     expect(app).toMatch(/\/group-boards\/[0-9a-f]{16}\.sqlite$/);
     expect(startUp).toMatch(/\/pool-boards\/[0-9a-f]{16}\.sqlite$/);
+  });
+});
+
+describe("dispatches", () => {
+  it("refuses stale IDs after manual settlement and redispatch to the same slot, and lists the last report written even if the clock moves backwards", ({ onTestFinished }) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const { board } = setUp();
+    board.create({ title: "Review" });
+    const first = board.dispatch(1, "worker");
+    board.setStatus({ task: 1, status: "failed" });
+    const second = board.dispatch(1, "worker");
+    const report = (dispatch: string, summary: string) => board.report({ dispatch, outcome: "succeeded", summary }, "worker", "01234567-0123-4123-8123-0123456789ab");
+    expect(() => report(first.id, "stale")).toThrow(/has ended/);
+    vi.setSystemTime(new Date("2026-12-08T10:00:00Z"));
+    report(second.id, "first result");
+    const third = board.dispatch(1, "worker");
+    const before = board.list();
+    expect(before).toContain("slot: worker");
+    expect(before).toContain("2026-12-08T10:00:00.000Z: first result");
+    expect(() => report(second.id, "duplicate")).toThrow(/has ended/);
+    expect(board.list()).toBe(before);
+    vi.setSystemTime(new Date("2026-12-08T09:00:00Z"));
+    report(third.id, "second result");
+    expect(board.list()).toContain("2026-12-08T09:00:00.000Z: second result");
+    expect(board.list()).not.toContain("first result");
+    board.setStatus({ task: 1, status: "completed" });
+    expect(() => board.dispatch(1, "worker")).toThrow(/is completed/);
+  });
+
+  it("keeps the dependent's slot when a prerequisite reopens, until the dispatcher settles the task", () => {
+    const { board } = setUp();
+    board.create({ title: "base" });
+    board.create({ title: "follow-up", dependsOn: [1] });
+    board.setStatus({ task: 1, status: "completed" });
+    const dispatch = board.dispatch(2, "worker");
+    expect(dispatch.id).toMatch(/^[0-9a-f]{12}$/);
+    expect(dispatch.text).toContain(`#2 follow-up`);
+    expect(dispatch.text).toContain(`task_report naming dispatch ${dispatch.id}`);
+    board.setStatus({ task: 1, status: "ready" });
+    expect(board.list()).toMatch(/#2 follow-up\n {2}status: dispatched[\s\S]*slot: worker/);
+    expect(() => board.dispatch(1, "worker")).toThrow(/already holds task #2/);
+    board.setStatus({ task: 2, status: "ready" });
+    expect(board.list()).not.toContain("slot: worker");
+    expect(() => board.dispatch(2, "worker")).toThrow(/uncompleted dependency/);
+    expect(board.dispatch(1, "worker").taskName).toBe("#1 base");
   });
 });
 
@@ -294,6 +338,9 @@ describe("the board file", () => {
       ["lacks the gate’s task column", "ALTER TABLE gates DROP COLUMN task"],
       ["stores JSON null instead of an absent option list", "INSERT INTO gates VALUES (1,1,'Choose','null','2026-12-07T01:02:03Z',NULL,NULL)"],
       ["has a report on a still-active dispatch", "INSERT INTO dispatches VALUES ('012345abcdef',1,'w1','2026-12-07T01:02:03Z',NULL,NULL); INSERT INTO reports VALUES ('012345abcdef','failed','summary','2026-12-07T02:00:00Z')"],
+      ["has a dispatched task without an active dispatch", "UPDATE tasks SET status='dispatched'"],
+      ["has an active dispatch on a ready task", "INSERT INTO dispatches VALUES ('012345abcdef',1,'w1','2026-12-07T01:02:03Z',NULL,NULL)"],
+      ["awaits acceptance without a report", "UPDATE tasks SET status='awaiting_acceptance'"],
       ["has a skipped next number", "UPDATE board SET next_number=8"],
       ["has an invalid creation timestamp", "UPDATE tasks SET created_at='yesterday'"],
       ["has a nonexistent calendar date", "UPDATE tasks SET created_at='2026-02-30T00:00:00Z'"],
@@ -346,6 +393,8 @@ describe("the board file", () => {
       refusal(() => board.create({ title: "y" })),
       refusal(() => board.update({ task: 1, title: "y" })),
       refusal(() => board.setStatus({ task: 1, status: "completed" })),
+      refusal(() => board.dispatch(1, "worker")),
+      refusal(() => board.report({ dispatch: "012345abcdef", outcome: "failed", summary: "unfinished" }, "worker", null)),
       refusal(() => board.list()),
     ];
 

@@ -138,6 +138,7 @@ const DEFINITIONS: Record<string, [names: string[], required: string[]]> = {
   restore: [["model", "names", "permissionMode"], []],
   status: [[], []],
   task_create: [["dependsOn", "description", "tier", "title"], ["title"]],
+  task_dispatch: [["slot", "task"], ["slot", "task"]],
   task_status: [["status", "task"], ["status", "task"]],
   task_update: [["dependsOn", "description", "task", "tier", "title"], ["task"]],
 };

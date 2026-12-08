@@ -5,7 +5,7 @@
 - **Every session gets the tool `compact_self`.** A session uses it to compact its own conversation, and is woken afterwards so that it carries on, without anyone typing `/compact` or telling it to go on.
 - **Every session in which the plugin's mod runs gets the tool `context_usage`.** A session uses it to learn the size of its own context, as Claude Code's status line has it. Where Claude Code refuses the mod's tool, as it does in a session started with `--tools ""`, the session goes without it, and the reason is in Claude Code's debug log (`claude --debug`).
 - **Every interactive session in which the plugin's mod runs is told of a stuck subagent.** Once a minute the mod looks at the session's subagents, without a model request. When neither the transcript nor the token count of one has changed for 11 minutes, the mod starts a turn in the session with a report that names it. It ends no subagent, and a report waits while a turn of the session is running.
-- **A dispatcher session gets fourteen more tools.** Ten manage a pool of worker sessions that run in Terminal windows, or, for a dispatcher session the desktop app started, in the app's tmux server. It can open them, reset or compact their conversations, read their state, close or replace them, and bring back the unfinished conversations of those whose sessions have ended. The other four keep the run's tasks on the pool's [task board](#task-board). Once a minute the plugin's mod in the dispatcher session also looks at every slot, without a model request, and starts a turn there with a report when one stops, stalls, waits on a prompt or disappears. It acts on no worker session, and a report waits while a turn of the dispatcher session is running.
+- **A dispatcher session gets pool and task board tools.** Ten manage a pool of worker sessions that run in Terminal windows, or, for a dispatcher session the desktop app started, in the app's tmux server. It can open them, reset or compact their conversations, read their state, close or replace them, and bring back the unfinished conversations of those whose sessions have ended. The task board tools keep the run's tasks on the pool's [task board](#task-board) and dispatch work. A worker uses `task_report` to settle its dispatch. Once a minute the plugin's mod in the dispatcher session also looks at every slot, without a model request, and starts a turn there with a report when one stops, stalls, waits on a prompt or disappears. It acts on no worker session, and a report waits while a turn of the dispatcher session is running.
 
 What the plugin does, in full, is in the specs, listed in [docs/specs/README.md](docs/specs/README.md).
 
@@ -50,7 +50,7 @@ claude --resume <session-id>   # a session by ID or name; without a value, a pic
 claude --continue              # the most recent session in the current directory
 ```
 
-- **An ordinary session.** A resumed session, or one started by plain `claude`, gets from the plugin's server only `compact_self`, and `context_usage` from the plugin's mod where the mod runs and Claude Code accepts its tool (see [Tools](#tools)). The session compacts itself with `compact_self` at the points its instructions name: see [When a session compacts](#when-a-session-compacts), which also tells this apart from Claude Code's own automatic compaction.
+- **An ordinary session.** A resumed session, or one started by plain `claude`, gets from the plugin's server `compact_self` and `task_report`, and `context_usage` from the plugin's mod where the mod runs and Claude Code accepts its tool (see [Tools](#tools)). The session compacts itself with `compact_self` at the points its instructions name: see [When a session compacts](#when-a-session-compacts), which also tells this apart from Claude Code's own automatic compaction.
 - **A dispatcher session.** A session started through the start-up command is a dispatcher session and gets the tools in [Tools](#tools) that the table offers to it, `context_usage` with the same exception. Use them as needed; see [Start a dispatcher session](#start-a-dispatcher-session).
 
 ## Start a dispatcher session
@@ -59,7 +59,7 @@ In the directory the pool should work in, run the clone's start-up command, for 
 
 - **Name.** A new session that is given no name gets `<directory name>-dispatcher`. The same name is kept when you resume it, so worker sessions keep reporting to a name that still answers. Pass `-n <name>` to choose another.
 - **The plugin.** When the plugin is installed and enabled in that directory from this clone, the session gets it from the installation. Otherwise the command loads it for that session alone with `--plugin-dir`, so a dispatcher session works without the installation too.
-- **What makes a dispatcher session.** Only a session started through this command, or one the desktop app starts as a dispatcher, is a dispatcher session. Any other session, a worker session included, gets only `compact_self`, and `context_usage` where the plugin's mod runs and Claude Code accepts its tool.
+- **What makes a dispatcher session.** Only a session started through this command, or one the desktop app starts as a dispatcher, is a dispatcher session. Any other session, a worker session included, gets `compact_self` and `task_report`, and `context_usage` where the plugin's mod runs and Claude Code accepts its tool.
 
 ## Tools
 
@@ -81,6 +81,8 @@ A dispatcher session the desktop app started opens its worker sessions in the ap
 | `release` | the dispatcher session | Takes a slot off the roster and leaves its session alone. |
 | `restore` | the dispatcher session | After worker sessions have ended, as when the Mac restarts, resumes in a new Terminal window under each slot's name the conversation the plugin's mod last saw for it, when that conversation had work in it. Sends the resumed session nothing. |
 | `task_create`, `task_update` | the dispatcher session | Put a task on the pool's [task board](#task-board) with a title and optional description, dependencies and risk tier (`light`, `standard` or `core`), or change one. A new task is `pending` while any dependency is unfinished, and `ready` otherwise. Editing dependencies recalculates a `pending` or `ready` task’s status and preserves any other status. |
+| `task_dispatch` | the dispatcher session | Hand a task to a registered slot. Pass the returned text, including the dispatch ID, in the message to the worker. The tool does not send it. |
+| `task_report` | any non-dispatcher session | Settle the current dispatch of the session’s slot. Report finished work as `succeeded`, including check findings in the summary; use `failed` when the work could not be finished. Successful work awaits acceptance. |
 | `task_status` | the dispatcher session | Sets a task to `completed`, `failed` or `ready` by hand. Completing a task makes the `pending` tasks that depend on it and have all their dependencies `completed` `ready`; setting a `completed` task to anything else sends its `ready` dependents back to `pending`. |
 | `board` | the dispatcher session | Lists every task on the pool's task board in number order. |
 

@@ -48,7 +48,7 @@ import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/tempo
 
 afterEach(cleanUpTemporaryDirectories);
 
-const POOL_TOOLS = ["adopt", "board", "clear", "close", "compact", "init", "open", "recycle", "release", "restore", "status", "task_create", "task_status", "task_update"];
+const POOL_TOOLS = ["adopt", "board", "clear", "close", "compact", "init", "open", "recycle", "release", "restore", "status", "task_create", "task_dispatch", "task_status", "task_update"];
 
 describe("the plugin", () => {
   it("offers the Terminal worker permission switch as a boolean that is off by default", () => {
@@ -156,8 +156,8 @@ describe("the server, as the plugin declares it", { timeout: 20_000 }, () => {
 
   it.each([
     { how: "by the start-up command", mark: startedByStartupCommand, tools: [...POOL_TOOLS, "compact_self"].sort() },
-    { how: "by anything else", mark: {}, tools: ["compact_self"] },
-    { how: "from inside a session that the start-up command started", mark: { [MARK]: String(process.ppid) }, tools: ["compact_self"] },
+    { how: "by anything else", mark: {}, tools: ["compact_self", "task_report"] },
+    { how: "from inside a session that the start-up command started", mark: { [MARK]: String(process.ppid) }, tools: ["compact_self", "task_report"] },
     {
       how: "by the desktop app",
       mark: { ...startedByStartupCommand, ...appVariables("/usr/bin/false") },
