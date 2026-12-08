@@ -113,6 +113,7 @@ Applies to: every task board. Only the plugin's servers write it, through Node's
 
 ## Failure modes and boundaries
 
+- **A conversation that declared `task_report` resumes as a dispatcher session**: its model requests keep the definition, but the server does not offer the tool; a call is refused and changes no board (measured on Claude Code 2.1.327; its mod API documents that the declaration lasts until compaction, not measured).
 - **Two writers change the board at the same moment** (two task reports, or a report and a call of the dispatcher session): one change waits for the other's transaction; both are applied, or one is refused under task-board::REQ-005. Neither is lost without an error.
 - **A report arrives for a dispatch that the dispatcher session ended a moment before** (by `task_status`, a pool tool or a new dispatch): refused under task-board::US-003/AC-02; the task keeps the status the dispatcher session gave it.
 - **The worker session reports, then the dispatcher session dispatches the task again to the same slot**: the earlier report stays on the task as its previous report; only a report naming the new dispatch ID counts for the new dispatch.
@@ -179,7 +180,7 @@ A dispatch is in force while `ended_at` is null; a task has at most one. A row w
 
 #### Task status and records
 
-A task is `dispatched` if and only if it has a dispatch in force. A task that is `awaiting_acceptance` must have a report; `failed` does not require one.
+A task is `dispatched` if and only if it has a dispatch in force. It is `gated` if and only if it has an unanswered gate. A task that is `awaiting_acceptance` must have a report; `failed` does not require one.
 
 ### Notices
 

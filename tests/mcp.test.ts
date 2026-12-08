@@ -280,6 +280,27 @@ describe("the MCP server", () => {
     }
   });
 
+  it("refuses a gate during dispatch, accepts one after a successful report, and blocks dispatch until answered", async () => {
+    const { call, mac, worker } = await connect();
+    await call("open", { name: "a" });
+    await call("task_create", { title: "Review" });
+    const id = (await call("task_dispatch", { task: 1, slot: "a" })).text.match(/Dispatch ([a-f0-9]{12})/)![1]!;
+    const before = await call("board");
+    const put = () => call("gate_put", { task: 1, question: "Accept?" });
+    const refused = await put();
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toContain("dispatched");
+    expect(await call("board")).toEqual(before);
+    expect((await (await worker(mac.session("a").pid!))(id, "succeeded", "Delivered")).error).toBe(false);
+    expect((await put()).isError).toBe(false);
+    const gated = await call("board");
+    expect(gated.text).toContain("status: gated");
+    const blocked = await call("task_dispatch", { task: 1, slot: "a" });
+    expect(blocked.isError).toBe(true);
+    expect(blocked.text).toContain("unanswered gate");
+    expect(await call("board")).toEqual(gated);
+  });
+
   it("lists a task's earlier decision beside its next unanswered question", async () => {
     const { call } = await connect();
     await call("task_create", { title: "Other" });

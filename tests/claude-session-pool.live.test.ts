@@ -189,8 +189,10 @@ describe.skipIf(process.env.CLAUDE_SESSION_POOL_LIVE !== "1")("the pool's tools 
         const request = JSON.parse(body) as ModelRequest;
         const user = request.messages.filter((message) => message.role === "user");
         requests.push({ stage, tools: request.tools ?? [], blocks: user.flatMap(({ content }) => blocksOf(content)) });
-        const call = stage !== "ordinary" && textOf(user.at(-1)?.content).includes(ASK);
-        const block = call ? { type: "tool_use", id: `toolu_${stage}`, name: `${POOL}status`, input: {} } : { type: "text", text: "OK" };
+        const last = blocksOf(user.at(-1)?.content);
+        const stale = stage === "resumed" && last.some(b => b.type === "tool_result" && b.tool_use_id === "toolu_resumed");
+        const call = stale || stage !== "ordinary" && textOf(user.at(-1)?.content).includes(ASK);
+        const block = stale ? { type: "tool_use", id: "toolu_stale", name: `${POOL}task_report`, input: { dispatch: "123456abcdef", outcome: "succeeded", summary: "finished" } } : call ? { type: "tool_use", id: `toolu_${stage}`, name: `${POOL}status`, input: {} } : { type: "text", text: "OK" };
         const stop = call ? "tool_use" : "end_turn";
         const usage = { input_tokens: 200, output_tokens: 5 };
         const message = { id: `msg_${randomUUID()}`, type: "message", role: "assistant", model, content: [block], stop_reason: stop, stop_sequence: null, usage };
@@ -220,7 +222,7 @@ describe.skipIf(process.env.CLAUDE_SESSION_POOL_LIVE !== "1")("the pool's tools 
           ANTHROPIC_API_KEY: "loopback-only",
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
         };
-        const options = ["-p", "--model", model, "--permission-mode", "default", "--setting-sources", "", "--allowedTools", `${POOL}status`];
+        const options = ["-p", "--model", model, "--permission-mode", "default", "--setting-sources", "", "--allowedTools", `${POOL}status,${POOL}task_report`];
         const runs: [string, string, string[]][] = [
           ["ordinary", "claude", ["--plugin-dir", pluginDirectory, "--session-id", randomUUID(), START]],
           ["resumed", join(repository, "bin", "claude-dispatcher"), []],
@@ -229,7 +231,9 @@ describe.skipIf(process.env.CLAUDE_SESSION_POOL_LIVE !== "1")("the pool's tools 
         runs[1]![2].push("--resume", runs[0]![2][3]!, ASK);
         for (const [name, command, args] of runs) {
           stage = name;
+          if (stage === "resumed") expect(existsSync(join(home, ".claude-session-pool", "pool-boards"))).toBe(false);
           await promisify(execFile)(command, [...args, ...options], { cwd, env, timeout: 55_000 });
+          if (stage === "resumed") expect(existsSync(join(home, ".claude-session-pool", "pool-boards"))).toBe(false);
         }
       } finally {
         await new Promise<void>((resolve) => endpoint.close(() => resolve()));
@@ -238,16 +242,25 @@ describe.skipIf(process.env.CLAUDE_SESSION_POOL_LIVE !== "1")("the pool's tools 
       const pool = (tools: Tool[]) => tools.filter((tool) => tool.name.startsWith(POOL));
       const ordinary = requests.filter((request) => request.stage === "ordinary");
       expect(ordinary.length).toBeGreaterThan(0);
-      expect(ordinary.map(({ tools }) => pool(tools).map((tool) => [tool.name, isDirect(tool)]))).toEqual(ordinary.map(() => [[`${POOL}compact_self`, true]]));
+      expect(ordinary.map(({ tools }) => pool(tools).map((tool) => [tool.name, isDirect(tool)]))).toEqual(ordinary.map(() => [[`${POOL}compact_self`, true], [`${POOL}task_report`, true]]));
 
       for (const name of ["resumed", "started"]) {
         const seen = requests.filter((request) => request.stage === name);
         expect(seen.length, name).toBeGreaterThan(1);
         const offered = pool(seen[0]!.tools);
-        expect(offered.filter(isDirect).map((tool) => tool.name.slice(POOL.length)).sort(), name).toEqual(Object.keys(DEFINITIONS).sort());
+        const expected = name === "resumed" ? { ...DEFINITIONS, task_report: [["dispatch", "outcome", "summary"], ["dispatch", "outcome", "summary"]] } : DEFINITIONS;
+        if (name === "resumed") {
+          const staleResults = seen.flatMap(r => r.blocks.filter(b => b.type === "tool_result" && b.tool_use_id === "toolu_stale"));
+          expect(staleResults.length).toBeGreaterThan(0);
+          for (const result of staleResults) {
+            expect(result.is_error).toBe(true);
+            expect(textOf(result.content)).toContain("does not offer this tool here");
+          }
+        }
+        expect(offered.filter(isDirect).map((tool) => tool.name.slice(POOL.length)).sort(), name).toEqual(Object.keys(expected).sort());
         for (const tool of offered) {
           expect(tool.description?.trim(), tool.name).not.toBe("");
-          expect([Object.keys(tool.input_schema?.properties ?? {}).sort(), [...(tool.input_schema?.required ?? [])].sort()], tool.name).toEqual(DEFINITIONS[tool.name.slice(POOL.length)]);
+          expect([Object.keys(tool.input_schema?.properties ?? {}).sort(), [...(tool.input_schema?.required ?? [])].sort()], tool.name).toEqual((expected as typeof DEFINITIONS)[tool.name.slice(POOL.length)]);
         }
         // Every later request of the session carries the same tools, so placing them does not change the prompt's prefix.
         for (const later of seen.slice(1)) expect(JSON.stringify(later.tools), name).toBe(JSON.stringify(seen[0]!.tools));

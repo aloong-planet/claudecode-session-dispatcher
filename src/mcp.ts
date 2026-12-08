@@ -299,7 +299,7 @@ function registerBoardTools(server: McpServer, pool: Pool, placement: Record<str
   server.registerTool(
     "board",
     {
-      description: "List every task on the pool's task board in number order, with its status, tier, dependencies, description and decision gates.",
+      description: "List every task on the pool's task board in number order, with its status, tier, dependencies, description, active slot, latest task report and decision gates.",
       _meta: placement,
       inputSchema: {},
     },

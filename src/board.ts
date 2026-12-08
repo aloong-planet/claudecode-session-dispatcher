@@ -259,8 +259,8 @@ export class TaskBoard {
         lines.push(`    answer: ${row.answer === null ? "(unanswered)" : JSON.stringify(row.answer)}`);
         gates.set(number, lines);
       }
-      const active = db!.prepare("SELECT slot FROM dispatches WHERE task = ? AND ended_at IS NULL");
-      const latest = db!.prepare("SELECT slot, outcome, summary, reported_at FROM dispatches d JOIN reports r ON r.dispatch = d.id WHERE d.task = ? ORDER BY r.rowid DESC LIMIT 1");
+      const active = db.prepare("SELECT slot FROM dispatches WHERE task = ? AND ended_at IS NULL");
+      const latest = db.prepare("SELECT slot, outcome, summary, reported_at FROM dispatches d JOIN reports r ON r.dispatch = d.id WHERE d.task = ? ORDER BY r.rowid DESC LIMIT 1");
       return tasks.map((task) => {
         const dispatch = active.get(task.number);
         const report = latest.get(task.number);
@@ -360,6 +360,7 @@ export class TaskBoard {
     const taskNumbers = new Set(this.tasks(db).map((task) => task.number));
     const strays = Number(db.prepare("SELECT count(*) AS n FROM dependencies WHERE task NOT IN (SELECT number FROM tasks) OR depends_on NOT IN (SELECT number FROM tasks)").get()!.n);
     if (strays > 0) throw this.unusable("a dependency in it names a task that is not on the board");
+    if (db.prepare("SELECT 1 FROM dependencies GROUP BY task, depends_on HAVING count(*) > 1").get()) throw this.unusable("a dependency is repeated");
     const highest = db.prepare("SELECT coalesce(max(number), 0) AS n FROM tasks").get()!.n;
     if (rows[0]!.next_number !== Number(highest) + 1 || !Number.isSafeInteger(rows[0]!.next_number)) throw this.unusable("its next task number does not follow its highest number");
     if (db.prepare("PRAGMA foreign_key_check").get()) throw this.unusable("a row references a missing record");
@@ -375,6 +376,8 @@ export class TaskBoard {
     for (const row of db.prepare("SELECT outcome,summary,reported_at,ended_by FROM reports LEFT JOIN dispatches ON dispatches.id = reports.dispatch").iterate()) {
       if (row.ended_by !== "report" || !(row.outcome === "succeeded" || row.outcome === "failed") || typeof row.summary !== "string" || !row.summary.trim() || [...row.summary].length > 2000 || !timestamp(row.reported_at)) throw this.unusable("a report is not in the expected form");
     }
+    if (db.prepare(`SELECT number FROM tasks WHERE (status = 'gated') !=
+      (number IN (SELECT task FROM gates WHERE answer IS NULL))`).get()) throw this.unusable("a task's status and its unanswered gate disagree");
     if (db.prepare(`SELECT number FROM tasks WHERE (status = 'dispatched') !=
       (number IN (SELECT task FROM dispatches WHERE ended_at IS NULL))`).get()) throw this.unusable("a task's status and its dispatch in force disagree");
     if (db.prepare(`SELECT number FROM tasks WHERE status = 'awaiting_acceptance' AND number NOT IN
