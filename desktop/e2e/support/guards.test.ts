@@ -208,7 +208,7 @@ describe("the frontmost pid from lsappinfo", () => {
     expect(frontmostFailure(samples, pid)).toBe(`The app (process ${pid}) was the frontmost app in 1 of 1 samples.`);
   });
 
-  it.each(["diagnostic: pid = 1919", "pid = 1919 !cgsConnection", '"pid"=677 trailing', '"pid"=0', '"pid"=99999999999999999999'])("ignores unrecognised output: %s", (line) => {
+  it.each(["diagnostic: pid = 1919", "pid = 1919 !cgsConnection", `${record.split("\n").at(-1)} trailing`, '"pid"=677 trailing', '"pid"=0', '"pid"=99999999999999999999'])("ignores unrecognised output: %s", (line) => {
     expect(frontmostPid(line)).toBeUndefined();
   });
 });
