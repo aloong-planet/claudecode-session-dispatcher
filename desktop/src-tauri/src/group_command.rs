@@ -124,6 +124,8 @@ pub struct GroupCommand {
     node: PathBuf,
     script: PathBuf,
     path: OsString,
+    /// The app's board socket, which the plugin gives the workers it restores (docs/specs/task-board.md, "Board messages").
+    board_socket: Option<PathBuf>,
 }
 
 impl GroupCommand {
@@ -134,7 +136,20 @@ impl GroupCommand {
             .unwrap_or(plugin_dir)
             .join("src")
             .join("group-command.ts");
-        GroupCommand { node, script, path }
+        GroupCommand {
+            node,
+            script,
+            path,
+            board_socket: None,
+        }
+    }
+
+    /// The command, giving the workers it restores the board socket at `path`.
+    pub fn with_board_socket(self, path: PathBuf) -> GroupCommand {
+        GroupCommand {
+            board_socket: Some(path),
+            ..self
+        }
     }
 
     /// How the plugin judges the slots of each group of `groups`, given by a dispatcher's folder and session name,
@@ -228,6 +243,9 @@ impl GroupCommand {
         command.arg(&self.script).arg(mode);
         for name in inherited_by_mistake() {
             command.env_remove(name);
+        }
+        if let Some(board_socket) = &self.board_socket {
+            command.env(crate::board_socket::VARIABLE, board_socket);
         }
         let mut child = command
             .env("PATH", &self.path)

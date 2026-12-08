@@ -31,6 +31,8 @@ export type PoolDeps = {
    * roster and qualifies its slots' session names, and the arguments that end the command of every session it opens.
    */
   app?: { sessionName: string; workerArguments: () => string[] };
+  /** The path of the desktop app's board socket, where the attached session has one (task-board, "Board messages"). */
+  boardSocket?: string;
 };
 
 /** What the server calls the window that hosts a worker session and the tab in it, for each kind of pool. */
@@ -124,7 +126,7 @@ export class Pool {
     this.deps = deps;
     this.directory = canonical(deps.directory);
     this.roster = new RosterStore(deps.rosterRoot, this.directory, deps.app?.sessionName);
-    this.board = new TaskBoard(boardPath(deps.rosterRoot, this.directory, deps.app?.sessionName), this.directory, deps.app?.sessionName);
+    this.board = new TaskBoard(boardPath(deps.rosterRoot, this.directory, deps.app?.sessionName), this.directory, deps.app?.sessionName, deps.boardSocket);
     this.lookRecords = new LookRecordStore(deps.rosterRoot, this.directory, deps.app?.sessionName);
     this.workerSettings = workerSettingsPath(deps.rosterRoot);
     this.host = deps.app === undefined ? HOSTS.terminal : HOSTS.tmux;

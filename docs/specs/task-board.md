@@ -94,9 +94,7 @@ Every refusal and failure of these tools is a tool error that states the reason,
 ### task-board::REQ-006 The server tells the desktop app of a change
 
 - task-board::REQ-006/AC-01: After a server commits a change to the board of a dispatcher the desktop app started, it sends the app's board socket ("Board messages") one message naming that board ([ADR-0014](../adr/0014-the-app-learns-of-board-changes-through-a-queue-of-its-own.md)).
-  > Pending: the server sends the desktop app's board socket a message after it commits a change.
 - task-board::REQ-006/AC-02: When the session has no socket path, or the socket cannot be reached within 1 second, the server sends nothing and the change and the tool's result are as without it.
-  > Pending: the server sends the desktop app's board socket a message after it commits a change.
 
 ## Constraints
 
@@ -189,8 +187,6 @@ A task is `dispatched` if and only if it has a dispatch in force. It is `gated` 
 - The mod records the dispatch IDs of the notices it has reported in `<key>.notices/reported.json`, a JSON object with `version` (the number `1`) and `dispatches`, a list of dispatch IDs; it drops an ID whose notice no longer exists. A notice not in this form is not reported, and a record not in this form counts as empty.
 
 ### Board messages
-
-> Pending: the server sends the desktop app's board socket a message after it commits a change.
 
 - The desktop app gives the sessions of the dispatchers it starts, and the plugin's server gives the worker sessions it opens for them, the path of the app's board socket in the environment variable `CLAUDE_SESSION_POOL_BOARD_SOCKET`. Its address is defined in [session-workspace](session-workspace.md), "The board socket".
 - A message is one line of JSON followed by a line feed: an object with `version` (the number `1`) and `board`, the `<key>` of the board file under `group-boards/`. The server closes the connection after the line. A line not in this form is ignored by the app.

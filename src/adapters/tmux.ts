@@ -1,3 +1,4 @@
+import { BOARD_SOCKET_VARIABLE } from "../board-messages.ts";
 import type { Launch, TabRef, Terminal } from "../ports.ts";
 import { messageOf } from "../report.ts";
 import type { Run } from "./exec.ts";
@@ -11,6 +12,8 @@ export type TmuxServer = {
   socket: string;
   /** The owner's login shell, run as a login and interactive shell (docs/specs/session-workspace.md, "Session environment"). */
   shell: string;
+  /** The path of the desktop app's board socket, which every session it opens is given (task-board, "Board messages"). */
+  boardSocket?: string;
 };
 
 /**
@@ -45,6 +48,7 @@ export class TmuxTerminal implements Terminal {
         "#{session_id} #{pane_tty}",
         "-c",
         literal(startDirectory(launch.directory)),
+        ...(this.server.boardSocket === undefined ? [] : ["-e", literal(`${BOARD_SOCKET_VARIABLE}=${this.server.boardSocket}`)]),
         "--",
         ...command.map(literal),
         ...[";", "set-option", "@sw-worker-of", literal(this.dispatcher)],

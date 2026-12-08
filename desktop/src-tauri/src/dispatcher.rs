@@ -69,6 +69,8 @@ pub struct Workspace {
     git: PathBuf,
     plugin: PluginCopy,
     saved: Arc<WorkspaceFile>,
+    /// The app's board socket, which every dispatcher is given (docs/specs/task-board.md, "Board messages").
+    board_socket: PathBuf,
 }
 
 impl Workspace {
@@ -79,6 +81,7 @@ impl Workspace {
         git: PathBuf,
         plugin: PluginCopy,
         saved: Arc<WorkspaceFile>,
+        board_socket: PathBuf,
     ) -> Workspace {
         Workspace {
             tmux,
@@ -87,6 +90,7 @@ impl Workspace {
             git,
             plugin,
             saved,
+            board_socket,
         }
     }
 
@@ -201,6 +205,7 @@ impl Workspace {
                 (SESSION_NAME, OsStr::new(&session_name)),
                 (TMUX_PROGRAM, self.tmux.bin().as_os_str()),
                 (TMUX_SOCKET, OsStr::new(self.tmux.socket())),
+                (crate::board_socket::VARIABLE, self.board_socket.as_os_str()),
             ],
             &[
                 (PROJECT, project),

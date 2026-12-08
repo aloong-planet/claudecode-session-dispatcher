@@ -4,13 +4,14 @@
  * reach the operation and that its outcome comes back; the rules themselves are covered in
  * `claude-session-pool.test.ts` and `claude-session-pool-compact-self.test.ts`.
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { createServer as createSocketServer } from "node:net";
+import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { boardPath } from "../src/board.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import { floorOfText } from "../plugin/hooks/compaction-limit.ts";
 import { FileTranscripts } from "../src/adapters/transcripts.ts";
 import { runHook } from "../src/hooks.ts";
@@ -24,6 +25,7 @@ import { FakeMac } from "./support/fake-mac.ts";
 import { modSetup } from "./support/mod-engine.ts";
 import { writeLookRecord } from "./support/look-record.ts";
 import { modelTurn } from "./support/sessions.ts";
+import { appVariables, callText, standIns, startedByStartupCommand, withServer } from "./support/plugin-processes.ts";
 import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
 
 const fakes: FakeMac[] = [];
@@ -35,7 +37,7 @@ afterEach(cleanUpTemporaryDirectories);
 const ATTACHED_PID = 4242;
 
 /** A server attached to a session in the middle of a turn: as a dispatcher session, with a pool, or as any other session. */
-async function connect({ dispatcher, app }: { dispatcher: boolean; app?: string } = { dispatcher: true }) {
+async function connect({ dispatcher, app, boardSocket }: { dispatcher: boolean; app?: string; boardSocket?: string } = { dispatcher: true }) {
   const home = temporaryDirectory();
   const directory = join(home, "project");
   const transcriptRoot = join(home, "transcripts");
@@ -58,9 +60,9 @@ async function connect({ dispatcher, app }: { dispatcher: boolean; app?: string 
   };
   const selfCompaction = new SelfCompaction({ sessionPid: ATTACHED_PID, wake, floor: floorOfText(undefined), ...adapters });
   const appPool = app === undefined ? undefined : { sessionName: app, workerArguments: () => [] };
-  const pool = dispatcher ? new Pool({ directory, dispatcherPid: ATTACHED_PID, rosterRoot: join(home, "rosters"), wake, ...adapters, app: appPool }) : undefined;
+  const pool = dispatcher ? new Pool({ directory, dispatcherPid: ATTACHED_PID, rosterRoot: join(home, "rosters"), wake, ...adapters, app: appPool, boardSocket }) : undefined;
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-  await createServer({ selfCompaction, pool, report: taskReporter(join(home, "rosters"), mac.lister, ATTACHED_PID) }).connect(serverSide);
+  await createServer({ selfCompaction, pool, report: taskReporter(join(home, "rosters"), mac.lister, ATTACHED_PID, boardSocket) }).connect(serverSide);
   const client = new Client({ name: "test", version: "0" });
   await client.connect(clientSide);
   const call = async (name: string, args: Record<string, unknown> = {}) => {
@@ -72,7 +74,7 @@ async function connect({ dispatcher, app }: { dispatcher: boolean; app?: string 
   const tools = async () => (await client.listTools()).tools;
   const worker = async (pid: number) => {
     const [calling, serving] = InMemoryTransport.createLinkedPair();
-    await createServer({ selfCompaction, report: taskReporter(join(home, "rosters"), mac.lister, pid) }).connect(serving);
+    await createServer({ selfCompaction, report: taskReporter(join(home, "rosters"), mac.lister, pid, boardSocket) }).connect(serving);
     const client = new Client({ name: "worker", version: "0" });
     await client.connect(calling);
     return async (dispatch: string, outcome: string, summary: string) => {
@@ -790,5 +792,103 @@ describe("the MCP server", () => {
     const result = await call("clear", { name: "stranger" });
 
     expect(result).toEqual({ isError: true, text: '"stranger" is not a slot in this pool\'s roster; nothing was done.' });
+  });
+});
+
+/** A board socket of the test's own, as the desktop app listens on one: every line a connection sends, in order. */
+async function listeningBoardSocket() {
+  const path = join(temporaryDirectory(), "board.sock");
+  const lines: string[] = [];
+  const server = createSocketServer((connection) => {
+    let text = "";
+    connection.setEncoding("utf8");
+    connection.on("data", (chunk: string) => { text += chunk; });
+    connection.on("end", () => lines.push(...text.split("\n").filter(Boolean)));
+  });
+  await new Promise<void>((resolve) => server.listen(path, resolve));
+  onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  return { path, lines };
+}
+
+/** Waits until no connection to the socket has been pending for a moment: a server sends a board message without waiting for it. */
+async function settled(lines: string[]): Promise<string[]> {
+  let count = -1;
+  while (count !== lines.length) {
+    count = lines.length;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }
+  return lines;
+}
+
+describe("board messages", () => {
+  // task-board::REQ-006/AC-01
+  it("sends the app's board socket one message naming the board after each committed change, and none after a refused one", async () => {
+    const socket = await listeningBoardSocket();
+    const app = "atlas.d1";
+    const { call, worker, mac, home, directory } = await connect({ dispatcher: true, app, boardSocket: socket.path });
+    await call("open", { name: "a" });
+    await call("open", { name: "b" });
+    const changes: [string, Record<string, unknown>][] = [
+      ["task_create", { title: "Ship" }],
+      ["task_create", { title: "Follow" }],
+      ["task_update", { task: 2, title: "Follow up" }],
+      ["gate_put", { task: 1, question: "Now?" }],
+      ["gate_answer", { task: 1, answer: "yes" }],
+      ["task_status", { task: 2, status: "failed" }],
+    ];
+    for (const [tool, args] of changes) expect((await call(tool, args)).isError, tool).toBe(false);
+    const first = (await call("task_dispatch", { task: 1, slot: "a" })).text.match(/Dispatch ([a-f0-9]{12})/)![1]!;
+    expect((await (await worker(mac.session(`${app}.a`).pid!))(first, "succeeded", "done")).error).toBe(false);
+    expect((await call("task_dispatch", { task: 2, slot: "b" })).isError).toBe(false);
+    expect((await call("release", { name: "b" })).isError).toBe(false);
+    expect((await call("task_status", { task: 9, status: "completed" })).isError).toBe(true);
+
+    const key = basename(boardPath(join(home, "rosters"), directory, app), ".sqlite");
+    expect(await settled(socket.lines)).toEqual(Array(10).fill(`{"version":1,"board":"${key}"}`));
+  });
+
+  // task-board::REQ-006/AC-01
+  it("sends nothing for the board of a dispatcher session the start-up command started", async () => {
+    const socket = await listeningBoardSocket();
+    const { call } = await connect({ dispatcher: true, boardSocket: socket.path });
+    await call("open", { name: "a" });
+    await call("task_create", { title: "Ship" });
+    await call("task_dispatch", { task: 1, slot: "a" });
+
+    expect(await settled(socket.lines)).toEqual([]);
+  });
+
+  // task-board::REQ-006/AC-02. Gap: a socket that accepts no connection for more than 1 second is not driven; only one
+  // that cannot be reached at all.
+  it.each(["no socket path", "a socket path nothing listens on"])("with %s changes the board and returns what it returns with a listening socket", async (condition) => {
+    const socket = await listeningBoardSocket();
+    const run = async (boardSocket: string | undefined) => {
+      const { call } = await connect({ dispatcher: true, app: "atlas.d1", boardSocket });
+      await call("open", { name: "a" });
+      return [await call("task_create", { title: "Ship" }), await call("task_dispatch", { task: 1, slot: "a" }), await call("board")]
+        .map(({ isError, text }) => ({ isError, text: text.replace(/[a-f0-9]{12}/g, "<id>") }));
+    };
+    const expected = await run(socket.path);
+
+    const given = condition === "no socket path" ? undefined : join(temporaryDirectory(), "board.sock");
+    expect(await run(given)).toEqual(expected);
+    expect(expected[2]!.text).toBe("#1 Ship\n  status: dispatched\n  slot: a");
+  });
+
+  // task-board::REQ-006/AC-01: the server takes the socket's path from the variable the app gives its sessions. Gap: that
+  // the server hands it to its `task_report` as well is not driven, which needs a worker's server whose session is the
+  // slot of a live dispatch.
+  it("is sent by the server the plugin starts for a dispatcher the app started, to the socket its environment names", { timeout: 20_000 }, async () => {
+    const socket = await listeningBoardSocket();
+    const home = temporaryDirectory();
+    const project = realpathSync(temporaryDirectory());
+    const { path } = standIns([]);
+    const env = { PATH: path, HOME: home, ...startedByStartupCommand, ...appVariables("/usr/bin/false"), CLAUDE_SESSION_POOL_BOARD_SOCKET: socket.path };
+
+    const created = await withServer({ cwd: project, env }, (client) => callText(client, "task_create", { title: "Ship" }));
+
+    expect(created.isError).toBe(false);
+    const key = basename(boardPath(join(home, ".claude-session-pool"), project, "atlas.d1"), ".sqlite");
+    expect(await settled(socket.lines)).toEqual([`{"version":1,"board":"${key}"}`]);
   });
 });

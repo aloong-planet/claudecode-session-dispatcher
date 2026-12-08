@@ -107,6 +107,8 @@ pub struct TestWorkspace {
     pub dir: tempfile::TempDir,
     pub plugin: PluginCopy,
     pub saved: Arc<WorkspaceFile>,
+    /// The board socket the workspace gives its dispatchers, `state/board.sock`; nothing listens on it.
+    pub board_socket: PathBuf,
 }
 
 impl TestWorkspace {
@@ -146,7 +148,9 @@ impl TestWorkspace {
             PathBuf::from(GIT),
             plugin.clone(),
             Arc::clone(&saved),
+            dir.path().join("state").join("board.sock"),
         );
+        let board_socket = dir.path().join("state").join("board.sock");
         TestWorkspace {
             workspace,
             tmux,
@@ -155,6 +159,7 @@ impl TestWorkspace {
             dir,
             plugin,
             saved,
+            board_socket,
         }
     }
 
@@ -168,6 +173,7 @@ impl TestWorkspace {
             PathBuf::from(GIT),
             self.plugin.clone(),
             Arc::new(WorkspaceFile::new(&self.dir.path().join("state"))),
+            self.board_socket.clone(),
         )
     }
 

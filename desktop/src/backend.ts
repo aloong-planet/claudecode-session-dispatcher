@@ -54,6 +54,14 @@ export interface BoardTask {
 export const readTaskBoard = (folder: string, dispatcher: string) =>
   invoke<BoardTask[]>("read_task_board", { folder, dispatcher });
 
+/** The key that names the board of the dispatcher `dispatcher` started in `folder` in board messages. */
+export const taskBoardKey = (folder: string, dispatcher: string) => invoke<string>("task_board_key", { folder, dispatcher });
+
+/** Hands `handler` the key of each board a board message names (docs/specs/task-board.md, "Board messages"). */
+export function onBoardMessage(handler: (board: string) => void): Promise<UnlistenFn> {
+  return listen<string>("board-message", (event) => handler(event.payload));
+}
+
 /** The workspace as `workspace_snapshot` gives it. */
 export interface Snapshot {
   /** The dispatchers in the order the app first started or found them, each followed by its workers. */

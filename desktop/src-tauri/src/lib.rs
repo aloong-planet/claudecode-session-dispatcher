@@ -1,4 +1,5 @@
 mod app;
+pub mod board_socket;
 pub mod dispatcher;
 #[cfg(any(test, feature = "e2e"))]
 mod e2e;
@@ -22,7 +23,26 @@ pub mod worker_settings;
 pub mod workspace_file;
 
 pub fn run() {
-    let builder = tauri::Builder::default();
+    // docs/specs/session-workspace.md, the failure-mode row "The owner starts the app while it is running". Registered
+    // first: plugins start in the order they are registered, before any window or the setup below, so a second start
+    // ends before it touches the board socket or any file. The plugin goes by the app's identifier; the test build has
+    // one of its checkout's own (desktop/e2e/support/build.ts).
+    let builder =
+        tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            eprintln!("A second start of the app ended; this one goes on.");
+            // The test build's window stays hidden.
+            #[cfg(not(feature = "e2e"))]
+            {
+                use tauri::Manager;
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.unminimize();
+                    let _ = window.set_focus();
+                }
+            }
+            #[cfg(feature = "e2e")]
+            let _ = app;
+        }));
     #[cfg(feature = "e2e")]
     let builder = builder
         .plugin(tauri_plugin_wdio_webdriver::init())
@@ -35,12 +55,14 @@ pub fn run() {
             e2e::start_quietly(app);
             let plugin_dir = app::plugin_dir(app.handle())?;
             app.manage(app::AppState::new(plugin_dir, app::socket()?)?);
+            app::listen_for_board_messages(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             app::check_tools,
             app::workspace_snapshot,
             app::read_task_board,
+            app::task_board_key,
             app::known_projects,
             app::resolve_folder,
             app::start_dispatcher,

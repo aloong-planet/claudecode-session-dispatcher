@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { floorOfText } from "../plugin/hooks/compaction-limit.ts";
 import { appParts, macAdapters } from "./app-pool.ts";
+import { BOARD_SOCKET_VARIABLE } from "./board-messages.ts";
 import { dispatcherKind } from "./dispatcher-kind.ts";
 import { createServer } from "./mcp.ts";
 import { Pool } from "./pool.ts";
@@ -23,16 +24,18 @@ const adapters = macAdapters();
 const floor = floorOfText(process.argv.slice(2).find((argument) => argument.startsWith(FLOOR_ARGUMENT))?.slice(FLOOR_ARGUMENT.length));
 
 const dispatcher = dispatcherKind(process.env, sessionPid);
+// task-board, "Board messages": the session has the app's board socket only where the desktop app or its pool started it.
+const boardSocket = process.env[BOARD_SOCKET_VARIABLE] || undefined;
 
 function poolFor(kind: NonNullable<typeof dispatcher>): Pool {
   const directory = process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
   if (kind.kind === "start-up command") return new Pool({ directory, dispatcherPid: sessionPid, rosterRoot: STATE_DIRECTORY, terminalUserSettings: join(homedir(), ".claude", "settings.json"), wake, ...adapters });
   // claude-session-pool::REQ-010/AC-01
-  return new Pool({ directory, dispatcherPid: sessionPid, rosterRoot: STATE_DIRECTORY, wake, ...adapters, ...appParts(kind, kind.sessionName) });
+  return new Pool({ directory, dispatcherPid: sessionPid, rosterRoot: STATE_DIRECTORY, wake, boardSocket, ...adapters, ...appParts(kind, kind.sessionName) });
 }
 
 await createServer({
   selfCompaction: new SelfCompaction({ sessionPid, wake, floor, ...adapters }),
-  report: taskReporter(STATE_DIRECTORY, adapters.sessions, sessionPid),
+  report: taskReporter(STATE_DIRECTORY, adapters.sessions, sessionPid, boardSocket),
   pool: dispatcher === undefined ? undefined : poolFor(dispatcher),
 }).connect(new StdioServerTransport());

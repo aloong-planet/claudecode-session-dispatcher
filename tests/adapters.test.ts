@@ -353,6 +353,17 @@ describe.skipIf(TMUX === undefined)("the app's tmux server", () => {
     await terminal.close(opened.windowId);
   }, 20_000);
 
+  // docs/specs/task-board.md, "Board messages": the workers of a dispatcher session the desktop app started get its board socket.
+  it("gives the session it opens the app's board socket, where it was given one", async () => {
+    const out = join(home, `board-socket-${Date.now()}.txt`);
+    const given = new TmuxTerminal(tmux, { tmux: TMUX!, socket, shell: "/bin/zsh", boardSocket: join(home, "a #1 dir;", "board.sock") }, "atlas.d1");
+
+    const opened = await given.open({ directory: home, argv: ["/bin/sh", "-c", 'printf "%s" "$CLAUDE_SESSION_POOL_BOARD_SOCKET" > "$0.part" && mv "$0.part" "$0"; sleep 5', out], slot: "worker-01" });
+
+    expect(await eventually(() => (existsSync(out) ? readFileSync(out, "utf8") : undefined), "the variable to be written")).toBe(join(home, "a #1 dir;", "board.sock"));
+    await given.close(opened.windowId);
+  }, 20_000);
+
   it("types a command after Ctrl+C, and a text without it, each followed by Return, into that session only", async () => {
     const first = await keyloggerSession();
     const second = await keyloggerSession();

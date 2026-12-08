@@ -10,6 +10,7 @@ import { SystemProcesses } from "./adapters/processes.ts";
 import { TerminalApp } from "./adapters/terminal-app.ts";
 import { TmuxTerminal } from "./adapters/tmux.ts";
 import { FileTranscripts } from "./adapters/transcripts.ts";
+import { BOARD_SOCKET_VARIABLE } from "./board-messages.ts";
 import { inlineOptionSettings } from "./plugin-options.ts";
 import type { PoolDeps } from "./pool.ts";
 
@@ -38,7 +39,8 @@ export function appParts(server: { tmux: string; socket: string }, sessionName: 
   return {
     terminal: new TmuxTerminal(
       runWith({ env: tmuxClientEnvironment(), cwd: "/" }),
-      { tmux: server.tmux, socket: server.socket, shell: userInfo().shell ?? "/bin/zsh" },
+      // The workers get the app's board socket that this process was given (task-board, "Board messages").
+      { tmux: server.tmux, socket: server.socket, shell: userInfo().shell ?? "/bin/zsh", boardSocket: process.env[BOARD_SOCKET_VARIABLE] || undefined },
       sessionName,
     ),
     app: { sessionName, workerArguments },

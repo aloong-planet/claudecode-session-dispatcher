@@ -3,9 +3,10 @@
 // kept between two calls and every process sees what the others committed.
 import { randomBytes } from "node:crypto";
 import { linkSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, unlinkSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { SLOT_NAME, groupKey, poolKey } from "../plugin/hooks/pool-rule.ts";
+import { sendBoardMessage } from "./board-messages.ts";
 import { writeJsonFile } from "./json-file.ts";
 import { Refusal } from "./validate.ts";
 
@@ -76,11 +77,14 @@ export class TaskBoard {
   readonly path: string;
   private readonly directory: string;
   private readonly dispatcher: string | undefined;
+  private readonly boardSocket: string | undefined;
 
-  constructor(path: string, directory: string, dispatcher?: string) {
+  /** `boardSocket` is the path of the desktop app's board socket, where the session has one (task-board, "Board messages"). */
+  constructor(path: string, directory: string, dispatcher?: string, boardSocket?: string) {
     this.path = path;
     this.directory = directory;
     this.dispatcher = dispatcher;
+    this.boardSocket = boardSocket;
   }
 
   /** task-board::US-001/AC-01 and AC-02. */
@@ -192,7 +196,7 @@ export class TaskBoard {
     }
     try {
       await step();
-      try { db.exec("COMMIT"); }
+      try { db.exec("COMMIT"); this.committed(); }
       catch (error) { boardFailed(error); }
     } finally { db.close(); }
   }
@@ -347,6 +351,7 @@ export class TaskBoard {
           const result = this.transaction(candidate, action, true);
           try {
             linkSync(candidate, this.path);
+            this.committed();
             return result;
           } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
@@ -355,8 +360,15 @@ export class TaskBoard {
           rmSync(temp, { recursive: true, force: true });
         }
       }
-      return this.transaction(this.path, action, false);
+      const result = this.transaction(this.path, action, false);
+      this.committed();
+      return result;
     });
+  }
+
+  /** task-board::REQ-006/AC-01: tells the desktop app of a committed change to the board of a dispatcher session it started. */
+  private committed(): void {
+    if (this.dispatcher !== undefined && this.boardSocket !== undefined) sendBoardMessage(this.boardSocket, basename(this.path, ".sqlite"));
   }
 
   private present(): boolean {

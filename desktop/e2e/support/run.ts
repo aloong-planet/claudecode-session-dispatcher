@@ -25,8 +25,8 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { createServer } from "node:net";
-import { tmpdir, userInfo } from "node:os";
+import { type Server, createServer } from "node:net";
+import { userInfo } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
@@ -40,7 +40,8 @@ import {
   privateSocket,
   processesNaming,
 } from "./guards.ts";
-import { APP, OUTPUT } from "./paths.ts";
+import { testIdentifier } from "./build.ts";
+import { APP, DESKTOP, OUTPUT } from "./paths.ts";
 import type { Scenario, SessionScript } from "./stand-in-claude.ts";
 import { WebDriver } from "./webdriver.ts";
 
@@ -53,6 +54,8 @@ export type RunOptions = {
   listingFails?: string;
   /** When true, the app's PATH has no tmux until `revealTmux` puts it there. */
   tmuxHidden?: boolean;
+  /** When true, another listener answers on the run's board socket path before the app starts, as another app would. */
+  boardSocketAnswered?: boolean;
 };
 
 export class Run {
@@ -81,6 +84,8 @@ export class Run {
   private readonly sampler: Sampler;
   private readonly ending: Ending;
   private readonly ownerBefore: string[];
+  /** The connections the listener of `boardSocketAnswered` took, if it was given. */
+  readonly answered: { connections: number };
 
   private constructor(fields: {
     socket: string;
@@ -97,6 +102,7 @@ export class Run {
     sampler: Sampler;
     ending: Ending;
     ownerBefore: string[];
+    answered?: { connections: number };
   }) {
     this.socket = fields.socket;
     this.root = fields.root;
@@ -113,13 +119,16 @@ export class Run {
     this.sampler = fields.sampler;
     this.ending = fields.ending;
     this.ownerBefore = fields.ownerBefore;
+    this.answered = fields.answered ?? { connections: 0 };
   }
 
   /** Starts the test app with sessions scripted by `sessions`, and returns once its page is up. */
   static async start(sessions: Record<string, SessionScript>, options: RunOptions = {}): Promise<Run> {
     const socket = privateSocket(`sw-e2e-${process.pid}-${Date.now()}`);
     const installed = installedTmux();
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "sw-e2e-")));
+    // Under /tmp rather than the temporary folder of macOS, whose path is long: the app's board socket in the run's own
+    // temporary folder must stay within the 104 bytes a Unix socket's path may have.
+    const root = realpathSync(mkdtempSync("/tmp/sw-e2e-"));
     const home = join(root, "home");
     const bin = join(root, "bin");
     const tmux = join(bin, "tmux");
@@ -130,7 +139,8 @@ export class Run {
       PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`,
       USER: userInfo().username,
       LOGNAME: userInfo().username,
-      TMPDIR: tmpdir(),
+      // The run's own: the app's board socket is in it, never beside the owner's app's.
+      TMPDIR: join(root, "tmp"),
       LANG: "en_US.UTF-8",
       SESSION_WORKSPACE_E2E_SOCKET: socket,
       // The run's folders are in a temporary folder of macOS, whose projects the app's list leaves out; the test build
@@ -141,6 +151,15 @@ export class Run {
     const ending = new Ending(root, installed, socket, env);
     try {
       mkdirSync(join(home, ".claude-session-pool"), { recursive: true });
+      mkdirSync(join(root, "tmp"));
+      let answered: { connections: number } | undefined;
+      if (options.boardSocketAnswered) {
+        const counted = { connections: 0 };
+        const listener: Server = createServer((connection) => { counted.connections += 1; connection.resume(); });
+        await new Promise<void>((resolve, reject) => { listener.once("error", reject); listener.listen(join(root, "tmp", "claude-session-pool-board.sock"), resolve); });
+        ending.listener = listener;
+        answered = counted;
+      }
       mkdirSync(bin);
       if (!options.tmuxHidden) symlinkSync(installed, tmux);
       // Node, which the app looks for: its program alone, as the folder that holds it may hold the real Claude Code.
@@ -161,11 +180,16 @@ export class Run {
       mkdirSync(OUTPUT, { recursive: true });
       const program = options.app ?? APP;
       const { app, driver } = await launch(program, env, socket, ending);
-      return new Run({ socket, root, home, claude, tmux, installed, shell, env, program, driver, app, sampler, ending, ownerBefore });
+      return new Run({ socket, root, home, claude, tmux, installed, shell, env, program, driver, app, sampler, ending, ownerBefore, answered });
     } catch (error) {
       ending.now();
       throw error;
     }
+  }
+
+  /** The run's own temporary folder, the app's `$TMPDIR`, which holds its board socket. */
+  get temporary(): string {
+    return join(this.root, "tmp");
   }
 
   /** A new folder `name` for a project, its symbolic links resolved. */
@@ -218,6 +242,30 @@ export class Run {
     this.app = app;
     this.driver = driver;
     this.appPids.push(app.pid!);
+  }
+
+  /**
+   * Starts the app's program a second time with the run's environment and a WebDriver port of its own, as the owner
+   * would while it runs, and returns how that start ended; it fails a start that has not ended within 20 s, which it
+   * then stops. Its output is added to the run's log, and the run's checks cover it as they do each start of the app.
+   */
+  async startAgain(): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
+    const port = await freePort();
+    const log = openSync(join(OUTPUT, `app-${this.socket}.log`), "a");
+    const second = spawn(this.program, [], { env: { ...this.env, TAURI_WEBDRIVER_PORT: String(port) }, detached: true, stdio: ["ignore", log, log] });
+    this.appPids.push(second.pid!);
+    const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => second.once("exit", (code, signal) => resolve({ code, signal })));
+    const result = await Promise.race([ended, sleep(20_000).then(() => undefined)]);
+    if (result === undefined) {
+      await stopApp(second);
+      throw new Error("The second start of the app did not end within 20 s.");
+    }
+    return result;
+  }
+
+  /** What the app's starts in this run wrote to their log so far. */
+  appLog(): string {
+    return readFileSync(join(OUTPUT, `app-${this.socket}.log`), "utf8");
   }
 
   /** Closes the app as `closeApp` does and opens it again as `openApp` does. */
@@ -316,6 +364,8 @@ const SIGNALS: NodeJS.Signals[] = ["SIGINT", "SIGHUP", "SIGTERM"];
  */
 class Ending {
   app: ChildProcess | undefined;
+  /** The listener of `boardSocketAnswered`, if the run has one. */
+  listener: Server | undefined;
   sampler: Sampler | undefined;
   private readonly root: string;
   private readonly tmux: string;
@@ -341,6 +391,7 @@ class Ending {
     for (const signal of SIGNALS) process.off(signal, this.onSignal);
     process.off("exit", this.onExit);
     if (this.app !== undefined) killGroup(this.app, "SIGKILL");
+    this.listener?.close();
     this.sampler?.stop();
     try {
       tmuxOn(this.tmux, this.socket, this.env, "kill-server");
@@ -348,6 +399,9 @@ class Ending {
       // No server runs: no session was started, or the last one has ended.
     }
     rmSync(this.root, { recursive: true, force: true });
+    // The file the app's guard against a second start listens on, which a killed app leaves: the plugin names it
+    // /tmp/<identifier, its dots and dashes made underscores>_si.sock.
+    rmSync(`/tmp/${testIdentifier(DESKTOP).replace(/[.-]/g, "_")}_si.sock`, { force: true });
   }
 }
 
