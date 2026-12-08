@@ -105,7 +105,7 @@ export type Effort = "auto" | "low" | "medium" | "high" | "xhigh" | "max";
 /** A permission mode a worker session can start with (claude-session-pool::CON-003/AC-03). */
 export type PermissionMode = "auto" | "acceptEdits" | "default" | "plan" | "dontAsk";
 
-/** What a worker session starts with where its dispatcher passes no value (claude-session-pool::REQ-009). */
+/** Defaults for a new worker session (claude-session-pool::REQ-009). */
 export interface WorkerSettings {
   model: string;
   effort: Effort;

@@ -51,6 +51,10 @@ afterEach(cleanUpTemporaryDirectories);
 const POOL_TOOLS = ["adopt", "board", "clear", "close", "compact", "init", "open", "recycle", "release", "restore", "status", "task_create", "task_status", "task_update"];
 
 describe("the plugin", () => {
+  it("offers the Terminal worker permission switch as a boolean that is off by default", () => {
+    expect(manifest.userConfig.terminal_worker_bypass_permissions).toMatchObject({ type: "boolean", default: false });
+  });
+
   it("is named cc-session-pool and declares the server pool, run by node, with its tools loaded up front and a 24-hour limit on one call", () => {
     expect(manifest.name).toBe("cc-session-pool");
     expect(Object.keys(manifest.mcpServers)).toEqual(["pool"]);
@@ -128,6 +132,28 @@ describe("the plugin", () => {
 // Each test starts the real server; the ones that call a tool through it took more than vitest's default 5 seconds in
 // full runs of `pnpm test` (2026-12-03), and alone 1 to 2 seconds.
 describe("the server, as the plugin declares it", { timeout: 20_000 }, () => {
+  it("reads the owner's user option, not project settings, for each new Terminal window", async () => {
+    const home = temporaryDirectory();
+    const project = join(home, "project");
+    for (const dir of [home, project]) mkdirSync(join(dir, ".claude"), { recursive: true });
+    const setOption = (dir: string, value: boolean) => writeFileSync(join(dir, ".claude", "settings.json"), JSON.stringify({
+      pluginConfigs: { "cc-session-pool@cc-session-pool": { options: { terminal_worker_bypass_permissions: value } } },
+    }));
+    const command = join(home, "terminal-command");
+    // Capture the command at Terminal's process boundary without opening a window.
+    const { path } = standIns([], { osascript: `for arg do last="$arg"; done; printf '%s' "$last" > '${command}'; exit 1` });
+    await withServer({ cwd: project, env: { HOME: home, PATH: path, ...startedByStartupCommand } }, async client => {
+      for (const [enabled, mode] of [[false, "auto"], [true, "bypassPermissions"]] as const) {
+        setOption(project, !enabled);
+        setOption(home, enabled);
+        const result = await callText(client, "open", { name: "w1", model: "team/fast" });
+        expect(result.isError).toBe(true);
+        expect(readFileSync(command, "utf8")).toBe(`cd '${realpathSync(project)}' && exec 'claude' '-n' 'w1' '--model' 'team/fast' '--permission-mode' '${mode}'`);
+        rmSync(command);
+      }
+    });
+  });
+
   it.each([
     { how: "by the start-up command", mark: startedByStartupCommand, tools: [...POOL_TOOLS, "compact_self"].sort() },
     { how: "by anything else", mark: {}, tools: ["compact_self"] },

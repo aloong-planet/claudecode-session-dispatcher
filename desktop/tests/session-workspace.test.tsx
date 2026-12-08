@@ -1513,7 +1513,7 @@ describe("the worker settings", () => {
     await expect
       .element(
         screen.getByText(
-          "主会话开 worker 时没有指定模型、强度或权限模式的，按这里的设置启动。App 里和终端窗口里的主会话都适用；已在运行的 worker 不受影响。",
+          "这里设置的是新 worker 的默认值。App 里和终端窗口里的主会话都适用；已在运行的 worker 不受影响。",
         ),
       )
       .toBeVisible();

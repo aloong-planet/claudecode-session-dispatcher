@@ -85,6 +85,7 @@ function setup(options: { plugin?: Plugin } = {}) {
       directory: poolDirectory,
       dispatcherPid: DISPATCHER_PID,
       rosterRoot,
+      terminalUserSettings: join(home, "user-settings.json"),
       sessions: mac.lister,
       terminal: mac.terminal,
       processes: mac.processes,
@@ -105,6 +106,70 @@ function writeWorkerSettings(rosterRoot: string, settings: object): void {
   mkdirSync(rosterRoot, { recursive: true });
   writeFileSync(join(rosterRoot, "worker-settings.json"), JSON.stringify(settings, null, 2) + "\n");
 }
+
+function setTerminalBypass(home: string, value: unknown): void {
+  writeFileSync(join(home, "user-settings.json"), JSON.stringify({ pluginConfigs: { "cc-session-pool@cc-session-pool": { options: { terminal_worker_bypass_permissions: value } } } }));
+}
+
+describe("the owner's Terminal worker permission switch", () => {
+  const model = "codex/gpt-6.2-astra";
+  it("uses the new user choice on every fresh launch, without recording elevated restore permissions", async () => {
+    const { pool, mac, home, rosterRoot, directory } = setup();
+    const permissions = async (name: string) => {
+      expect((await pool.open({ name, model })).ok).toBe(true);
+      return mac.launches.at(-1)!.argv;
+    };
+    expect(await permissions("off")).toEqual(["claude", "-n", "off", "--model", model, "--permission-mode", "auto"]);
+    setTerminalBypass(home, true);
+    expect(await permissions("on")).toEqual(["claude", "-n", "on", "--model", model, "--permission-mode", "bypassPermissions"]);
+    expect(new RosterStore(rosterRoot, directory).read().find(slot => slot.name === "on")?.permissionMode).toBe("auto");
+    setTerminalBypass(home, false);
+    expect(await permissions("off-again")).toContain("auto");
+  });
+
+  it.each([
+    ["team/fast", undefined, "auto", true, "bypassPermissions"],
+    ["magpie/claude-sonnet-4.5:beta@2+x", undefined, "auto", true, "bypassPermissions"],
+    ["sonnet", undefined, "auto", true, "auto"],
+    ["/model", undefined, "auto", true, "auto"],
+    ["/team/fast", undefined, "auto", true, "auto"],
+    ["provider/", undefined, "auto", true, "auto"],
+    [model, "auto", "auto", true, "auto"],
+    [model, undefined, "plan", true, "plan"],
+    [model, undefined, "auto", "true", "auto"],
+  ] as const)("model %s, explicit %s, configured %s, switch %s: starts with %s", async (selected, explicit, configured, enabled, expected) => {
+    const { pool, mac, home, rosterRoot } = setup();
+    writeWorkerSettings(rosterRoot, { ...WORKER_SETTINGS, model: selected, permissionMode: configured });
+    setTerminalBypass(home, enabled);
+    expect((await pool.init({ names: ["w"], permissionMode: explicit })).ok).toBe(true);
+    expect(mac.launches[0]!.argv).toEqual(["claude", "-n", "w", "--model", selected, "--permission-mode", expected, "--effort", "max"]);
+  });
+
+  it("does not accept project settings, an inline plugin override or invalid user settings as approval", async () => {
+    const { pool, mac, home, directory } = setup();
+    mkdirSync(join(directory, ".claude"));
+    const options = { terminal_worker_bypass_permissions: true };
+    writeFileSync(join(directory, ".claude", "settings.json"), JSON.stringify({ pluginConfigs: { "cc-session-pool@cc-session-pool": { options } } }));
+    for (const [name, text] of [["invalid", "{"], ["inline", JSON.stringify({ pluginConfigs: { "cc-session-pool@inline": { options } } })]] as const) {
+      writeFileSync(join(home, "user-settings.json"), text);
+      expect((await pool.open({ name, model })).ok).toBe(true);
+      expect(mac.launches.at(-1)!.argv).toEqual(["claude", "-n", name, "--model", model, "--permission-mode", "auto"]);
+    }
+  });
+
+  it("honors omission but not explicit auto on recycle, and never changes an app launch", async () => {
+    const { pool, poolIn, directory, mac, home } = setup();
+    setTerminalBypass(home, true);
+    await pool.open({ name: "w" });
+    expect((await pool.recycle({ name: "w", model })).ok).toBe(true);
+    expect(mac.launches.at(-1)!.argv).toContain("bypassPermissions");
+    expect((await pool.recycle({ name: "w", model, permissionMode: "auto" })).ok).toBe(true);
+    expect(mac.launches.at(-1)!.argv).toContain("auto");
+    const app = poolIn(directory, { sessionName: "app", workerArguments: () => [] });
+    expect((await app.open({ name: "w", model })).ok).toBe(true);
+    expect(mac.launches.at(-1)!.argv).toEqual(["claude", "-n", "app.w", "--model", model, "--permission-mode", "auto"]);
+  });
+});
 
 describe("open", () => {
   it("opens a worker session in the pool directory, waits until it is idle and registers the slot", async () => {
@@ -1692,6 +1757,16 @@ describe("restore", () => {
     return { ...context, ended, rosterPath, launchesBefore: mac.launches.length };
   }
   const rosterSlots = (path: string) => (JSON.parse(readFileSync(path, "utf8")) as { slots: unknown[] }).slots;
+
+  it("resumes with auto after a fresh Terminal worker bypassed approvals, even while the switch remains on", async () => {
+    const context = setup();
+    setTerminalBypass(context.home, true);
+    const model = "codex/gpt-6.2-astra";
+    const { mac, pool, ended } = await endedPool([{ name: "w1", model }], context);
+    expect(mac.launches[0]!.argv).toContain("bypassPermissions");
+    expect((await pool.restore({ names: ["w1"] })).ok).toBe(true);
+    expect(mac.launches.at(-1)!.argv).toEqual(["claude", "-n", "w1", "--resume", ended.w1, "--model", model, "--permission-mode", "auto"]);
+  });
 
   it("resumes the entry's conversation in a new window under the slot's name in the pool directory, and waits until it is idle", async () => {
     const { mac, pool, directory, ended, rosterPath } = await endedPool([{ name: "w1" }]);

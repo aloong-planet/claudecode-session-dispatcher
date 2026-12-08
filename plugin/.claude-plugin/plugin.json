@@ -17,6 +17,12 @@
     }
   },
   "userConfig": {
+    "terminal_worker_bypass_permissions": {
+      "type": "boolean",
+      "title": "Bypass permission prompts for new Terminal workers using provider/model IDs",
+      "description": "When the dispatcher omits the permission mode and the worker setting is auto, start new Terminal workers using provider/model IDs without tool approval prompts. Does not apply to resumes or desktop workers.",
+      "default": false
+    },
     "compact_self_min_input_tokens": {
       "type": "number",
       "title": "compact_self minimum input tokens",

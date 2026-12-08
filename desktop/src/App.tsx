@@ -984,8 +984,8 @@ function isReturn(event: KeyboardEvent<HTMLInputElement>): boolean {
 }
 
 /**
- * The worker settings card (worker-settings::US-004): the model, effort and permission mode that worker sessions
- * start with when their dispatcher passes none, as the worker settings file holds them when the card opens. **Cancel**
+ * The worker settings card (worker-settings::US-004): the default model, effort and permission mode for new
+ * worker sessions, as the worker settings file holds them when the card opens. **Cancel**
  * leaves it, dropping the changes not saved, and a save that succeeds leaves it as **Cancel** does
  * (worker-settings::US-004/AC-06). The model is chosen from the model choices (worker-settings::US-004/AC-09); the
  * gateway's models are requested each time the card opens, and added when they arrive (worker-settings::US-004/AC-10).
@@ -1130,7 +1130,7 @@ function SettingsCard({ onLeave }: { onLeave: () => void }) {
           <div>
             <h2 className="swdesk-cardtitle">工作者设置</h2>
             <p className="swdesk-cardhint">
-              主会话开 worker 时没有指定模型、强度或权限模式的，按这里的设置启动。App 里和终端窗口里的主会话都适用；已在运行的
+              这里设置的是新 worker 的默认值。App 里和终端窗口里的主会话都适用；已在运行的
               worker 不受影响。
             </p>
             {file.state === "missing" && <p className="swdesk-help">还没有保存过设置，下面是默认值。</p>}

@@ -57,7 +57,7 @@ A question that the dispatcher session puts on a task, which keeps the task from
 _Avoid_: approval (a permission prompt is not a gate), question, checkpoint
 
 **Worker settings**:
-The model, effort and permission mode with which the server starts a worker session when its dispatcher session passes none. They are not Claude Code's settings, which the owner's settings files hold.
+The model, effort and permission mode that supply defaults when a dispatcher session opens a new worker session. They are not Claude Code's settings, which the owner's settings files hold.
 _Avoid_: worker defaults, worker config
 
 **Model gateway**:
