@@ -137,6 +137,8 @@ const DEFINITIONS: Record<string, [names: string[], required: string[]]> = {
   release: [["name"], ["name"]],
   restore: [["model", "names", "permissionMode"], []],
   status: [[], []],
+  gate_answer: [["answer", "task"], ["answer", "task"]],
+  gate_put: [["options", "question", "task"], ["question", "task"]],
   task_create: [["dependsOn", "description", "tier", "title"], ["title"]],
   task_status: [["status", "task"], ["status", "task"]],
   task_update: [["dependsOn", "description", "task", "tier", "title"], ["task"]],

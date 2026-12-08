@@ -137,6 +137,7 @@ export class TaskBoard {
     return this.change((db) => {
       const task = this.task(db, args.task);
       if (task === undefined) throw notOnTheBoard(args.task);
+      if (task.status === "gated") throw new Refusal(`Task #${task.number} is gated. Answer its gate first. Nothing was changed.`);
       const status: Status = requested === "ready" ? (this.allCompleted(db, task.dependsOn) ? "ready" : "pending") : requested;
       db.prepare("UPDATE tasks SET status = ? WHERE number = ?").run(status, task.number);
       const dependents = this.tasks(db).filter((other) => other.dependsOn.includes(task.number));
@@ -156,12 +157,54 @@ export class TaskBoard {
     }, args.task);
   }
 
+  putGate(args: { task: number; question: string; options?: string[] }): string {
+    return this.change((db) => {
+      const task = this.task(db, args.task);
+      if (!task) throw notOnTheBoard(args.task);
+      if (!["pending", "ready", "awaiting_acceptance", "failed"].includes(task.status)) {
+        throw new Refusal(`Task #${task.number} is ${task.status}; it cannot take a gate. Nothing was changed.`);
+      }
+      if (!args.question.trim()) throw new Refusal("The gate question is empty. Nothing was changed.");
+      if (args.options !== undefined && args.options.length < 2) throw new Refusal("Give at least two options or omit them. Nothing was changed.");
+      db.prepare("INSERT INTO gates (task, question, options, put_at) VALUES (?, ?, ?, ?)").run(task.number, args.question, args.options === undefined ? null : JSON.stringify(args.options), new Date().toISOString());
+      db.prepare("UPDATE tasks SET status = 'gated' WHERE number = ?").run(task.number);
+      return `Task #${task.number} is now gated.`;
+    }, args.task);
+  }
+
+  answerGate(args: { task: number; answer: string }): string {
+    return this.change((db) => {
+      const task = this.task(db, args.task);
+      if (!task) throw notOnTheBoard(args.task);
+      const gate = db.prepare("SELECT id, options FROM gates WHERE task = ? AND answer IS NULL").get(task.number);
+      if (!gate) throw new Refusal(`Task #${task.number} has no unanswered gate. Nothing was changed.`);
+      if (!args.answer.trim()) throw new Refusal("The gate answer is empty. Nothing was changed.");
+      if (gate.options !== null && !(JSON.parse(String(gate.options)) as string[]).includes(args.answer)) {
+        throw new Refusal("The answer is not one of the gate's options. Nothing was changed.");
+      }
+      const status = this.allCompleted(db, task.dependsOn) ? "ready" : "pending";
+      db.prepare("UPDATE gates SET answer = ?, answered_at = ? WHERE id = ?").run(args.answer, new Date().toISOString(), gate.id!);
+      db.prepare("UPDATE tasks SET status = ? WHERE number = ?").run(status, task.number);
+      return `Task #${task.number} is now ${status}.`;
+    }, args.task);
+  }
+
   /** task-board::US-001/AC-04: the board in number order. */
   list(): string {
     return this.read((db) => {
-      const tasks = db === undefined ? [] : this.tasks(db);
+      if (!db) return "The board has no tasks.";
+      const tasks = this.tasks(db);
       if (tasks.length === 0) return "The board has no tasks.";
-      return tasks.map(describeTask).join("\n\n");
+      const gates = new Map<number, string[]>();
+      for (const row of db.prepare("SELECT task, question, options, answer FROM gates ORDER BY id").iterate()) {
+        const number = Number(row.task);
+        const lines = gates.get(number) ?? [];
+        lines.push(`  gate: ${JSON.stringify(row.question)}`);
+        if (row.options !== null) lines.push(`    options: ${String(row.options)}`);
+        lines.push(`    answer: ${row.answer === null ? "(unanswered)" : JSON.stringify(row.answer)}`);
+        gates.set(number, lines);
+      }
+      return tasks.map((task) => [describeTask(task), ...(gates.get(task.number) ?? [])].join("\n")).join("\n\n");
     });
   }
 

@@ -2,6 +2,7 @@
  * The task board's rules (docs/specs/task-board.md) on a real SQLite file in a temporary directory: the board's own
  * Coverage gap: once task_dispatch is available, reopen a prerequisite of a genuinely dispatched task and verify
  * its dispatch remains in force. Status alone is not evidence of an active dispatch.
+ * Gate coverage after dispatch becomes available: put a gate from awaiting_acceptance; refuse it from dispatched.
  * Tests exercise its operations, the file and the lock. That the tools reach them is covered in `mcp.test.ts`.
  */
 import { spawn } from "node:child_process";
@@ -182,6 +183,60 @@ describe("board", () => {
         "#3 Gamma\n  status: pending\n  tier: core\n  depends on: #1, #2",
       ].join("\n\n"),
     );
+  });
+});
+
+describe("decision gates", () => {
+  it.each(["ready", "failed", "pending"])("holds a %s task until its decision", (initial) => {
+    const { board } = setUp();
+    board.create({ title: "Base" });
+    board.create({ title: "Target", dependsOn: initial === "pending" ? [1] : [] });
+    if (initial === "failed") board.setStatus({ task: 2, status: "failed" });
+    board.putGate({ task: 2, question: "Which version?" });
+    expect(board.list()).toContain("#2 Target\n  status: gated");
+    if (initial === "ready") board.update({ task: 2, dependsOn: [1] });
+    if (initial === "pending") board.setStatus({ task: 1, status: "completed" });
+    board.answerGate({ task: 2, answer: "The next version" });
+    const listed = board.list();
+    expect(listed).toContain(`#2 Target\n  status: ${initial === "ready" ? "pending" : "ready"}`);
+    expect(listed).toContain('answer: "The next version"');
+  });
+
+  it.each([
+    ["completed", "Next?", undefined, /completed/],
+    ["gated", "Again?", undefined, /gated/],
+    ["ready", "  ", undefined, /question.*empty/],
+    ["ready", "Next?", ["only"], /at least two/],
+  ] as const)("refuses an invalid gate (%s, %j, %j) without changing the board", (initial, question, choices, reason) => {
+    const { board } = setUp();
+    board.create({ title: "Target" });
+    if (initial === "completed") board.setStatus({ task: 1, status: "completed" });
+    if (initial === "gated") board.putGate({ task: 1, question: "Original?" });
+    const before = board.list();
+    expect(() => board.putGate({ task: 1, question, ...(choices && { options: [...choices] }) })).toThrow(reason);
+    expect(board.list()).toBe(before);
+  });
+
+  it("refuses a manual status while a gate is open", () => {
+    const { board } = setUp();
+    board.create({ title: "Target" });
+    board.putGate({ task: 1, question: "Proceed?" });
+    const before = board.list();
+    expect(() => board.setStatus({ task: 1, status: "completed" })).toThrow(/gated/);
+    expect(board.list()).toBe(before);
+  });
+
+  it.each([
+    ["absent", "yes", /no unanswered gate/], ["open", " ", /answer.*empty/],
+    ["open", "YES", /not one of/], ["answered", "no", /no unanswered gate/],
+  ] as const)("refuses answer %j / %j without changing the board", (gate, answer, reason) => {
+    const { board } = setUp();
+    board.create({ title: "Target" });
+    if (gate !== "absent") board.putGate({ task: 1, question: "Proceed?", options: ["yes", "no"] });
+    if (gate === "answered") board.answerGate({ task: 1, answer: "yes" });
+    const before = board.list();
+    expect(() => board.answerGate({ task: 1, answer })).toThrow(reason);
+    expect(board.list()).toBe(before);
   });
 });
 
