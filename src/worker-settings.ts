@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { messageOf } from "./report.ts";
 import { Refusal, checkEffort, checkModel, checkPermissionMode } from "./validate.ts";
 
-/** What a worker session starts with where no argument gives a value (claude-session-pool::REQ-009). */
+/** Defaults for a new worker session (claude-session-pool::REQ-009). */
 export type WorkerSettings = { model: string; effort: string; permissionMode: string };
 
 /** The worker settings without a worker settings file (claude-session-pool::REQ-009/AC-01). */

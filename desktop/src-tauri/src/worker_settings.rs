@@ -1,5 +1,5 @@
-//! The worker settings file, `~/.claude-session-pool/worker-settings.json`: the model, effort and permission mode that
-//! worker sessions start with when their dispatcher passes none (docs/specs/claude-session-pool.md, "Worker settings
+//! The worker settings file, `~/.claude-session-pool/worker-settings.json`: the default model, effort and permission mode
+//! for new worker sessions (docs/specs/claude-session-pool.md, "Worker settings
 //! file"). The plugin's server only reads it; the app writes it from the worker settings card
 //! (worker-settings::US-004).
 
@@ -17,7 +17,7 @@ const VERSION: u32 = 1;
 const EFFORTS: [&str; 6] = ["auto", "low", "medium", "high", "xhigh", "max"];
 const PERMISSION_MODES: [&str; 5] = ["auto", "acceptEdits", "default", "plan", "dontAsk"];
 
-/// What a worker session starts with where its dispatcher passes no value (claude-session-pool::REQ-009).
+/// Defaults for a new worker session (claude-session-pool::REQ-009).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkerSettings {

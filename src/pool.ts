@@ -55,7 +55,7 @@ export const LIMITS = {
 /** What a wait saw on one poll: the slot's state, or nothing because the sessions could not be listed. */
 type Observed = Resolved | { state: "unknown"; error: string };
 
-/** The model, the effort and the permission mode a session is started with; one that is left out is not passed. */
+/** The model, effort and permission mode supplied or recorded for a session. */
 type StartedWith = { model?: string; effort?: string; permissionMode?: string };
 type OpenArgs = { name: string } & StartedWith;
 type RestoreArgs = { names?: string[] } & StartedWith;
@@ -394,7 +394,7 @@ export class Pool {
   }
 
   /**
-   * What a session that `open` or `recycle` opens starts with: each value that `args` gives, and otherwise that of the
+   * The values resolved before any launch-only permission substitution: each value that `args` gives, and otherwise that of the
    * worker settings (claude-session-pool::US-001/AC-02). The worker settings file is read only when an argument is
    * missing.
    */
@@ -408,7 +408,7 @@ export class Pool {
 
   /**
    * Opens a new window that runs `argv` in the pool directory for the slot `name`, waits until its session is idle and
-   * records it in the roster with what it was started with; `keepsSlot` tells whether the slot stays in the roster when
+   * records its restore options in the roster; `keepsSlot` tells whether the slot stays in the roster when
    * the session is not idle in time. With `resumes`, only a session with that session ID is the one started
    * (claude-session-pool::US-008/AC-01): one with another session ID answering to the name is neither waited for nor
    * recorded.
