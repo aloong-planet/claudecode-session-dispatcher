@@ -35,7 +35,7 @@ As a dispatcher session, I hand a task that can start to a slot I choose, so tha
 As a worker session, I report the end of the task I was dispatched, so that the board and my dispatcher session learn it without my writing a message.
 
 - task-board::US-003/AC-01: `task_report` takes a dispatch ID (`dispatch`), an `outcome` (`succeeded` or `failed`) and a `summary` within the limit in task-board::US-003/AC-02. It is accepted when the dispatch is in force and the calling session is the session of the dispatch's slot. The dispatch ends with the report; the task becomes `awaiting_acceptance` for `succeeded` and `failed` for `failed`.
-- task-board::US-003/AC-02: `task_report` refuses, and changes nothing, when the dispatch ID names no dispatch of the calling session's pool, the dispatch has ended (by a report, by the dispatcher session or by another dispatch), the calling session is not the session of the dispatch's slot, the outcome is neither of the two, or the summary is empty or only white space, longer than 2,000 characters or violates the [text boundary](#failure-modes-and-boundaries); the error states which.
+- task-board::US-003/AC-02: `task_report` refuses, and changes nothing, when the dispatch ID names no dispatch of the calling session's pool, the dispatch has ended (by a report or by the dispatcher session), the calling session is not the session of the dispatch's slot, the outcome is neither of the two, or the summary is empty or only white space, longer than 2,000 characters or violates the [text boundary](#failure-modes-and-boundaries); the error states which.
 - task-board::US-003/AC-03: The tool's description tells a session to report `failed` only when it could not finish the task, and to report finished work whose checks found problems as `succeeded` with the problems in the summary.
 
 ### task-board::US-004 Accept, send back or settle a task by hand
@@ -113,18 +113,20 @@ Applies to: every task board. Only the plugin's servers write it, through Node's
 
 ## Failure modes and boundaries
 
+- **An app roster cannot record the task name after dispatch**: the dispatch stays in force. The error includes the dispatch ID, the handoff text and the roster failure.
+- **The reporting session cannot be identified as exactly one live slot of one pool**: task-board::US-003/AC-02 applies if the listing has no unique named interactive session for the attached process, its name does not identify it uniquely in its directory, or the candidate rosters do not identify exactly one slot. Candidates include the full name in the directory pool and each split at a dot into an app dispatcher name and slot name.
 - **A roster needed to distinguish candidate pools is unreadable**: `task_report` follows the [pool’s roster failure rule](claude-session-pool.md#failure-modes-and-boundaries); no task is settled and no notice is written.
 - **A conversation that declared `task_report` resumes as a dispatcher session**: its model requests keep the definition, but the server does not offer the tool; a call is refused and changes no board (measured on Claude Code 2.1.327; its mod API documents that the declaration lasts until compaction, not measured).
 - **Two writers change the board at the same moment** (two task reports, or a report and a call of the dispatcher session): one change waits for the other's transaction; both are applied, or one is refused under task-board::REQ-005. Neither is lost without an error.
 - **A pool tool acts on a slot with a dispatch in force**: while `clear`, `recycle`, `close` or `release` takes its step, another board change waits and may be refused under task-board::REQ-005. If the pool tool itself cannot get the board within that wait, it refuses before its step and does nothing.
 - **Two dispatcher sessions of one directory** ([pool boundary](claude-session-pool.md#failure-modes-and-boundaries)): if one dispatches to a slot while the other clears, recycles, closes or releases it, the dispatch can stay in force. It appears in `board` and can be ended under task-board::US-004/AC-04.
-- **A report arrives for a dispatch that the dispatcher session ended a moment before** (by `task_status`, a pool tool or a new dispatch): refused under task-board::US-003/AC-02; the task keeps the status the dispatcher session gave it.
+- **A report arrives for a dispatch that the dispatcher session ended a moment before** (by `task_status` or a pool tool): refused under task-board::US-003/AC-02; the task keeps the status the dispatcher session gave it.
 - **The worker session reports, then the dispatcher session dispatches the task again to the same slot**: the earlier report stays on the task as its previous report; only a report naming the new dispatch ID counts for the new dispatch.
 - **A task that others depend on is reopened** (task-board::US-004/AC-03) while a dependent is `dispatched`: the dependent's dispatch stays in force.
 - **A report summary or a gate question, option or answer contains an unpaired UTF-16 surrogate**: the tool refuses it without changing the board.
 - **The board's file is missing**: `board` shows an empty board without creating a file. The first successful `task_create` creates the board with its first task. A refused `task_create` does not create a board file. `task_update`, `task_status`, `task_dispatch`, `gate_put` and `gate_answer` refuse an unknown task.
 - **An existing board file is unusable**: if the file cannot be opened, is not a regular SQLite file, or has a different journal mode or `user_version` from the one specified under [Board file](#board-file), any task tool that accesses it refuses, names the file and leaves it unchanged. This also applies to an existing empty database with `user_version` 0 and to a file that violates [Task status and records](#task-status-and-records).
-- **A pool tool acts on a slot while the board's file is unusable in one of those ways**: `clear`, `recycle`, `close` or `release` takes its step and then returns the error of [claude-session-pool::REQ-005/AC-02](claude-session-pool.md), which names the file; the file is left unchanged.
+- **A pool tool acts on a slot while the board's file is unusable in one of those ways**: `clear`, `recycle`, `close` or `release` proceeds as it would with no board, including its normal confirmation and cleanup. Its error gives the pool operation’s result, any failure of that operation, and the board’s reason why a dispatch on the slot could not be ended. The board file is left unchanged.
 - **The session listing identifies the reporting slot’s session but gives no valid session ID**: the report is accepted and a notice is written with `sessionId` set to null.
 - **The notices cannot be listed or read by the mod**: nothing is reported, and the board still holds the reports; the dispatcher session reads them with `board`.
   > Pending: the plugin's mod reports the task reports of a pool to its dispatcher session.
@@ -171,7 +173,7 @@ Task numbers and dependency numbers are positive integers. A dispatch ID is 12 l
 | `dependencies` | `task`, `depends_on` | integers | One row per dependency; both name tasks of the board. |
 | `dispatches` | `id` | text, key | The dispatch ID. |
 | `dispatches` | `task`, `slot`, `dispatched_at` | integer, text, text | `task` names a task on this board. |
-| `dispatches` | `ended_at`, `ended_by` | text or null | When and how it ended: `report`, `status`, `dispatch`, `clear`, `recycle`, `close` or `release`; null while in force. |
+| `dispatches` | `ended_at`, `ended_by` | text or null | When and how it ended: `report`, `status`, `dispatch`, `clear`, `recycle`, `close` or `release`; null while in force. Readers accept `dispatch` in existing files. No tool writes that value. |
 | `reports` | `dispatch` | text, key | The dispatch it ended. |
 | `reports` | `outcome`, `summary`, `reported_at` | text | |
 | `gates` | `id` | integer, key | |

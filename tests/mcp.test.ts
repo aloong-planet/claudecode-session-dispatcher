@@ -337,6 +337,7 @@ describe("the MCP server", () => {
     const root = join(home, "rosters");
     const file = boardPath(root, directory);
     if (board === "unusable" && operation === "recycle") {
+      mac.openFailure = "replacement unavailable";
       mac.appendTurnRecord(id!);
       writeLookRecord(root, directory, { version: 1, directory, slots: [{ name: "a", sessionId: id!, state: "idle", worked: true, seenAt: "2026-12-01T00:00:00.000Z" }] });
     }
@@ -348,7 +349,8 @@ describe("the MCP server", () => {
       const result = await call(operation, { name: "a" });
       expect(result.isError).toBe(board === "unusable");
       if (board === "unusable") {
-        expect(result.text).toContain(`The ${operation} step on a was done`);
+        expect(result.text).toContain("dispatch on a could not be ended");
+        if (operation === "recycle") expect(result.text).toContain("replacement unavailable");
         expect(result.text).toContain(file);
       }
       if (operation === "release") expect(new RosterStore(root, directory).read()).toEqual([]);
@@ -363,6 +365,81 @@ describe("the MCP server", () => {
     } finally { lock?.close(); }
   });
 
+  it.each(["order", "typed", "close", "recycle", "release"])("finishes the app slot operation %s when its board is unusable", async path => {
+    const app = "atlas.d1";
+    const { call, home, directory, mac } = await connect({ dispatcher: true, app });
+    if (path === "typed") mac.hooks = undefined;
+    await call("open", { name: "a" });
+    await call("task_create", { title: "Work" });
+    await call("task_dispatch", { task: 1, slot: "a" });
+    const original = mac.session(`${app}.a`);
+    const oldId = original.sessionId!;
+    const root = join(home, "rosters");
+    writeFileSync(boardPath(root, directory, app), "not a board");
+    const clearing = path === "typed" || path === "order";
+    const result = await call(clearing ? "clear" : path, { name: "a" });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("dispatch on a could not be ended");
+    const slots = new RosterStore(root, directory, app).read();
+    if (clearing) {
+      const newId = mac.session(`${app}.a`).sessionId!;
+      expect(newId).not.toBe(oldId);
+      expect(result.text).toContain(`session ${oldId} was replaced by session ${newId}`);
+      expect(slots[0]?.task).toBeUndefined();
+    } else if (path === "release") {
+      expect(result.text).toContain("removed from the roster");
+      expect(slots).toEqual([]);
+      expect(mac.processes.isAlive(original.pid!)).toBe(true);
+    } else {
+      expect(mac.closedWindows).toHaveLength(1);
+      expect(result.text).toContain("was closed");
+      if (path === "recycle") {
+        expect(mac.session(`${app}.a`).sessionId).not.toBe(oldId);
+        expect(slots).toMatchObject([{ name: "a", pid: mac.session(`${app}.a`).pid }]);
+        expect(slots[0]?.task).toBeUndefined();
+      } else expect(slots).toEqual([]);
+    }
+  });
+
+  it("returns the committed dispatch handoff when the app roster cannot record its task name", async () => {
+    const app = "atlas.d1";
+    const { call, worker, mac, directory, home } = await connect({ dispatcher: true, app });
+    await call("open", { name: "a" });
+    await call("task_create", { title: "Work" });
+    const roster = new RosterStore(join(home, "rosters"), directory, app);
+    const folder = dirname(roster.path);
+    chmodSync(folder, 0o500);
+    try {
+      const result = await call("task_dispatch", { task: 1, slot: "a" });
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain("The dispatch stands");
+      const id = result.text.match(/Dispatch ([a-f0-9]{12})/)![1]!;
+      expect(result.text).toContain(`#1 Work. End the task with task_report naming dispatch ${id}`);
+      expect(roster.read()[0]?.task).toBeUndefined();
+      expect((await call("board")).text).toContain("status: dispatched\n  slot: a");
+      expect((await (await worker(mac.session(`${app}.a`).pid!))(id, "succeeded", "done")).error).toBe(false);
+    } finally { chmodSync(folder, 0o700); }
+  });
+
+  it.each(["absent", "duplicate PID", "unnamed", "duplicate name", "two rosters"])("refuses a report with ambiguous or missing slot identity: %s", async condition => {
+    const app = "atlas.d1";
+    const { call, worker, mac, home, directory } = await connect({ dispatcher: true, app });
+    await call("open", { name: "a" });
+    await call("task_create", { title: "Work" });
+    const id = (await call("task_dispatch", { task: 1, slot: "a" })).text.match(/Dispatch ([a-f0-9]{12})/)![1]!;
+    const session = mac.session(`${app}.a`);
+    const report = await worker(session.pid!);
+    const root = join(home, "rosters");
+    const before = await call("board");
+    if (condition === "absent") mac.endSession(session.pid!);
+    else if (condition === "unnamed") delete session.name;
+    else if (condition === "two rosters") new RosterStore(root, directory).write([{ name: `${app}.a`, origin: "adopted" }]);
+    else mac.addSession({ name: `${app}.a`, cwd: directory, ...(condition === "duplicate PID" ? { pid: session.pid } : {}) });
+    expect((await report(id, "succeeded", "done")).error).toBe(true);
+    expect(await call("board")).toEqual(before);
+    expect(existsSync(join(boardPath(root, directory, app).replace(/\.sqlite$/, ".notices"), `${id}.json`))).toBe(false);
+  });
+
   it("withdraws an unconfirmed clear order when its task board is unusable", async () => {
     const { call, directory, home, mac } = await connect();
     await call("open", { name: "a" });
@@ -372,7 +449,7 @@ describe("the MCP server", () => {
     writeFileSync(boardPath(join(home, "rosters"), directory), "not a board");
     const result = await call("clear", { name: "a" });
     expect(result.isError).toBe(true);
-    expect(result.text).toContain("its board could not be updated");
+    expect(result.text).toContain("dispatch on a could not be ended");
     expect(result.text).toContain("after 30 seconds: not confirmed. The order was removed.");
     expect(existsSync(join(home, "state", "clear-orders", `${id}.json`))).toBe(false);
     expect(mac.session("a").sessionId).toBe(id);

@@ -19,7 +19,7 @@ export const LOCK_WAIT_MS = 5000;
 
 class BoardBusy extends Refusal {}
 
-export class BoardErrorAfterSlotStep extends Refusal {}
+export type SlotAction = "clear" | "close" | "release" | "recycle";
 
 const VERSION = 1;
 const STATUSES = ["pending", "ready", "dispatched", "awaiting_acceptance", "gated", "failed", "completed"] as const;
@@ -159,7 +159,7 @@ export class TaskBoard {
   }
 
   /** Reserve the write before acting on a slot. A failed step rolls back; later cleanup cannot undo the commit. */
-  async changeSlot(slot: string, reason: "clear" | "close" | "release" | "recycle", step: () => void | Promise<void>): Promise<void> {
+  async changeSlot(slot: string, reason: SlotAction, step: () => void | Promise<void>, boardFailed: (error: unknown) => void): Promise<void> {
     let db: DatabaseSync | undefined;
     try {
       const active = this.read(reader => reader?.prepare("SELECT 1 FROM dispatches WHERE slot = ? AND ended_at IS NULL").get(slot));
@@ -178,13 +178,13 @@ export class TaskBoard {
     } catch (error) {
       db?.close();
       if (error instanceof BoardBusy) throw error;
-      await step();
-      throw new BoardErrorAfterSlotStep(`The ${reason} step on ${slot} was done, but its board could not be updated: ${String(error)}`);
+      boardFailed(error);
+      return step();
     }
     try {
       await step();
       try { db.exec("COMMIT"); }
-      catch (error) { throw new BoardErrorAfterSlotStep(`The ${reason} step on ${slot} was done, but its board change could not be committed: ${String(error)}`); }
+      catch (error) { boardFailed(error); }
     } finally { db.close(); }
   }
 
