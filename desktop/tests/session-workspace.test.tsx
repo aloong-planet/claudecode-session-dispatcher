@@ -860,7 +860,7 @@ describe("the known projects of Claude Code and Codex", () => {
     },
   );
 
-  // session-workspace::US-001/AC-10, worker-settings::US-004/AC-01
+  // session-workspace::US-001/AC-10
   test("reads the projects again each time the card opens, with the search box empty and the cursor in it", async () => {
     const rust = backend({ sessions: workspace, known });
     const screen = await showApp();
@@ -871,9 +871,7 @@ describe("the known projects of Claude Code and Codex", () => {
     await expect.poll(() => shownPaths(screen)).toEqual(["~/work/harbor"]);
     rust.listKnown([{ name: "sketches", path: "/Users/owner/sketches", display: "~/sketches", sources: ["codex"] }]);
 
-    // The settings card takes the card's place and drops what it held; opening the card again reads the files again.
-    await screen.getByRole("button", { name: "设置", exact: true }).click();
-    await expect.element(screen.getByRole("region", { name: "工作者设置" })).toBeVisible();
+    await screen.getByRole("button", { name: "取消", exact: true }).click();
     expect(search(screen).query()).toBeNull();
     await plus.click();
 
@@ -1498,7 +1496,7 @@ describe("the worker settings", () => {
   }
 
   // worker-settings::US-004/AC-01, worker-settings::US-004/AC-02
-  test("opens from the rail's settings, marked as the current destination, with no row selected, the creation card closed and the model drop-down focused", async () => {
+  test("opens from the rail's settings, marked as the current destination, with no row selected, the creation card hidden and the model drop-down focused", async () => {
     backend({ sessions: workspace, chosen: "/wt/atlas/release", project: { name: "atlas", key: "/work/atlas", kind: "git", joins: true, renamedFrom: null } });
     const screen = await showApp();
     await screen.getByRole("button", { name: "新建主会话" }).click();
@@ -1528,9 +1526,8 @@ describe("the worker settings", () => {
       await expect.element(row).toHaveAttribute("aria-pressed", "false");
     }
 
-    // The creation card it closed comes back without its folder.
     await screen.getByRole("button", { name: "新建主会话" }).click();
-    await expect.element(screen.getByText("尚未选择文件夹")).toBeVisible();
+    await expect.element(screen.getByText("/wt/atlas/release", { exact: true })).toBeVisible();
   });
 
   // worker-settings::US-004/AC-01

@@ -15,7 +15,7 @@
 // - The app is closed by closing its window, after which it quits on its own; no case quits it with ⌘Q or its menu,
 //   which would bring it to the front.
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmdirSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -181,13 +181,20 @@ boardScenario("distinguishes no selection, a missing board and an unreadable boa
   expect(await run.driver.waitFor<boolean>("return !!document.querySelector('[aria-label=设置][aria-current=page]')", Boolean)).toBe(true);
   await run.driver.click(BOARD_BUTTON);
   await expectBoardText(run, "先选一个主会话");
+  expect(await run.driver.execute(`
+    const area = document.querySelector('main');
+    const message = [...area.querySelectorAll('*')].find(el => el.childElementCount === 0 && el.textContent === '先选一个主会话');
+    const range = document.createRange(); range.selectNodeContents(message);
+    const a = area.getBoundingClientRect(), t = range.getBoundingClientRect();
+    return Math.max(Math.abs((t.left+t.right-a.left-a.right)/2), Math.abs((t.top+t.bottom-a.top-a.bottom)/2));
+  `)).toBeLessThan(4);
   expect(await run.driver.execute("return document.querySelector('main h2')?.textContent === '任务板'")).toBe(false);
   await run.driver.screenshot(join(OUTPUT, "us-005-no-selection.png"));
   await startDispatcher(run, atlas, "dispatcher");
   await selectBoardRow(run, "atlas / dispatcher");
   expect(await expectBoardText(run, "还没有任务")).toContain("主会话建立的任务会按状态列在这里。");
   expect(await run.driver.execute(BOARD_TEXT)).not.toContain("当前进度");
-  expect(await run.driver.execute("return document.querySelectorAll('main article, main [role=progressbar], main button').length")).toBe(0);
+  expect(await run.driver.execute("return [...document.querySelectorAll('main article, main [role=progressbar], main button')].filter(el => el.checkVisibility()).length")).toBe(0);
   expect(existsSync(board.path)).toBe(false);
   await run.driver.click(WORKSPACE_BUTTON);
   board.create({ title: "临时板" });
@@ -207,7 +214,7 @@ boardScenario("distinguishes no selection, a missing board and an unreadable boa
   expect(await run.driver.execute("return document.querySelector('main [aria-label=无法读取任务板]')?.textContent")).toContain("file is not a database");
   expect(error).toMatch(/无法读取任务板（[^（）]*file is not a database[^（）]*）。/i);
   expect(error).not.toMatch(/当前进度|还没有任务|待开工/);
-  expect(await run.driver.execute("return document.querySelectorAll('main article, main [role=progressbar], main button').length")).toBe(0);
+  expect(await run.driver.execute("return [...document.querySelectorAll('main article, main [role=progressbar], main button')].filter(el => el.checkVisibility()).length")).toBe(0);
   expect(readFileSync(board.path, "utf8")).toBe("broken SQLite database");
 });
 
@@ -282,7 +289,7 @@ boardScenario("shows each card of the selected pool and keeps report controls re
   const report = `const card=[...document.querySelectorAll('main article')].find(c=>c.textContent.includes('核对最后一次回报'));
     const button=card.querySelector('button');`;
   const toggle = 'main article button';
-  expect(await run.driver.execute("return [...document.querySelectorAll('main button, main input, main select, main textarea, main a[href]')].map(e=>e.innerText)")).toEqual(["展开全文"]);
+  expect(await run.driver.execute("return [...document.querySelectorAll('main button, main input, main select, main textarea, main a[href]')].filter(e=>e.checkVisibility()).map(e=>e.innerText)")).toEqual(["展开全文"]);
   expect(await run.driver.execute(report + `const text=document.getElementById(button.getAttribute('aria-controls'));
     return Math.round(text.clientHeight / parseFloat(getComputedStyle(text).lineHeight));`)).toBe(4);
   const before = await run.driver.execute<number>(report + "return card.offsetHeight");
@@ -941,19 +948,6 @@ describe("the session workspace's known projects", () => {
     expect(chosen).toEqual({ marked: [`atlasClaude Code${atlas}`], folder: atlas, name: "dispatcher" });
     await run.driver.screenshot(join(OUTPUT, "us-001-known-projects-chosen.png"));
 
-    const search = 'input[placeholder="搜索项目名或路径…"]';
-    await run.driver.type(search, "atlas");
-    await run.driver.type('.swdesk-card input:not([placeholder="搜索项目名或路径…"])', "-draft");
-    await run.driver.click(BOARD_BUTTON);
-    await expectBoardText(run, "还没有任务");
-    await run.driver.click(WORKSPACE_BUTTON);
-    expect(await run.driver.waitFor<string>("return document.querySelector('.xterm-rows')?.innerText ?? ''", text => text.includes('first.dispatcher'))).toContain('first.dispatcher');
-    await run.driver.click("button.swdesk-add");
-    expect(await run.driver.waitFor<string[]>(KNOWN_ROWS, rows => rows.length === 3)).toEqual(expected);
-    expect(await run.driver.execute("return document.querySelector(arguments[0]).value", search)).toBe("");
-    expect(await run.driver.execute("return !!document.querySelector('.swdesk-wherepath')")).toBe(false);
-    await run.driver.click("[role=option]:nth-child(2)");
-    expect(await run.driver.waitFor<string>("return document.activeElement?.value ?? ''", name => name === 'dispatcher')).toBe('dispatcher');
     await run.driver.click(".swdesk-actions button:last-child");
 
     await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => labels.some((label) => label.startsWith("atlas / dispatcher · ")));
@@ -961,6 +955,139 @@ describe("the session workspace's known projects", () => {
     expect(folders).toEqual([`atlas.dispatcher ${atlas}`, `first.dispatcher ${run.folder("first")}`]);
   });
 });
+
+const SETTINGS_BUTTON = '.swdesk-rail button[aria-label="设置"]';
+const SEARCH = 'input[placeholder="搜索项目名或路径…"]';
+const CREATE = 'section[aria-label="新建主会话"]';
+const START = `${CREATE} .swdesk-actions button:last-child`;
+const SETTINGS = 'section[aria-label="工作者设置"]';
+const TERMINAL_TEXT = "return document.querySelector('.xterm-rows')?.innerText ?? ''";
+
+async function fillDraft(run: Run, empty = false): Promise<string> {
+  const folder = run.folder("draft-01");
+  const projects = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [run.folder(`draft-${String(i + 1).padStart(2, "0")}`), {}]));
+  writeFileSync(join(run.home, ".claude.json"), JSON.stringify({ projects }));
+  if (empty) {
+    // The automatic card reads known projects when the empty workspace opens.
+    await run.restartApp();
+  } else {
+    await startDispatcher(run, run.folder("beacon"), "dispatcher");
+    await selectBoardRow(run, "beacon / dispatcher");
+    await run.driver.click("button.swdesk-add");
+  }
+  expect(await run.driver.waitFor<string[]>(KNOWN_ROWS, rows => rows.length === 12)).toHaveLength(12);
+  await run.driver.click('[role=option]:first-child');
+  expect(await run.driver.waitFor("return document.querySelector('.swdesk-wherepath')?.textContent", path => path === folder)).toBe(folder);
+  await run.driver.type(`${CREATE} input:not([placeholder="搜索项目名或路径…"])`, "release");
+  await run.driver.type(SEARCH, "draft-");
+  await run.driver.execute(`const search = document.querySelector(arguments[0]);
+    search.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true}));`, SEARCH);
+  return folder;
+}
+
+async function expectDraft(run: Run, folder: string): Promise<void> {
+  const shown = await run.driver.waitFor(`const search = document.querySelector('${SEARCH}');
+    if (!search?.checkVisibility()) return null;
+    return [search.value, document.querySelector('.swdesk-wherepath')?.textContent,
+      document.querySelector('[role=option][aria-selected=true] .swdesk-knownname')?.textContent,
+      document.getElementById(search.getAttribute('aria-activedescendant'))?.querySelector('.swdesk-knownname')?.textContent,
+      document.querySelector('${CREATE} input:not([placeholder="搜索项目名或路径…"])')?.value];`, value => value !== null);
+  expect(shown).toEqual(["draft-", folder, "draft-01", "draft-02", "release"]);
+}
+
+async function expectTerminal(run: Run, line: string): Promise<void> {
+  expect(await run.driver.waitFor<string>(TERMINAL_TEXT, text => text.includes(line))).toContain(line);
+}
+
+async function openDraftSettings(run: Run): Promise<void> {
+  await run.driver.click(SETTINGS_BUTTON);
+  expect(await run.driver.waitFor(`return !!document.querySelector('${SETTINGS} [role=radio][aria-checked=true]')`, Boolean)).toBe(true);
+  expect(await run.driver.execute(`return document.querySelector('${SEARCH}')?.checkVisibility() ?? false`)).toBe(false);
+}
+
+boardScenario("keeps the creation draft while inspecting other pools and cancels to the last selected worker", async run => {
+  const folder = await fillDraft(run);
+  await startDispatcher(run, run.folder("atlas"), "dispatcher");
+  await openWorkers(run, run.folder("atlas"), "atlas.dispatcher", [["worker-01", "搜索回归"]]);
+  const scroll = await run.driver.execute<number>("const list = document.querySelector('.swdesk-known'); list.scrollTop = 64; return list.scrollTop");
+  expect(scroll).toBeGreaterThan(0);
+  for (const label of ["atlas / dispatcher", "atlas / dispatcher / worker-01"]) {
+    await run.driver.click(BOARD_BUTTON);
+    await selectBoardRow(run, label);
+    expect(await expectBoardText(run, "atlas / dispatcher")).toContain("任务板");
+    expect(await run.driver.execute("return document.querySelector('.swdesk-row[aria-pressed=true]')?.ariaLabel")).toContain(`${label} ·`);
+    expect(await run.driver.execute(`return document.querySelector('${SEARCH}')?.checkVisibility() ?? false`)).toBe(false);
+    await run.driver.click(WORKSPACE_BUTTON);
+    await expectDraft(run, folder);
+    expect(await run.driver.execute("return document.querySelector('.swdesk-known').scrollTop")).toBe(scroll);
+  }
+  await run.driver.click(`${CREATE} .swdesk-actions button:first-child`);
+  await expectTerminal(run, "worker-01 of dispatcher is running the search regression");
+});
+
+boardScenario("keeps an empty workspace's creation draft through the board, settings Cancel, workspace and Save", async run => {
+  const folder = await fillDraft(run, true);
+  await run.driver.click(BOARD_BUTTON);
+  await expectBoardText(run, "先选一个主会话");
+  await openDraftSettings(run);
+  const selectMax = `const max = [...document.querySelectorAll('${SETTINGS} [role=radio]')].find(r => r.textContent === '最高'); max.click();`;
+  await run.driver.execute(selectMax);
+  const effort = `return document.querySelector('${SETTINGS} [role=radio][aria-checked=true]')?.textContent`;
+  expect(await run.driver.execute(effort)).toBe("最高");
+  await run.driver.click(BOARD_BUTTON);
+  await expectBoardText(run, "先选一个主会话");
+  await run.driver.click(WORKSPACE_BUTTON);
+  await expectDraft(run, folder);
+  for (const exit of [`${SETTINGS} .swdesk-actions button:first-child`, WORKSPACE_BUTTON, `${SETTINGS} .swdesk-actions button:last-child`]) {
+    await openDraftSettings(run);
+    expect(await run.driver.execute(effort)).toBe("自动");
+    await run.driver.execute(selectMax);
+    await run.driver.click(exit);
+    await expectDraft(run, folder);
+  }
+});
+
+boardScenario("selecting a roster row in settings discards the creation draft", async run => {
+  await fillDraft(run);
+  await openDraftSettings(run);
+  await selectBoardRow(run, "beacon / dispatcher");
+  await expectTerminal(run, "beacon.dispatcher is waiting for the next task");
+  await run.driver.click("button.swdesk-add");
+  expect(await run.driver.waitFor<string[]>(KNOWN_ROWS, rows => rows.length === 12)).toHaveLength(12);
+  expect(await run.driver.execute(`return [document.querySelector('${SEARCH}').value, document.querySelector('.swdesk-wherepath')?.textContent ?? null]`)).toEqual(["", null]);
+});
+
+for (const [destination, button] of [["任务板", BOARD_BUTTON], ["设置", SETTINGS_BUTTON]] as const) {
+  for (const fails of [false, true]) {
+    boardScenario(`stays on ${destination} when a pending start ${fails ? "fails and can be retried" : "succeeds and selects the new dispatcher"}`, async run => {
+      const folder = await fillDraft(run);
+      if (fails) rmdirSync(folder);
+      // Both clicks run on the same JS stack: the await of the native start cannot resume between them.
+      await run.driver.execute(`const start = document.querySelector(arguments[0]);
+        if (start.disabled) throw Error('Start is disabled');
+        start.click(); document.querySelector(arguments[1]).click();`, START, button);
+      if (fails) {
+        const reason = `文件夹 ${folder} 已不存在。`;
+        // Wait until the start has actually settled before testing where it left the owner.
+        expect(await run.driver.waitFor(`return document.querySelector('${CREATE} .swdesk-error')?.textContent ?? ''`, text => text === reason)).toBe(reason);
+        expect(await run.driver.execute(`return document.querySelector(arguments[0]).getAttribute('aria-current')`, button)).toBe("page");
+        await run.driver.click(WORKSPACE_BUTTON);
+        await expectDraft(run, folder);
+        expect(await run.driver.execute(`return document.querySelector('${CREATE}').innerText`)).toContain(reason);
+        mkdirSync(folder);
+        await run.driver.click(START);
+      } else {
+        expect(await run.driver.waitFor<string[]>(ROW_LABELS, rows => rows.some(label => label.startsWith("draft-01 / release ·")))).toContainEqual(expect.stringMatching(/^draft-01 \/ release ·/));
+        expect(await run.driver.waitFor(`return !document.querySelector('${START}')`, Boolean)).toBe(true);
+        if (button === BOARD_BUTTON) expect(await expectBoardText(run, "draft-01 / release")).toContain("任务板");
+        expect(await run.driver.execute(`return document.querySelector(arguments[0]).getAttribute('aria-current')`, button)).toBe("page");
+        await run.driver.click(WORKSPACE_BUTTON);
+      }
+      await expectTerminal(run, "draft-01.release");
+      expect(await run.driver.execute("return document.querySelector('.swdesk-row[aria-pressed=true]')?.ariaLabel")).toMatch(/^draft-01 \/ release ·/);
+    });
+  }
+}
 
 // session-workspace::US-001/AC-02: the app looks for the tools it needs when it opens and when the owner chooses Recheck.
 describe("the session workspace on a Mac without tmux", () => {

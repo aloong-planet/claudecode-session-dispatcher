@@ -86,8 +86,7 @@ export function App() {
   const [shownKey, setShownKey] = useState<string | undefined>(undefined);
   // Whether the owner opened the creation card over the selected session.
   const [creating, setCreating] = useState(false);
-  // Whether the rail's settings destination has the terminal area, with the worker settings card
-  // (worker-settings::US-004/AC-01).
+  // The rail destination is independent of the workspace selection and its creation draft.
   const [destination, setDestination] = useState<"workspace" | "board" | "settings">("workspace");
   const settingsOpen = destination === "settings";
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
@@ -169,14 +168,19 @@ export function App() {
     }
   }
 
-  // Opening the worker settings card closes the creation card, dropping its folder and name; leaving it, which drops
-  // its changes, shows the selected session again (worker-settings::US-004/AC-01).
-  const openSettings = () => {
-    setDestination("settings");
-    setCreating(false);
-  };
+  // In an empty workspace the creation card opens implicitly. Keep that draft open across destinations
+  // even if a session appears before the owner returns.
+  function visit(next: "settings" | "board") {
+    if (destination === "workspace" && !snapshot?.sessions.length) setCreating(true);
+    setDestination(next);
+  }
   const settings = <SettingsCard onLeave={() => setDestination("workspace")} />;
-  const rail = { destination, onBoard: () => { setCreating(false); setDestination("board"); }, onWorkspace: () => setDestination("workspace"), onSettings: openSettings };
+  const rail = {
+    destination,
+    onBoard: () => visit("board"),
+    onWorkspace: () => setDestination("workspace"),
+    onSettings: () => visit("settings"),
+  };
 
   if (!tools || (listable && !snapshot)) return <Shell {...rail} roster={null} detail={settingsOpen ? settings : null} />;
   const sessions = (listable && snapshot?.sessions) || [];
@@ -206,9 +210,8 @@ export function App() {
   // Selected by its new id, as a tmux server started anew gives its sessions ids an earlier one gave others.
   if (followed && selected !== null) setSelected(followed.id);
 
-  // The card takes the terminal area while the owner creates a dispatcher, and always in a workspace without sessions
-  // (session-workspace::US-001/AC-05), unless the worker settings card has it.
-  const showCard = destination === "workspace" && (creating || !active);
+  const cardOpen = creating || !active;
+  const showCard = destination === "workspace" && cardOpen;
   // Whether the terminal area shows the selected session, which its row then shows as selected.
   const sessionShown = !settingsOpen && !showCard;
   const counts = workspaceCounts(sessions);
@@ -289,7 +292,7 @@ export function App() {
                     selected={sessionShown && session.id === active?.id}
                     onSelect={() => {
                       setSelected(session.id);
-                      setCreating(false);
+                      if (destination !== "board") setCreating(false);
                       if (settingsOpen) setDestination("workspace");
                     }}
                   />
@@ -305,7 +308,7 @@ export function App() {
                           selected={sessionShown && worker.id === active?.id}
                           onSelect={() => {
                             setSelected(worker.id);
-                            setCreating(false);
+                            if (destination !== "board") setCreating(false);
                             if (settingsOpen) setDestination("workspace");
                           }}
                         />
@@ -331,29 +334,10 @@ export function App() {
   const detail = destination === "board" ? (
     dispatcher ? <TaskBoard key={JSON.stringify([dispatcher.folder, dispatcher.project, dispatcher.name])} dispatcher={dispatcher}
       workers={sessions.filter((s) => s.dispatcherId === dispatcher.id)} state={dispatcher.offline ? "offline" : boardState ?? null}
-      stateLabel={stateLabelOf(dispatcher)} workerStateLabel={stateLabelOf} /> : <p>先选一个主会话</p>
+      stateLabel={stateLabelOf(dispatcher)} workerStateLabel={stateLabelOf} /> : <div className="swboard-message">先选一个主会话</div>
   ) : settingsOpen ? (
     settings
-  ) : showCard || !active ? (
-    ready ? (
-      <CreateCard
-        sessions={sessions}
-        sizeRef={sizeRef}
-        onCancel={active ? () => setCreating(false) : undefined}
-        onStarted={async (id) => {
-          await refresh();
-          setSelected(id);
-          setCreating(false);
-        }}
-      />
-    ) : (
-      <ToolsCard
-        tools={tools}
-        onRecheck={recheck}
-        onCancel={active ? () => setCreating(false) : undefined}
-      />
-    )
-  ) : (
+  ) : cardOpen || !active ? null : (
     <>
       <SessionHeader
         session={active}
@@ -382,7 +366,30 @@ export function App() {
     </>
   );
 
-  return <Shell {...rail} roster={roster} detail={detail} />;
+  // The card keeps its fields, scroll position and pending start while another destination is visible.
+  const draft = cardOpen ? (
+    <div hidden={!showCard} style={showCard ? { display: "contents" } : undefined}>
+      {ready ? (
+        <CreateCard
+          sessions={sessions}
+          sizeRef={sizeRef}
+          onCancel={active ? () => setCreating(false) : undefined}
+          onStarted={async (id) => {
+            await refresh();
+            setSelected(id);
+            setCreating(false);
+          }}
+        />
+      ) : (
+        <ToolsCard
+          tools={tools}
+          onRecheck={recheck}
+          onCancel={active ? () => setCreating(false) : undefined}
+        />
+      )}
+    </div>
+  ) : null;
+  return <Shell {...rail} roster={roster} detail={<>{detail}{draft}</>} />;
 }
 
 function Shell({
