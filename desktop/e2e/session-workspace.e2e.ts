@@ -940,6 +940,20 @@ describe("the session workspace's known projects", () => {
     );
     expect(chosen).toEqual({ marked: [`atlasClaude Code${atlas}`], folder: atlas, name: "dispatcher" });
     await run.driver.screenshot(join(OUTPUT, "us-001-known-projects-chosen.png"));
+
+    const search = 'input[placeholder="搜索项目名或路径…"]';
+    await run.driver.type(search, "atlas");
+    await run.driver.type('.swdesk-card input:not([placeholder="搜索项目名或路径…"])', "-draft");
+    await run.driver.click(BOARD_BUTTON);
+    await expectBoardText(run, "还没有任务");
+    await run.driver.click(WORKSPACE_BUTTON);
+    expect(await run.driver.waitFor<string>("return document.querySelector('.xterm-rows')?.innerText ?? ''", text => text.includes('first.dispatcher'))).toContain('first.dispatcher');
+    await run.driver.click("button.swdesk-add");
+    expect(await run.driver.waitFor<string[]>(KNOWN_ROWS, rows => rows.length === 3)).toEqual(expected);
+    expect(await run.driver.execute("return document.querySelector(arguments[0]).value", search)).toBe("");
+    expect(await run.driver.execute("return !!document.querySelector('.swdesk-wherepath')")).toBe(false);
+    await run.driver.click("[role=option]:nth-child(2)");
+    expect(await run.driver.waitFor<string>("return document.activeElement?.value ?? ''", name => name === 'dispatcher')).toBe('dispatcher');
     await run.driver.click(".swdesk-actions button:last-child");
 
     await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => labels.some((label) => label.startsWith("atlas / dispatcher · ")));
