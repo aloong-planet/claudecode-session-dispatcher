@@ -1,4 +1,5 @@
 mod app;
+pub mod board_socket;
 pub mod dispatcher;
 #[cfg(any(test, feature = "e2e"))]
 mod e2e;
@@ -35,12 +36,14 @@ pub fn run() {
             e2e::start_quietly(app);
             let plugin_dir = app::plugin_dir(app.handle())?;
             app.manage(app::AppState::new(plugin_dir, app::socket()?)?);
+            app::listen_for_board_messages(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             app::check_tools,
             app::workspace_snapshot,
             app::read_task_board,
+            app::task_board_key,
             app::known_projects,
             app::resolve_folder,
             app::start_dispatcher,

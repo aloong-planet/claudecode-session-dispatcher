@@ -119,7 +119,9 @@ export class Run {
   static async start(sessions: Record<string, SessionScript>, options: RunOptions = {}): Promise<Run> {
     const socket = privateSocket(`sw-e2e-${process.pid}-${Date.now()}`);
     const installed = installedTmux();
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "sw-e2e-")));
+    // Under /tmp rather than the temporary folder of macOS, whose path is long: the app's board socket in the run's home
+    // must stay within the 104 bytes a Unix socket's path may have.
+    const root = realpathSync(mkdtempSync("/tmp/sw-e2e-"));
     const home = join(root, "home");
     const bin = join(root, "bin");
     const tmux = join(bin, "tmux");

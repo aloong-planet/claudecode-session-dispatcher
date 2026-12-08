@@ -15,7 +15,7 @@
 // - The app is closed by closing its window, after which it quits on its own; no case quits it with ⌘Q or its menu,
 //   which would bring it to the front.
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -360,6 +360,151 @@ boardScenario("reads the board on entry, including for an offline dispatcher and
   const terminal = await run.driver.waitFor<string>("return document.querySelector('.xterm-rows')?.innerText ?? ''", text => text.includes("finished the keyboard acceptance"));
   expect(terminal).toContain("worker-01 of dispatcher-qa finished the keyboard acceptance");
   expect(readFileSync(first.path)).toEqual(updated);
+});
+
+/** The plugin's board of a dispatcher the app started, as its server changes it: telling the app's board socket of each change. */
+function liveBoard(run: Run, folder: string, dispatcher: string): TaskBoard {
+  const state = join(run.home, ".claude-session-pool");
+  return new TaskBoard(boardPath(state, folder, dispatcher), folder, dispatcher, join(state, "board.sock"));
+}
+
+/** Runs the page's clock `slower` times slower, so that a move lasts long enough for a sequence of screenshots. */
+async function slowPageClock(run: Run, slower: number): Promise<void> {
+  await run.driver.execute(
+    "const real = Performance.prototype.now.bind(performance), from = real(); Object.defineProperty(performance, 'now', { configurable: true, value: () => from + (real() - from) / arguments[0] });",
+    slower,
+  );
+}
+
+async function realPageClock(run: Run): Promise<void> {
+  await run.driver.execute("delete performance.now;");
+}
+
+/** Screenshots `us-005-<name>-<n>.png` every `everyMs`, until `settled` holds in the page or after 30 frames. */
+async function frames(run: Run, name: string, settled: string, everyMs: number): Promise<number> {
+  for (const old of readdirSync(OUTPUT).filter((file) => file.startsWith(`us-005-${name}-`))) rmSync(join(OUTPUT, old));
+  let taken = 0;
+  while (taken < 30 && !(await run.driver.execute<boolean>(settled))) {
+    taken += 1;
+    const next = Date.now() + everyMs;
+    await run.driver.screenshot(join(OUTPUT, `us-005-${name}-${String(taken).padStart(2, "0")}.png`));
+    await new Promise((resolve) => setTimeout(resolve, Math.max(0, next - Date.now())));
+  }
+  return taken;
+}
+
+const COLUMN_OF = (number: number) => `return document.querySelector('.swboard-columns [data-task="${number}"]')?.closest('section')?.getAttribute('aria-label') ?? null`;
+const COLUMN_COUNTS = "return Object.fromEntries([...document.querySelectorAll('.swboard-column')].map((c) => [c.getAttribute('aria-label'), c.querySelector('.swboard-count').textContent]))";
+const COMPLETION = "return document.querySelector('.swboard-progress-text')?.textContent ?? null";
+const MOVING = "return !!document.querySelector('.swboard-flyer, .swboard-energy, .swboard-flash')";
+const SETTLED = "return !document.querySelector('.swboard-flyer, .swboard-energy, .swboard-flash')";
+const SCROLLS = "const board = document.querySelector('.swboard-columns'); return [board.scrollLeft, board.scrollTop, ...[...board.querySelectorAll('.swboard-cards')].map((list) => list.scrollTop)]";
+
+describe("the task board while the owner watches it", () => {
+  let run: Run;
+  beforeAll(async () => {
+    run = await Run.start(SESSIONS);
+    await run.driver.resize(1200, 780);
+  });
+  afterAll(async () => { await run?.finish(); });
+
+  // session-workspace::US-005/AC-07, task-board::REQ-006/AC-01; docs/specs/task-board.md, "Board messages"
+  it("moves the card of a task the plugin changes while the board is shown, and counts it where it lands", async () => {
+    const atlas = run.folder("atlas");
+    const board = liveBoard(run, atlas, "atlas.dispatcher");
+    board.create({ title: "整理验收步骤", tier: "light" });
+    board.create({ title: "运行搜索回归" });
+    board.create({ title: "下载依赖" });
+    await startDispatcher(run, atlas, "dispatcher");
+    const socket = join(run.home, ".claude-session-pool", "board.sock");
+    expect(run.tmuxCommand("show-environment", "-t", dispatcherSession(run, "atlas.dispatcher"), "CLAUDE_SESSION_POOL_BOARD_SOCKET").trim()).toBe(`CLAUDE_SESSION_POOL_BOARD_SOCKET=${socket}`);
+    await selectBoardRow(run, "atlas / dispatcher");
+    await run.driver.click(BOARD_BUTTON);
+    await expectBoardText(run, "运行搜索回归");
+    const scrolls = await run.driver.execute<number[]>(SCROLLS);
+    await slowPageClock(run, 10);
+
+    board.setStatus({ task: 2, status: "failed" });
+
+    expect(await run.driver.waitFor<boolean>(MOVING, Boolean)).toBe(true);
+    expect((await run.driver.execute<Record<string, string>>(COLUMN_COUNTS))).toMatchObject({ 待开工: "3", 失败: "0" });
+    expect(await frames(run, "ac-07-move", SETTLED, 500)).toBeGreaterThan(2);
+    await realPageClock(run);
+    expect(await run.driver.waitFor<string | null>(COLUMN_OF(2), (column) => column === "失败")).toBe("失败");
+    expect(await run.driver.waitFor<Record<string, string>>(COLUMN_COUNTS, (counts) => counts["失败"] === "1")).toMatchObject({ 待开工: "2", 失败: "1" });
+    expect(await run.driver.execute<number[]>(SCROLLS)).toEqual(scrolls);
+  });
+
+  // session-workspace::US-005/AC-08
+  it("sends the energy of a task accepted into 已完成 to the completion, which then grows, and drops it on a read", async () => {
+    const beacon = run.folder("beacon");
+    const board = liveBoard(run, beacon, "beacon.dispatcher");
+    for (const title of ["已核对的清单", "核对最后一次回报", "选择发布方式", "下载依赖"]) board.create({ title });
+    board.setStatus({ task: 1, status: "completed" });
+    const db = new DatabaseSync(board.path);
+    try {
+      db.exec(`BEGIN;
+        UPDATE tasks SET status='awaiting_acceptance' WHERE number IN (2, 3);
+        INSERT INTO dispatches VALUES ('000000000001',2,'worker-01','2026-12-01T09:00:00Z','2026-12-01T09:01:00Z','report'),
+          ('000000000002',3,'worker-02','2026-12-01T09:00:00Z','2026-12-01T09:01:00Z','report');
+        INSERT INTO reports VALUES ('000000000001','succeeded','验收步骤已核对','2026-12-01T09:01:00Z'),
+          ('000000000002','succeeded','发布方式已列出','2026-12-01T09:01:00Z');
+        COMMIT`);
+    } finally {
+      db.close();
+    }
+    await startDispatcher(run, beacon, "dispatcher");
+    await selectBoardRow(run, "beacon / dispatcher");
+    await run.driver.click(BOARD_BUTTON);
+    expect(await run.driver.waitFor<string | null>(COMPLETION, (text) => text === "1/4 已完成，当前进度 25%")).toBe("1/4 已完成，当前进度 25%");
+    await slowPageClock(run, 10);
+
+    board.setStatus({ task: 2, status: "completed" });
+
+    expect(await run.driver.waitFor<boolean>("return !!document.querySelector('.swboard-energy')", Boolean)).toBe(true);
+    expect(await run.driver.execute<string | null>(COMPLETION)).toBe("1/4 已完成，当前进度 25%");
+    const share = "const bar = document.querySelector('.swboard-bar'); return Math.round(100 * bar.querySelector('.swboard-fill').getBoundingClientRect().width / bar.clientWidth)";
+    // Until the dot has been taken in and the fill has grown to its new length.
+    expect(await frames(run, "ac-08-energy", `${SETTLED.replace("return ", "return (")}) && (() => { ${share} })() === 50`, 600)).toBeGreaterThan(2);
+    expect(await run.driver.waitFor<string | null>(COMPLETION, (text) => text === "2/4 已完成，当前进度 50%")).toBe("2/4 已完成，当前进度 50%");
+    expect(await run.driver.waitFor<number>(share, (value) => value === 50)).toBe(50);
+
+    board.setStatus({ task: 3, status: "completed" });
+    expect(await run.driver.waitFor<boolean>("return !!document.querySelector('.swboard-energy')", Boolean)).toBe(true);
+    board.update({ task: 4, title: "下载全部依赖" });
+    await expectBoardText(run, "下载全部依赖");
+    expect(await run.driver.execute<boolean>(MOVING)).toBe(false);
+    expect(await run.driver.execute<string | null>(COMPLETION)).toBe("3/4 已完成，当前进度 75%");
+    await realPageClock(run);
+  });
+
+  // session-workspace::US-005/AC-09
+  it("under reduced motion puts every card in its new place at once, with the counts and the completion, and no dot", async () => {
+    const atlas = run.folder("atlas");
+    const board = liveBoard(run, atlas, "atlas.dispatcher-qa");
+    for (const title of ["键盘验收", "收尾检查", "补充截图"]) board.create({ title });
+    await startDispatcher(run, atlas, "dispatcher-qa");
+    await selectBoardRow(run, "atlas / dispatcher-qa");
+    await run.driver.click(BOARD_BUTTON);
+    expect(await run.driver.waitFor<string | null>(COMPLETION, (text) => text === "0/3 已完成，当前进度 0%")).toBe("0/3 已完成，当前进度 0%");
+    // The page takes the system's reduced-motion setting from this query; the Mac's own setting is left as it is.
+    await run.driver.execute(`
+      const real = window.matchMedia.bind(window);
+      window.matchMedia = (query) => query.includes('prefers-reduced-motion') ? { matches: true, media: query, addEventListener() {}, removeEventListener() {} } : real(query);
+      window.__motionSeen = [];
+      new MutationObserver((records) => { for (const record of records) for (const node of record.addedNodes)
+        if (node.nodeType === 1 && node.matches('.swboard-flyer, .swboard-energy, .swboard-flash, .swboard-closing, .swboard-opening')) window.__motionSeen.push(node.className); })
+        .observe(document.body, { childList: true, subtree: true });`);
+
+    board.setStatus({ task: 1, status: "completed" });
+    board.setStatus({ task: 2, status: "failed" });
+
+    expect(await run.driver.waitFor<string | null>(COMPLETION, (text) => text === "1/3 已完成，当前进度 33%")).toBe("1/3 已完成，当前进度 33%");
+    expect(await run.driver.waitFor<Record<string, string>>(COLUMN_COUNTS, (counts) => counts["失败"] === "1")).toMatchObject({ 待开工: "1", 失败: "1", 已完成: "1" });
+    expect([await run.driver.execute<string | null>(COLUMN_OF(1)), await run.driver.execute<string | null>(COLUMN_OF(2))]).toEqual(["已完成", "失败"]);
+    await run.driver.screenshot(join(OUTPUT, "us-005-ac-09-reduced-motion.png"));
+    expect(await run.driver.execute<string[]>("return window.__motionSeen")).toEqual([]);
+  });
 });
 
 describe("the session workspace", () => {

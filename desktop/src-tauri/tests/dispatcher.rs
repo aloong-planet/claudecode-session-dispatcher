@@ -94,12 +94,13 @@ fn a_started_dispatcher_runs_claude_in_its_folder_and_is_listed_under_its_projec
     assert!(!folder.join(".git").exists());
 }
 
-// claude-session-pool::REQ-010, session-workspace::CON-003, session-workspace::CON-004
+// claude-session-pool::REQ-010, session-workspace::CON-003, session-workspace::CON-004; docs/specs/task-board.md,
+// "Board messages"
 #[test]
 fn a_started_dispatcher_is_marked_for_a_pool_of_its_own_in_the_app_server_and_loads_the_app_plugin()
 {
     let test = TestWorkspace::new(
-        "#!/bin/sh\n{ echo $$; for name in PID NAME; do printenv CLAUDE_SESSION_POOL_DISPATCHER_$name; done; printenv CLAUDE_SESSION_POOL_TMUX; printenv CLAUDE_SESSION_POOL_TMUX_SOCKET; for arg; do echo \"$arg\"; done; } > .launch.tmp && mv .launch.tmp .launch\nexec cat\n",
+        "#!/bin/sh\n{ echo $$; for name in PID NAME; do printenv CLAUDE_SESSION_POOL_DISPATCHER_$name; done; printenv CLAUDE_SESSION_POOL_TMUX; printenv CLAUDE_SESSION_POOL_TMUX_SOCKET; printenv CLAUDE_SESSION_POOL_BOARD_SOCKET; for arg; do echo \"$arg\"; done; } > .launch.tmp && mv .launch.tmp .launch\nexec cat\n",
     );
     let folder = test.folder("atlas");
 
@@ -116,15 +117,16 @@ fn a_started_dispatcher_is_marked_for_a_pool_of_its_own_in_the_app_server_and_lo
         "the mark names the session's own process"
     );
     assert_eq!(
-        launch[2..5],
+        launch[2..6],
         [
             "atlas.dispatcher",
             test.tmux_bin.to_str().unwrap(),
-            test.socket.as_str()
+            test.socket.as_str(),
+            test.board_socket.to_str().unwrap()
         ]
     );
     assert_eq!(
-        launch[5..],
+        launch[6..],
         [
             "-n",
             "atlas.dispatcher",

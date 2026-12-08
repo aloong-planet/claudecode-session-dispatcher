@@ -183,10 +183,14 @@ fn find_tools(
     };
     let tmux = Tmux::new(tmux, socket.to_string(), path.as_os_str().to_os_string());
     let home = std::env::home_dir().ok_or("the home folder is unknown")?;
+    // The sessions the app starts, and the workers the plugin opens for them, are given the board socket
+    // (docs/specs/task-board.md, "Board messages").
+    let board_socket = crate::board_socket::path(&home.join(".claude-session-pool"));
     // Node runs the sessions' plugin, and the plugin's command with which the app judges and restores their slots.
-    let group_command = node
-        .as_ref()
-        .map(|node| GroupCommand::new(node.clone(), plugin_dir, path.as_os_str().to_os_string()));
+    let group_command = node.as_ref().map(|node| {
+        GroupCommand::new(node.clone(), plugin_dir, path.as_os_str().to_os_string())
+            .with_board_socket(board_socket.clone())
+    });
     let workspace = match (&claude, node, git) {
         (Some(claude), Some(_), Some(git)) => Some(Arc::new(Workspace::new(
             tmux.clone(),
@@ -198,6 +202,7 @@ fn find_tools(
                 user_settings: home.join(".claude").join("settings.json"),
             },
             Arc::clone(saved),
+            board_socket,
         ))),
         _ => None,
     };
@@ -567,6 +572,34 @@ pub fn terminal_resize(state: State<'_, AppState>, cols: u16, rows: u16) -> Resu
 #[tauri::command(async)]
 pub fn open_link(url: String) -> Result<(), String> {
     crate::links::open(&url)
+}
+
+/// Listens on the board socket and passes each board a message names to the window as the event `board-message`
+/// (session-workspace::US-005/AC-07). An app that cannot listen goes on without messages: it reads a board when it
+/// starts to show it.
+pub fn listen_for_board_messages(app: &AppHandle) {
+    let Some(home) = std::env::home_dir() else {
+        eprintln!("The board socket was not opened: the home folder is unknown.");
+        return;
+    };
+    let path = crate::board_socket::path(&home.join(".claude-session-pool"));
+    let handle = app.clone();
+    if let Err(error) = crate::board_socket::listen(&path, move |board| {
+        let _ = handle.emit("board-message", board);
+    }) {
+        eprintln!(
+            "The board socket {} was not opened: {error}",
+            path.display()
+        );
+    }
+}
+
+/// The key that the board of the dispatcher that runs in `folder` under the session name `dispatcher` has in board
+/// messages (docs/specs/task-board.md, "Board messages").
+#[tauri::command]
+pub fn task_board_key(folder: PathBuf, dispatcher: String) -> String {
+    let folder = std::fs::canonicalize(&folder).unwrap_or(folder);
+    group_key(&folder, &dispatcher)
 }
 
 #[tauri::command(async)]

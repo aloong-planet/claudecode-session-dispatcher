@@ -6,8 +6,11 @@ import { RosterStore } from "./roster.ts";
 import { messageOf } from "./report.ts";
 import { Refusal } from "./validate.ts";
 
-/** Resolve the attached process again on each call: clear and restore can change who holds a named slot. */
-export function taskReporter(root: string, sessions: SessionLister, pid: number) {
+/**
+ * Resolve the attached process again on each call: clear and restore can change who holds a named slot. `boardSocket` is
+ * the path of the desktop app's board socket, where the attached session has one (task-board, "Board messages").
+ */
+export function taskReporter(root: string, sessions: SessionLister, pid: number, boardSocket?: string) {
   return async (args: { dispatch: string; outcome: string; summary: string }): Promise<string> => {
     const entries = await sessions.list();
     const attached = entries.filter((entry) => entry.kind === "interactive" && entry.pid === pid);
@@ -28,6 +31,6 @@ export function taskReporter(root: string, sessions: SessionLister, pid: number)
     if (matches.length !== 1) throw new Refusal("The attached session is not uniquely a slot of one pool.");
     const { dispatcher, slot } = matches[0]!;
     const sessionId = self.sessionId && SESSION_ID_FORM.test(self.sessionId) ? self.sessionId : null;
-    return new TaskBoard(boardPath(root, directory, dispatcher), directory, dispatcher).report(args, slot, sessionId);
+    return new TaskBoard(boardPath(root, directory, dispatcher), directory, dispatcher, boardSocket).report(args, slot, sessionId);
   };
 }
