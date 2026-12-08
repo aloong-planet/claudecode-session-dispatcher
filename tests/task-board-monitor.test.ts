@@ -1,4 +1,4 @@
-import { unlinkSync } from "node:fs";
+import { chmodSync, unlinkSync } from "node:fs";
 import { settle } from "./support/mod-engine.ts";
 import { afterEach, expect, it } from "vitest";
 import { dispatcher } from "./support/dispatcher-mod.ts";
@@ -60,4 +60,28 @@ it.each([false, true])("rechecks a batch after a slow look crosses its deadline 
   mod.listing.release();
   await settle();
   expect(mod.prompts).toHaveLength(removed ? 0 : 1);
+});
+
+it.each([true, false])("reports new notices with an unwritable ledger; retry before reload: %s", async retry => {
+  const { mod, noticeDirectory, leaveNotice, looks } = await dispatcher([]);
+  await mod.fileChanged(leaveNotice("aaaaaaaaaaaa", { summary: "First" }));
+  chmodSync(noticeDirectory, 0o500);
+  try {
+    mod.time.now += 30_000;
+    await mod.runTimers(30_000);
+    expect(mod.prompts).toHaveLength(1);
+    chmodSync(noticeDirectory, 0o700);
+    const path = leaveNotice("bbbbbbbbbbbb", { summary: "Second" });
+    chmodSync(noticeDirectory, 0o500);
+    await mod.fileChanged(path);
+    await looks();
+    expect(mod.prompts).toHaveLength(2);
+    expect(mod.prompts[1]).toContain("Second");
+    expect(mod.prompts[1]).not.toContain("First");
+  } finally { chmodSync(noticeDirectory, 0o700); }
+  if (retry) await looks();
+  await mod.reload();
+  await looks(3);
+  expect(mod.prompts).toHaveLength(retry ? 2 : 3);
+  if (!retry) expect(mod.prompts[2]).toMatch(/First[\s\S]*Second/);
 });

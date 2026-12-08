@@ -217,10 +217,12 @@ export class Pool {
       const slots = this.roster.read();
       if (!slots.some(({ name }) => name === args.slot)) throw new Refusal(`"${args.slot}" is not a slot in this pool's roster. Nothing was changed.`);
       const dispatch = this.board.dispatch(args.task, args.slot);
+      const failures = dispatch.cleanupFailure ? [dispatch.cleanupFailure] : [];
       if (this.startedByApp) {
         try { this.roster.write(slots.map((slot) => slot.name === args.slot ? { ...slot, task: dispatch.taskName } : slot)); }
-        catch (error) { throw new Refusal(`${dispatch.text} The dispatch stands, but its task name could not be recorded: ${messageOf(error)}`); }
+        catch (error) { failures.push(`The dispatch stands, but its task name could not be recorded: ${messageOf(error)}`); }
       }
+      if (failures.length) throw new Refusal(`${dispatch.text} ${failures.join(" ")}`);
       return dispatch.text;
     }));
   }

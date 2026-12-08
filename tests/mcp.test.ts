@@ -502,6 +502,43 @@ describe("the MCP server", () => {
     expect(readdirSync(notices)).toEqual([ids[1]]);
   });
 
+  it.each(["task_status", "gate_put", "task_dispatch", "dispatch with unwritable roster"])("returns the committed result and retries failed notice removal: %s", async operation => {
+    const app = "atlas.d1";
+    const { call, worker, mac, directory, home } = await connect({ dispatcher: true, app });
+    await call("open", { name: "a" });
+    await call("task_create", { title: "Work" });
+    const original = (await call("task_dispatch", { task: 1, slot: "a" })).text.match(/Dispatch ([a-f0-9]{12})/)![1]!;
+    const report = await worker(mac.session(`${app}.a`).pid!);
+    expect((await report(original, "succeeded", "Done")).error).toBe(false);
+    await call("task_update", { task: 1, title: "Revised" });
+    const root = join(home, "rosters");
+    const roster = new RosterStore(root, directory, app);
+    const notices = boardPath(root, directory, app).replace(/\.sqlite$/, ".notices");
+    const rosterFails = operation === "dispatch with unwritable roster";
+    chmodSync(notices, 0o500);
+    if (rosterFails) chmodSync(dirname(roster.path), 0o500);
+    try {
+      const answer = operation === "gate_put" ? await call(operation, { task: 1, question: "Ship?" }) : operation === "task_status" ? await call(operation, { task: 1, status: "completed" }) : await call("task_dispatch", { task: 1, slot: "a" });
+      expect(answer.isError).toBe(true);
+      expect(answer.text).toMatch(/earlier notices could not be removed.*permission denied/is);
+      expect(answer.text).toContain("may still be reported");
+      if (operation === "gate_put") expect(answer.text).toContain("Task #1 is now gated.");
+      else if (operation === "task_status") expect(answer.text).toContain("Task #1 is now completed.");
+      else {
+        const id = answer.text.match(/Dispatch ([a-f0-9]{12})/)![1]!;
+        expect(answer.text).toContain(`#1 Revised. End the task with task_report naming dispatch ${id}`);
+        expect(roster.read()[0]?.task).toBe(rosterFails ? "#1 Work" : "#1 Revised");
+        if (rosterFails) expect(answer.text).toContain("task name could not be recorded");
+      }
+    } finally {
+      chmodSync(notices, 0o700);
+      if (rosterFails) chmodSync(dirname(roster.path), 0o700);
+    }
+    if (operation === "gate_put") await call("gate_answer", { task: 1, answer: "Yes" });
+    expect((await call("task_status", { task: 1, status: "ready" })).isError).toBe(false);
+    expect(readdirSync(notices)).toEqual([]);
+  });
+
   it.each([undefined, "not-a-uuid"])("settles work and writes a notice with an explicit null when the listed ID is %s", async listedId => {
     const { mac, home, call, worker } = await connect();
     await call("open", { name: "a" });

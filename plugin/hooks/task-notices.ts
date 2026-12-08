@@ -84,10 +84,10 @@ export async function scanNotices($: Engine, state: State, directory: string, no
       const parsed = notice(id, json(await $.fs.read(`${directory}/${id}.json`)));
       if (parsed) notices.push(parsed);
     }
-    await save($, state, directory);
   } catch {
     return { notices: [], pending: [], dueAt: undefined };
   }
+  try { await save($, state, directory); } catch { /* Retry on the next scan; new notices still count. */ }
   // Compare UTC fields and fractional seconds without discarding precision below a millisecond.
   const order = (n: TaskNotice) => n.reportedAt.replace(/(?:Z|\+00:00)$/, "");
   notices.sort((a, b) => order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : 0);

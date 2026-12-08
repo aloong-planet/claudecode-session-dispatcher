@@ -197,8 +197,8 @@ export class TaskBoard {
     } finally { db.close(); }
   }
 
-  dispatch(number: number, slot: string): { id: string; taskName: string; text: string } {
-    return this.changeAndClearNotices(number, (db) => {
+  dispatch(number: number, slot: string) {
+    const { result, cleanupFailure } = this.changeAndClearNotices(number, (db) => {
       const task = this.task(db, number);
       if (!task) throw notOnTheBoard(number);
       const held = db.prepare("SELECT task FROM dispatches WHERE slot = ? AND ended_at IS NULL").get(slot);
@@ -212,6 +212,7 @@ export class TaskBoard {
       const taskName = `#${number} ${task.title}`;
       return { id, taskName, text: `Dispatch ${id}. Pass this text to ${slot}: ${taskName}. End the task with task_report naming dispatch ${id}.` };
     });
+    return { ...result, cleanupFailure };
   }
 
   /** task-board::US-004/AC-01 to AC-03. */
@@ -220,7 +221,7 @@ export class TaskBoard {
     if (requested !== "completed" && requested !== "failed" && requested !== "ready") {
       throw new Refusal(`"${requested}" is not a status task_status sets: use completed, failed or ready. Nothing was changed.`);
     }
-    return this.changeAndClearNotices(args.task, (db) => {
+    const { result, cleanupFailure } = this.changeAndClearNotices(args.task, (db) => {
       const task = this.task(db, args.task);
       if (task === undefined) throw notOnTheBoard(args.task);
       if (task.status === "gated") throw new Refusal(`Task #${task.number} is gated. Answer its gate first. Nothing was changed.`);
@@ -242,10 +243,12 @@ export class TaskBoard {
       }
       return `Task #${task.number} is now ${status}.${moved.length === 0 ? "" : ` ${moved.join("; ")}.`}`;
     });
+    if (cleanupFailure) throw new Refusal(`${result} ${cleanupFailure}`);
+    return result;
   }
 
   putGate(args: { task: number; question: string; options?: string[] }): string {
-    return this.changeAndClearNotices(args.task, (db) => {
+    const { result, cleanupFailure } = this.changeAndClearNotices(args.task, (db) => {
       const task = this.task(db, args.task);
       if (!task) throw notOnTheBoard(args.task);
       if (!["pending", "ready", "awaiting_acceptance", "failed"].includes(task.status)) {
@@ -258,6 +261,8 @@ export class TaskBoard {
       db.prepare("UPDATE tasks SET status = 'gated' WHERE number = ?").run(task.number);
       return `Task #${task.number} is now gated.`;
     });
+    if (cleanupFailure) throw new Refusal(`${result} ${cleanupFailure}`);
+    return result;
   }
 
   answerGate(args: { task: number; answer: string }): string {
@@ -308,24 +313,25 @@ export class TaskBoard {
     return join(this.path.replace(/\.sqlite$/, ".notices"), `${dispatch}.json`);
   }
 
-  private changeAndClearNotices<T>(task: number, action: (db: DatabaseSync) => T): T {
+  private changeAndClearNotices<T>(task: number, action: (db: DatabaseSync) => T) {
     const { result, reports } = this.change(db => {
       const result = action(db);
       const reports = db.prepare("SELECT id FROM dispatches WHERE task = ? AND ended_by = 'report'").all(task);
       return { result, reports };
     }, task);
     // Only remove reports preceding this commit. A new dispatch may have reported since.
+    const failures: string[] = [];
     for (const { id } of reports) {
       const path = this.noticePath(String(id));
       for (const file of [`${path}.pending`, path]) {
         try { unlinkSync(file); }
         catch (error) {
           const code = (error as NodeJS.ErrnoException).code;
-          if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
+          if (code !== "ENOENT" && code !== "ENOTDIR") failures.push(error instanceof Error ? error.message : String(error));
         }
       }
     }
-    return result;
+    return { result, cleanupFailure: failures.length ? `The change stands. The task’s earlier notices could not be removed: ${failures.join("; ")}. An earlier task report may still be reported.` : undefined };
   }
 
   /** Runs `action` in one transaction on the board, created if it is missing, and commits it unless it throws. */
