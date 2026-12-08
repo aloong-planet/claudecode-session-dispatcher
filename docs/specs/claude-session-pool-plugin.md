@@ -71,7 +71,7 @@ Applies to: the server process, the hook processes and the start-up command; eac
 - **The `node` on a session's `PATH` is older than claude-session-pool-plugin::CON-002 requires**: the server does not start in that session, and Claude Code lists it as failed there; the hooks fail there too and write no hook record. Other sessions are not affected.
 - **The plugin's hooks do not run in a session**, for example because its settings switch all hooks off: no hook record exists for the session. Hooks that are switched off after the hook record was written are not detected.
 - **`/clear` is followed at once by a call that consults the hook record**: the record may still name the old session ID, and the plugin's hooks are then taken not to run in the session (claude-session-pool-plugin::REQ-001/AC-02).
-- **The mod is loaded again**, as when the session is restarted, a file of the plugin is saved or an option of the plugin is changed in `/config`: the looks start anew, and nothing the mod counted or reported before is kept but what claude-session-pool-plugin::REQ-008/AC-03 states.
+- **The mod is loaded again**, as when the session is restarted, a file of the plugin is saved or an option of the plugin is changed in `/config`: the looks start anew, and nothing the mod counted or reported before is kept except as specified by claude-session-pool-plugin::REQ-008/AC-03 and [task-board::US-006/AC-03](task-board.md).
 - **The owner has stopped the session and typed nothing since**: Claude Code takes no prompt from the mod, so every report waits (claude-session-pool-plugin::REQ-005/AC-03) until the owner sends input.
 - **The session is not interactive, or its Claude Code does not load the mod**: no look is made and nothing is reported.
 

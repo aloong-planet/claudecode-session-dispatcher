@@ -1,3 +1,5 @@
+import { unlinkSync } from "node:fs";
+import { settle } from "./support/mod-engine.ts";
 import { afterEach, expect, it } from "vitest";
 import { dispatcher } from "./support/dispatcher-mod.ts";
 import { cleanUpTemporaryDirectories } from "./support/temporary.ts";
@@ -41,4 +43,21 @@ it.each(["drop", "reject", "hold"] as const)("keeps due notices when the host an
     await looks();
     expect(mod.prompts).toHaveLength(1);
   } else expect(mod.prompts).toEqual([mod.prompts[0], mod.prompts[0]]);
+});
+
+it.each([false, true])("rechecks a batch after a slow look crosses its deadline (notice removed: %s)", async removed => {
+  const { mod, leaveNotice } = await dispatcher([]);
+  mod.time.now += 40_000;
+  const path = leaveNotice("aaaaaaaaaaaa");
+  await mod.fileChanged(path);
+  mod.time.now += 20_000;
+  mod.listing.held = true;
+  await mod.look();
+  mod.time.now += 10_000;
+  if (removed) unlinkSync(path);
+  await mod.runTimers(30_000);
+  mod.listing.held = false;
+  mod.listing.release();
+  await settle();
+  expect(mod.prompts).toHaveLength(removed ? 0 : 1);
 });

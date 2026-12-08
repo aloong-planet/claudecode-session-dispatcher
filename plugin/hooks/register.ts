@@ -319,15 +319,20 @@ async function atDeadline($: Engine, state: State, deadline: number): Promise<vo
  * pool monitor's is made first, and the other at a later look.
  */
 async function look($: Engine, state: State): Promise<void> {
-  const board = boardBatch($, state);
   const acting = actingNow(state.monitor);
   const pool = lookAtPool($, state.pool);
   const { due, progressed } = await lookAtSubagents($, state.watch);
   await lookAtActivity($, state.activity, { turnRunning: state.isTurnRunning, subagentProgressed: progressed });
-  const batch = await board;
-  const lines = await judgePool($, state.monitor, await pool, acting, batch?.notices ?? []);
+  const sight = await pool;
+  const batch = await boardBatch($, state);
+  const lines = await judgePool($, state.monitor, sight, acting, batch?.notices ?? []);
   if (!mayReport(state)) return;
-  if (!lines.length && batch?.ready) return submitBoard($, state, batch);
+  if (!lines.length && batch?.pending.length) {
+    // Judging a stop can wait for transcript reads. Do not submit notices removed in the meantime.
+    const latest = await boardBatch($, state);
+    if (!mayReport(state)) return;
+    if (latest?.ready) return submitBoard($, state, latest);
+  }
   if (!lines.length && !due.length) return;
   state.reporting = true;
   try {
