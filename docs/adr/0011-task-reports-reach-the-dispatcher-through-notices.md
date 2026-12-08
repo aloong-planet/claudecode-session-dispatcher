@@ -20,13 +20,13 @@ We adopt option 1. A change that the dispatcher session makes itself, such as ac
 
 ## Consequences
 
-- Positive: noticing a report costs no model request and no timer; a turn starts only when there are task reports to tell.
+- Positive: noticing a report costs no model request and requires no recurring timer; a turn starts only when there are task reports to tell.
 - Positive: it relies neither on a preview feature nor on a model remembering to send a message.
 - Negative: delivery waits for the mod to find the notice, for its batching interval, and for a running turn to end ([task-board::US-006](../specs/task-board.md)).
 - Negative: where the mod does not run in the dispatcher session, no task report is reported, and the dispatcher session learns of them only by reading the board.
 - Negative: the mod cannot open the board's SQLite database ([ADR-0012](0012-the-task-board-is-a-sqlite-database.md)), so the notices, not the board, are what it reads; a notice that is never written leaves a report unreported, while the board still holds it.
 - Negative: relies on Claude Code telling a mod of changes under a path its `SessionStart` hook named (measured on Claude Code 2.1.327, not documented). After a reload, until the next session start, the mod can find a new notice only at its next look.
-- Neutral: the pool monitor's look keeps its interval; reading the notices is added to it, and no other timer is added.
+- Neutral: the pool monitor keeps its interval. The batching delay starts only when the mod finds an unreported notice ([task-board::US-006/AC-01](../specs/task-board.md)).
 
 ## Sources
 

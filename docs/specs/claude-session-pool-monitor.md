@@ -37,7 +37,6 @@ As a dispatcher session, I am woken with a report when a slot stops, stalls, wai
 - claude-session-pool-monitor::REQ-002/AC-02: A received message is from the slot's session when the address it was sent from names that session's process ID.
 - claude-session-pool-monitor::REQ-002/AC-03: When the dispatcher session's transcript cannot be found or read, or holds no record from before that time and no such message, as after a `/clear` of the dispatcher session, the slot counts as not having told the dispatcher session unless claude-session-pool-monitor::REQ-002/AC-04 applies. When the monitor reports this stop, it says that the message history could not be read.
 - claude-session-pool-monitor::REQ-002/AC-04: A stopped slot has also told the dispatcher session when a notice of a task report from the slot's session ([task-board::REQ-003](task-board.md)) was left no earlier than 5 minutes before the end of the slot's last turn.
-  > Pending: the plugin's mod reports the task reports of a pool to its dispatcher session.
 
 ### claude-session-pool-monitor::REQ-003 The monitor says when it cannot see the pool
 

@@ -130,7 +130,7 @@ const RECORD_COUNTS_MS = 180_000;
  * A dispatcher session's pool: the user's home directory, the pool directory and the paths of its roster and look record;
  * for a dispatcher session the desktop app started, also its session name, `dispatcher`.
  */
-type Pool = { home: string; directory: string; rosterPath: string; recordPath: string; dispatcher?: string };
+type Pool = { home: string; directory: string; rosterPath: string; recordPath: string; notices: string; dispatcher?: string };
 
 /** The name the session of the slot `name` answers to (claude-session-pool::REQ-010/AC-02). */
 function sessionNameOf(pool: Pool, name: string): string {
@@ -230,7 +230,7 @@ async function look($: PoolEngine, poolLook: PoolLook, only: readonly string[] |
  * mod took when it was loaded, and the key is that of the server's roster file: for a dispatcher session the desktop app
  * started, that of its roster under `groups` (docs/specs/session-workspace.md, "A dispatcher's roster").
  */
-async function dispatcherPool($: PoolEngine, poolLook: PoolLook): Promise<Pool | undefined> {
+export async function dispatcherPool($: PoolEngine, poolLook: PoolLook): Promise<Pool | undefined> {
   const mark = await $.env.get("CLAUDE_SESSION_POOL_DISPATCHER_PID");
   const home = await $.env.get("HOME");
   if (mark === undefined || !PROCESS_ID.test(mark) || home === undefined || home === "") return undefined;
@@ -256,7 +256,7 @@ async function dispatcherPool($: PoolEngine, poolLook: PoolLook): Promise<Pool |
   if (directory === undefined) return undefined;
   if (app === "none") {
     const key = poolKey(directory);
-    return { home, directory, rosterPath: `${home}/${STATE_DIRECTORY}/pools/${key}.json`, recordPath: `${home}/${STATE_DIRECTORY}/pool-states/${key}.json` };
+    return { home, directory, notices: `${home}/${STATE_DIRECTORY}/pool-boards/${key}.notices`, rosterPath: `${home}/${STATE_DIRECTORY}/pools/${key}.json`, recordPath: `${home}/${STATE_DIRECTORY}/pool-states/${key}.json` };
   }
   const key = groupKey(directory, app.sessionName);
   return {
@@ -265,6 +265,7 @@ async function dispatcherPool($: PoolEngine, poolLook: PoolLook): Promise<Pool |
     rosterPath: `${home}/${STATE_DIRECTORY}/groups/${key}.json`,
     recordPath: `${home}/${STATE_DIRECTORY}/group-states/${key}.json`,
     dispatcher: app.sessionName,
+    notices: `${home}/${STATE_DIRECTORY}/group-boards/${key}.notices`,
   };
 }
 

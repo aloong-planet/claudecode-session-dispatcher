@@ -1,0 +1,44 @@
+import { afterEach, expect, it } from "vitest";
+import { dispatcher } from "./support/dispatcher-mod.ts";
+import { cleanUpTemporaryDirectories } from "./support/temporary.ts";
+
+afterEach(cleanUpTemporaryDirectories);
+
+it.each([undefined, "desk"])("watches its pool on each start, batches arrivals, and remembers accepted prompts across reload (%s)", async app => {
+  const pool = await dispatcher([], { app });
+  const { mod, noticeDirectory, leaveNotice } = pool;
+  for (const source of ["startup", "clear"]) expect(await mod.classicStart(source)).toHaveProperty("watchPaths", [`${mod.home}/.claude-session-pool/clear-orders`, noticeDirectory]);
+  await mod.fileChanged(leaveNotice("111111111111", { summary: "First" }));
+  mod.time.now += 29_999;
+  await mod.fileChanged(leaveNotice("222222222222", { summary: "Second", sessionId: null }));
+  expect(mod.prompts).toEqual([]);
+  mod.time.now++;
+  await mod.runTimers(30_000);
+  expect(mod.prompts).toHaveLength(1);
+  expect(mod.prompts[0]).toMatch(/reported it done: First\n- #2 Verify: wa reported it done: Second/);
+  await mod.reload();
+  leaveNotice("333333333333", { summary: "After reload" });
+  await pool.looks();
+  mod.time.now += 30_000;
+  await mod.runTimers(30_000);
+  expect(mod.prompts).toHaveLength(2);
+  expect(mod.prompts[1]).toContain("After reload");
+  expect(mod.prompts[1]).not.toMatch(/First|Second/);
+});
+
+it.each(["drop", "reject", "hold"] as const)("keeps due notices when the host answers a prompt with %s", async answer => {
+  const { mod, leaveNotice, looks } = await dispatcher([]);
+  mod.promptAnswer.kind = answer;
+  await mod.fileChanged(leaveNotice("aaaaaaaaaaaa"));
+  mod.time.now += 30_000;
+  await mod.runTimers(30_000);
+  expect(mod.prompts).toHaveLength(1);
+  mod.promptAnswer.kind = "take";
+  await looks();
+  if (answer === "hold") {
+    expect(mod.prompts).toHaveLength(1);
+    await mod.promptAnswer.takeHeld();
+    await looks();
+    expect(mod.prompts).toHaveLength(1);
+  } else expect(mod.prompts).toEqual([mod.prompts[0], mod.prompts[0]]);
+});

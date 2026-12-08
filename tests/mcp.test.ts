@@ -475,6 +475,33 @@ describe("the MCP server", () => {
     expect((await call("board")).text).toContain("status: awaiting_acceptance");
   });
 
+  it.each([
+    ["task_status", { status: "completed" }, { status: "dispatched" }],
+    ["task_dispatch", { slot: "a" }, { slot: "unknown" }],
+    ["gate_put", { question: "Accept?" }, { question: " " }],
+  ] as const)("%s removes only the changed task's notices and leaves no notice of its own", async (tool, args, refused) => {
+    const { mac, home, directory, call, worker } = await connect();
+    const notices = boardPath(join(home, "rosters"), directory).replace(/\.sqlite$/, ".notices");
+    await call("open", { name: "a" });
+    const report = await worker(mac.session("a").pid!);
+    const ids: string[] = [];
+    for (const task of [1, 2]) {
+      await call("task_create", { title: `Work ${task}` });
+      const sent = await call("task_dispatch", { task, slot: "a" });
+      const id = sent.text.match(/Dispatch ([a-f0-9]{12})/)![1]!;
+      expect((await report(id, "succeeded", "Done")).error).toBe(false);
+      ids.push(`${id}.json`);
+    }
+    await call("task_create", { title: "Dependent", dependsOn: [1] });
+    expect((await call(tool, { task: 1, ...refused })).isError).toBe(true);
+    expect(readdirSync(notices).sort()).toEqual([...ids].sort());
+
+    const changed = await call(tool, { task: 1, ...args });
+    expect(changed.isError).toBe(false);
+    if (tool === "task_status") expect(changed.text).toContain("#3 is ready");
+    expect(readdirSync(notices)).toEqual([ids[1]]);
+  });
+
   it.each([undefined, "not-a-uuid"])("settles work and writes a notice with an explicit null when the listed ID is %s", async listedId => {
     const { mac, home, call, worker } = await connect();
     await call("open", { name: "a" });

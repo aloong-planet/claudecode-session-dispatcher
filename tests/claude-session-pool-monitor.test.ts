@@ -908,6 +908,20 @@ describe("a stopped slot (claude-session-pool-monitor::US-001/AC-07, REQ-002)", 
     if (written !== undefined) pool.transcript(written);
     return { pool, wa, wb, endedAt };
   }
+  it.each([
+    ["same session at the boundary", "wa", W1, 0, false],
+    ["one millisecond too old", "wa", W1, -1, true],
+    ["another slot", "wb", W1, 0, true],
+    ["a previous session", "wa", W2, 0, true],
+    ["no session ID", "wa", null, 0, true],
+  ] as const)("judges a stop with a task notice: %s", async (_, slot, sessionId, offset, stopped) => {
+    const { pool, endedAt } = await stops(() => undefined);
+    pool.leaveNotice("aabbccddeeff", { slot, sessionId, reportedAt: new Date(endedAt - 5 * MINUTE + offset).toISOString() });
+    await pool.looks(5);
+    expect(pool.mod.prompts.filter(text => text.startsWith("Report of the pool monitor"))).toEqual(stopped ? [report(NOT_READ)] : []);
+    expect(pool.mod.prompts.some(text => text.startsWith("Report of the task board"))).toBe(true);
+  });
+
   const opened = (endedAt: number) => [titled, userRecord(endedAt - 60 * MINUTE, "Run the pool.")];
   const NOT_TOLD = "- wa: idle for 5 minutes since its last turn ended, and it sent this session no message since 5 minutes before that.";
   const NOT_READ = "- wa: idle for 5 minutes since its last turn ended. Whether it sent this session a message could not be read.";

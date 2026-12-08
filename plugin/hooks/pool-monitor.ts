@@ -151,7 +151,9 @@ export const actingNow = (monitor: Monitor): Acting => ({ acting: new Set(monito
  * first look's line first, then the slots' in the roster's order. `before` is what was acting as the look began: a slot
  * that a call was acting on at any moment of the look is left out, and its runs of looks start anew.
  */
-export async function judgePool($: MonitorEngine, monitor: Monitor, sight: Sight, before: Acting): Promise<Line[]> {
+type Notice = { slot: string; sessionId: string | null; reportedAt: string };
+
+export async function judgePool($: MonitorEngine, monitor: Monitor, sight: Sight, before: Acting, notices: readonly Notice[]): Promise<Line[]> {
   // A look at which the session is not taken as a dispatcher session is passed over.
   if (sight.seen === "nothing") return [];
   if (sight.seen === "no slot") return blindLine(monitor, sight.reason);
@@ -171,7 +173,7 @@ export async function judgePool($: MonitorEngine, monitor: Monitor, sight: Sight
     }
     const slot = monitor.slots.get(name) ?? newSlot();
     monitor.slots.set(name, slot);
-    lines.push(...(await slotLines(slot, seen, sight.at, monitor.loadedAt, transcript)));
+    lines.push(...(await slotLines(slot, seen, sight.at, monitor.loadedAt, transcript, notices)));
   }
   return lines;
 }
@@ -213,7 +215,7 @@ function firstLookLine(monitor: Monitor, slots: readonly SlotSight[], leftOut: (
 }
 
 /** The lines of one slot that this look finds due (claude-session-pool-monitor::US-001/AC-02 to AC-09). */
-async function slotLines(slot: Slot, seen: SlotSight, at: number, loadedAt: number, transcript: () => Promise<Received | undefined>): Promise<Line[]> {
+async function slotLines(slot: Slot, seen: SlotSight, at: number, loadedAt: number, transcript: () => Promise<Received | undefined>, notices: readonly Notice[]): Promise<Line[]> {
   const { name } = seen.slot;
   const { resolved, record } = seen;
   if (resolved.state !== "live") {
@@ -277,7 +279,8 @@ async function slotLines(slot: Slot, seen: SlotSight, at: number, loadedAt: numb
     const endedAt = Date.parse(record.lastTurnEndedAt);
     const stop = `${record.sessionId} ${record.lastTurnEndedAt}`;
     if (endedAt > loadedAt && at - endedAt >= STOPPED_MS && slot.stop !== stop) {
-      const told = toldBy(await transcript(), session.pid, endedAt);
+      const notice = notices.some(n => n.slot === name && n.sessionId === record.sessionId && Date.parse(n.reportedAt) >= endedAt - STOPPED_MS);
+      const told = notice ? "told" : toldBy(await transcript(), session.pid, endedAt);
       // A slot that has told the dispatcher session is not due, and is not judged again for this stop.
       if (told === "told") slot.stop = stop;
       else {
