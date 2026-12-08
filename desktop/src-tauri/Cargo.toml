@@ -29,7 +29,8 @@ libc = "0.2"
 # Drives the test build over WebDriver; a pre-release, the only one for Tauri 2.13, so pinned exactly.
 tauri-plugin-wdio-webdriver = { version = "=2.0.0-next.1", optional = true }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
-# One instance of the app at a time (docs/specs/session-workspace.md, the failure-mode row "The owner starts the app while it is running"); not in the test build (src/lib.rs).
+# One instance of the app at a time (docs/specs/session-workspace.md, the failure-mode row "The owner starts the app while
+# it is running"; src/lib.rs).
 tauri-plugin-single-instance = "2"
 
 [features]

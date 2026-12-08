@@ -40,7 +40,8 @@ import {
   privateSocket,
   processesNaming,
 } from "./guards.ts";
-import { APP, OUTPUT } from "./paths.ts";
+import { testIdentifier } from "./build.ts";
+import { APP, DESKTOP, OUTPUT } from "./paths.ts";
 import type { Scenario, SessionScript } from "./stand-in-claude.ts";
 import { WebDriver } from "./webdriver.ts";
 
@@ -229,6 +230,30 @@ export class Run {
     this.appPids.push(app.pid!);
   }
 
+  /**
+   * Starts the app's program a second time with the run's environment and a WebDriver port of its own, as the owner
+   * would while it runs, and returns how that start ended; it fails a start that has not ended within 20 s, which it
+   * then stops. Its output is added to the run's log, and the run's checks cover it as they do each start of the app.
+   */
+  async startAgain(): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
+    const port = await freePort();
+    const log = openSync(join(OUTPUT, `app-${this.socket}.log`), "a");
+    const second = spawn(this.program, [], { env: { ...this.env, TAURI_WEBDRIVER_PORT: String(port) }, detached: true, stdio: ["ignore", log, log] });
+    this.appPids.push(second.pid!);
+    const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => second.once("exit", (code, signal) => resolve({ code, signal })));
+    const result = await Promise.race([ended, sleep(20_000).then(() => undefined)]);
+    if (result === undefined) {
+      await stopApp(second);
+      throw new Error("The second start of the app did not end within 20 s.");
+    }
+    return result;
+  }
+
+  /** What the app's starts in this run wrote to their log so far. */
+  appLog(): string {
+    return readFileSync(join(OUTPUT, `app-${this.socket}.log`), "utf8");
+  }
+
   /** Closes the app as `closeApp` does and opens it again as `openApp` does. */
   async restartApp(): Promise<void> {
     await this.closeApp();
@@ -357,6 +382,9 @@ class Ending {
       // No server runs: no session was started, or the last one has ended.
     }
     rmSync(this.root, { recursive: true, force: true });
+    // The file the app's guard against a second start listens on, which a killed app leaves: the plugin names it
+    // /tmp/<identifier, its dots and dashes made underscores>_si.sock.
+    rmSync(`/tmp/${testIdentifier(DESKTOP).replace(/[.-]/g, "_")}_si.sock`, { force: true });
   }
 }
 

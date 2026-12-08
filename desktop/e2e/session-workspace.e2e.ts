@@ -15,7 +15,7 @@
 // - The app is closed by closing its window, after which it quits on its own; no case quits it with ⌘Q or its menu,
 //   which would bring it to the front.
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -582,6 +582,52 @@ describe("the task board while the owner watches it", () => {
     await new Promise((resolve) => setTimeout(resolve, 700));
     expect(await run.driver.execute<{ text: string; share: number }[]>("return window.__completions")).toEqual([{ text: "2/3 已完成，当前进度 66%", flying: false, share: 67 }]);
     expect(await run.driver.execute<number>("return window.__sheen")).toBe(0);
+  });
+});
+
+/** Each file under `folder`, by its path within it, with its content. */
+function filesUnder(folder: string): Record<string, string> {
+  return Object.fromEntries(
+    readdirSync(folder, { recursive: true, encoding: "utf8" })
+      .filter((path) => statSync(join(folder, path)).isFile())
+      .sort()
+      .map((path) => [path, readFileSync(join(folder, path)).toString("base64")]),
+  );
+}
+
+describe("the app started a second time while it runs", () => {
+  let run: Run;
+  beforeAll(async () => {
+    run = await Run.start(SESSIONS);
+    await run.driver.resize(1200, 780);
+  });
+  afterAll(async () => { await run?.finish(); });
+
+  // docs/specs/session-workspace.md, the failure-mode row "The owner starts the app while it is running". The run's
+  // checks at its end include the second start: it must never have come to the front.
+  it("ends the second start, which changes nothing, and the running app goes on hearing its boards", async () => {
+    const atlas = run.folder("atlas");
+    const board = liveBoard(run, atlas, "atlas.dispatcher");
+    board.create({ title: "整理验收步骤" });
+    board.create({ title: "运行搜索回归" });
+    await startDispatcher(run, atlas, "dispatcher");
+    await selectBoardRow(run, "atlas / dispatcher");
+    await run.driver.click(BOARD_BUTTON);
+    await expectBoardText(run, "运行搜索回归");
+    const state = join(run.home, ".claude-session-pool");
+    const socket = join(run.temporary, "claude-session-pool-board.sock");
+    const files = filesUnder(state);
+    const { ino, ctimeMs } = statSync(socket);
+    expect(Object.keys(files)).toEqual(expect.arrayContaining(["workspace.json", expect.stringMatching(/^group-boards\//)]));
+
+    expect(await run.startAgain()).toEqual({ code: 0, signal: null });
+
+    expect(await run.driver.execute<boolean>("return document.querySelector('.swdesk-app') !== null")).toBe(true);
+    expect(run.appLog()).toContain("A second start of the app ended; this one goes on.");
+    expect(filesUnder(state)).toEqual(files);
+    expect(statSync(socket)).toMatchObject({ ino, ctimeMs });
+    board.setStatus({ task: 1, status: "failed" });
+    expect(await run.driver.waitFor<string | null>(COLUMN_OF(1), (column) => column === "失败")).toBe("失败");
   });
 });
 
