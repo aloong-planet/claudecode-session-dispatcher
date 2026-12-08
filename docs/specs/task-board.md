@@ -62,7 +62,7 @@ As a dispatcher session, I accept finished work, send back what is not done and 
 As a dispatcher session, I hold a task until a question is answered, so that it is not dispatched before the decision it waits on.
 
 - task-board::US-005/AC-01: `gate_put` takes a task number (`task`), a `question` and optionally `options`, a list of at least two texts. It puts a gate on a task that is `pending`, `ready`, `awaiting_acceptance` or `failed`, which becomes `gated`.
-- task-board::US-005/AC-02: `gate_put` refuses, and changes nothing, for a task that is `dispatched`, `completed` or `gated`, and for an empty question.
+- task-board::US-005/AC-02: `gate_put` refuses, and changes nothing, for a task that is `dispatched`, `completed` or `gated`, for an empty question, or when any option is empty or contains only whitespace.
 - task-board::US-005/AC-03: `gate_answer` takes a task number (`task`) and an `answer`. It answers the task's unanswered gate; when the gate has options, the answer must be one of them. The task then becomes `pending` or `ready` by task-board::US-001/AC-01.
 - task-board::US-005/AC-04: `gate_answer` refuses, and changes nothing, for a task without an unanswered gate, an empty answer, or an answer that is not one of the gate's options. An answered gate keeps its answer; a later gate on the task is a new gate.
 
