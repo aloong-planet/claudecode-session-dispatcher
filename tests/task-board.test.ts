@@ -530,7 +530,7 @@ describe("writers at the same moment", { timeout: 60_000 }, () => {
     holder.exec("ROLLBACK");
     holder.close();
 
-    expect(message).toBe(`The task board ${path} was locked by another writer for 5 seconds. Nothing was changed.`);
+    expect(message).toBe(`The task board ${path} was locked by another writer for 5 seconds. Nothing was changed. You can retry this call.`);
     expect(waited).toBeGreaterThanOrEqual(LOCK_WAIT_MS - 200);
     expect(waited).toBeLessThan(LOCK_WAIT_MS + 3000);
     expect(statuses()).toEqual(["1:ready"]);

@@ -4,8 +4,10 @@
  * reach the operation and that its outcome comes back; the rules themselves are covered in
  * `claude-session-pool.test.ts` and `claude-session-pool-compact-self.test.ts`.
  */
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { boardPath } from "../src/board.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
@@ -209,6 +211,134 @@ describe("the MCP server", () => {
     expect((await call("board")).text).toBe("#1 Ship\n  status: ready");
   });
 
+  it.each(["release", "clear", "close", "recycle"])("%s refuses before acting on a locked dispatch, then retries", { timeout: 12000 }, async operation => {
+    const { call, home, directory, mac } = await connect();
+    await call("open", { name: "a" });
+    const original = mac.session("a");
+    const roster = new RosterStore(join(home, "rosters"), directory);
+    const before = roster.read();
+    await call("task_create", { title: "Ship" });
+    await call("task_create", { title: "Prerequisite" });
+    await call("task_status", { task: 2, status: "completed" });
+    await call("task_update", { task: 1, dependsOn: [2] });
+    await call("task_dispatch", { task: 1, slot: "a" });
+    await call("task_status", { task: 2, status: "ready" });
+    const db = new DatabaseSync(boardPath(join(home, "rosters"), directory));
+    try {
+      db.exec("BEGIN IMMEDIATE");
+      const blocked = await call(operation, { name: "a" });
+      expect(blocked.isError).toBe(true);
+      expect(blocked.text).toContain("locked");
+    } finally { db.close(); }
+    expect(roster.read()).toEqual(before);
+    expect(mac.processes.isAlive(original.pid!)).toBe(true);
+    expect(mac.typed).toEqual([]);
+    expect(mac.terminated).toEqual([]);
+    expect(existsSync(join(home, "state", "clear-orders", `${original.sessionId!}.json`))).toBe(false);
+    expect((await call("board")).text).toContain("slot: a");
+    expect(await call(operation, { name: "a" })).toMatchObject({ isError: false });
+    expect((await call("board")).text).toContain("#1 Ship\n  status: pending");
+  });
+
+  it.each([true, false])("refuses an ambiguous pool lookup when a candidate roster is unreadable (app: %s)", async isApp => {
+    const app = isApp ? "atlas.d1" : undefined;
+    const slot = isApp ? "a" : "atlas.d1.a";
+    const { call, mac, directory, home, worker } = await connect({ dispatcher: true, app });
+    await call("open", { name: slot });
+    await call("task_create", { title: "Ship" });
+    const id = (await call("task_dispatch", { task: 1, slot })).text.match(/Dispatch ([a-f0-9]{12})/)![1]!;
+    const before = await call("board");
+    const root = join(home, "rosters");
+    const other = new RosterStore(root, directory, isApp ? undefined : "atlas.d1");
+    other.write([]);
+    writeFileSync(other.path, "{");
+    const result = await (await worker(mac.session("atlas.d1.a").pid!))(id, "failed", "unfinished");
+    expect(result.error).toBe(true);
+    expect(result.text).toContain(other.path);
+    expect(result.text).toContain("unchanged");
+    expect(await call("board")).toEqual(before);
+    expect(existsSync(join(boardPath(root, directory, app).replace(/\.sqlite$/, ".notices"), `${id}.json`))).toBe(false);
+  });
+
+  it.each(["clear", "release", "close", "recycle"])("keeps the dispatch when the %s step fails", async operation => {
+    const { call, home, directory, mac } = await connect();
+    mac.hooks = undefined;
+    await call("open", { name: "a" });
+    await call("task_create", { title: "Ship" });
+    await call("task_dispatch", { task: 1, slot: "a" });
+    const before = await call("board");
+    mac.typingFailure = "could not type";
+    mac.endsWhenAsked = false;
+    const folder = dirname(new RosterStore(join(home, "rosters"), directory).path);
+    if (operation === "release") chmodSync(folder, 0o500);
+    try { expect((await call(operation, { name: "a" })).isError).toBe(true); }
+    finally { if (operation === "release") chmodSync(folder, 0o700); }
+    expect(await call("board")).toEqual(before);
+    expect((await call("status")).text).toContain("a: idle");
+  });
+
+  it("runs another dispatcher write after a live close without blocking its event loop on its own lock", { timeout: 12000 }, async () => {
+    const { call, mac } = await connect();
+    await call("open", { name: "a" });
+    await call("task_create", { title: "Closing" });
+    await call("task_dispatch", { task: 1, slot: "a" });
+    let notify!: () => void;
+    const terminating = new Promise<void>(resolve => { notify = resolve; });
+    const terminate = mac.processes.terminate.bind(mac.processes);
+    mac.processes.terminate = pid => { terminate(pid); notify(); };
+    const closing = call("close", { name: "a" });
+    await terminating;
+    const creating = call("task_create", { title: "Next" });
+    expect((await closing).isError).toBe(false);
+    expect(await creating).toEqual({ isError: false, text: "Task #2 was added, ready." });
+  });
+
+  it("does not dispatch from the same server between the clear's board check and its typed step", async () => {
+    const { call, mac } = await connect();
+    mac.hooks = undefined;
+    await call("open", { name: "a" });
+    await call("task_create", { title: "Ship" });
+    const type = mac.terminal.typeCommand.bind(mac.terminal);
+    let dispatch!: ReturnType<typeof call>;
+    mac.terminal.typeCommand = async (...args) => {
+      dispatch = call("task_dispatch", { task: 1, slot: "a" });
+      // Both tool calls share the MCP transport: a read behind the dispatch can proceed while the write waits.
+      expect((await call("board")).text).toBe("#1 Ship\n  status: ready");
+      await type(...args);
+    };
+    expect((await call("clear", { name: "a" })).isError).toBe(false);
+    expect((await dispatch).isError).toBe(false);
+    expect((await call("board")).text).toContain("slot: a");
+  });
+
+  it.each(["clear", "release", "close", "recycle"].flatMap(operation =>
+    ["absent", "unusable", "no active dispatch"].map(board => ({ operation, board }))))("does the $operation step with a board that is $board", async ({ operation, board }) => {
+    const { call, directory, home, mac } = await connect();
+    await call("open", { name: "a" });
+    const original = mac.session("a");
+    const id = original.sessionId;
+    const root = join(home, "rosters");
+    const file = boardPath(root, directory);
+    if (board !== "absent") await call("task_create", { title: "Not held by a" });
+    if (board === "unusable") writeFileSync(file, "not a board");
+    const lock = board === "no active dispatch" ? new DatabaseSync(file) : undefined;
+    try {
+      lock?.exec("BEGIN IMMEDIATE");
+      const result = await call(operation, { name: "a" });
+      expect(result.isError).toBe(board === "unusable");
+      if (board === "unusable") {
+        expect(result.text).toContain(`The ${operation} step on a was done`);
+        expect(result.text).toContain(file);
+      }
+      if (operation === "release") expect(new RosterStore(root, directory).read()).toEqual([]);
+      else if (operation === "clear") {
+        if (board === "unusable") expect(existsSync(join(home, "state", "clear-orders", `${id!}.json`))).toBe(true);
+        else expect(mac.session("a").sessionId).not.toBe(id);
+      } else expect(mac.processes.isAlive(original.pid!)).toBe(false);
+      if (board === "absent") expect(existsSync(file)).toBe(false);
+    } finally { lock?.close(); }
+  });
+
   it("lets the restored session settle an adopted slot's dispatch even when its notice cannot be written", async () => {
     const { call, mac, worker, home, directory } = await connect();
     const initial = mac.addSession({ cwd: directory, name: "a" });
@@ -265,15 +395,19 @@ describe("the MCP server", () => {
         [await report("missing", outcome, "wrong id"), /unknown dispatch/i],
         [await report(id, "done", "finished"), /outcome/],
         [await report(id, outcome, " "), /nonempty/],
+        [await report(id, outcome, "a\ud800b"), /well-formed Unicode/],
         [await report(id, outcome, "x".repeat(2001)), /2,000/],
       ] as const) { expect(result.error).toBe(true); expect(result.text).toMatch(reason); }
       expect(await call("board")).toEqual(before);
+      const stateRoot = join(home, "rosters");
+      expect(existsSync(join(boardPath(stateRoot, directory, app).replace(/\.sqlite$/, ".notices"), `${id}.json`))).toBe(false);
       const summary = "🚀".repeat(2000);
       expect((await report(id, outcome, summary)).error).toBe(false);
       expect((await report(id, outcome, "duplicate")).text).toMatch(/has ended/);
       const listed = (await call("board")).text;
       expect(listed).toContain(`status: ${outcome === "succeeded" ? "awaiting_acceptance" : "failed"}`);
       expect(listed).toContain(`latest report: ${outcome} from a at `);
+      expect(listed).toContain(summary);
       const parent = join(home, "rosters", app ? "group-boards" : "pool-boards");
       const notices = readdirSync(parent).find(file => file.endsWith(".notices"))!;
       expect(JSON.parse(readFileSync(join(parent, notices, `${id}.json`), "utf8"))).toEqual({ version: 1, task: 1, title: "Ship", slot: "a", sessionId: entry("a").sessionId, outcome, summary, reportedAt: expect.stringMatching(/Z$/) as unknown });

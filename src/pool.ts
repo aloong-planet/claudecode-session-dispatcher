@@ -196,6 +196,10 @@ export class Pool {
     });
   }
 
+  writeBoard(operation: () => string): Promise<Outcome> {
+    return attempt(() => this.exclusive(operation));
+  }
+
   dispatch(args: { task: number; slot: string }): Promise<Outcome> {
     return attempt(() => this.exclusive(() => {
       checkSlotName(args.slot);
@@ -378,8 +382,7 @@ export class Pool {
     return attempt(async () => {
       checkSlotName(args.name);
       this.requireSlot(args.name);
-      await this.removeSlot(args.name);
-      this.endDispatch(args.name, "release", "The slot was removed from the roster.");
+      await this.exclusive(() => this.board.changeSlot(args.name, "release", () => this.dropRosterSlot(args.name)));
       return `Released "${args.name}": it was removed from the roster. Its session was not touched.`;
     });
   }
@@ -510,15 +513,13 @@ export class Pool {
     }
     await this.typeIntoIdle(name, before, "/clear");
     const typed = `"/clear" was typed into the slot "${name}"`;
-    this.endDispatch(name, "clear", typed);
     const replacedBy = await this.confirmClear(name, before, typed, () => "The command was not typed again.");
     return `${replacedBy} Delivered by typing "/clear", because no hook record shows that the plugin's hooks run in this session.`;
   }
 
   /** Leaves a clear order for the mod in the idle session `before`, and waits for the session ID to change. */
   private async clearByOrder(name: string, before: LiveSession, sessionId: string): Promise<string> {
-    await this.exclusive(() => this.deps.wake.writeClearOrder(sessionId, this.deps.clock.now()));
-    this.endDispatch(name, "clear", "The clear order was written.");
+    await this.exclusive(() => this.board.changeSlot(name, "clear", () => this.deps.wake.writeClearOrder(sessionId, this.deps.clock.now())));
     let removal: string | undefined;
     const removeOrder = () =>
       (removal ??= ((): string => {
@@ -617,8 +618,7 @@ export class Pool {
       throw new Refusal(`${resolved.count} sessions answer to the slot "${name}"; none was ended.`);
     }
     if (resolved.state === "gone") {
-      if (!keepSlot) await this.removeSlot(name);
-      this.endDispatch(name, keepSlot ? "recycle" : "close", keepSlot ? "The close step found no live session." : "The slot was removed from the roster.");
+      await this.exclusive(() => this.board.changeSlot(name, keepSlot ? "recycle" : "close", () => { if (!keepSlot) this.dropRosterSlot(name); }));
       return `No live session answered to "${name}"${keepSlot ? "." : "; it was removed from the roster."}`;
     }
     const session = resolved.session;
@@ -632,18 +632,19 @@ export class Pool {
     const tab = tty === undefined ? undefined : await this.deps.terminal.findTab(tty);
     // Taken while the session runs: the group its tab's processes share, which a window opened later on the same device does not.
     const group = tab === undefined ? undefined : await this.deps.processes.groupOf(session.pid);
-    this.deps.processes.terminate(session.pid);
-    const deadline = this.deps.clock.now() + LIMITS.exitMs;
-    while (this.deps.processes.isAlive(session.pid)) {
-      if (this.deps.clock.now() >= deadline) {
-        throw new Refusal(
-          `The session of the slot "${name}" (pid ${session.pid}) had not exited ${LIMITS.exitMs / 1000} seconds after it was asked to end. The slot stays in the roster and no window was closed.`,
-        );
+    await this.exclusive(() => this.board.changeSlot(name, keepSlot ? "recycle" : "close", async () => {
+      this.deps.processes.terminate(session.pid);
+      const deadline = this.deps.clock.now() + LIMITS.exitMs;
+      while (this.deps.processes.isAlive(session.pid)) {
+        if (this.deps.clock.now() >= deadline) {
+          throw new Refusal(
+            `The session of the slot "${name}" (pid ${session.pid}) had not exited ${LIMITS.exitMs / 1000} seconds after it was asked to end. The slot stays in the roster and no window was closed.`,
+          );
+        }
+        await this.deps.clock.sleep(LIMITS.pollMs);
       }
-      await this.deps.clock.sleep(LIMITS.pollMs);
-    }
+    }));
     const ended = `Closed "${name}": its session (pid ${session.pid}) ended.`;
-    this.endDispatch(name, keepSlot ? "recycle" : "close", ended);
     // recycle: until a new session is recorded for the slot, the roster says which conversation was ended, so that
     // `restore` does not resume it (docs/specs/claude-session-pool.md, "Roster file").
     if (keepSlot && session.sessionId !== undefined) {
@@ -712,18 +713,14 @@ export class Pool {
       throw new Refusal(`No ${this.host.tab} hosts the slot "${name}" (pid ${session.pid}); nothing was typed.`);
     }
     beforeTyping?.(session);
-    await this.exclusive(() => this.deps.terminal.typeCommand(tab, command));
+    const type = () => this.deps.terminal.typeCommand(tab, command);
+    await this.exclusive(() => command === "/clear" ? this.board.changeSlot(name, "clear", type) : type());
   }
 
   private refuseDispatcher(session: LiveSession, name: string, consequence: string): void {
     if (session.pid === this.deps.dispatcherPid) {
       throw new Refusal(`The slot "${name}" is answered by the dispatcher session itself; ${consequence}.`);
     }
-  }
-
-  private endDispatch(name: string, reason: "release" | "recycle" | "clear" | "close", step: string): void {
-    try { this.board.endSlotDispatch(name, reason); }
-    catch (error) { throw new Refusal(`${step} Its dispatch could not be ended: ${messageOf(error)}`); }
   }
 
   private requireSlot(name: string): Slot {
@@ -796,7 +793,11 @@ export class Pool {
   }
 
   private removeSlot(name: string): Promise<void> {
-    return this.updateRoster((slots) => slots.filter((slot) => slot.name !== name));
+    return this.exclusive(() => this.dropRosterSlot(name));
+  }
+
+  private dropRosterSlot(name: string): void {
+    this.roster.write(this.roster.read().filter(slot => slot.name !== name));
   }
 
   private updateRoster(change: (slots: Slot[]) => Slot[]): Promise<void> {

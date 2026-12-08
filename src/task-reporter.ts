@@ -3,6 +3,7 @@ import { resolveSlot, SESSION_ID_FORM } from "../plugin/hooks/pool-rule.ts";
 import { TaskBoard, boardPath } from "./board.ts";
 import type { SessionLister } from "./ports.ts";
 import { RosterStore } from "./roster.ts";
+import { messageOf } from "./report.ts";
 import { Refusal } from "./validate.ts";
 
 /** Resolve the attached process again on each call: clear and restore can change who holds a named slot. */
@@ -17,7 +18,9 @@ export function taskReporter(root: string, sessions: SessionLister, pid: number)
     if (resolved.state !== "live" || resolved.session.pid !== pid) throw new Refusal("The attached session does not uniquely hold the slot.");
     const matches: { dispatcher?: string; slot: string }[] = [];
     const check = (slot: string, dispatcher?: string) => {
-      if (new RosterStore(root, directory, dispatcher).read().some((entry) => entry.name === slot)) matches.push({ dispatcher, slot });
+      try {
+        if (new RosterStore(root, directory, dispatcher).read().some((entry) => entry.name === slot)) matches.push({ dispatcher, slot });
+      } catch (error) { throw new Refusal(`${messageOf(error)} No report was recorded.`); }
     };
     check(self.name);
     // Dots can occur in either name. A qualified name alone is not evidence of membership.

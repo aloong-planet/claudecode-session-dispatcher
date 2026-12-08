@@ -250,7 +250,7 @@ function registerBoardTools(server: McpServer, pool: Pool, placement: Record<str
         tier: z.string().optional().describe("The task's risk tier: light, standard or core."),
       },
     },
-    (args) => settle(() => board.create(args)),
+    async (args) => reply(await pool.writeBoard(() => board.create(args))),
   );
   server.registerTool(
     "task_update",
@@ -266,7 +266,7 @@ function registerBoardTools(server: McpServer, pool: Pool, placement: Record<str
         tier: z.string().optional().describe("The new risk tier: light, standard or core; none removes it."),
       },
     },
-    (args) => settle(() => board.update(args)),
+    async (args) => reply(await pool.writeBoard(() => board.update(args))),
   );
   server.registerTool(
     "task_status",
@@ -276,7 +276,7 @@ function registerBoardTools(server: McpServer, pool: Pool, placement: Record<str
       _meta: placement,
       inputSchema: { task: taskNumber, status: z.string().describe("completed, failed or ready.") },
     },
-    (args) => settle(() => board.setStatus(args)),
+    async (args) => reply(await pool.writeBoard(() => board.setStatus(args))),
   );
   server.registerTool(
     "gate_put",
@@ -285,7 +285,7 @@ function registerBoardTools(server: McpServer, pool: Pool, placement: Record<str
       _meta: placement,
       inputSchema: { task: taskNumber, question: z.string(), options: z.array(z.string()).min(2).optional() },
     },
-    (args) => settle(() => board.putGate(args)),
+    async (args) => reply(await pool.writeBoard(() => board.putGate(args))),
   );
   server.registerTool(
     "gate_answer",
@@ -294,7 +294,7 @@ function registerBoardTools(server: McpServer, pool: Pool, placement: Record<str
       _meta: placement,
       inputSchema: { task: taskNumber, answer: z.string() },
     },
-    (args) => settle(() => board.answerGate(args)),
+    async (args) => reply(await pool.writeBoard(() => board.answerGate(args))),
   );
   server.registerTool(
     "board",

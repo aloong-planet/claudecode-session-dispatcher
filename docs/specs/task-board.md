@@ -35,7 +35,7 @@ As a dispatcher session, I hand a task that can start to a slot I choose, so tha
 As a worker session, I report the end of the task I was dispatched, so that the board and my dispatcher session learn it without my writing a message.
 
 - task-board::US-003/AC-01: `task_report` takes a dispatch ID (`dispatch`), an `outcome` (`succeeded` or `failed`) and a `summary` within the limit in task-board::US-003/AC-02. It is accepted when the dispatch is in force and the calling session is the session of the dispatch's slot. The dispatch ends with the report; the task becomes `awaiting_acceptance` for `succeeded` and `failed` for `failed`.
-- task-board::US-003/AC-02: `task_report` refuses, and changes nothing, when the dispatch ID names no dispatch of the calling session's pool, the dispatch has ended (by a report, by the dispatcher session or by another dispatch), the calling session is not the session of the dispatch's slot, the outcome is neither of the two, or the summary is empty or longer than 2,000 characters; the error states which.
+- task-board::US-003/AC-02: `task_report` refuses, and changes nothing, when the dispatch ID names no dispatch of the calling session's pool, the dispatch has ended (by a report, by the dispatcher session or by another dispatch), the calling session is not the session of the dispatch's slot, the outcome is neither of the two, or the summary is empty, longer than 2,000 characters or violates the [text boundary](#failure-modes-and-boundaries); the error states which.
 - task-board::US-003/AC-03: The tool's description tells a session to report `failed` only when it could not finish the task, and to report finished work whose checks found problems as `succeeded` with the problems in the summary.
 
 ### task-board::US-004 Accept, send back or settle a task by hand
@@ -85,7 +85,7 @@ Every pool has one task board, created as specified under "Failure modes and bou
 
 - task-board::REQ-003/AC-01: When the server accepts a task report, it writes the report to the board and then leaves a notice of it ("Notices"). A notice that cannot be written does not undo the report; the tool's result says that the dispatcher session will not be told of it.
 - task-board::REQ-003/AC-02: The server removes a task's notices when the dispatcher session next changes that task with `task_status`, `task_dispatch` or `gate_put`.
-  > Pending: the server leaves a notice of an accepted task report.
+  > Pending: the server removes the task’s notices on the dispatcher session’s next status change, dispatch or gate.
 
 ### task-board::REQ-004 What the server offers
 
@@ -113,12 +113,15 @@ Applies to: every task board. Only the plugin's servers write it, through Node's
 
 ## Failure modes and boundaries
 
+- **A roster needed to distinguish candidate pools is unreadable**: `task_report` follows the [pool’s roster failure rule](claude-session-pool.md#failure-modes-and-boundaries); no task is settled and no notice is written.
 - **A conversation that declared `task_report` resumes as a dispatcher session**: its model requests keep the definition, but the server does not offer the tool; a call is refused and changes no board (measured on Claude Code 2.1.327; its mod API documents that the declaration lasts until compaction, not measured).
 - **Two writers change the board at the same moment** (two task reports, or a report and a call of the dispatcher session): one change waits for the other's transaction; both are applied, or one is refused under task-board::REQ-005. Neither is lost without an error.
+- **A pool tool acts on a slot with a dispatch in force**: while `clear`, `recycle`, `close` or `release` takes its step, another board change waits and may be refused under task-board::REQ-005. If the pool tool itself cannot get the board within that wait, it refuses before its step and does nothing.
+- **Two dispatcher sessions of one directory** ([pool boundary](claude-session-pool.md#failure-modes-and-boundaries)): if one dispatches to a slot while the other clears, recycles, closes or releases it, the dispatch can stay in force. It appears in `board` and can be ended under task-board::US-004/AC-04.
 - **A report arrives for a dispatch that the dispatcher session ended a moment before** (by `task_status`, a pool tool or a new dispatch): refused under task-board::US-003/AC-02; the task keeps the status the dispatcher session gave it.
 - **The worker session reports, then the dispatcher session dispatches the task again to the same slot**: the earlier report stays on the task as its previous report; only a report naming the new dispatch ID counts for the new dispatch.
 - **A task that others depend on is reopened** (task-board::US-004/AC-03) while a dependent is `dispatched`: the dependent's dispatch stays in force.
-- **A gate question, option or answer contains an unpaired UTF-16 surrogate**: the tool refuses it without changing the board.
+- **A report summary or a gate question, option or answer contains an unpaired UTF-16 surrogate**: the tool refuses it without changing the board.
 - **The board's file is missing**: `board` shows an empty board without creating a file. The first successful `task_create` creates the board with its first task. A refused `task_create` does not create a board file. `task_update`, `task_status`, `gate_put` and `gate_answer` refuse an unknown task.
 - **An existing board file is unusable**: if the file cannot be opened, is not a regular SQLite file, or has a different journal mode or `user_version` from the one specified under [Board file](#board-file), any task tool that accesses it refuses, names the file and leaves it unchanged. This also applies to an existing empty database with `user_version` 0 and to a file that violates [Task status and records](#task-status-and-records).
 - **The session listing identifies the reporting slot’s session but gives no valid session ID**: the report is accepted and a notice is written with `sessionId` set to null.

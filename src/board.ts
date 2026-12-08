@@ -17,6 +17,8 @@ export function boardPath(root: string, directory: string, dispatcher?: string):
 /** task-board::REQ-005: how long a change waits for another writer's lock. */
 export const LOCK_WAIT_MS = 5000;
 
+class BoardBusy extends Refusal {}
+
 const VERSION = 1;
 const STATUSES = ["pending", "ready", "dispatched", "awaiting_acceptance", "gated", "failed", "completed"] as const;
 type Status = (typeof STATUSES)[number];
@@ -134,6 +136,7 @@ export class TaskBoard {
     const { dispatch, outcome, summary } = args;
     if (outcome !== "succeeded" && outcome !== "failed") throw new Refusal("The outcome must be succeeded or failed.");
     if (!summary.trim() || [...summary].length > 2000) throw new Refusal("The summary must be nonempty and at most 2,000 characters.");
+    if (/\p{Surrogate}/u.test(summary)) throw new Refusal("The summary is not well-formed Unicode. Nothing was changed.");
     const unknown = () => new Refusal(`Unknown dispatch ${dispatch} in this pool. Nothing was changed.`);
     if (!this.present()) throw unknown();
     const notice = this.change((db) => {
@@ -153,15 +156,34 @@ export class TaskBoard {
     return result;
   }
 
-  endSlotDispatch(slot: string, reason: "clear" | "close" | "release" | "recycle"): void {
-    if (!this.present()) return;
-    this.change((db) => {
-      const active = db.prepare("SELECT task FROM dispatches WHERE slot = ? AND ended_at IS NULL").get(slot);
-      if (!active) return;
-      const task = this.task(db, Number(active.task))!;
-      db.prepare("UPDATE dispatches SET ended_at = ?, ended_by = ? WHERE task = ? AND ended_at IS NULL").run(new Date().toISOString(), reason, task.number);
-      db.prepare("UPDATE tasks SET status = ? WHERE number = ?").run(this.allCompleted(db, task.dependsOn) ? "ready" : "pending", task.number);
-    });
+  /** Reserve the write before acting on a slot. A failed step rolls back; later cleanup cannot undo the commit. */
+  async changeSlot(slot: string, reason: "clear" | "close" | "release" | "recycle", step: () => void | Promise<void>): Promise<void> {
+    let db: DatabaseSync | undefined;
+    try {
+      const active = this.read(reader => reader?.prepare("SELECT 1 FROM dispatches WHERE slot = ? AND ended_at IS NULL").get(slot));
+      if (!active) return Promise.resolve().then(step);
+      db = this.guarded(() => new DatabaseSync(this.path, { timeout: LOCK_WAIT_MS }));
+      const writer = db;
+      this.guarded(() => {
+        writer.exec("BEGIN IMMEDIATE");
+        this.inspect(writer);
+        const active = writer.prepare("SELECT task FROM dispatches WHERE slot = ? AND ended_at IS NULL").get(slot);
+        if (!active) return;
+        const task = this.task(writer, Number(active.task))!;
+        writer.prepare("UPDATE dispatches SET ended_at = ?, ended_by = ? WHERE task = ? AND ended_at IS NULL").run(new Date().toISOString(), reason, task.number);
+        writer.prepare("UPDATE tasks SET status = ? WHERE number = ?").run(this.allCompleted(writer, task.dependsOn) ? "ready" : "pending", task.number);
+      });
+    } catch (error) {
+      db?.close();
+      if (error instanceof BoardBusy) throw error;
+      await step();
+      throw new Refusal(`The ${reason} step on ${slot} was done, but its board could not be updated: ${String(error)}`);
+    }
+    try {
+      await step();
+      try { db.exec("COMMIT"); }
+      catch (error) { throw new Refusal(`The ${reason} step on ${slot} was done, but its board change could not be committed: ${String(error)}`); }
+    } finally { db.close(); }
   }
 
   dispatch(number: number, slot: string): { id: string; taskName: string; text: string } {
@@ -341,7 +363,7 @@ export class TaskBoard {
       const { errcode, message } = error as { errcode?: number; message?: string };
       // SQLITE_BUSY and SQLITE_LOCKED: another writer held the lock for the whole wait.
       if (errcode === 5 || errcode === 6) {
-        throw new Refusal(`The task board ${this.path} was locked by another writer for ${LOCK_WAIT_MS / 1000} seconds. Nothing was changed.`);
+        throw new BoardBusy(`The task board ${this.path} was locked by another writer for ${LOCK_WAIT_MS / 1000} seconds. Nothing was changed. You can retry this call.`);
       }
       throw this.unusable(`it cannot be read (${message ?? String(error)})`);
     }
