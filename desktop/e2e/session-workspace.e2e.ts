@@ -215,7 +215,8 @@ boardScenario("shows each card of the selected pool and keeps report controls re
   const board = temporaryBoard(run, atlas, "atlas.dispatcher");
   populateBoard(board);
   // Exercise the producer's own inspection before presenting this sample to the independent reader.
-  expect(board.list()).toContain("#8 手动标记失败");
+  const initialListing = board.list();
+  expect(initialListing).toContain("#8 手动标记失败");
   const original = readFileSync(board.path);
   await startDispatcher(run, atlas, "dispatcher");
   await openWorkers(run, atlas, "atlas.dispatcher", [["worker-01", "搜索回归"]]);
@@ -285,11 +286,15 @@ boardScenario("shows each card of the selected pool and keeps report controls re
   await run.driver.click(toggle);
   expect(await run.driver.execute(report + "return button.innerText")).toBe("收起");
   expect(await run.driver.execute(report + "return card.innerText")).toContain(LONG_SUMMARY);
+  expect(await run.driver.execute(report + `const text=document.getElementById(button.getAttribute('aria-controls'));
+    return text.clientHeight >= text.scrollHeight;`)).toBe(true);
   expect(await run.driver.execute<number>(report + "return card.offsetHeight")).toBeGreaterThan(before);
   expect(readFileSync(board.path)).toEqual(original);
+  expect(board.list()).toBe(initialListing);
   await run.driver.click(toggle);
   expect(await run.driver.execute(report + "return [button.innerText,card.offsetHeight]")).toEqual(["展开全文", before]);
   expect(readFileSync(board.path)).toEqual(original);
+  expect(board.list()).toBe(initialListing);
 });
 
 // session-workspace::US-005/AC-01 and session-workspace::US-005/AC-03.

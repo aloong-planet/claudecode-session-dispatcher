@@ -79,12 +79,13 @@ fn inspect_rows(db: &Connection) -> rusqlite::Result<bool> {
             return Ok(false);
         }
     }
+    let mut pairs = HashSet::new();
     let mut stmt = db.prepare("SELECT task, depends_on FROM dependencies")?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
         let task = row.get::<_, i64>(0)?;
         let parent = row.get::<_, i64>(1)?;
-        if !tasks.contains(&task) || !tasks.contains(&parent) {
+        if !tasks.contains(&task) || !tasks.contains(&parent) || !pairs.insert((task, parent)) {
             return Ok(false);
         }
     }
@@ -203,6 +204,7 @@ mod tests {
             "UPDATE tasks SET description=x'00'",
             "UPDATE tasks SET created_at='1900-02-29T00:00:00Z'",
             "UPDATE tasks SET created_at='2000-02-29T24:00:00Z'",
+            "INSERT INTO dependencies VALUES(2,1)",
             "UPDATE dependencies SET task=9",
             "UPDATE dependencies SET depends_on=9",
             "UPDATE dispatches SET task=9 WHERE rowid=1",
