@@ -33,6 +33,7 @@ import {
   assertClaudeFound,
   assertNodeFound,
   frontmostFailure,
+  frontmostPid,
   leftoverFailure,
   ownerServer,
   ownerServerFailure,
@@ -362,8 +363,8 @@ class Sampler {
       const lines = (rest + chunk).split("\n");
       rest = lines.pop() ?? "";
       for (const line of lines) {
-        const pid = /^"pid"=(\d+)$/.exec(line.trim());
-        if (pid) this.samples.push(Number(pid[1]));
+        const pid = frontmostPid(line);
+        if (pid !== undefined) this.samples.push(pid);
       }
     });
   }
