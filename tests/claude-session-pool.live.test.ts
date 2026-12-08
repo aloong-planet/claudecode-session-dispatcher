@@ -131,12 +131,14 @@ const DEFINITIONS: Record<string, [names: string[], required: string[]]> = {
   close: [["force", "name"], ["name"]],
   compact: [["name", "timeoutMinutes"], ["name"]],
   compact_self: [[], []],
-  init: [["model", "names", "permissionMode"], ["names"]],
-  open: [["model", "name", "permissionMode"], ["name"]],
-  recycle: [["force", "model", "name", "permissionMode"], ["name"]],
+  init: [["effort", "model", "names", "permissionMode"], ["names"]],
+  open: [["effort", "model", "name", "permissionMode"], ["name"]],
+  recycle: [["effort", "force", "model", "name", "permissionMode"], ["name"]],
   release: [["name"], ["name"]],
-  restore: [["model", "names", "permissionMode"], []],
+  restore: [["effort", "model", "names", "permissionMode"], []],
   status: [[], []],
+  gate_answer: [["answer", "task"], ["answer", "task"]],
+  gate_put: [["options", "question", "task"], ["question", "task"]],
   task_create: [["dependsOn", "description", "tier", "title"], ["title"]],
   task_dispatch: [["slot", "task"], ["slot", "task"]],
   task_status: [["status", "task"], ["status", "task"]],
@@ -245,7 +247,7 @@ describe.skipIf(process.env.CLAUDE_SESSION_POOL_LIVE !== "1")("the pool's tools 
         expect(offered.filter(isDirect).map((tool) => tool.name.slice(POOL.length)).sort(), name).toEqual(Object.keys(DEFINITIONS).sort());
         for (const tool of offered) {
           expect(tool.description?.trim(), tool.name).not.toBe("");
-          expect([Object.keys(tool.input_schema?.properties ?? {}).sort(), tool.input_schema?.required ?? []], tool.name).toEqual(DEFINITIONS[tool.name.slice(POOL.length)]);
+          expect([Object.keys(tool.input_schema?.properties ?? {}).sort(), [...(tool.input_schema?.required ?? [])].sort()], tool.name).toEqual(DEFINITIONS[tool.name.slice(POOL.length)]);
         }
         // Every later request of the session carries the same tools, so placing them does not change the prompt's prefix.
         for (const later of seen.slice(1)) expect(JSON.stringify(later.tools), name).toBe(JSON.stringify(seen[0]!.tools));

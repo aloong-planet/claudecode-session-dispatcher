@@ -48,7 +48,7 @@ import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/tempo
 
 afterEach(cleanUpTemporaryDirectories);
 
-const POOL_TOOLS = ["adopt", "board", "clear", "close", "compact", "init", "open", "recycle", "release", "restore", "status", "task_create", "task_dispatch", "task_status", "task_update"];
+const POOL_TOOLS = ["adopt", "board", "clear", "close", "compact", "gate_answer", "gate_put", "init", "open", "recycle", "release", "restore", "status", "task_create", "task_dispatch", "task_status", "task_update"];
 
 describe("the plugin", () => {
   it("offers the Terminal worker permission switch as a boolean that is off by default", () => {

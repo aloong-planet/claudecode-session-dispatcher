@@ -378,7 +378,7 @@ export const register = (on: On, options?: Readonly<Record<string, unknown>>): v
   // claude-session-pool::US-005/AC-06. One hook to a tool: Claude Code matches the tool a matcher names to the exact name,
   // and one ending in "*" matched none of them; without breakPromptCache a resumed conversation's request left them out
   // (both measured on 2.1.327).
-  for (const name of ["init", "open", "adopt", "assign", "status", "clear", "compact", "close", "recycle", "restore", "release", "task_create", "task_update", "task_status", "task_dispatch", "board"]) {
+  for (const name of ["init", "open", "adopt", "assign", "status", "clear", "compact", "close", "recycle", "restore", "release", "task_create", "task_dispatch", "task_update", "task_status", "gate_put", "gate_answer", "board"]) {
     on("tool.describe", { tool: `mcp__plugin_cc-session-pool_pool__${name}` }, async ($, e, next) => ({
       ...(await next(e)),
       isDeferred: false,

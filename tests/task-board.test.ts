@@ -229,6 +229,82 @@ describe("board", () => {
   });
 });
 
+describe("decision gates", () => {
+  describe.each([
+    ["putGate", (board: TaskBoard) => board.putGate({ task: 9, question: "Proceed?" })],
+    ["answerGate", (board: TaskBoard) => board.answerGate({ task: 9, answer: "Yes" })],
+  ] as const)("%s on an unknown task", (_name, call) => {
+    it("refuses without creating a missing board file", () => {
+      const { board, path } = setUp();
+      expect(() => call(board)).toThrow("#9 is not on the board");
+      expect(existsSync(path)).toBe(false);
+    });
+
+    it("refuses without changing an existing board", () => {
+      const { board } = setUp();
+      board.create({ title: "Other task" });
+      const before = board.list();
+      expect(() => call(board)).toThrow("#9 is not on the board");
+      expect(board.list()).toBe(before);
+    });
+  });
+
+  it.each(["ready", "failed", "pending"])("holds a %s task until its decision", (initial) => {
+    const { board } = setUp();
+    board.create({ title: "Base" });
+    board.create({ title: "Target", dependsOn: initial === "pending" ? [1] : [] });
+    if (initial === "failed") board.setStatus({ task: 2, status: "failed" });
+    board.putGate({ task: 2, question: "Which version?" });
+    expect(board.list()).toContain("#2 Target\n  status: gated");
+    if (initial === "ready") board.update({ task: 2, dependsOn: [1] });
+    if (initial === "pending") board.setStatus({ task: 1, status: "completed" });
+    board.answerGate({ task: 2, answer: "The next version" });
+    const listed = board.list();
+    expect(listed).toContain(`#2 Target\n  status: ${initial === "ready" ? "pending" : "ready"}`);
+    expect(listed).toContain('answer: "The next version"');
+  });
+
+  it.each([
+    ["completed", "Next?", undefined, /completed/],
+    ["gated", "Again?", undefined, /gated/],
+    ["ready", "  ", undefined, /question.*empty/],
+    ["ready", "Next?", ["only"], /at least two/],
+    ["ready", "Next?", ["valid", "  "], /option.*empty/],
+    ["ready", "Next?", ["valid", "\ud800"], /Unicode/],
+    ["ready", "\udc00", undefined, /Unicode/],
+  ] as const)("refuses an invalid gate (%s, %j, %j) without changing the board", (initial, question, choices, reason) => {
+    const { board } = setUp();
+    board.create({ title: "Target" });
+    if (initial === "completed") board.setStatus({ task: 1, status: "completed" });
+    if (initial === "gated") board.putGate({ task: 1, question: "Original?" });
+    const before = board.list();
+    expect(() => board.putGate({ task: 1, question, ...(choices && { options: [...choices] }) })).toThrow(reason);
+    expect(board.list()).toBe(before);
+  });
+
+  it("refuses a manual status while a gate is open", () => {
+    const { board } = setUp();
+    board.create({ title: "Target" });
+    board.putGate({ task: 1, question: "Proceed?" });
+    const before = board.list();
+    expect(() => board.setStatus({ task: 1, status: "completed" })).toThrow(/gated/);
+    expect(board.list()).toBe(before);
+  });
+
+  it.each([
+    ["absent", "yes", /no unanswered gate/], ["open", " ", /answer.*empty/],
+    ["open", "\ud800", /Unicode/], ["open", "YES", /not one of/], ["answered", "no", /no unanswered gate/],
+  ] as const)("refuses answer %j / %j without changing the board", (gate, answer, reason) => {
+    const { board } = setUp();
+    board.create({ title: "Target" });
+    if (gate !== "absent") board.putGate({ task: 1, question: "Proceed?", options: ["yes", "no"] });
+    if (gate === "answered") board.answerGate({ task: 1, answer: "yes" });
+    const before = board.list();
+    expect(() => board.answerGate({ task: 1, answer })).toThrow(reason);
+    expect(board.list()).toBe(before);
+  });
+});
+
 describe("task_status", () => {
   // task-board::US-004/AC-01
   it("sets completed and failed, and sets ready only where every dependency is completed", () => {
