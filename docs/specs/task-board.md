@@ -19,8 +19,8 @@ As a dispatcher session, I put the tasks of a run on my pool's task board with w
 - task-board::US-001/AC-01: `task_create` takes `title` and optionally `description`, `dependsOn` (task numbers) and `tier` (`light`, `standard` or `core`). The title is trimmed, whitespace-only descriptions are omitted and a repeated dependency counts once. It adds a task numbered one more than the highest number the board has ever given, from 1, and returns its number. The task is `pending` when one of its dependencies is not `completed`, and `ready` otherwise.
 - task-board::US-001/AC-02: `task_create` refuses, and adds nothing, when the title is empty, a dependency names no task on the board, or the tier is not one of the three.
 - task-board::US-001/AC-03: `task_update` takes the task number (`task`) and at least one of `title`, `description`, `dependsOn` and `tier`. Empty or whitespace-only description text removes the description, and `tier` set to `none` removes the tier. The title and dependency list follow task-board::US-001/AC-01, and the new title and tier must pass task-board::US-001/AC-02. A change of dependencies that names no task on the board, or makes the task depend on itself directly or through other tasks, is refused and changes nothing. After a change of dependencies a task that is `pending` or `ready` is `pending` or `ready` by task-board::US-001/AC-01; a task in another status keeps it.
-- task-board::US-001/AC-04: `board` takes no arguments and lists every task in number order with its number, title, description, tier, status, dependencies, the slot of its dispatch in force, its latest task report (outcome, summary, slot and time) and its gates with their questions, options and answers. Each entry starts with `#<number> <title>` and a `status` line. The listing omits an absent tier or description and an empty dependency list. Dependencies appear in ascending number order.
-  > Pending: `board` lists the slot of a task's dispatch in force, its latest task report and its gates.
+- task-board::US-001/AC-04: `board` takes no arguments and lists every task in number order with its number, title, description, tier, status, dependencies, the slot of its dispatch in force, its latest task report (outcome, summary, slot and time) and its gates with their questions, options and answers. Each entry starts with `#<number> <title>` and a `status` line. The listing omits an absent tier or description and an empty dependency list. Dependencies appear in ascending number order. Gates appear in the order they were put. Each shows its question, an options line only if it has options, and its answer or `(unanswered)`.
+  > Pending: `board` lists the slot of a task's dispatch in force and its latest task report.
 
 ### task-board::US-002 Hand a task to a slot
 
@@ -56,20 +56,15 @@ As a dispatcher session, I accept finished work, send back what is not done and 
 - task-board::US-004/AC-04: A `task_status` call on a `dispatched` task ends its dispatch; a report given for that dispatch afterwards is refused (task-board::US-003/AC-02).
   > Pending: a task can be `dispatched`.
 - task-board::US-004/AC-05: `task_status` refuses, and changes nothing, for a task that is `gated`.
-  > Pending: a task can be `gated`.
 
 ### task-board::US-005 Hold a task for a decision
 
 As a dispatcher session, I hold a task until a question is answered, so that it is not dispatched before the decision it waits on.
 
-- task-board::US-005/AC-01: `gate_put` takes a task number (`task`), a `question` and optionally `options`, a list of at least two texts. It puts a gate on a task that is `pending`, `ready`, `awaiting_acceptance` or `failed`, which becomes `gated`.
-  > Pending: a dispatcher session has the tools `gate_put` and `gate_answer`.
-- task-board::US-005/AC-02: `gate_put` refuses, and changes nothing, for a task that is `dispatched`, `completed` or `gated`, and for an empty question.
-  > Pending: a dispatcher session has the tools `gate_put` and `gate_answer`.
-- task-board::US-005/AC-03: `gate_answer` takes a task number (`task`) and an `answer`. It answers the task's unanswered gate; when the gate has options, the answer must be one of them. The task then becomes `pending` or `ready` by task-board::US-001/AC-01.
-  > Pending: a dispatcher session has the tools `gate_put` and `gate_answer`.
-- task-board::US-005/AC-04: `gate_answer` refuses, and changes nothing, for a task without an unanswered gate, an empty answer, or an answer that is not one of the gate's options. An answered gate keeps its answer; a later gate on the task is a new gate.
-  > Pending: a dispatcher session has the tools `gate_put` and `gate_answer`.
+- task-board::US-005/AC-01: `gate_put` takes a task number (`task`), a `question` and optionally `options`, a list of at least two texts. The question and each option are trimmed before storage. It puts a gate on a task that is `pending`, `ready`, `awaiting_acceptance` or `failed`, which becomes `gated`.
+- task-board::US-005/AC-02: `gate_put` refuses, and changes nothing, for a task that is `dispatched`, `completed` or `gated`, or when the trimmed question or any trimmed option is empty.
+- task-board::US-005/AC-03: `gate_answer` takes a task number (`task`) and an `answer`. It trims the answer before matching and storing it. It answers the task's unanswered gate; when the gate has options, the trimmed answer must match one of them. The task then becomes `pending` or `ready` by task-board::US-001/AC-01.
+- task-board::US-005/AC-04: `gate_answer` refuses, and changes nothing, for a task without an unanswered gate, an answer that is empty after trimming, or an answer that does not match a gate option when options were given. An answered gate keeps its answer; a later gate on the task is a new gate.
 
 ### task-board::US-006 Be told of task reports
 
@@ -107,7 +102,7 @@ Every pool has one task board, created as specified under "Failure modes and bou
 ### task-board::REQ-004 What the server offers
 
 - task-board::REQ-004/AC-01: To a dispatcher session the server offers `task_create`, `task_update`, `task_status`, `task_dispatch`, `gate_put`, `gate_answer` and `board`, beside the pool's tools ([claude-session-pool::REQ-006](claude-session-pool.md)). To any other attached session it offers `task_report`, and none of the others.
-  > Pending: a dispatcher session has the tools `task_dispatch`, `gate_put` and `gate_answer`, and a session that is not a dispatcher session has the tool `task_report`.
+  > Pending: a dispatcher session has the tool `task_dispatch`, and a session that is not a dispatcher session has the tool `task_report`.
 - task-board::REQ-004/AC-02: The server's instructions to a dispatcher session tell it to keep its run's tasks on the board, to dispatch a task with `task_dispatch` and pass the text it returns in the message that hands over the work, to accept a task with `task_status` once its work is merged under the authorization rules in place, and to answer a gate only with the owner's decision or under the owner's authorization.
   > Pending: the server's instructions to a dispatcher session tell it how to use the board.
 
@@ -139,7 +134,8 @@ Applies to: every task board. Only the plugin's servers write it, through Node's
   > Pending: a session that is not a dispatcher session has the tool `task_report`.
 - **A task that others depend on is reopened** (task-board::US-004/AC-03) while a dependent is `dispatched`: the dependent's dispatch stays in force.
   > Pending: a task can be `dispatched`.
-- **The board's file is missing**: `board` shows an empty board without creating a file. The first successful `task_create` creates the board with its first task. A refused `task_create` does not create a board file. `task_update` and `task_status` refuse an unknown task.
+- **A gate question, option or answer contains an unpaired UTF-16 surrogate**: the tool refuses it without changing the board.
+- **The board's file is missing**: `board` shows an empty board without creating a file. The first successful `task_create` creates the board with its first task. A refused `task_create` does not create a board file. `task_update`, `task_status`, `gate_put` and `gate_answer` refuse an unknown task.
 - **An existing board file is unusable**: if the file cannot be opened, is not a regular SQLite file, or has a different journal mode or `user_version` from the one specified under [Board file](#board-file), any task tool that accesses it refuses, names the file and leaves it unchanged. This also applies to an existing empty database with `user_version` 0.
 - **The notices cannot be listed or read by the mod**: nothing is reported, and the board still holds the reports; the dispatcher session reads them with `board`.
   > Pending: the plugin's mod reports the task reports of a pool to its dispatcher session.

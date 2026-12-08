@@ -72,12 +72,12 @@ async function connect({ dispatcher, app }: { dispatcher: boolean; app?: string 
 
 describe("the MCP server", () => {
   // task-board::REQ-004/AC-01
-  it("offers a dispatcher session the ten pool tools, the task board tools task_create, task_update, task_status and board, and compact_self", async () => {
+  it("offers a dispatcher session the ten pool tools, the task board tools for tasks and decision gates, and compact_self", async () => {
     const { toolNames, instructions } = await connect({ dispatcher: true });
     expect(instructions).toContain("mcp__plugin_cc-session-pool_pool__status");
     expect(instructions).toMatch(/report that pool status is unavailable/i);
 
-    expect(await toolNames()).toEqual(["adopt", "board", "clear", "close", "compact", "compact_self", "init", "open", "recycle", "release", "restore", "status", "task_create", "task_status", "task_update"]);
+    expect(await toolNames()).toEqual(["adopt", "board", "clear", "close", "compact", "compact_self", "gate_answer", "gate_put", "init", "open", "recycle", "release", "restore", "status", "task_create", "task_status", "task_update"]);
   });
 
   // claude-session-pool::REQ-008/AC-01 to AC-04.
@@ -96,7 +96,7 @@ describe("the MCP server", () => {
   it("offers a dispatcher session the desktop app started assign in place of adopt", async () => {
     const { toolNames } = await connect({ dispatcher: true, app: "atlas.d1" });
 
-    expect(await toolNames()).toEqual(["assign", "board", "clear", "close", "compact", "compact_self", "init", "open", "recycle", "release", "restore", "status", "task_create", "task_status", "task_update"]);
+    expect(await toolNames()).toEqual(["assign", "board", "clear", "close", "compact", "compact_self", "gate_answer", "gate_put", "init", "open", "recycle", "release", "restore", "status", "task_create", "task_status", "task_update"]);
   });
 
   // claude-session-pool::REQ-010/AC-04
@@ -138,7 +138,7 @@ describe("the MCP server", () => {
       placements.push({ name: tool.name, declaredDeferred, isDeferred: answer.isDeferred, breakPromptCache: answer.breakPromptCache === true });
     }
 
-    expect(placements.length).toBe(15);
+    expect(placements.length).toBe(17);
     expect(placements).toEqual(
       placements.map(({ name }) =>
         name === "compact_self"
@@ -180,6 +180,21 @@ describe("the MCP server", () => {
     expect(refused.isError).toBe(true);
     expect(refused.text).toContain("use completed, failed or ready");
     expect(listed.text).toBe("#1 base\n  status: completed\n  description: foundation\n\n#2 renamed\n  status: ready\n  tier: core\n  depends on: #1\n  description: why");
+  });
+
+  it("lists a task's earlier decision beside its next unanswered question", async () => {
+    const { call } = await connect();
+    await call("task_create", { title: "Other" });
+    await call("task_create", { title: "Target" });
+    expect((await call("gate_put", { task: 1, question: "Other decision?" })).isError).toBe(false);
+    expect((await call("gate_put", { task: 2, question: " Colour?\n", options: ["red", " green  "] })).isError).toBe(false);
+    expect((await call("gate_answer", { task: 2, answer: "\tgreen " })).isError).toBe(false);
+    expect((await call("gate_put", { task: 2, question: "Why?" })).isError).toBe(false);
+    expect((await call("board")).text).toBe([
+      "#1 Other", "  status: gated", '  gate: "Other decision?"', "    answer: (unanswered)", "",
+      "#2 Target", "  status: gated", '  gate: "Colour?"', '    options: ["red","green"]', '    answer: "green"',
+      '  gate: "Why?"', "    answer: (unanswered)",
+    ].join("\n"));
   });
 
   it("keeps the board of a dispatcher session the desktop app started apart, under group-boards", async () => {

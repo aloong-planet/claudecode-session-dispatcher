@@ -262,16 +262,34 @@ function registerBoardTools(server: McpServer, pool: Pool, placement: Record<str
     "task_status",
     {
       description:
-        "Set a task to completed, failed or ready. Ready gives pending instead while one of the task's dependencies is not completed. Completing a task makes the pending tasks that depend on it and have all their dependencies completed ready; reopening a completed task sends its ready dependents back to pending.",
+        "Set a task to completed, failed or ready unless it is gated. Ready gives pending instead while one of the task's dependencies is not completed. Completing a task makes the pending tasks that depend on it and have all their dependencies completed ready; reopening a completed task sends its ready dependents back to pending.",
       _meta: placement,
       inputSchema: { task: taskNumber, status: z.string().describe("completed, failed or ready.") },
     },
     (args) => settle(() => board.setStatus(args)),
   );
   server.registerTool(
+    "gate_put",
+    {
+      description: "Hold a pending, ready, awaiting_acceptance or failed task for a decision. Give a question and optionally at least two options.",
+      _meta: placement,
+      inputSchema: { task: taskNumber, question: z.string(), options: z.array(z.string()).min(2).optional() },
+    },
+    (args) => settle(() => board.putGate(args)),
+  );
+  server.registerTool(
+    "gate_answer",
+    {
+      description: "Record the answer to a task's unanswered decision gate. If it has options, use one of them. The task becomes pending or ready by its dependencies.",
+      _meta: placement,
+      inputSchema: { task: taskNumber, answer: z.string() },
+    },
+    (args) => settle(() => board.answerGate(args)),
+  );
+  server.registerTool(
     "board",
     {
-      description: "List every task on the pool's task board in number order, with its status, tier, dependencies and description.",
+      description: "List every task on the pool's task board in number order, with its status, tier, dependencies, description and decision gates.",
       _meta: placement,
       inputSchema: {},
     },
