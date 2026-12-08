@@ -4,7 +4,7 @@
  * reach the operation and that its outcome comes back; the rules themselves are covered in
  * `claude-session-pool.test.ts` and `claude-session-pool-compact-self.test.ts`.
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer as createSocketServer } from "node:net";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -25,6 +25,7 @@ import { FakeMac } from "./support/fake-mac.ts";
 import { modSetup } from "./support/mod-engine.ts";
 import { writeLookRecord } from "./support/look-record.ts";
 import { modelTurn } from "./support/sessions.ts";
+import { appVariables, callText, standIns, startedByStartupCommand, withServer } from "./support/plugin-processes.ts";
 import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
 
 const fakes: FakeMac[] = [];
@@ -872,5 +873,22 @@ describe("board messages", () => {
     const given = condition === "no socket path" ? undefined : join(temporaryDirectory(), "board.sock");
     expect(await run(given)).toEqual(expected);
     expect(expected[2]!.text).toBe("#1 Ship\n  status: dispatched\n  slot: a");
+  });
+
+  // task-board::REQ-006/AC-01: the server takes the socket's path from the variable the app gives its sessions. Gap: that
+  // the server hands it to its `task_report` as well is not driven, which needs a worker's server whose session is the
+  // slot of a live dispatch.
+  it("is sent by the server the plugin starts for a dispatcher the app started, to the socket its environment names", { timeout: 20_000 }, async () => {
+    const socket = await listeningBoardSocket();
+    const home = temporaryDirectory();
+    const project = realpathSync(temporaryDirectory());
+    const { path } = standIns([]);
+    const env = { PATH: path, HOME: home, ...startedByStartupCommand, ...appVariables("/usr/bin/false"), CLAUDE_SESSION_POOL_BOARD_SOCKET: socket.path };
+
+    const created = await withServer({ cwd: project, env }, (client) => callText(client, "task_create", { title: "Ship" }));
+
+    expect(created.isError).toBe(false);
+    const key = basename(boardPath(join(home, ".claude-session-pool"), project, "atlas.d1"), ".sqlite");
+    expect(await settled(socket.lines)).toEqual([`{"version":1,"board":"${key}"}`]);
   });
 });

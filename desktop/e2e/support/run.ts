@@ -25,7 +25,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { createServer } from "node:net";
+import { type Server, createServer } from "node:net";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -54,6 +54,8 @@ export type RunOptions = {
   listingFails?: string;
   /** When true, the app's PATH has no tmux until `revealTmux` puts it there. */
   tmuxHidden?: boolean;
+  /** When true, another listener answers on the run's board socket path before the app starts, as another app would. */
+  boardSocketAnswered?: boolean;
 };
 
 export class Run {
@@ -82,6 +84,8 @@ export class Run {
   private readonly sampler: Sampler;
   private readonly ending: Ending;
   private readonly ownerBefore: string[];
+  /** The connections the listener of `boardSocketAnswered` took, if it was given. */
+  readonly answered: { connections: number };
 
   private constructor(fields: {
     socket: string;
@@ -98,6 +102,7 @@ export class Run {
     sampler: Sampler;
     ending: Ending;
     ownerBefore: string[];
+    answered?: { connections: number };
   }) {
     this.socket = fields.socket;
     this.root = fields.root;
@@ -114,6 +119,7 @@ export class Run {
     this.sampler = fields.sampler;
     this.ending = fields.ending;
     this.ownerBefore = fields.ownerBefore;
+    this.answered = fields.answered ?? { connections: 0 };
   }
 
   /** Starts the test app with sessions scripted by `sessions`, and returns once its page is up. */
@@ -146,6 +152,14 @@ export class Run {
     try {
       mkdirSync(join(home, ".claude-session-pool"), { recursive: true });
       mkdirSync(join(root, "tmp"));
+      let answered: { connections: number } | undefined;
+      if (options.boardSocketAnswered) {
+        const counted = { connections: 0 };
+        const listener: Server = createServer((connection) => { counted.connections += 1; connection.resume(); });
+        await new Promise<void>((resolve, reject) => { listener.once("error", reject); listener.listen(join(root, "tmp", "claude-session-pool-board.sock"), resolve); });
+        ending.listener = listener;
+        answered = counted;
+      }
       mkdirSync(bin);
       if (!options.tmuxHidden) symlinkSync(installed, tmux);
       // Node, which the app looks for: its program alone, as the folder that holds it may hold the real Claude Code.
@@ -166,7 +180,7 @@ export class Run {
       mkdirSync(OUTPUT, { recursive: true });
       const program = options.app ?? APP;
       const { app, driver } = await launch(program, env, socket, ending);
-      return new Run({ socket, root, home, claude, tmux, installed, shell, env, program, driver, app, sampler, ending, ownerBefore });
+      return new Run({ socket, root, home, claude, tmux, installed, shell, env, program, driver, app, sampler, ending, ownerBefore, answered });
     } catch (error) {
       ending.now();
       throw error;
@@ -350,6 +364,8 @@ const SIGNALS: NodeJS.Signals[] = ["SIGINT", "SIGHUP", "SIGTERM"];
  */
 class Ending {
   app: ChildProcess | undefined;
+  /** The listener of `boardSocketAnswered`, if the run has one. */
+  listener: Server | undefined;
   sampler: Sampler | undefined;
   private readonly root: string;
   private readonly tmux: string;
@@ -375,6 +391,7 @@ class Ending {
     for (const signal of SIGNALS) process.off(signal, this.onSignal);
     process.off("exit", this.onExit);
     if (this.app !== undefined) killGroup(this.app, "SIGKILL");
+    this.listener?.close();
     this.sampler?.stop();
     try {
       tmuxOn(this.tmux, this.socket, this.env, "kill-server");

@@ -14,6 +14,10 @@
 //   a Mac without tmux checks only that the window may write to the clipboard.
 // - The app is closed by closing its window, after which it quits on its own; no case quits it with ⌘Q or its menu,
 //   which would bring it to the front.
+// - A second start of the app brings the running app's window to the front only in the release build: the test build's
+//   window stays hidden, and there the guard writes a line to the log instead, which the case checks.
+// - A board socket that cannot be created is not driven: a run's own temporary folder always allows it. The case of a
+//   socket another app answers on is.
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -560,6 +564,9 @@ describe("the task board while the owner watches it", () => {
     board.setStatus({ task: 3, status: "completed" });
     expect(await run.driver.waitFor<number>(FILL_SHARE, (value) => value === 33)).toBe(33);
     expect(await run.driver.waitFor<boolean>(SETTLED, Boolean)).toBe(true);
+    // The fill's length rounds to its new share before the light has quite faded: the recording starts once it has.
+    const sheen = "return getComputedStyle(document.querySelector('.swboard-sheen')).opacity";
+    expect(await run.driver.waitFor<string>(sheen, (opacity) => opacity === "0")).toBe("0");
     await run.driver.execute(RECORD_COMPLETIONS);
     // The page takes the system's reduced-motion setting from this query; the Mac's own setting is left as it is.
     await run.driver.execute(`
@@ -628,6 +635,36 @@ describe("the app started a second time while it runs", () => {
     expect(statSync(socket)).toMatchObject({ ino, ctimeMs });
     board.setStatus({ task: 1, status: "failed" });
     expect(await run.driver.waitFor<string | null>(COLUMN_OF(1), (column) => column === "失败")).toBe("失败");
+  });
+});
+
+describe("the app when another app answers on its board socket", () => {
+  let run: Run;
+  beforeAll(async () => {
+    run = await Run.start(SESSIONS, { boardSocketAnswered: true });
+    await run.driver.resize(1200, 780);
+  });
+  afterAll(async () => { await run?.finish(); });
+
+  // docs/specs/session-workspace.md, "The board socket" and the failure-mode row "The app cannot listen on the board socket"
+  it("leaves the other app's socket as it is, runs without board messages, and reads a board when it starts to show it", async () => {
+    const socket = join(run.temporary, "claude-session-pool-board.sock");
+    const { ino } = statSync(socket);
+    const atlas = run.folder("atlas");
+    const board = liveBoard(run, atlas, "atlas.dispatcher");
+    board.create({ title: "整理验收步骤" });
+    await startDispatcher(run, atlas, "dispatcher");
+    board.setStatus({ task: 1, status: "failed" });
+
+    await selectBoardRow(run, "atlas / dispatcher");
+    await run.driver.click(BOARD_BUTTON);
+
+    expect(await run.driver.waitFor<string | null>(COLUMN_OF(1), (column) => column === "失败")).toBe("失败");
+    expect(run.appLog()).toContain(`The board socket ${socket} was not opened: another app answers on it`);
+    expect(statSync(socket).ino).toBe(ino);
+    // The app's own look, then the messages of the two changes, all reached the other app's socket.
+    expect(run.answered.connections).toBeGreaterThanOrEqual(3);
+    expect(await run.driver.execute<string>("return document.body.innerText")).not.toMatch(/socket|套接字|实时/i);
   });
 });
 
