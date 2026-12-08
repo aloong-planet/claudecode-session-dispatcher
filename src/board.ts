@@ -164,10 +164,10 @@ export class TaskBoard {
       if (!["pending", "ready", "awaiting_acceptance", "failed"].includes(task.status)) {
         throw new Refusal(`Task #${task.number} is ${task.status}; it cannot take a gate. Nothing was changed.`);
       }
-      requireGateText(args.question, "question");
+      const question = gateText(args.question, "question");
       if (args.options !== undefined && args.options.length < 2) throw new Refusal("Give at least two options or omit them. Nothing was changed.");
-      for (const option of args.options ?? []) requireGateText(option, "option");
-      db.prepare("INSERT INTO gates (task, question, options, put_at) VALUES (?, ?, ?, ?)").run(task.number, args.question, args.options === undefined ? null : JSON.stringify(args.options), new Date().toISOString());
+      const options = args.options?.map((option) => gateText(option, "option"));
+      db.prepare("INSERT INTO gates (task, question, options, put_at) VALUES (?, ?, ?, ?)").run(task.number, question, options === undefined ? null : JSON.stringify(options), new Date().toISOString());
       db.prepare("UPDATE tasks SET status = 'gated' WHERE number = ?").run(task.number);
       return `Task #${task.number} is now gated.`;
     }, args.task);
@@ -179,12 +179,12 @@ export class TaskBoard {
       if (!task) throw notOnTheBoard(args.task);
       const gate = db.prepare("SELECT id, options FROM gates WHERE task = ? AND answer IS NULL").get(task.number);
       if (!gate) throw new Refusal(`Task #${task.number} has no unanswered gate. Nothing was changed.`);
-      requireGateText(args.answer, "answer");
-      if (gate.options !== null && !(JSON.parse(String(gate.options)) as string[]).includes(args.answer)) {
+      const answer = gateText(args.answer, "answer");
+      if (gate.options !== null && !(JSON.parse(String(gate.options)) as string[]).includes(answer)) {
         throw new Refusal("The answer is not one of the gate's options. Nothing was changed.");
       }
       const status = this.allCompleted(db, task.dependsOn) ? "ready" : "pending";
-      db.prepare("UPDATE gates SET answer = ?, answered_at = ? WHERE id = ?").run(args.answer, new Date().toISOString(), gate.id!);
+      db.prepare("UPDATE gates SET answer = ?, answered_at = ? WHERE id = ?").run(answer, new Date().toISOString(), gate.id!);
       db.prepare("UPDATE tasks SET status = ? WHERE number = ?").run(status, task.number);
       return `Task #${task.number} is now ${status}.`;
     }, args.task);
@@ -403,9 +403,11 @@ function checkTier(tier: string): Tier {
   return tier as Tier;
 }
 
-function requireGateText(text: string, field: string): void {
-  if (!text.trim()) throw new Refusal(`The gate ${field} is empty. Nothing was changed.`);
+function gateText(text: string, field: string): string {
+  const trimmed = text.trim();
+  if (!trimmed) throw new Refusal(`The gate ${field} is empty. Nothing was changed.`);
   if (/\p{Surrogate}/u.test(text)) throw new Refusal(`The gate ${field} is not well-formed Unicode. Nothing was changed.`);
+  return trimmed;
 }
 
 function notOnTheBoard(number: number): Refusal {

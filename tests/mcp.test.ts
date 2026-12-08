@@ -187,8 +187,8 @@ describe("the MCP server", () => {
     await call("task_create", { title: "Other" });
     await call("task_create", { title: "Target" });
     expect((await call("gate_put", { task: 1, question: "Other decision?" })).isError).toBe(false);
-    expect((await call("gate_put", { task: 2, question: "Colour?", options: ["red", "green"] })).isError).toBe(false);
-    expect((await call("gate_answer", { task: 2, answer: "green" })).isError).toBe(false);
+    expect((await call("gate_put", { task: 2, question: " Colour?\n", options: ["red", " green  "] })).isError).toBe(false);
+    expect((await call("gate_answer", { task: 2, answer: "\tgreen " })).isError).toBe(false);
     expect((await call("gate_put", { task: 2, question: "Why?" })).isError).toBe(false);
     expect((await call("board")).text).toBe([
       "#1 Other", "  status: gated", '  gate: "Other decision?"', "    answer: (unanswered)", "",
