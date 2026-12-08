@@ -13,6 +13,7 @@ pub mod project;
 pub mod restore;
 pub mod snapshot;
 pub mod status;
+pub mod task_board;
 pub mod terminal;
 pub mod tmux;
 pub mod tools;
@@ -39,6 +40,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             app::check_tools,
             app::workspace_snapshot,
+            app::read_task_board,
             app::known_projects,
             app::resolve_folder,
             app::start_dispatcher,

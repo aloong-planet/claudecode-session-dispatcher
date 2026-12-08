@@ -39,7 +39,8 @@ import {
   type WorkerSettings,
 } from "./backend.ts";
 import { checkName, prefilledName } from "./dispatcherName.ts";
-import { CheckIcon, CloseIcon, FolderIcon, PlusIcon, SearchIcon, SettingsIcon, WorkspaceIcon } from "./icons.tsx";
+import { TaskBoard } from "./TaskBoard.tsx";
+import { BoardIcon, CheckIcon, CloseIcon, FolderIcon, PlusIcon, SearchIcon, SettingsIcon, WorkspaceIcon } from "./icons.tsx";
 import { matching, moved, sourceLabels } from "./knownProjects.ts";
 import { gatewayNote, modelChoices, type Choice, type GatewayState } from "./modelChoices.ts";
 import {
@@ -87,7 +88,8 @@ export function App() {
   const [creating, setCreating] = useState(false);
   // Whether the rail's settings destination has the terminal area, with the worker settings card
   // (worker-settings::US-004/AC-01).
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [destination, setDestination] = useState<"workspace" | "board" | "settings">("workspace");
+  const settingsOpen = destination === "settings";
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const sizeRef = useRef<TerminalSize>({ cols: 80, rows: 24 });
 
@@ -170,11 +172,11 @@ export function App() {
   // Opening the worker settings card closes the creation card, dropping its folder and name; leaving it, which drops
   // its changes, shows the selected session again (worker-settings::US-004/AC-01).
   const openSettings = () => {
-    setSettingsOpen(true);
+    setDestination("settings");
     setCreating(false);
   };
-  const settings = <SettingsCard onLeave={() => setSettingsOpen(false)} />;
-  const rail = { settingsOpen, onWorkspace: () => setSettingsOpen(false), onSettings: openSettings };
+  const settings = <SettingsCard onLeave={() => setDestination("workspace")} />;
+  const rail = { destination, onBoard: () => { setCreating(false); setDestination("board"); }, onWorkspace: () => setDestination("workspace"), onSettings: openSettings };
 
   if (!tools || (listable && !snapshot)) return <Shell {...rail} roster={null} detail={settingsOpen ? settings : null} />;
   const sessions = (listable && snapshot?.sessions) || [];
@@ -206,7 +208,7 @@ export function App() {
 
   // The card takes the terminal area while the owner creates a dispatcher, and always in a workspace without sessions
   // (session-workspace::US-001/AC-05), unless the worker settings card has it.
-  const showCard = !settingsOpen && (creating || !active);
+  const showCard = destination === "workspace" && (creating || !active);
   // Whether the terminal area shows the selected session, which its row then shows as selected.
   const sessionShown = !settingsOpen && !showCard;
   const counts = workspaceCounts(sessions);
@@ -225,7 +227,7 @@ export function App() {
             aria-expanded={showCard}
             onClick={() => {
               setCreating(true);
-              setSettingsOpen(false);
+              setDestination("workspace");
             }}
           >
             <PlusIcon size={14} />
@@ -288,7 +290,7 @@ export function App() {
                     onSelect={() => {
                       setSelected(session.id);
                       setCreating(false);
-                      setSettingsOpen(false);
+                      if (settingsOpen) setDestination("workspace");
                     }}
                   />
                   {workers.length > 0 && (
@@ -304,7 +306,7 @@ export function App() {
                           onSelect={() => {
                             setSelected(worker.id);
                             setCreating(false);
-                            setSettingsOpen(false);
+                            if (settingsOpen) setDestination("workspace");
                           }}
                         />
                       ))}
@@ -320,7 +322,17 @@ export function App() {
   );
 
   // While a tool is missing the card shows the tools in place of folder and name (session-workspace::US-001/AC-02).
-  const detail = settingsOpen ? (
+  const dispatcher = active?.kind === "worker" ? sessions.find((s) => s.id === active.dispatcherId) : active;
+  const stateLabelOf = (session: Session) => {
+    const state = stateOf(session);
+    return offlineOf(session)?.label ?? (state ? stateLabels[state] : null);
+  };
+  const boardState = dispatcher && stateOf(dispatcher);
+  const detail = destination === "board" ? (
+    dispatcher ? <TaskBoard key={JSON.stringify([dispatcher.folder, dispatcher.project, dispatcher.name])} dispatcher={dispatcher}
+      workers={sessions.filter((s) => s.dispatcherId === dispatcher.id)} state={dispatcher.offline ? "offline" : boardState ?? null}
+      stateLabel={stateLabelOf(dispatcher)} workerStateLabel={stateLabelOf} /> : <p>先选一个主会话</p>
+  ) : settingsOpen ? (
     settings
   ) : showCard || !active ? (
     ready ? (
@@ -374,14 +386,15 @@ export function App() {
 }
 
 function Shell({
-  settingsOpen,
+  destination,
+  onBoard,
   onWorkspace,
   onSettings,
   roster,
   detail,
 }: {
-  /** Whether the settings destination is the current one; otherwise the workspace is. */
-  settingsOpen: boolean;
+  destination: "workspace" | "settings" | "board";
+  onBoard: () => void;
   onWorkspace: () => void;
   onSettings: () => void;
   roster: ReactNode;
@@ -394,12 +407,16 @@ function Shell({
         <button
           type="button"
           className="swdesk-railbtn"
-          aria-current={settingsOpen ? undefined : "page"}
+          aria-current={destination === "workspace" ? "page" : undefined}
           aria-label="会话工作区"
           title="会话工作区"
           onClick={onWorkspace}
         >
           <WorkspaceIcon size={20} />
+        </button>
+        <button type="button" className="swdesk-railbtn" aria-label="任务板" title="任务板"
+          aria-current={destination === "board" ? "page" : undefined} onClick={onBoard}>
+          <BoardIcon size={17} />
         </button>
         <button type="button" className="swdesk-railbtn" aria-label="项目" title="项目（占位）">
           <FolderIcon size={17} />
@@ -411,7 +428,7 @@ function Shell({
         <button
           type="button"
           className="swdesk-railbtn"
-          aria-current={settingsOpen ? "page" : undefined}
+          aria-current={destination === "settings" ? "page" : undefined}
           aria-label="设置"
           title="设置"
           onClick={onSettings}

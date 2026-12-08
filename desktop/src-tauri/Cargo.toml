@@ -28,6 +28,7 @@ portable-pty = "0.9"
 libc = "0.2"
 # Drives the test build over WebDriver; a pre-release, the only one for Tauri 2.13, so pinned exactly.
 tauri-plugin-wdio-webdriver = { version = "=2.0.0-next.1", optional = true }
+rusqlite = { version = "0.43.0", features = ["bundled"] }
 
 [features]
 # The test build that the end-to-end suite in desktop/e2e/ drives with its window hidden; never in a release (src/e2e.rs).
