@@ -84,6 +84,39 @@ export function SettingsIcon({ size }: IconProps) {
   );
 }
 
+/** Lucide `network`. */
+export function NetworkIcon({ size }: IconProps) {
+  return (
+    <Icon size={size}>
+      <rect x="16" y="16" width="6" height="6" rx="1" />
+      <rect x="2" y="16" width="6" height="6" rx="1" />
+      <rect x="9" y="2" width="6" height="6" rx="1" />
+      <path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3" />
+      <path d="M12 12V8" />
+    </Icon>
+  );
+}
+
+/** Lucide `chevrons-down-up`. */
+export function CollapseAllIcon({ size }: IconProps) {
+  return (
+    <Icon size={size}>
+      <path d="m7 20 5-5 5 5" />
+      <path d="m7 4 5 5 5-5" />
+    </Icon>
+  );
+}
+
+/** Lucide `chevrons-up-down`. */
+export function ExpandAllIcon({ size }: IconProps) {
+  return (
+    <Icon size={size}>
+      <path d="m7 15 5 5 5-5" />
+      <path d="m7 9 5-5 5 5" />
+    </Icon>
+  );
+}
+
 /** Lucide `plus`. */
 export function PlusIcon({ size }: IconProps) {
   return (

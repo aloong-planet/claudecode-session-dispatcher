@@ -965,7 +965,6 @@ describe("a dispatcher created beside others", () => {
     await screen.getByRole("button", { name: "启动" }).click();
 
     await expect.element(screen.getByRole("button", { name: /^atlas \/ dispatcher-2 · / })).toHaveAttribute("aria-pressed", "true");
-    await expect.element(screen.getByText("3 个主会话")).toBeVisible();
     expect(rust.calls("start_dispatcher")).toMatchObject([{ path: "/wt/atlas/release", name: "dispatcher-2" }]);
   });
 
@@ -1046,7 +1045,45 @@ describe("a dispatcher created beside others", () => {
   });
 });
 
+/** The band of the project named `name`, which collapses and expands it. */
+function projectBand(screen: Awaited<ReturnType<typeof showApp>>, name: string) {
+  return screen.getByRole("navigation", { name: "会话" }).getByText(name, { exact: true });
+}
+
 describe("the roster", () => {
+  // session-workspace::US-002/AC-06
+  test("the header's button collapses every project, and expands them all once none is open", async () => {
+    backend({ sessions: workspace });
+    const screen = await showApp();
+    const rows = () => screen.getByRole("navigation", { name: "会话" }).getByRole("button", { name: / · / }).all();
+    expect(rows()).toHaveLength(3);
+
+    await screen.getByRole("button", { name: "折叠所有项目" }).click();
+
+    expect(rows()).toHaveLength(0);
+    // The selected session stays in the detail area.
+    await expect.element(screen.getByRole("heading", { name: "dispatcher", exact: true })).toBeVisible();
+
+    await screen.getByRole("button", { name: "展开所有项目" }).click();
+
+    expect(rows()).toHaveLength(3);
+
+    // Collapsed one by one, the projects leave the button to expand them all.
+    await projectBand(screen, "atlas").click();
+    await expect.element(screen.getByRole("button", { name: "折叠所有项目" })).toBeVisible();
+    await projectBand(screen, "harbor").click();
+    await expect.element(screen.getByRole("button", { name: "展开所有项目" })).toBeVisible();
+  });
+
+  // session-workspace::US-002/AC-06
+  test("a workspace without projects has no button to collapse them", async () => {
+    backend({ sessions: [] });
+    const screen = await showApp();
+
+    await expect.element(screen.getByText("还没有项目")).toBeVisible();
+    expect(screen.getByRole("button", { name: /所有项目$/ }).query()).toBeNull();
+  });
+
   // session-workspace::US-002/AC-01
   test("lists dispatchers under their projects with the workspace's counts, and collapsing keeps the selection", async () => {
     backend({ sessions: workspace });
@@ -1055,10 +1092,11 @@ describe("the roster", () => {
 
     await expect.element(screen.getByText(/^3 在线$/)).toBeVisible();
     await expect.element(screen.getByText(/^1 等待处理$/)).toBeVisible();
-    await expect.element(screen.getByText("2 个主会话")).toBeVisible();
-    await expect.element(screen.getByText("1 个主会话")).toBeVisible();
+    // A project's band has its name alone.
+    expect(projectBand(screen, "atlas").element().closest("summary")?.textContent).toBe("atlas");
+    await expect.element(projectBand(screen, "harbor")).toBeVisible();
 
-    await screen.getByText("2 个主会话").click();
+    await projectBand(screen, "atlas").click();
 
     const hidden = (name: RegExp) => screen.getByRole("button", { name, includeHidden: true });
     await expect.element(hidden(/^atlas \/ dispatcher-qa · /)).not.toBeVisible();
@@ -1069,23 +1107,26 @@ describe("the roster", () => {
 
   // session-workspace::US-002/AC-02
   test.each([
-    { width: 1200, busyText: true, labelsAndTitles: true },
-    { width: 720, busyText: false, labelsAndTitles: true },
-    { width: 410, busyText: false, labelsAndTitles: false },
-  ])("at $width px shows each row's name, title and state as wide windows allow", async ({ width, busyText, labelsAndTitles }) => {
+    { width: 1200, plainStates: true, labelsAndTasks: true },
+    { width: 720, plainStates: false, labelsAndTasks: true },
+    { width: 410, plainStates: false, labelsAndTasks: false },
+  ])("at $width px shows each row's name, a worker's task name and the state as wide windows allow", async ({ width, plainStates, labelsAndTasks }) => {
     await page.viewport(width, 780);
-    backend({ sessions: workspace });
+    backend({ sessions: workspaceWithWorkers });
     const screen = await showApp();
     const row = (name: RegExp) => screen.getByRole("button", { name });
     const idle = row(/^atlas \/ dispatcher · /);
     const waiting = row(/^atlas \/ dispatcher-qa · /);
     const busy = row(/^harbor \/ dispatcher · /);
+    const worker = row(/^atlas \/ dispatcher \/ worker-01 · /);
 
     await expect.element(idle.getByText("dispatcher", { exact: true })).toBeVisible();
-    await expect.element(idle.getByText("空闲")).not.toBeVisible();
-    await expectShown(busy.getByText("工作中"), busyText);
-    await expectShown(waiting.getByText("等你处理"), labelsAndTitles);
-    await expectShown(waiting.getByText("search-fix"), labelsAndTitles);
+    await expectShown(idle.getByText("空闲"), plainStates);
+    await expectShown(busy.getByText("工作中"), plainStates);
+    await expectShown(waiting.getByText("等你处理"), labelsAndTasks);
+    await expectShown(worker.getByText("修复登录"), labelsAndTasks);
+    // A dispatcher's row leaves its latest prompt to the detail header.
+    expect(waiting.getByText(atlasQa.title).query()).toBeNull();
     // The header keeps the selected session's state at every width.
     await expect.element(screen.getByRole("main").getByText("空闲")).toBeVisible();
   });
@@ -1101,9 +1142,8 @@ describe("the roster", () => {
     await expect.element(row(/^atlas \/ dispatcher-qa \/ worker-01 · 键盘验收 · 空闲$/)).toBeVisible();
     await expect.element(screen.getByText(/^6 在线$/)).toBeVisible();
     await expect.element(screen.getByText(/^2 等待处理$/)).toBeVisible();
-    await expect.element(screen.getByText("2 个主会话")).toBeVisible();
 
-    await screen.getByText("2 个主会话").click();
+    await projectBand(screen, "atlas").click();
 
     await expect.element(screen.getByRole("button", { name: /^atlas \/ dispatcher \/ worker-01 · /, includeHidden: true })).not.toBeVisible();
   });
