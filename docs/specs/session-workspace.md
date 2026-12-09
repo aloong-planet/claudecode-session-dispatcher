@@ -151,7 +151,7 @@ The option values that the owner stored for the installed cc-session-pool plugin
 | The app cannot listen on the board socket: another app answers there, or the socket cannot be created | The app runs without board messages and says nothing of it in the window; it reads a board when it starts to show it (session-workspace::US-005/AC-07) |
 | The app is closed while Restore all runs | Restore all stops: the sessions it has brought back keep running, the others stay offline, and opening the app judges the notice anew (session-workspace::US-003/AC-10) |
 | A part of the window throws an error while it is drawn | session-workspace::REQ-005 |
-| An error is thrown again on every frame or every refresh | Each throw is written to the log; "The front-end error log" bounds its size |
+| An error is thrown again on every frame or every refresh | session-workspace::REQ-005/AC-04; "The front-end error log" |
 | A group's session sends a cross-session message to a session that has ended, and a live session of another group now answers to that name, which only dotted project, dispatcher or slot names make possible | The message reaches that session; session-workspace::REQ-002/AC-05 keeps two live sessions from sharing a name, not a later session from taking an ended one's name |
 
 ## Implementation Decisions
