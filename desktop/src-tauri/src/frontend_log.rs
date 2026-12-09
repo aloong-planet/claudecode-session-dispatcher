@@ -21,12 +21,12 @@ const PREVIOUS: &str = "frontend.log.1";
 #[derive(Debug, Clone, Deserialize)]
 pub struct FrontendError {
     /// The part it was thrown in (`rail`, `roster`, `session`, `creation card`, `task board`, `settings`), or `window`
-    /// for an error no part caught.
+    /// for an error the window's own box caught or no part caught.
     pub place: String,
     pub name: String,
     pub message: String,
     pub stack: String,
-    /// The components it was thrown in, for an error a part caught.
+    /// The components it was thrown in, for an error a part or the window's box caught.
     pub components: Option<String>,
 }
 

@@ -1792,12 +1792,17 @@ describe("a part of the window that fails", () => {
 
   /** The one box shown, in `part`, once its line is not `before`. */
   async function boxOf(part: PartName, before?: string): Promise<Box> {
+    return boxIn(parts[part].where, part, before);
+  }
+
+  /** The one box shown, at `where`, of an error the switch threw in `place`, once its line is not `before`. */
+  async function boxIn(where: string, place: string, before?: string): Promise<Box> {
     const shown = await run.driver.waitFor<Box[]>(BOXES, (all) => all.length === 1 && all[0]!.line !== before);
     expect(shown).toHaveLength(1);
     const box = shown[0]!;
     // The summary line can be selected, and so copied (session-workspace::REQ-005/AC-02).
-    expect(box).toMatchObject({ where: parts[part].where, title: "这部分界面出错了。", select: "text", buttons: ["重试"] });
-    expect(box.line).toMatch(new RegExp(`^Error: The test build made ${part} throw \\(\\d+\\)$`));
+    expect(box).toMatchObject({ where, title: "这部分界面出错了。", select: "text", buttons: ["重试"] });
+    expect(box.line).toMatch(new RegExp(`^Error: The test build made ${place} throw \\(\\d+\\)$`));
     expect(box.line).not.toBe(before);
     return box;
   }
@@ -1857,6 +1862,66 @@ describe("a part of the window that fails", () => {
     await run.driver.click(".swdesk-fault button");
     await boxes(0);
     expect(parts[part].isDrawn(await drawn(parts[part].isDrawn))).toBe(true);
+  });
+
+  // session-workspace::REQ-005/AC-06 and AC-04: the window's own code, outside every part.
+  it("replaces the whole window with its box when the window's own code throws, logs it, and draws the window again on 重试", async () => {
+    await show("session");
+    await toggle("throwIn('window')");
+    const box = await boxIn("elsewhere", "window");
+    expect(await run.driver.execute<Drawn>(DRAWN)).toMatchObject({ rail: 0, rows: 0, session: null });
+    await run.driver.screenshot(join(OUTPUT, "req-005-box-window.png"));
+    const entry = await entryFor("window", box.line!);
+    expect(entry.split("\n")).toContain("Components:");
+
+    // 重试 while it still throws shows the box with the new error; once it no longer throws, 重试 draws the window.
+    await run.driver.click(".swdesk-fault button");
+    await boxIn("elsewhere", "window", box.line!);
+    await toggle("stopThrowing()");
+    await run.driver.click(".swdesk-fault button");
+    await boxes(0);
+    expect(await drawn((shown) => shown.rail === 5 && shown.rows === 2)).toMatchObject({ rail: 5, rows: 2 });
+  });
+
+  // session-workspace::REQ-005 (preamble): the selection, which the roster and the session need, throws within each.
+  it("shows the box of each part that needs a computation they share when it throws, and draws the rail and settings", async () => {
+    await show("session");
+    await toggle("throwIn('selection')");
+    const shown = await run.driver.waitFor<Box[]>(BOXES, (all) => all.length === 2);
+    expect(shown.map((box) => box.where).sort()).toEqual(["main", "roster"]);
+    const line = shown[0]!.line!;
+    expect(line).toMatch(/^Error: The test build made selection throw \(\d+\)$/);
+    expect(shown[1]!.line).toBe(line);
+    await entryFor("roster", line);
+    await entryFor("session", line);
+
+    expect((await run.driver.execute<Drawn>(DRAWN)).rail).toBe(5);
+    await run.driver.click(SETTINGS_BUTTON);
+    expect((await drawn(parts.settings.isDrawn)).settings).toBe("工作者设置");
+    expect(await run.driver.execute<Box[]>(BOXES)).toMatchObject([{ where: "roster" }]);
+
+    await toggle("stopThrowing()");
+    await run.driver.click(WORKSPACE_BUTTON);
+    expect((await drawn(parts.session.isDrawn)).session).toBe("dispatcher");
+    await run.driver.click(".swdesk-fault button");
+    await boxes(0);
+    expect((await drawn(parts.roster.isDrawn)).rows).toBe(2);
+  });
+
+  // session-workspace::REQ-005 (preamble) and AC-01: the roster's grouping of the sessions is computed within it.
+  it("replaces the roster alone when what it computes for itself throws", async () => {
+    await show("session");
+    await toggle("throwIn('roster projects')");
+    const box = await boxIn("roster", "roster projects");
+    await entryFor("roster", box.line!);
+    expect(await run.driver.execute<Drawn>(DRAWN)).toMatchObject({ rail: 5, session: "dispatcher" });
+    await run.driver.click(SETTINGS_BUTTON);
+    expect((await drawn(parts.settings.isDrawn)).settings).toBe("工作者设置");
+
+    await toggle("stopThrowing()");
+    await run.driver.click(".swdesk-fault button");
+    await boxes(0);
+    expect((await drawn(parts.roster.isDrawn)).rows).toBe(2);
   });
 
   /**

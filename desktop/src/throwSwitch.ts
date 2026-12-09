@@ -1,5 +1,6 @@
 // The test build's switch (desktop/e2e/README.md), with which a run makes a chosen part of the window throw while it is
-// drawn, and the window's code throw from a timer and reject a promise (session-workspace::REQ-005). Only the test build
+// drawn, the window's own code throw while it is drawn outside every part (`window`), a computation of the window
+// throw where it is computed, and the window's code throw from a timer and reject a promise (session-workspace::REQ-005). Only the test build
 // installs it and draws its probes (`vite build --mode e2e`); in the release build `import.meta.env.MODE` is
 // "production", so nothing here is referenced and none of it is bundled.
 
@@ -16,7 +17,10 @@ const listeners = new Set<() => void>();
 declare global {
   interface Window {
     sessionWorkspaceTestSwitch?: {
-      /** Makes `part` throw at its next draw and at each draw after, until `stopThrowing`; draws it now. */
+      /**
+       * Makes `part` throw at its next draw and at each draw after, until `stopThrowing`; draws it now. `part` is a part,
+       * `window`, or a computation the window names where it is computed.
+       */
       throwIn(part: string): void;
       stopThrowing(): void;
       /** Throws an Error with `message` from a timer. */
@@ -68,9 +72,23 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
+function thrownIn(place: string): Error {
+  return new Error(`The test build made ${place} throw (${counted()})`);
+}
+
+/** Throws while the switch names `place`; the component calling it is drawn again each time the switch changes. */
+export function useThrowProbe(place: string): void {
+  const aimed = useSyncExternalStore(subscribe, () => target);
+  if (aimed === place) throw thrownIn(place);
+}
+
 /** Drawn first in each part of the test build: throws while the switch names the part. */
 export function ThrowProbe({ part }: { part: string }): null {
-  const aimed = useSyncExternalStore(subscribe, () => target);
-  if (aimed === part) throw new Error(`The test build made ${part} throw (${counted()})`);
+  useThrowProbe(part);
   return null;
+}
+
+/** Called where a computation of the window starts: throws while the switch names the computation. */
+export function throwIfAimed(computation: string): void {
+  if (target === computation) throw thrownIn(computation);
 }

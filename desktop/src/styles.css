@@ -227,6 +227,8 @@
 /* The rail is too narrow for a box: while its box shows, it takes the width the box needs. */
 .swdesk-app:has(> .swdesk-rail > .swdesk-fault) { grid-template-columns: 180px 272px minmax(0, 1fr); }
 .swdesk-rail > .swdesk-fault { padding: 14px 8px; }
+/* The window's own box stands alone in the window (session-workspace::REQ-005/AC-06). */
+.swdesk-whole { grid-template-columns: minmax(0, 1fr); }
 
 /* ---------- Narrow windows (session-workspace::US-002/AC-02) ---------- */
 @media (max-width: 760px) {

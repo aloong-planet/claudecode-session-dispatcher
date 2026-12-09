@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Session } from "../src/backend.ts";
-import { rosterProjects, sessionKey, workspaceCounts } from "../src/roster.ts";
+import { rosterProjects, selectionOf, sessionKey, workspaceCounts } from "../src/roster.ts";
 
 function session(fields: Pick<Session, "id" | "project" | "projectKey" | "name" | "created"> & Partial<Session>): Session {
   return { kind: "dispatcher", dispatcherId: null, folder: fields.projectKey, state: "idle", title: "notes", offline: null, ...fields };
@@ -93,5 +93,32 @@ describe("the roster", () => {
 
     expect(keys(offline)).toEqual(keys(running));
     expect(new Set(keys(running)).size).toBe(5);
+  });
+});
+
+describe("the selected session", () => {
+  // A worker listed first, then two dispatchers; the worker's dispatcher came back with a new id.
+  const sessions = [
+    worker({ id: "$7", project: "atlas", projectKey: "/work/atlas", name: "worker-01", dispatcherId: "$4" }),
+    session({ id: "$4", project: "atlas", projectKey: "/work/atlas", name: "dispatcher", created: 100 }),
+    session({ id: "$5", project: "harbor", projectKey: "/work/harbor", name: "lead", created: 200 }),
+  ];
+  const workerKey = ["worker", "/work/atlas", "dispatcher", "worker-01"].join("\u001f");
+
+  // session-workspace::US-002/AC-05, session-workspace::US-002/AC-01
+  test.each([
+    ["the selected one, by its id", "$5", workerKey, "$5", false, "dispatcher\u001f/work/harbor\u001f\u001flead"],
+    ["the one shown before, by what it is known by, when the selected id is gone", "offline:atlas-worker-01", workerKey, "$7", true, workerKey],
+    ["the roster's first dispatcher when none is selected", null, undefined, "$4", false, "dispatcher\u001f/work/atlas\u001f\u001fdispatcher"],
+    ["the roster's first dispatcher when neither id nor key is found", "$9", "dispatcher\u001f/gone\u001f\u001fx", "$4", false, "dispatcher\u001f/work/atlas\u001f\u001fdispatcher"],
+  ])("is %s", (_, selected, shownKey, id, followed, key) => {
+    const selection = selectionOf(sessions, selected, shownKey);
+    expect(selection.active?.id).toBe(id);
+    expect(selection.followed !== undefined).toBe(followed);
+    expect(selection.activeKey).toBe(key);
+  });
+
+  test("is none in an empty workspace", () => {
+    expect(selectionOf([], "$1", undefined)).toEqual({ active: null, activeKey: undefined, followed: undefined });
   });
 });
