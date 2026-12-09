@@ -2,6 +2,13 @@
 
 A Claude Code plugin whose MCP server lets one Claude Code session open, reset, compact and close a set of interactive Claude Code sessions running in Terminal windows on the same Mac, and offers every session that loads it a tool with which that session compacts its own conversation; the plugin's mod, or where it does not run a hook of the plugin, wakes that session afterwards. Where the plugin's mod runs and Claude Code accepts the mod's tool, the plugin also offers every session a tool that reports the size of its own context. In an interactive session the plugin's mod also watches the session's subagents and, in a dispatcher session, the slots of its pool, and starts a turn there with a report when one of them needs attention. It exists so that a session handing out tickets no longer needs a person to create its worker sessions or to type `/clear` and `/compact` into them. The repository's desktop app is the other way to run such sessions: it hosts dispatcher sessions of its own in tmux, whose pools open their worker sessions in tmux too, and shows them all in one window, apart from the Terminal windows.
 
+## Contents
+
+- Sessions and pools: Dispatcher session, Attached session, Worker session, Slot, Pool, Roster, Typed command, Clear order, Wake request, Hook record, Activity record, Mod, Look, Look record
+- Tasks: Task name, Task, Task board, Dispatch, Task report, Decision gate
+- Settings: Worker settings, Model gateway
+- Desktop app: Workspace, Sidebar, Project, Known project
+
 ## Language
 
 **Dispatcher session**:
@@ -25,7 +32,7 @@ The slots registered for one directory, or for one dispatcher session the deskto
 _Avoid_: fleet, team
 
 **Roster**:
-The persisted list of a pool's slots.
+The persisted list of a pool's slots. It is not the sidebar, which shows the workspace's sessions in the desktop window.
 _Avoid_: registry, session table
 
 **Typed command**:
@@ -95,6 +102,10 @@ _Avoid_: pool state (a slot's state is what `status` finds now), snapshot
 **Workspace**:
 The projects, with the dispatcher sessions and slots under them, that the desktop app hosts in its tmux server or has saved in order to restore them, and the window that shows them. It is not a pool: the Terminal-window sessions of the plugin's server are never part of it.
 _Avoid_: pool (the plugin's sessions of one directory), session list
+
+**Sidebar**:
+The column of the desktop window that lists the workspace's projects with their dispatcher sessions and slots, between the rail and the terminal area. It is not the rail, the leftmost column of the window, whose buttons choose the destination.
+_Avoid_: roster (the persisted list of a pool's slots), session list (too close to Claude Code's session listing)
 
 **Project**:
 A group of the workspace: the folders of one local Git repository, its main checkout and every worktree, or one folder outside any Git repository. It is not Claude Code's project, which Claude Code keeps for each working directory, so two worktrees of one repository are one project here and two there.
