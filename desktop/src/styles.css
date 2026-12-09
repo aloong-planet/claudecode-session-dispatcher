@@ -135,12 +135,31 @@
 .swdesk-row[data-s="offline"] strong { color: var(--muted); }
 .swdesk-row[data-s="offline"] small { color: var(--faint); }
 .swdesk-row strong { flex: 0 1 auto; min-width: 0; font: 500 12.5px/1.45 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.swdesk-branch > .swdesk-row strong { font-weight: 650; }
+.swdesk-branch > .swdesk-rowline strong { font-weight: 650; }
 /* A worker's task name takes what its name leaves. */
 .swdesk-row small { flex: 1 1 0; min-width: 0; font-size: 11.5px; line-height: 1.4; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .swdesk-row strong:has(+ small) { max-width: 70%; }
 /* Grey text is a step darker on the selected ground. */
 .swdesk-row[aria-pressed="true"] small, .swdesk-row[aria-pressed="true"] .swdesk-pill[data-s="idle"] { color: var(--pill-ink); }
+
+/* A dispatcher's row shares its line with its task-board button (session-workspace::US-005/AC-01), which is the row's
+   sibling: a button cannot hold another. The line is a grid of icon, name, button and label; the row spans it and lays
+   its own parts on the same columns, so the button stands between the name and the label whatever their widths. The
+   row's padding is part of the first and last column, and the spaces between are margins, so that a row without a
+   label ends 8 px after the button. */
+.swdesk-rowline { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; border-radius: 7px; }
+.swdesk-rowline > .swdesk-row { grid-area: 1 / 1 / 2 / -1; display: grid; grid-template-columns: subgrid; gap: 0; }
+.swdesk-rowline > .swdesk-row > .swdesk-rowicon { margin-right: 8px; }
+.swdesk-rowline > .swdesk-row > .swdesk-pill { grid-column: 4; margin-left: 8px; }
+.swdesk-rowline > .swdesk-row > strong { justify-self: start; max-width: 100%; }
+/* The row keeps its hover ground while the pointer is on its button, and the selected row its own, as above. */
+.swdesk-rowline:hover > .swdesk-row { background: var(--accent); }
+.swdesk-rowline > .swdesk-row[aria-pressed="true"] { background: var(--accent-strong); }
+/* The kit's 22 px ghost icon button. On the row's grounds it is marked by the card colour; while the drawer shows its
+   dispatcher's board it also has a ring inside its box, which hovering does not give it. */
+.swdesk-boardbtn { grid-area: 1 / 3; z-index: 1; margin-left: 8px; color: var(--muted); }
+.swdesk-boardbtn:hover { background: var(--card); color: var(--purple); }
+.swdesk-boardbtn[aria-pressed="true"] { background: var(--card); color: var(--purple); box-shadow: inset 0 0 0 1px var(--line); }
 
 /* A worker's dot: idle is hollow, busy a pulsing green one, waiting an amber one (session-workspace::US-002/AC-02). */
 .swdesk-dot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--idle-ring); background: transparent; }
@@ -160,7 +179,16 @@
 .swdesk-row .swdesk-pill[data-s="busy"] { background: transparent; padding: 0; color: var(--green-ink); font-weight: 500; }
 
 /* ---------- Detail ---------- */
-.swdesk-content { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 16px clamp(12px, 2vw, 26px) 18px; }
+.swdesk-content { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 16px clamp(12px, 2vw, 26px) 18px; }
+/* What the terminal area shows is laid out as the area's own children; the element around it only makes it inert
+   under the task-board drawer. */
+.swdesk-under { display: contents; }
+/* The task-board drawer covers the terminal area, with the area's padding, and opens and closes without a transition
+   (session-workspace::US-005/AC-01). Its close button stands at the top right of the board's header, whose first line
+   keeps clear of it. */
+.swdesk-drawer { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; padding: 16px clamp(12px, 2vw, 26px) 18px; background: var(--paper); border-left: 1px solid var(--line); box-shadow: -14px 0 30px -18px var(--lift-deep); }
+.swdesk-drawerclose { position: absolute; z-index: 1; top: 16px; right: clamp(12px, 2vw, 26px); }
+.swdesk-drawer .swboard-view > header > .swdesk-kicker { min-height: 22px; padding-right: 30px; }
 .swdesk-head { position: relative; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 .swdesk-head > div:first-child { min-width: 0; flex: 0 0 auto; max-width: 60%; }
 .swdesk-kicker { font: 11.5px/1.5 var(--mono); color: var(--faint); overflow-wrap: anywhere; }
@@ -260,9 +288,13 @@
   .swdesk-project summary { padding: 6px 9px 6px 10px; }
   .swdesk-branch { margin: 4px 4px 0; }
   .swdesk-row { gap: 7px; padding: 7px 6px; }
+  .swdesk-rowline > .swdesk-row > .swdesk-rowicon { margin-right: 7px; }
+  .swdesk-rowline > .swdesk-row > .swdesk-pill, .swdesk-boardbtn { margin-left: 7px; }
   .swdesk-row .swdesk-pill[data-s="busy"], .swdesk-row .swdesk-pill[data-s="idle"] { display: none; }
   .swdesk-children { padding-left: 10px; }
   .swdesk-content { padding: 12px 10px; gap: 10px; }
+  .swdesk-drawer { padding: 12px 10px; gap: 10px; }
+  .swdesk-drawerclose { top: 12px; right: 10px; }
   .swdesk-head h2 { font-size: 17px; }
   .swdesk-head > div:first-child { flex: 1 1 auto; max-width: none; }
   /* The notice overlays the top of the terminal (session-workspace::US-003/AC-07). */

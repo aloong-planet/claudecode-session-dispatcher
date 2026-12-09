@@ -65,7 +65,7 @@ import {
   progressText,
   resultText,
 } from "./offline.ts";
-import { ancestorsOf, dispatcherKeyOf, rosterProjects, selectionOf, shownState, stateLabels, workspaceCounts } from "./roster.ts";
+import { ancestorsOf, rosterProjects, selectionOf, sessionKey, shownState, stateLabels, workspaceCounts } from "./roster.ts";
 import { TerminalView } from "./TerminalView.tsx";
 import {
   defaultWorkerSettings,
@@ -114,8 +114,11 @@ export function App() {
   // Whether the owner opened the creation card over the selected session.
   const [creating, setCreating] = useState(false);
   // The rail destination is independent of the workspace selection and its creation draft.
-  const [destination, setDestination] = useState<"workspace" | "board" | "settings">("workspace");
+  const [destination, setDestination] = useState<"workspace" | "settings">("workspace");
   const settingsOpen = destination === "settings";
+  // The dispatcher whose task board the drawer shows, by what it is known by, so that the drawer stays while the
+  // dispatcher's id changes; null while the drawer is closed (session-workspace::US-005/AC-01).
+  const [board, setBoard] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const sizeRef = useRef<TerminalSize>({ cols: 80, rows: 24 });
 
@@ -171,6 +174,22 @@ export function App() {
     });
   }, [snapshot, tools]);
 
+  // Escape closes the task-board drawer (session-workspace::US-005/AC-01).
+  useEffect(() => {
+    if (board === null) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") closeBoard();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [board]);
+
+  /** Closes the drawer from within it; the focus returns to the button that opened it. */
+  function closeBoard() {
+    document.querySelector<HTMLElement>('.swdesk-boardbtn[aria-pressed="true"]')?.focus();
+    setBoard(null);
+  }
+
   async function restoreEverything() {
     // Choosing Restore all ends the notice, and with it the labels of the one before (session-workspace::US-003/AC-07).
     setNotice(null);
@@ -189,11 +208,11 @@ export function App() {
     }
   }
 
-  // In an empty workspace the creation card opens implicitly. Keep that draft open across destinations
+  // In an empty workspace the creation card opens implicitly. Keep that draft open while settings shows
   // even if a session appears before the owner returns.
-  function visit(next: "settings" | "board") {
+  function visitSettings() {
     if (destination === "workspace" && tools && (!listable || snapshot?.sessions.length === 0)) setCreating(true);
-    setDestination(next);
+    setDestination("settings");
   }
   // Each destination is a part of its own (session-workspace::REQ-005), keyed so that leaving it and returning draws it
   // anew (session-workspace::REQ-005/AC-03).
@@ -202,11 +221,17 @@ export function App() {
       {() => <SettingsCard onLeave={() => setDestination("workspace")} />}
     </Part>
   );
+  // The rail's buttons close the task-board drawer and then act as without it (session-workspace::US-005/AC-01).
   const rail = {
     destination,
-    onBoard: () => visit("board"),
-    onWorkspace: () => setDestination("workspace"),
-    onSettings: () => visit("settings"),
+    onWorkspace: () => {
+      setBoard(null);
+      setDestination("workspace");
+    },
+    onSettings: () => {
+      setBoard(null);
+      visitSettings();
+    },
   };
 
   if (!tools || (listable && !snapshot)) return <Shell {...rail} roster={() => null} detail={settingsOpen ? settings : null} />;
@@ -227,8 +252,8 @@ export function App() {
     return { label: left ? offlineLabels[left.label] : offlineLabels.offline, reason };
   };
 
-  // The selection, which the roster, the session, the creation card and the task board need: an error in it is thrown
-  // within each of them, and the rail and settings are drawn (session-workspace::REQ-005).
+  // The selection, which the roster, the session and the creation card need: an error in it is thrown within each of
+  // them, and the rail, settings and the task board are drawn (session-workspace::REQ-005).
   const selection = shared(() => {
     testThrow?.("selection");
     return selectionOf(sessions, selected, shownKey);
@@ -245,6 +270,14 @@ export function App() {
   const showCard = destination === "workspace" && cardOpen;
   // Whether the terminal area shows the selected session, which its row then shows as selected.
   const sessionShown = !settingsOpen && !showCard;
+  // Choosing a row shows its session in place of the creation card, settings and the task-board drawer
+  // (session-workspace::US-001/AC-05, session-workspace::US-005/AC-01).
+  const choose = (session: Session) => {
+    setSelected(session.id);
+    setBoard(null);
+    setCreating(false);
+    if (settingsOpen) setDestination("workspace");
+  };
   const roster = () => {
     const { active } = selection.get();
     testThrow?.("roster projects");
@@ -277,6 +310,7 @@ export function App() {
               title="新建主会话"
               aria-expanded={showCard}
               onClick={() => {
+                setBoard(null);
                 setCreating(true);
                 setDestination("workspace");
               }}
@@ -340,10 +374,10 @@ export function App() {
                       state={stateOf(session)}
                       offline={offlineOf(session)}
                       selected={sessionShown && session.id === active?.id}
-                      onSelect={() => {
-                        setSelected(session.id);
-                        if (destination !== "board") setCreating(false);
-                        if (settingsOpen) setDestination("workspace");
+                      onSelect={() => choose(session)}
+                      board={{
+                        shown: sessionKey(session, sessions) === board,
+                        onToggle: () => setBoard((was) => (was === sessionKey(session, sessions) ? null : sessionKey(session, sessions))),
                       }}
                     />
                     {workers.length > 0 && (
@@ -356,11 +390,7 @@ export function App() {
                             state={stateOf(worker)}
                             offline={offlineOf(worker)}
                             selected={sessionShown && worker.id === active?.id}
-                            onSelect={() => {
-                              setSelected(worker.id);
-                              if (destination !== "board") setCreating(false);
-                              if (settingsOpen) setDestination("workspace");
-                            }}
+                            onSelect={() => choose(worker)}
                           />
                         ))}
                       </div>
@@ -379,19 +409,9 @@ export function App() {
     const state = stateOf(session);
     return offlineOf(session)?.label ?? (state ? stateLabels[state] : null);
   };
-  // The session's part and the task board are drawn anew when the owner selects a session they do not show yet, known
-  // by what was shown, which stays while the selection fails (session-workspace::REQ-005/AC-07).
-  const detail = destination === "board" ? (
-    <Part key="task board" name="task board" resetKey={dispatcherKeyOf(shownKey)}>
-      {() => {
-        const { active } = selection.get();
-        const dispatcher = active?.kind === "worker" ? sessions.find((s) => s.id === active.dispatcherId) : active;
-        return dispatcher ? <TaskBoard key={JSON.stringify([dispatcher.folder, dispatcher.project, dispatcher.name])} dispatcher={dispatcher}
-          workers={sessions.filter((s) => s.dispatcherId === dispatcher.id)} state={dispatcher.offline ? "offline" : stateOf(dispatcher) ?? null}
-          stateLabel={stateLabelOf(dispatcher)} workerStateLabel={stateLabelOf} /> : <div className="swboard-message">先选一个主会话</div>;
-      }}
-    </Part>
-  ) : settingsOpen ? (
+  // The session's part is drawn anew when the owner selects a session it does not show yet, known by what was shown,
+  // which stays while the selection fails (session-workspace::REQ-005/AC-07).
+  const detail = settingsOpen ? (
     settings
   ) : cardOpen ? null : (
     <Part key="session" name="session" resetKey={shownKey}>
@@ -457,25 +477,44 @@ export function App() {
       </Part>
     </div>
   ) : null;
-  return <Shell {...rail} roster={roster} detail={<>{detail}{draft}</>} />;
+  // The task-board drawer (session-workspace::US-005/AC-01), drawn while a listed dispatcher is the one it shows. Its
+  // close button is outside the board's part, so that a board that failed can be closed, and the part is drawn anew
+  // when the drawer is opened again or changed to another dispatcher's board (session-workspace::REQ-005/AC-07).
+  const boardOf = board === null ? undefined : sessions.find((s) => s.kind === "dispatcher" && sessionKey(s, sessions) === board);
+  const drawer = boardOf ? (
+    <aside className="swdesk-drawer" role="dialog" aria-label={`${boardOf.project} / ${boardOf.name} · 任务板`}>
+      <Button variant="ghost" size="icon-sm" className="swdesk-drawerclose" aria-label="关闭任务板" title="关闭任务板" onClick={closeBoard}>
+        <CloseIcon size={14} />
+      </Button>
+      <Part key={board} name="task board">
+        {() => (
+          <TaskBoard key={JSON.stringify([boardOf.folder, boardOf.project, boardOf.name])} dispatcher={boardOf}
+            workers={sessions.filter((s) => s.dispatcherId === boardOf.id)} state={boardOf.offline ? "offline" : stateOf(boardOf) ?? null}
+            stateLabel={stateLabelOf(boardOf)} workerStateLabel={stateLabelOf} />
+        )}
+      </Part>
+    </aside>
+  ) : null;
+  return <Shell {...rail} roster={roster} detail={<>{detail}{draft}</>} drawer={drawer} />;
 }
 
 function Shell({
   destination,
-  onBoard,
   onWorkspace,
   onSettings,
   roster,
   detail,
+  drawer = null,
 }: {
-  destination: "workspace" | "settings" | "board";
-  onBoard: () => void;
+  destination: "workspace" | "settings";
   onWorkspace: () => void;
   onSettings: () => void;
   /** Draws the roster's part. */
   roster: () => ReactNode;
   /** The terminal area: the part of each destination shown. */
   detail: ReactNode;
+  /** The task-board drawer over the terminal area, while it is open. */
+  drawer?: ReactNode;
 }) {
   return (
     <div className="swdesk-app">
@@ -493,10 +532,6 @@ function Shell({
                 onClick={onWorkspace}
               >
                 <WorkspaceIcon size={20} />
-              </button>
-              <button type="button" className="swdesk-railbtn" aria-label="任务板" title="任务板"
-                aria-current={destination === "board" ? "page" : undefined} onClick={onBoard}>
-                <BoardIcon size={17} />
               </button>
               <button type="button" className="swdesk-railbtn" aria-label="项目" title="项目（占位）">
                 <FolderIcon size={17} />
@@ -522,7 +557,14 @@ function Shell({
       <nav className="swdesk-nav" aria-label="会话">
         <Part name="roster">{roster}</Part>
       </nav>
-      <main className="swdesk-content">{detail}</main>
+      <main className="swdesk-content">
+        {/* What the terminal area shows keeps its state under the drawer and takes no input while the drawer is open
+            (session-workspace::US-005/AC-01). */}
+        <div className="swdesk-under" inert={drawer !== null}>
+          {detail}
+        </div>
+        {drawer}
+      </main>
     </div>
   );
 }
@@ -541,6 +583,7 @@ function SessionRow({
   offline,
   selected,
   onSelect,
+  board,
 }: {
   /** The project, and for a worker its dispatcher's name. */
   ancestors: string[];
@@ -551,11 +594,13 @@ function SessionRow({
   offline: Offline | null;
   selected: boolean;
   onSelect: () => void;
+  /** A dispatcher's task-board button (session-workspace::US-005/AC-01): whether the drawer shows its board, and what the button does. */
+  board?: { shown: boolean; onToggle: () => void };
 }) {
   const path = [...ancestors, session.name].join(" / ");
   const shown = offline ? "offline" : state;
   const label = offline ? offline.label : state ? stateLabels[state] : null;
-  return (
+  const row = (
     <button
       type="button"
       className="swdesk-row"
@@ -585,6 +630,25 @@ function SessionRow({
         </span>
       )}
     </button>
+  );
+  if (!board) return row;
+  // The button is the row's sibling on the row's own line, between the name and the state's label: a button cannot
+  // hold another.
+  return (
+    <div className="swdesk-rowline">
+      {row}
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        className="swdesk-boardbtn"
+        aria-label={`任务板 · ${path}`}
+        title="任务板"
+        aria-pressed={board.shown}
+        onClick={board.onToggle}
+      >
+        <BoardIcon size={14} />
+      </Button>
+    </div>
   );
 }
 
