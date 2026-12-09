@@ -2038,11 +2038,17 @@ describe("a part of the window that fails", () => {
   it("shows a part's box as usual, and nothing else, when the log's folder cannot be made", async () => {
     const folder = dirname(log);
     rmSync(folder, { recursive: true, force: true });
+    mkdirSync(dirname(folder), { recursive: true });
     writeFileSync(folder, "a file where the log's folder would be");
     await show("settings");
+    // The log's own failure is never logged: it leaves no promise rejected with no handler, which would be logged as
+    // the window's, fail again and be logged again.
+    await run.driver.execute("window.rejections = 0; window.addEventListener('unhandledrejection', () => { window.rejections += 1; })");
     await toggle("throwIn('settings')");
     await boxOf("settings");
     expect(await run.driver.execute<number>("return document.querySelectorAll('[role=alert]').length")).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    expect(await run.driver.execute<number>("return window.rejections")).toBe(0);
     await run.driver.screenshot(join(OUTPUT, "req-005-box-log-unwritable.png"));
     await toggle("stopThrowing()");
     await run.driver.click(".swdesk-fault button");
