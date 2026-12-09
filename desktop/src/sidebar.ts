@@ -1,18 +1,18 @@
-// How the roster arranges and counts the workspace's sessions.
+// How the sidebar arranges and counts the workspace's sessions.
 
 import type { Session, SessionState } from "./backend.ts";
 
-/** A dispatcher of the roster with its workers. */
-export interface RosterDispatcher {
+/** A dispatcher of the sidebar with its workers. */
+export interface SidebarDispatcher {
   session: Session;
   workers: Session[];
 }
 
-/** A project of the roster with its dispatchers. */
-export interface RosterProject {
+/** A project of the sidebar with its dispatchers. */
+export interface SidebarProject {
   key: string;
   name: string;
-  dispatchers: RosterDispatcher[];
+  dispatchers: SidebarDispatcher[];
 }
 
 /**
@@ -21,8 +21,8 @@ export interface RosterProject {
  * each dispatcher's workers in the order of its roster, as the snapshot lists them. Sessions of one project share its
  * key, the main checkout or the plain folder, whichever folder each started in.
  */
-export function rosterProjects(sessions: readonly Session[]): RosterProject[] {
-  const projects = new Map<string, RosterProject>();
+export function sidebarProjects(sessions: readonly Session[]): SidebarProject[] {
+  const projects = new Map<string, SidebarProject>();
   for (const session of sessions.filter((each) => each.kind === "dispatcher")) {
     let project = projects.get(session.projectKey);
     if (!project) {
@@ -36,7 +36,7 @@ export function rosterProjects(sessions: readonly Session[]): RosterProject[] {
 }
 
 /**
- * Where a session sits in the roster, as its row and the detail header name it: its project, and for a worker the
+ * Where a session sits in the sidebar, as its row and the detail header name it: its project, and for a worker the
  * dispatcher that owns it (session-workspace::US-002/AC-03).
  */
 export function ancestorsOf(session: Session, sessions: readonly Session[]): string[] {
@@ -74,13 +74,13 @@ export interface Selection {
 
 /**
  * The selected session, the one `selected` names; the one shown before, known by `shownKey`, when its id has changed as
- * it went offline or came back (session-workspace::US-002/AC-05); or the roster's first dispatcher when none is
+ * it went offline or came back (session-workspace::US-002/AC-05); or the sidebar's first dispatcher when none is
  * selected or the selected one has gone.
  */
 export function selectionOf(sessions: readonly Session[], selected: string | null, shownKey: string | undefined): Selection {
   const byId = sessions.find((session) => session.id === selected);
   const followed = byId ? undefined : sessions.find((session) => sessionKey(session, sessions) === shownKey);
-  // The roster's first dispatcher is the snapshot's first (`rosterProjects`).
+  // The sidebar's first dispatcher is the snapshot's first (`sidebarProjects`).
   const active = byId ?? followed ?? sessions.find((session) => session.kind === "dispatcher") ?? null;
   return { active, activeKey: active ? sessionKey(active, sessions) : undefined, followed };
 }
@@ -99,7 +99,7 @@ export const stateLabels: Record<SessionState, string> = {
   waiting: "等你处理",
 };
 
-/** The roster header's counts across the workspace's online sessions (session-workspace::US-002/AC-01). */
+/** The sidebar header's counts across the workspace's online sessions (session-workspace::US-002/AC-01). */
 export function workspaceCounts(sessions: readonly Session[]): { online: number; waiting: number } {
   const online = sessions.filter((session) => session.offline === null);
   return {

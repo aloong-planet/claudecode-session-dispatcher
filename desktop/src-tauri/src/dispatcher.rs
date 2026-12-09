@@ -94,7 +94,7 @@ impl Workspace {
         }
     }
 
-    /// Where a dispatcher started in `folder` would go on the roster: among the projects of the workspace file, once
+    /// Where a dispatcher started in `folder` would go in the sidebar: among the projects of the workspace file, once
     /// the running dispatchers are recorded in it.
     pub fn place(&self, folder: &Path) -> Result<Placement, String> {
         let saved = self
@@ -104,12 +104,12 @@ impl Workspace {
     }
 
     fn place_among(&self, folder: &Path, saved: &Saved) -> Placement {
-        let roster: Vec<(PathBuf, String)> = saved
+        let sidebar: Vec<(PathBuf, String)> = saved
             .projects
             .iter()
             .map(|project| (project.key.clone(), project.name.clone()))
             .collect();
-        place(resolve_project(&self.git, folder), &roster)
+        place(resolve_project(&self.git, folder), &sidebar)
     }
 
     /// Starts a dispatcher named `name` in `folder`, records it in the workspace file and returns its id. A name another
@@ -215,7 +215,7 @@ impl Workspace {
             ],
             &command,
         )?;
-        // The dispatcher is recorded at once, so that it is on the roster even if it ends before the next refresh.
+        // The dispatcher is recorded at once, so that it is in the sidebar even if it ends before the next refresh.
         if let Ok(running) = dispatchers(&self.tmux) {
             self.saved.record(&running, |_| None, SystemTime::now());
         }

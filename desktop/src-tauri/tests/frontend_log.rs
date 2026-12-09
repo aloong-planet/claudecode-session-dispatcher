@@ -116,7 +116,7 @@ fn the_file_is_renamed_before_the_entry_that_would_pass_the_limit_replacing_an_e
 fn an_error_thrown_again_and_again_keeps_both_files_within_the_limit() {
     let folder = tempfile::tempdir().unwrap();
     let log = FrontendLog::new(folder.path().to_path_buf());
-    let one = entry(at(0), &error("roster", Some("\n    in Roster")));
+    let one = entry(at(0), &error("sidebar", Some("\n    in Sidebar")));
     // More than three times the limit in all.
     let count = 3 * 1_048_576 / one.len() + 1;
     for _ in 0..count {

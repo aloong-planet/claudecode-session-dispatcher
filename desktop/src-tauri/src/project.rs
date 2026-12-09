@@ -9,7 +9,7 @@ use serde::Serialize;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Project {
-    /// The main checkout's folder name, or the folder's own name. The roster may give the project another name, which
+    /// The main checkout's folder name, or the folder's own name. The sidebar may give the project another name, which
     /// `place` finds.
     pub name: String,
     /// What makes two folders the same project: the main checkout's path, or the folder's own path.
@@ -24,24 +24,24 @@ pub enum ProjectKind {
     Plain,
 }
 
-/// Where a dispatcher started in a folder goes on the roster: its project, under the name the roster gives it.
+/// Where a dispatcher started in a folder goes in the sidebar: its project, under the name the sidebar gives it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Placement {
     #[serde(flatten)]
     pub project: Project,
-    /// Whether a project with this key is on the roster already, so that the dispatcher joins it.
+    /// Whether a project with this key is in the sidebar already, so that the dispatcher joins it.
     pub joins: bool,
-    /// The name another project of the roster already has, when this one is numbered for it.
+    /// The name another project of the sidebar already has, when this one is numbered for it.
     pub renamed_from: Option<String>,
 }
 
-/// Places `project` on a roster whose dispatchers belong to the projects `roster` lists by key and name
-/// (session-workspace::REQ-001/AC-01, session-workspace::REQ-001/AC-03): a project on the roster keeps the name it has
+/// Places `project` in a sidebar whose dispatchers belong to the projects `sidebar` lists by key and name
+/// (session-workspace::REQ-001/AC-01, session-workspace::REQ-001/AC-03): a project in the sidebar keeps the name it has
 /// there; a new one takes its own name, or `<name>-<n>` with the smallest unused `n` from 2 when another project has
 /// that name.
-pub fn place(mut project: Project, roster: &[(PathBuf, String)]) -> Placement {
-    if let Some((_, name)) = roster.iter().find(|(key, _)| *key == project.key) {
+pub fn place(mut project: Project, sidebar: &[(PathBuf, String)]) -> Placement {
+    if let Some((_, name)) = sidebar.iter().find(|(key, _)| *key == project.key) {
         project.name = name.clone();
         return Placement {
             project,
@@ -49,7 +49,7 @@ pub fn place(mut project: Project, roster: &[(PathBuf, String)]) -> Placement {
             renamed_from: None,
         };
     }
-    let taken = |name: &str| roster.iter().any(|(_, other)| other == name);
+    let taken = |name: &str| sidebar.iter().any(|(_, other)| other == name);
     if !taken(&project.name) {
         return Placement {
             project,
