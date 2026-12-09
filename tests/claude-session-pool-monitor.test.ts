@@ -853,6 +853,53 @@ describe("a stalled slot (claude-session-pool-monitor::US-001/AC-06)", () => {
     ]);
   });
 
+  /**
+   * wa's session, loaded 90 minutes before the dispatcher's present time and idle since, is found `idle` under `idleUnder`
+   * at one look; after `between`, the listing gives it `busy` under its own session ID while its record, written at the
+   * looks alone as when a write at the turn's start failed, still says that no turn is running.
+   */
+  async function wokenFromIdle(idleUnder: string, between: (pool: Pool) => Promise<void>) {
+    const pool = await dispatcher(["wa"]);
+    const wa = await pool.worker(W1);
+    await wa.loads(-90 * MINUTE);
+    pool.mod.listing.text = JSON.stringify([pool.entry(501, "wa", idleUnder, "idle")]);
+    await pool.looks();
+    await between(pool);
+    pool.mod.listing.text = JSON.stringify([pool.entry(501, "wa", W1, "busy")]);
+    return pool;
+  }
+  const BUSY_NO_CALL = (minutes: number) => report(`- wa: busy, and it made no progress for ${minutes} minutes. No tool call of its own is running.`);
+
+  it.each<[string, (pool: Pool) => Promise<void>]>([
+    ["with no look between", () => Promise.resolve()],
+    [
+      "with a look between that left the slot out for a pool tool, which judges nothing",
+      async (pool) => {
+        const acting = await pool.mod.startsCall(tool("compact"), undefined, { name: "wa" });
+        await pool.looks();
+        await acting.returns();
+      },
+    ],
+  ])("counts as progress a look that found it busy with a record that says no turn is running, when the look before it that judged the slot found it idle under that session ID, %s", async (_, between) => {
+    const pool = await wokenFromIdle(W1, between);
+    await pool.looks(12);
+    const before = pool.mod.prompts.length;
+    await pool.looks();
+
+    expect(before).toBe(0);
+    expect(pool.mod.prompts).toEqual([BUSY_NO_CALL(12)]);
+  });
+
+  it.each<[string, string, (pool: Pool) => Promise<void>]>([
+    ["under another session ID", W2, () => Promise.resolve()],
+    ["before the mod was loaded again (claude-session-pool-monitor, \"The mod is loaded\")", W1, (pool) => pool.mod.reload()],
+  ])("counts a look that found it idle %s as no progress", async (_, idleUnder, between) => {
+    const pool = await wokenFromIdle(idleUnder, between);
+    await pool.looks();
+
+    expect(pool.mod.prompts).toEqual([BUSY_NO_CALL(92)]);
+  });
+
   it("is reported anew when it stalls after it made progress again (claude-session-pool-monitor::US-001/AC-09)", async () => {
     const { pool, wa } = await busy(undefined);
     await pool.looks(4);

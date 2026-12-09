@@ -132,6 +132,44 @@ describe("the activity record", () => {
     ]);
   });
 
+  it("is written at once, with no look, when a turn or a tool call of the main conversation starts or ends (claude-session-pool-plugin::REQ-008/AC-01)", async () => {
+    const mod = await modSetup();
+    const records: unknown[] = [];
+
+    at(mod, 10);
+    await mod.turnStarts();
+    records.push(mod.activity());
+    at(mod, 20);
+    const bash = await mod.startsCall("Bash");
+    records.push(mod.activity());
+    at(mod, 30);
+    await bash.returns();
+    records.push(mod.activity());
+    at(mod, 40);
+    await mod.turnEnds();
+    records.push(mod.activity());
+
+    const record = { version: 1, sessionId: SESSION, worked: true };
+    expect(records).toEqual([
+      { ...record, writtenAt: iso(10), turnRunning: true, progressAt: iso(10) },
+      { ...record, writtenAt: iso(20), turnRunning: true, progressAt: iso(20), toolCall: { tool: "Bash", startedAt: iso(20) } },
+      { ...record, writtenAt: iso(30), turnRunning: true, progressAt: iso(30) },
+      { ...record, writtenAt: iso(40), turnRunning: false, progressAt: iso(40), lastTurnEndedAt: iso(40) },
+    ]);
+  });
+
+  it("is not written when a turn or a tool call of a subagent starts or ends (claude-session-pool-plugin::REQ-008/AC-01)", async () => {
+    const mod = await modSetup();
+    const before = [...mod.writes];
+
+    at(mod, 10);
+    await mod.turnStarts(SUBAGENT);
+    await (await mod.startsCall("Bash", SUBAGENT)).returns();
+    await mod.turnEnds("answer", SUBAGENT);
+
+    expect(mod.writes).toEqual(before);
+  });
+
   it("states for the conversation after a /clear only the turns of that conversation (claude-session-pool-plugin::REQ-008/AC-02)", async () => {
     const mod = await modSetup();
     at(mod, 10);
