@@ -18,9 +18,25 @@
 *{box-sizing:border-box}
 body{margin:0}
 
+/* ---------- The area beside the roster: the selected session, and over it the drawer with a dispatcher's task board ---------- */
+.tb-stage{position:relative;flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;gap:12px}
+/* The selected session as the workspace shows it, simplified: its header and its terminal */
+.tb-sessionhead{flex:none;min-width:0;display:flex;align-items:flex-end;gap:14px}
+.tb-sessionhead>div{flex:1;min-width:0}
+.tb-sessionname{margin:1px 0 0;font:650 21px/1.3 var(--mono);letter-spacing:-.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tb-sessionhead .swdesk-pill{flex:none;margin-bottom:3px}
+.tb-term{flex:1;min-height:0;padding:16px 18px;border:1px solid var(--edge);border-radius:12px;background:var(--term);color:var(--output);font:12.5px/1.6 var(--mono);box-shadow:0 10px 30px -18px var(--term-shadow)}
+.tb-term[data-offline=true]{border:1px dashed var(--dash);background:var(--side);color:var(--muted);box-shadow:none;display:grid;place-content:center;font-family:var(--sans)}
+/* The drawer covers the whole area, out to its edges across the area's padding (16px, sides clamp(12px,2vw,26px), 18px;
+   12px 10px in a narrow window), and repeats that padding inside; the roster and the rail stay beside it */
+.tb-drawer{position:absolute;z-index:3;inset:-16px calc(-1*clamp(12px,2vw,26px)) -18px;padding:16px clamp(12px,2vw,26px) 18px;display:flex;flex-direction:column;gap:12px;min-width:0;background:var(--paper);border-left:1px solid var(--line);box-shadow:-14px 0 30px -18px var(--lift-deep)}
+.tb-close{position:absolute;top:0;right:0}
+
 /* ---------- Board header ---------- */
-.tb-head{flex:none;min-width:0}
+.tb-head{flex:none;min-width:0;position:relative}
 .tb-kicker{font:11.5px/1.5 var(--mono);color:var(--faint);overflow-wrap:anywhere}
+/* The kicker's line leaves room for the close button at its right */
+.tb-head>.tb-kicker{padding-right:30px;min-height:22px}
 /* The title's row: the title, then the completion and the dispatcher's state at the right. When the completion does not fit
    with its bar at its shortest, the page's script sets data-wrap and the completion takes its own line under the title */
 .tb-headrow{margin-top:1px;display:flex;align-items:center;gap:6px 14px;min-width:0}
@@ -108,12 +124,13 @@ body{margin:0}
 .tb-state .kit-alert{max-width:420px;text-align:left}
 
 @media(max-width:760px){
-  .tb-title{font-size:17px}
+  .tb-title,.tb-sessionname{font-size:17px}
+  .tb-drawer{inset:-12px -10px;padding:12px 10px}
 }
 </style></head><body><div class="swdesk-app" data-shared-block="app-shell"></div>
 <script src="../_shared/app-shell.js"></script>
-<script>AppShell.mount(document.querySelector('.swdesk-app'),{links:{workspace:{goto:'session-workspace/single-window',href:'../session-workspace/prototype-single-window.html'},settings:{goto:'session-workspace/single-window',href:'../session-workspace/prototype-single-window.html'},create:{goto:'session-workspace/single-window',href:'../session-workspace/prototype-single-window.html'}}})</script>
-<div data-demo-harness><span class="dh-tag">Demo ·</span><div class="dh-group"><span class="dh-title">任务板</span><div class="dh-opts" data-demo="load"><button type="button" class="dh-opt" data-v="loaded" aria-pressed="true">已读出</button><button type="button" class="dh-opt" data-v="empty" aria-pressed="false">还没有任务</button><button type="button" class="dh-opt" data-v="error" aria-pressed="false">读取失败</button></div></div><div class="dh-group dh-actions" id="changes"><span class="dh-title">模拟任务变化</span><div class="dh-acts"><button type="button" class="dh-act" data-change="report13">#13 回报完成</button><button type="button" class="dh-act" data-change="accept15">#15 验收通过</button><button type="button" class="dh-act" data-change="accept16">#16 验收通过</button><button type="button" class="dh-act" data-change="redispatch18">#18 重新派工</button><button type="button" class="dh-act" data-change="reset">复位</button></div></div><p class="dh-note">这些开关和动作是演示用，App 内没有：所选主会话的任务板读出什么，由它的任务板数据库决定——还没有建立任务时为空，数据库被锁住或已损坏时读取失败。卡片换列，是因为任务在任务板数据库里的状态变了（工位交回任务报告、主会话验收或派工），App 在后台重读任务板时随之移动。主会话在线还是已离线，由会话列表里选的是哪一个决定（harbor 的主会话已离线）。</p></div><script src="../demo-harness.js"></script>
+<script>AppShell.mount(document.querySelector('.swdesk-app'),{links:{settings:{goto:'session-workspace/single-window',href:'../session-workspace/prototype-single-window.html'},create:{goto:'session-workspace/single-window',href:'../session-workspace/prototype-single-window.html'}}})</script>
+<div data-demo-harness><span class="dh-tag">Demo ·</span><div class="dh-group"><span class="dh-title">任务板</span><div class="dh-opts" data-demo="load"><button type="button" class="dh-opt" data-v="loaded" aria-pressed="true">已读出</button><button type="button" class="dh-opt" data-v="empty" aria-pressed="false">还没有任务</button><button type="button" class="dh-opt" data-v="error" aria-pressed="false">读取失败</button></div></div><div class="dh-group dh-actions" id="changes"><span class="dh-title">模拟任务变化</span><div class="dh-acts"><button type="button" class="dh-act" data-change="report13">#13 回报完成</button><button type="button" class="dh-act" data-change="accept15">#15 验收通过</button><button type="button" class="dh-act" data-change="accept16">#16 验收通过</button><button type="button" class="dh-act" data-change="redispatch18">#18 重新派工</button><button type="button" class="dh-act" data-change="reset">复位</button></div></div><p class="dh-note">这些开关和动作是演示用，App 内没有：抽屉里那个主会话的任务板读出什么，由它的任务板数据库决定——还没有建立任务时为空，数据库被锁住或已损坏时读取失败。卡片换列，是因为任务在任务板数据库里的状态变了（工位交回任务报告、主会话验收或派工），App 在后台重读任务板时随之移动。主会话在线还是已离线，由会话列表里选的是哪一个决定（harbor 的主会话已离线）。</p></div><script src="../demo-harness.js"></script>
 <script>
 const $=id=>document.getElementById(id);
 const {stateLabels,offlineLabels}=AppShell;
@@ -165,28 +182,48 @@ const COLUMNS=[['todo','待开工',['ready','pending']],['dispatched','进行中
 const columnOf=status=>COLUMNS.find(c=>c[2].includes(status))[0];
 const countsOf=tasks=>{const n=Object.fromEntries(Object.keys(STATUS_NAMES).map(k=>[k,0]));for(const t of tasks)n[t[2]]++;return n};
 const demo={load:'loaded'};
-let selected={group:0,worker:null};const folded=new Set(),expanded=new Set();
+// `selected` is the session the area shows; `open` the dispatcher whose task board the drawer shows over it, or null
+let selected={group:0,worker:null},open=0;const folded=new Set(),expanded=new Set();
 
 function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n}
 const shownOf=state=>state, labelOf=state=>state==='offline'?offlineLabels.offline:stateLabels[state];
 
 function render(){
- dropEnergy();AppShell.setCurrent('board');
+ dropEnergy();AppShell.setCurrent('workspace');
  const sessions=groups.flatMap(g=>[g.state,...g.workers.map(w=>w[2])]);
  AppShell.renderSummary($('summary'),{online:sessions.filter(s=>s!=='offline').length,waiting:sessions.filter(s=>s==='waiting').length});
  const tree=$('projects');
  AppShell.renderRoster(tree,{projects:[...new Set(groups.map(g=>g.project))].map(project=>({name:project,open:!folded.has(project),onToggle:open=>open?folded.delete(project):folded.add(project),
   dispatchers:groups.map((g,gi)=>[g,gi]).filter(([g])=>g.project===project).map(([g,gi])=>[
-   {path:[project,g.name],name:g.name,task:g.task,shown:shownOf(g.state),label:labelOf(g.state),pressed:selected.group===gi&&selected.worker===null,onSelect:()=>choose(gi,null)},
+   {path:[project,g.name],name:g.name,task:g.task,shown:shownOf(g.state),label:labelOf(g.state),pressed:selected.group===gi&&selected.worker===null,onSelect:()=>choose(gi,null),board:{pressed:open===gi,onOpen:()=>toggleBoard(gi)}},
    ...g.workers.map(([slot,task,state],wi)=>({path:[project,g.name,slot],name:slot,task,shown:shownOf(state),label:labelOf(state),pressed:selected.group===gi&&selected.worker===wi,onSelect:()=>choose(gi,wi)}))])}))});
- const detail=$('detail');detail.replaceChildren(header(),board());fit();layoutHead();syncChanges()}
-function choose(gi,wi){selected={group:gi,worker:wi};render();$('projects').querySelector('[aria-pressed=true]')?.focus({preventScroll:true})}
+ const stage=el('div','tb-stage');stage.append(...session());
+ if(open!==null){const g=groups[open],drawer=el('aside','tb-drawer');drawer.setAttribute('role','dialog');drawer.setAttribute('aria-label',`${g.project} / ${g.name} · 任务板`);drawer.append(header(),board());stage.append(drawer)}
+ $('detail').replaceChildren(stage);fit();layoutHead();syncChanges()}
+// Choosing a session's row closes the drawer and shows that session
+function choose(gi,wi){selected={group:gi,worker:wi};open=null;render();$('projects').querySelector('.swdesk-rowmain[aria-pressed=true],button.swdesk-row[aria-pressed=true]')?.focus({preventScroll:true})}
+const boardButton=gi=>$('projects').querySelectorAll('.swdesk-boardbtn')[gi];
+// A dispatcher's board button opens the drawer with its board, or changes the open drawer to it; the button of the board shown closes the drawer.
+// The drawer slides in from the right only when it opens, not when it changes boards or is drawn again
+function toggleBoard(gi){if(open===gi)return closeBoard();const entering=open===null;open=gi;expanded.clear();render();boardButton(gi)?.focus({preventScroll:true});
+ if(entering&&!matchMedia('(prefers-reduced-motion: reduce)').matches)document.querySelector('.tb-drawer').animate([{clipPath:'inset(0 0 0 100%)'},{clipPath:'inset(0 0 0 -40px)'}],{duration:180,easing:'cubic-bezier(.2,.7,.3,1)'})}
+function closeBoard(){const was=open;if(was===null)return;open=null;render();boardButton(was)?.focus({preventScroll:true})}
+addEventListener('keydown',e=>{if(e.key==='Escape'&&open!==null)closeBoard()});
 
-function header(){const g=groups[selected.group],head=el('header','tb-head'),kicker=el('div','tb-kicker',`${g.project} / ${g.name}`),row=el('div','tb-headrow'),pill=el('span','swdesk-pill'),dot=el('span','swdesk-dot');
+// The selected session, simplified: the workspace prototype draws it in full
+function session(){const g=groups[selected.group],w=selected.worker===null?null:g.workers[selected.worker],state=w?w[2]:g.state;
+ const head=el('header','tb-sessionhead'),names=el('div'),pill=el('span','swdesk-pill'),dot=el('span','swdesk-dot'),term=el('div','tb-term');
+ names.append(el('div','tb-kicker',w?`${g.project} / ${g.name}`:`${g.project} /`),el('h2','tb-sessionname',w?w[0]:g.name));pill.dataset.s=dot.dataset.s=state;pill.append(dot,labelOf(state));head.append(names,pill);
+ if(state==='offline'){term.dataset.offline='true';term.textContent='会话已离线'}else term.textContent=`${[g.project,g.name,...(w?[w[0]]:[])].join('.')} is waiting for the next task`;
+ return [head,term]}
+
+function header(){const g=groups[open],head=el('header','tb-head'),kicker=el('div','tb-kicker',`${g.project} / ${g.name}`),row=el('div','tb-headrow'),pill=el('span','swdesk-pill'),dot=el('span','swdesk-dot');
  kicker.setAttribute('aria-label','所属主会话');row.append(el('h2','tb-title','任务板'));pill.dataset.s=dot.dataset.s=g.state;pill.append(dot,labelOf(g.state));
- const tasks=demo.load==='loaded'?boards[selected.group]:[];
+ const tasks=demo.load==='loaded'?boards[open]:[];
  if(tasks.length)row.append(progress(countsOf(tasks).done,tasks.length));
- row.append(pill);head.append(kicker,row);return head}
+ row.append(pill);
+ const close=el('button','kit-btn tb-close');close.type='button';close.dataset.v='ghost';close.dataset.s='icon-sm';close.title='关闭任务板';close.setAttribute('aria-label','关闭任务板');close.innerHTML=AppShell.lucide('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',14);close.onclick=closeBoard;
+ head.append(kicker,close,row);return head}
 // ---------- Completion: the bar of the completed share, then 「a/b 已完成，当前进度 x%」 ----------
 const BAR={grow:450,flashAt:160,flash:300,easing:'cubic-bezier(.2,.7,.3,1)'};
 function progress(done,total){const p=el('div','tb-progress'),bar=el('div','tb-bar'),fill=el('div','tb-barfill');p.setAttribute('aria-label','完成进度');
@@ -215,9 +252,9 @@ function layoutHead(){const row=document.querySelector('.tb-headrow'),p=row?.que
 
 function board(){
  if(demo.load==='error'){const box=el('section','tb-state'),alert=el('div','kit-alert','无法读取任务板（database is locked）。');box.setAttribute('aria-label','任务板');alert.setAttribute('role','alert');box.append(alert);return box}
- const tasks=demo.load==='empty'?[]:boards[selected.group];
+ const tasks=demo.load==='empty'?[]:boards[open];
  if(!tasks.length){const box=el('section','tb-state');box.setAttribute('aria-label','任务板');box.append(el('strong','','还没有任务'),el('span','','主会话建立的任务会按状态列在这里。'));return box}
- const g=groups[selected.group],byNum=new Map(tasks.map(t=>[t[0],t])),wrap=el('section','tb-board');wrap.setAttribute('aria-label','任务板');
+ const g=groups[open],byNum=new Map(tasks.map(t=>[t[0],t])),wrap=el('section','tb-board');wrap.setAttribute('aria-label','任务板');
  for(const [k,name,statuses] of COLUMNS){const list=tasks.filter(t=>statuses.includes(t[2])),col=el('section','tb-col'),head=el('h3','tb-colhead'),mark=el('span','tb-mark'),cards=el('div','tb-cards');
   mark.dataset.k=col.dataset.k=k;head.append(mark,name,el('span','tb-count',list.length));col.setAttribute('aria-label',`${name} ${list.length} 个`);col.append(head,cards);
   // A column without tasks holds 无 alone; a column of two groups otherwise shows both headings, an empty group's with 0 and no card
@@ -255,7 +292,7 @@ const CHANGES={
  redispatch18:{num:18,from:'failed',apply(){setTask(18,[18,'在 worktree 里安装桌面端依赖','dispatched',[],'worker-03']);setWorker('worker-03','busy')}}
 };
 const statusOf=num=>boards[0].find(t=>t[0]===num)[2];
-function syncChanges(){const box=$('changes');box.hidden=demo.load!=='loaded'||selected.group!==0;let changed=false;
+function syncChanges(){const box=$('changes');box.hidden=demo.load!=='loaded'||open!==0;let changed=false;
  for(const b of box.querySelectorAll('[data-change]')){const c=CHANGES[b.dataset.change];if(c){const done=statusOf(c.num)!==c.from;changed||=done;b.hidden=done}}
  box.querySelector('[data-change=reset]').hidden=!changed}
 $('changes').addEventListener('click',e=>{const b=e.target.closest('[data-change]');if(!b)return;
@@ -291,7 +328,7 @@ const slotFrames=(h,open)=>{const f=[{height:h+'px',marginBottom:'0px'},{height:
 // a card that lands in 已完成 sends its energy to the completion, and a card that leaves 已完成 shrinks it.
 // Nothing scrolls: a card bound for a place outside the visible part of the board or of its column flies towards it and out of view
 function play(root,snap){
- const after=countsOf(boards[selected.group]);
+ const after=countsOf(boards[open]);
  const moves=snap.cards.map(m=>({...m,card:root.querySelector(`.tb-card[data-num="${m.num}"]`)})).filter(m=>m.card&&m.card.dataset.k!==m.from).sort((a,b)=>a.index-b.index);
  if(!moves.length)return;
  // Until the cards land, each status counts what it held without them; counted from the new board, so a move still in flight from an earlier change keeps its new counts

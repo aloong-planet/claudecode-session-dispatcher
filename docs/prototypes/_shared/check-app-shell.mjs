@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const RESOURCES = ['../_shared/tokens.css', '../_shared/ui-kit.css', '../_shared/app-shell.css', '../_shared/app-shell.js']
-const SHELL = /\.swdesk-(app|rail|mark|railgap|railbtn|nav|top|brandrow|add|foldall|summary|projects|emptyroster|project|projectname|projecticon|branch|rows|children|row|rowicon|content)(?![\w-])/
+const SHELL = /\.swdesk-(app|rail|mark|railgap|railbtn|nav|top|brandrow|add|foldall|summary|projects|emptyroster|project|projectname|projecticon|branch|rows|children|row|rowhost|rowmain|rowicon|boardbtn|content)(?![\w-])/
 const manifest = fs.readFileSync(path.join(root, 'manifest.js'), 'utf8')
 const keys = new Set([...manifest.matchAll(/module:\s*'([^']+)'[^}]*?id:\s*'([^']+)'/g)].map(m => `${m[1]}/${m[2]}`))
 
