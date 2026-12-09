@@ -22,7 +22,8 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { join } from "node:path";
+import { userInfo } from "node:os";
+import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { boardPath, TaskBoard } from "../../src/board.ts";
@@ -31,7 +32,8 @@ import { TmuxTerminal } from "../../src/adapters/tmux.ts";
 import { runWith } from "../../src/adapters/exec.ts";
 import { RosterStore } from "../../src/roster.ts";
 import { readWorkerSettings, workerSettingsPath } from "../../src/worker-settings.ts";
-import { OUTPUT } from "./support/paths.ts";
+import { testIdentifier } from "./support/build.ts";
+import { DESKTOP, OUTPUT } from "./support/paths.ts";
 import { Run, type SessionScript } from "./support/run.ts";
 
 const SESSIONS: Record<string, SessionScript> = {
@@ -1714,5 +1716,217 @@ describe("the session workspace's worker settings", () => {
     const slow = await run.driver.waitFor<string>(modelNote, s => s.includes("未能取得模型列表"));
     expect(slow).toBe("未能取得模型列表：模型网关 3 秒内没有应答。");
     expect(asked.at(-1)).toBe("GET /slow/v1/models?limit=1000 Bearer fixture-token");
+  });
+});
+
+// session-workspace::REQ-005: a part of the window that throws while it is drawn is replaced by its failure box alone,
+// and the window's errors are written to the front-end error log. The test build's switch (src/throwSwitch.ts) makes a
+// part throw at each draw, and the window's code throw from a timer and reject a promise.
+//
+// Gaps:
+// - An error thrown in an event handler of the window's own code is not driven: the switch throws only from a timer
+//   and a promise, which reach the window's listeners as such an error does.
+// - The startup check cannot be held while a case looks: the parts are made to throw before the page loads, so that
+//   their first draw, which is always during the check, throws.
+describe("a part of the window that fails", () => {
+  let run: Run;
+  let log: string;
+
+  const BOXES =
+    "return [...document.querySelectorAll('.swdesk-fault')].map((box) => ({ where: box.closest('nav.swdesk-rail') ? 'rail' : box.closest('nav.swdesk-nav') ? 'roster' : box.closest('main') ? 'main' : 'elsewhere', title: box.querySelector('strong')?.textContent ?? null, line: box.querySelector('code')?.textContent ?? null, buttons: [...box.querySelectorAll('button')].map((button) => button.textContent) }))";
+  /** What each part shows besides failure boxes. */
+  const DRAWN =
+    "return { rail: document.querySelectorAll('nav.swdesk-rail button.swdesk-railbtn').length, rows: document.querySelectorAll('nav.swdesk-nav button.swdesk-row').length, session: document.querySelector('main .swdesk-head h2')?.textContent ?? null, card: !!document.querySelector('main section[aria-label=\"新建主会话\"]:not([hidden] *)'), board: !!document.querySelector('main [class^=\"swboard\"]'), settings: document.querySelector('main section[aria-label=\"工作者设置\"] .swdesk-cardtitle')?.textContent ?? null, selected: document.querySelector('button.swdesk-row[aria-pressed=\"true\"]')?.getAttribute('aria-label') ?? null }";
+  type Box = { where: string; title: string | null; line: string | null; buttons: string[] };
+  type Drawn = { rail: number; rows: number; session: string | null; card: boolean; board: boolean; settings: string | null; selected: string | null };
+  const SETTINGS_BUTTON = 'nav[aria-label="主导航"] button[aria-label="设置"]';
+  const DISPATCHER_ROW = 'button.swdesk-row[aria-label^="atlas / dispatcher · "]';
+  const WORKER_ROW = 'button.swdesk-row[aria-label^="atlas / dispatcher / worker-01 · "]';
+
+  beforeAll(async () => {
+    run = await Run.start({ "atlas.dispatcher": SESSIONS["atlas.dispatcher"]!, "atlas.dispatcher.worker-01": SESSIONS["atlas.dispatcher.worker-01"]! });
+    log = join(run.home, "Library", "Logs", testIdentifier(DESKTOP), "frontend.log");
+    const atlas = run.folder("atlas");
+    await startDispatcher(run, atlas, "dispatcher");
+    await openWorkers(run, atlas, "atlas.dispatcher", [["worker-01", "搜索回归"]]);
+    await run.driver.resize(1200, 780);
+    await run.driver.waitFor<Drawn>(DRAWN, (drawn) => drawn.rows === 2);
+  });
+
+  afterAll(async () => {
+    await run?.finish();
+    // The run's log was in its own home; the owner's own folder of logs never held the test build's.
+    expect(existsSync(join(userInfo().homedir, "Library", "Logs", testIdentifier(DESKTOP)))).toBe(false);
+  });
+
+  const toggle = (call: string, ...args: unknown[]) => run.driver.execute(`window.sessionWorkspaceTestSwitch.${call}`, ...args);
+  const boxes = (count: number) => run.driver.waitFor<Box[]>(BOXES, (shown) => shown.length === count);
+  const drawn = (done: (shown: Drawn) => boolean) => run.driver.waitFor<Drawn>(DRAWN, done);
+  const logText = () => (existsSync(log) ? readFileSync(log, "utf8") : "");
+
+  /** Where each part's box is, and what shows that the part is drawn. */
+  const parts = {
+    rail: { where: "rail", isDrawn: (shown: Drawn) => shown.rail === 5 },
+    roster: { where: "roster", isDrawn: (shown: Drawn) => shown.rows === 2 },
+    session: { where: "main", isDrawn: (shown: Drawn) => shown.session === "dispatcher" },
+    "creation card": { where: "main", isDrawn: (shown: Drawn) => shown.card },
+    "task board": { where: "main", isDrawn: (shown: Drawn) => shown.board },
+    settings: { where: "main", isDrawn: (shown: Drawn) => shown.settings === "工作者设置" },
+  } as const;
+  type PartName = keyof typeof parts;
+
+  /** Chooses the destination of `part`, with the dispatcher selected; the rail and the roster go with its session. */
+  async function goTo(part: PartName): Promise<void> {
+    await run.driver.click(WORKSPACE_BUTTON);
+    await run.driver.click(DISPATCHER_ROW);
+    if (part === "creation card") await run.driver.click("button.swdesk-add");
+    if (part === "task board") await run.driver.click(BOARD_BUTTON);
+    if (part === "settings") await run.driver.click(SETTINGS_BUTTON);
+  }
+
+  /** Shows the destination of `part` as `goTo` does, once the part is drawn. */
+  async function show(part: PartName): Promise<void> {
+    await goTo(part);
+    expect(parts[part].isDrawn(await drawn(parts[part].isDrawn))).toBe(true);
+  }
+
+  /** The one box shown, in `part`, once its line is not `before`. */
+  async function boxOf(part: PartName, before?: string): Promise<Box> {
+    const shown = await run.driver.waitFor<Box[]>(BOXES, (all) => all.length === 1 && all[0]!.line !== before);
+    expect(shown).toHaveLength(1);
+    const box = shown[0]!;
+    expect(box).toMatchObject({ where: parts[part].where, title: "这部分界面出错了。", buttons: ["重试"] });
+    expect(box.line).toMatch(new RegExp(`^Error: The test build made ${part} throw \\(\\d+\\)$`));
+    expect(box.line).not.toBe(before);
+    return box;
+  }
+
+  /** The log's entry for `line` thrown in `place`, once it is written. */
+  async function entryFor(place: string, line: string): Promise<string> {
+    const deadline = Date.now() + 20_000;
+    for (;;) {
+      const entry = logText().split("\n\n").find((each) => each.split("\n").slice(0, 2).join("\n").endsWith(`Z ${place}\n${line}`));
+      if (entry !== undefined || Date.now() > deadline) {
+        expect(entry, `an entry for ${line} in ${place}`).toBeDefined();
+        return entry!;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  }
+
+  // session-workspace::REQ-005 (preamble), session-workspace::REQ-005/AC-01, AC-02 and AC-04.
+  it.each(Object.keys(parts) as PartName[])("replaces the %s alone with its box, logs it, and draws it again on 重试", async (part) => {
+    await show(part);
+    await toggle("throwIn(arguments[0])", part);
+    const box = await boxOf(part);
+    await run.driver.screenshot(join(OUTPUT, `req-005-box-${part.replace(" ", "-")}.png`));
+
+    // The entry names the part, with the error, its stack and the components it was thrown in.
+    const entry = await entryFor(part, box.line!);
+    expect(entry).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z /);
+    const [, , ...rest] = entry.split("\n");
+    const components = rest.indexOf("Components:");
+    expect(components, "the stack's lines before the components").toBeGreaterThan(0);
+    expect(rest.slice(0, components).some((line) => /:\d+:\d+$/.test(line))).toBe(true);
+    expect(rest.slice(components + 1).length).toBeGreaterThan(0);
+
+    // The other parts are drawn and work: a row can be selected, and the rail changes the destination.
+    const others = await run.driver.execute<Drawn>(DRAWN);
+    if (part !== "rail") expect(others.rail).toBe(5);
+    if (part !== "roster") {
+      expect(others.rows).toBe(2);
+      await run.driver.click(WORKER_ROW);
+      expect((await drawn((shown) => shown.selected?.startsWith("atlas / dispatcher / worker-01 · ") ?? false)).selected).toMatch(/^atlas \/ dispatcher \/ worker-01 · /);
+    }
+    if (part === "settings") {
+      await run.driver.click(WORKSPACE_BUTTON);
+      expect((await drawn((shown) => shown.session !== null)).session).toBe("worker-01");
+    } else if (part !== "rail") {
+      await run.driver.click(SETTINGS_BUTTON);
+      expect((await drawn(parts.settings.isDrawn)).settings).toBe("工作者设置");
+    }
+
+    // Back at the part, still made to throw: its box again. 重试 while it still throws shows the box with the new error;
+    // once it no longer throws, 重试 draws the part.
+    if (part !== "rail" && part !== "roster") await goTo(part);
+    const again = await boxOf(part);
+    await run.driver.click(".swdesk-fault button");
+    await boxOf(part, again.line!);
+    await toggle("stopThrowing()");
+    await run.driver.click(".swdesk-fault button");
+    await boxes(0);
+    expect(parts[part].isDrawn(await drawn(parts[part].isDrawn))).toBe(true);
+  });
+
+  // session-workspace::REQ-005 (preamble): the window's state while the startup check runs and the roster is not yet
+  // listed. A part made to throw before the page loads throws at its first draw, which is always during the check.
+  it.each(["roster", "rail"] as const)("contains the %s when it throws while the startup check runs", async (part) => {
+    await toggle("throwIn(arguments[0])", part);
+    await boxOf(part);
+    await run.driver.execute("setTimeout(() => location.reload(), 0)");
+    // The reloaded page: its box again, with the other parts drawn once the check ends.
+    await run.driver.waitFor<boolean>("return document.readyState === 'complete' && !!window.sessionWorkspaceTestSwitch", Boolean);
+    await boxOf(part);
+    const others = await drawn((shown) => (part === "rail" ? shown.rows === 2 : shown.rail === 5));
+    if (part === "rail") expect(others.rows).toBe(2);
+    else expect(others.rail).toBe(5);
+    await run.driver.screenshot(join(OUTPUT, `req-005-box-${part}-at-start.png`));
+    await toggle("stopThrowing()");
+    await run.driver.click(".swdesk-fault button");
+    await boxes(0);
+  });
+
+  // session-workspace::REQ-005/AC-03: settings, which is drawn only while shown, and the creation card, which is kept
+  // drawn while another destination is shown.
+  it("draws a destination that failed anew when the owner returns to it from another", async () => {
+    await show("settings");
+    await toggle("throwIn('settings')");
+    await boxOf("settings");
+    await run.driver.click(WORKSPACE_BUTTON);
+    await boxes(0);
+    await toggle("stopThrowing()");
+    await run.driver.click(SETTINGS_BUTTON);
+    expect((await drawn(parts.settings.isDrawn)).settings).toBe("工作者设置");
+    expect(await run.driver.execute<Box[]>(BOXES)).toEqual([]);
+
+    await show("creation card");
+    await toggle("throwIn('creation card')");
+    await boxOf("creation card");
+    await run.driver.click(SETTINGS_BUTTON);
+    await drawn(parts.settings.isDrawn);
+    await toggle("stopThrowing()");
+    await run.driver.click(WORKSPACE_BUTTON);
+    expect((await drawn(parts["creation card"].isDrawn)).card).toBe(true);
+    expect(await run.driver.execute<Box[]>(BOXES)).toEqual([]);
+  });
+
+  // session-workspace::REQ-005/AC-04: errors no part catches are only logged.
+  it("logs an error thrown from a timer and a promise rejected with no handler, naming the window, and changes nothing in it", async () => {
+    await show("settings");
+    const before = await run.driver.execute<Drawn>(DRAWN);
+    await toggle("throwFromTimer(arguments[0])", "The test build threw from a timer");
+    await toggle("rejectPromise(arguments[0])", "The test build rejected a promise");
+    for (const line of ["Error: The test build threw from a timer", "Error: The test build rejected a promise"]) {
+      const entry = await entryFor("window", line);
+      expect(entry).not.toContain("Components:");
+    }
+    expect(await run.driver.execute<Drawn>(DRAWN)).toEqual(before);
+    expect(await run.driver.execute<Box[]>(BOXES)).toEqual([]);
+  });
+
+  // session-workspace::REQ-005/AC-05: a log that cannot be written changes nothing in the window.
+  it("shows a part's box as usual, and nothing else, when the log's folder cannot be made", async () => {
+    const folder = dirname(log);
+    rmSync(folder, { recursive: true, force: true });
+    writeFileSync(folder, "a file where the log's folder would be");
+    await show("settings");
+    await toggle("throwIn('settings')");
+    await boxOf("settings");
+    expect(await run.driver.execute<number>("return document.querySelectorAll('[role=alert]').length")).toBe(1);
+    await run.driver.screenshot(join(OUTPUT, "req-005-box-log-unwritable.png"));
+    await toggle("stopThrowing()");
+    await run.driver.click(".swdesk-fault button");
+    await boxes(0);
+    expect(readFileSync(folder, "utf8")).toBe("a file where the log's folder would be");
   });
 });

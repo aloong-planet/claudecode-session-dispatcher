@@ -217,6 +217,17 @@
 .swdesk-toolfix { grid-column: 2 / -1; display: flex; align-items: center; gap: 8px; min-width: 0; }
 .swdesk-toolfix code { flex: 1; min-width: 0; padding: 4px 8px; border-radius: 6px; background: var(--term); color: var(--output); font: 12px/1.6 var(--mono); overflow-x: auto; white-space: nowrap; }
 
+/* ---------- A part that failed (session-workspace::REQ-005) ---------- */
+/* The box fills the part it replaces. Its summary stays on one line, cut with …, and is selectable, so that selecting
+   and copying it takes the whole line. */
+.swdesk-fault { flex: 1; align-self: stretch; min-width: 0; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; margin: 8px; padding: 20px 14px; border: 1px dashed var(--dash); border-radius: 12px; background: var(--side); color: var(--muted); text-align: center; font-size: 12.5px; }
+.swdesk-content .swdesk-fault { margin: 0; }
+.swdesk-fault strong { color: var(--ink); font-size: 13px; }
+.swdesk-faultline { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/1.6 var(--mono); -webkit-user-select: text; user-select: text; }
+/* The rail is too narrow for a box: while its box shows, it takes the width the box needs. */
+.swdesk-app:has(> .swdesk-rail > .swdesk-fault) { grid-template-columns: 180px 272px minmax(0, 1fr); }
+.swdesk-rail > .swdesk-fault { padding: 14px 8px; }
+
 /* ---------- Narrow windows (session-workspace::US-002/AC-02) ---------- */
 @media (max-width: 760px) {
   .swdesk-app { grid-template-columns: 44px minmax(150px, 34%) minmax(0, 1fr); }
@@ -237,6 +248,7 @@
   .swdesk-screen { padding: 10px 10px 6px; }
   .swdesk-create { padding: 12px 8px; }
   .swdesk-card { padding: 16px; }
+  .swdesk-app:has(> .swdesk-rail > .swdesk-fault) { grid-template-columns: 120px minmax(150px, 34%) minmax(0, 1fr); }
 }
 @media (max-width: 480px) {
   /* The tools that list a known project (session-workspace::US-001/AC-09) are left out. */

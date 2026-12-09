@@ -2,7 +2,13 @@ import { ThemeProvider } from "@aloong-planet/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
+import { logUncaughtErrors } from "./fault.tsx";
+import { installThrowSwitch } from "./throwSwitch.ts";
 import "./styles.css";
+
+// Before the first draw, so that an error it throws is logged (session-workspace::REQ-005/AC-04).
+logUncaughtErrors();
+if (import.meta.env.MODE === "e2e") installThrowSwitch();
 
 const root = document.getElementById("root");
 if (!root) throw new Error("the page has no #root element");

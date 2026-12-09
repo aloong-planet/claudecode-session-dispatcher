@@ -276,3 +276,18 @@ export async function saveWorkerSettings(values: WorkerSettings): Promise<string
   const saved = await invoke<{ renamedTo: string | null }>("save_worker_settings", { values });
   return saved.renamedTo;
 }
+
+/** An error of the window's code, as the front-end error log takes it (session-workspace::REQ-005/AC-04). */
+export interface FrontendError {
+  /** The part it was thrown in, or `window` for an error no part caught. */
+  place: string;
+  name: string;
+  message: string;
+  stack: string;
+  /** The components it was thrown in, for an error a part caught. */
+  components: string | null;
+}
+
+export function logFrontendError(error: FrontendError): Promise<void> {
+  return invoke("log_frontend_error", { error });
+}
