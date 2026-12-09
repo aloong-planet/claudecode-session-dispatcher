@@ -97,6 +97,16 @@ As the owner, I see the task board of a dispatcher the app started ([task-board]
 
 The interface text is Simplified Chinese. The controls this spec names in English read 启动 (**Start**), 取消 (**Cancel**), 重新检测 (**Recheck**), 保存 (**Save**) and 恢复所有项目 (**Restore all projects**). The roster and the creation card call a dispatcher 主会话.
 
+### session-workspace::REQ-005 A part of the window that fails
+
+The window's parts are the rail, the roster and, in the terminal area, each destination: the selected session (its detail header with its terminal or offline view), the creation card, the task board and settings. Everything the window draws is drawn within one of these parts.
+
+- session-workspace::REQ-005/AC-01: When a part throws an error while it is drawn, that part alone is replaced by its failure box; the other parts are drawn and work as before, and, unless the rail is the part that failed, its buttons still change the destination.
+- session-workspace::REQ-005/AC-02: A failure box shows 这部分界面出错了。, under it one line with the error's name and message, which can be selected and copied, and the button 重试. 重试 draws the part anew; a part that throws again shows the box again, with that error.
+- session-workspace::REQ-005/AC-03: A destination that failed is drawn anew when the owner chooses another destination and then returns to it.
+- session-workspace::REQ-005/AC-04: Each error a part throws while it is drawn, and each error the window's code throws that no part catches, in an event handler, a timer or other asynchronous code, is written to the front-end error log ("The front-end error log"). An error no part catches is only written to the log.
+- session-workspace::REQ-005/AC-05: When the log cannot be written, the app runs on and the failure box is shown as session-workspace::REQ-005/AC-02 states, with nothing else shown.
+
 ## Constraints
 
 ### session-workspace::CON-001 Desktop stack
@@ -140,6 +150,8 @@ The option values that the owner stored for the installed cc-session-pool plugin
 | The owner starts the app while it is running | The running app's window comes to the front; the second start exits and changes nothing |
 | The app cannot listen on the board socket: another app answers there, or the socket cannot be created | The app runs without board messages and says nothing of it in the window; it reads a board when it starts to show it (session-workspace::US-005/AC-07) |
 | The app is closed while Restore all runs | Restore all stops: the sessions it has brought back keep running, the others stay offline, and opening the app judges the notice anew (session-workspace::US-003/AC-10) |
+| A part of the window throws an error while it is drawn | session-workspace::REQ-005 |
+| An error is thrown again on every frame or every refresh | Each throw is written to the log; "The front-end error log" bounds its size |
 | A group's session sends a cross-session message to a session that has ended, and a live session of another group now answers to that name, which only dotted project, dispatcher or slot names make possible | The message reaches that session; session-workspace::REQ-002/AC-05 keeps two live sessions from sharing a name, not a later session from taking an ended one's name |
 
 ## Implementation Decisions
@@ -166,6 +178,7 @@ The option values that the owner stored for the installed cc-session-pool plugin
 - **Judging and restoring workers.** The reason of an offline worker (session-workspace::US-003/AC-09) and the restore of its slot come from the pool's `restore` of its group, which the app has the plugin it ships perform (ADR-0009); a restored dispatcher starts as the app starts one, resuming its conversation.
 - **The task board's colours.** Tier labels: 核心档 text `#a2361a` on `#ffe5dc`, 标准档 text `#0f5a8a` on `#dcefff`, 轻档 text `#2f6a3d` on `#e2f0e4`. The completion bar's fill runs from `#4fb07c` at its start to the app's green at its end.
 - **The board socket.** The app listens for board messages ([task-board](task-board.md), "Board messages") on the Unix domain socket `claude-session-pool-board.sock` in the user's own temporary folder (`$TMPDIR`), and gives its path to the sessions it starts. At start it first connects to a socket file it finds at that path: one that answers is another app's and stays as it is; one that does not is removed and replaced. Messages are queued by board as [ADR-0014](../adr/0014-the-app-learns-of-board-changes-through-a-queue-of-its-own.md) specifies.
+- **The front-end error log.** The app writes the errors of session-workspace::REQ-005/AC-04 to `~/Library/Logs/io.github.aloong-planet.session-dispatcher/frontend.log`, as UTF-8 text, making the folder when it is missing. Each entry is appended and holds the time in UTC as `YYYY-MM-DDTHH:MM:SS.sssZ`; where the error was thrown, the part (`rail`, `roster`, `session`, `creation card`, `task board`, `settings`) or `window` for an error no part catches; the error's name and message; its stack; and, for a part, the components it was thrown in. When an entry would take the file past 1 MiB (1,048,576 bytes), the file is first renamed to `frontend.log.1`, replacing the file of that name, and a new `frontend.log` is started.
 - **Known projects.** Claude Code's configuration is `~/.claude.json`, a JSON object whose `projects` has one key for each project, the folder's absolute path, which may hold spaces and non-ASCII characters. Codex's is `~/.codex/config.toml`, whose tables `[projects."<path>"]` do the same; only the path is read. Claude Code's `~/.claude/history.jsonl` holds one JSON object per line, with `project`, a folder, and `timestamp`, in milliseconds since the epoch. The app takes nothing from these files but those paths and times, and writes no content of them to its log. Observed with Claude Code 2.1.327 and Codex CLI 0.170.0; neither tool documents these files.
 - **Plugin options.** Claude Code gives a plugin loaded with `--plugin-dir` the options stored under `cc-session-pool@inline` in `pluginConfigs`, not those of the installed plugin's entry `cc-session-pool@cc-session-pool` (measured, Claude Code 2.1.327). For session-workspace::CON-004 an app-managed session starts with `--settings` holding the options of the installed plugin's entry in the owner's user settings under `cc-session-pool@inline`, when that entry holds any.
 
@@ -178,4 +191,5 @@ The option values that the owner stored for the installed cc-session-pool plugin
 - Changing Claude Code's or Codex's configuration, or taking a project out of the list of known projects: the app only reads those files.
 - Reading the locations that `CLAUDE_CONFIG_DIR` and `CODEX_HOME` name: only the default files are read, and an owner who moved them still has the folder picker.
 - Ordering a project that only Codex lists by when it was last used: Codex's usage records are not read, as its session store is too large to read each time the card opens.
+- Writing the Rust backend's own messages to the front-end error log: the log holds the errors of the window's code only.
 - Grouping under session-workspace::REQ-001/AC-01 the linked worktrees of a repository whose Git directory is kept apart from its checkouts (`git init --separate-git-dir`, `git clone --separate-git-dir`): Git records no main checkout for such a repository, so a dispatcher started in one of those worktrees joins a project named after the folder that holds the Git directory.
