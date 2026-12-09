@@ -15,7 +15,7 @@ One Claude Code plugin carries the server, two command hooks and the mod. The ow
 ### claude-session-pool-plugin::REQ-001 The plugin's hooks record that they run in a session
 
 - claude-session-pool-plugin::REQ-001/AC-01: On `SessionStart`, for every way a session starts, a hook of the plugin writes the hook record of its session and deletes every hook record whose process no longer runs. It writes nothing to its standard output stream, which Claude Code would add to the conversation.
-- claude-session-pool-plugin::REQ-001/AC-02: The server takes the plugin's hooks to run in a session only when the hook record named after the session's process exists and its `sessionId` is the session's present session ID. Because the `SessionStart` hook runs again after `/clear`, the record follows the conversation.
+- claude-session-pool-plugin::REQ-001/AC-02: The server takes the plugin's hooks to run in a session only when the hook record named after the session's process exists and its `sessionId` is the session's present session ID.
 - claude-session-pool-plugin::REQ-001/AC-03: Given an event other than `SessionStart` and `PostCompact`, or input without a session ID, a hook of the plugin writes one line that begins with the plugin's name to its standard error stream and exits with code 1. That wakes no session and changes no file.
 
 ### claude-session-pool-plugin::REQ-002 The mod asks Claude Code again (direct acceptance)
@@ -48,7 +48,7 @@ Each condition that a feature reports is reported once, for as long as it lasts.
 
 ### claude-session-pool-plugin::REQ-008 Every interactive session records its activity
 
-- claude-session-pool-plugin::REQ-008/AC-01: In every interactive session in which the mod runs, the mod writes the session's activity record ("State files") when Claude Code loads it and at every look, for the session's present session ID.
+- claude-session-pool-plugin::REQ-008/AC-01: In every interactive session in which the mod runs, the mod writes the session's activity record ("State files") for the session's present session ID when Claude Code loads it, at every look, and, without waiting for the next look, each time a turn of the main conversation starts or ends and each time a tool call of the main conversation starts or returns.
 - claude-session-pool-plugin::REQ-008/AC-02: The record states whether a turn of the main conversation is running; when the last turn of the conversation with that session ID ended, of the turns the mod has been told of since Claude Code loaded it, never taking the time from a standing record, at load or when the session goes to another conversation; whether a turn has started in that conversation; which tool call of the main conversation has been running longest and since when; and when the mod last found progress in the session (claude-session-pool-plugin::REQ-007/AC-02), which is the time Claude Code loaded the mod until the mod finds progress.
 - claude-session-pool-plugin::REQ-008/AC-03: A record that says a turn has started in the conversation goes on saying so for that session ID: the first time the mod writes the record of a session ID after Claude Code has loaded the mod, at load or when the session goes to another conversation, as by `/resume`, it takes this from the record that stands for that session ID.
 - claude-session-pool-plugin::REQ-008/AC-04: When it runs, the plugin's `SessionStart` hook also deletes every activity record that was written more than 24 hours before, judged by the time its file was last modified.

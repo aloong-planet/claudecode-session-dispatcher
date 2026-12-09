@@ -23,8 +23,8 @@
 // In an interactive session it also looks at the session's subagents once a minute, without a model request, and
 // starts a turn with a report when one of them makes no progress for 11 minutes (subagent-watch.ts).
 //
-// In an interactive session it also keeps the session's activity record, which it writes when Claude Code loads it and
-// at every look (activity.ts).
+// In an interactive session it also keeps the session's activity record, which it writes when Claude Code loads it, at
+// every look, and when a turn or a tool call of the main conversation starts or ends (activity.ts).
 //
 // In a dispatcher session it also has Claude Code send the definitions of the pool's tools among a model request's
 // top-level tools, so that the model can call them at once, also in a conversation that began without them; the server
@@ -322,7 +322,7 @@ async function look($: Engine, state: State): Promise<void> {
   const acting = actingNow(state.monitor);
   const pool = lookAtPool($, state.pool);
   const { due, progressed } = await lookAtSubagents($, state.watch);
-  await lookAtActivity($, state.activity, { turnRunning: state.isTurnRunning, subagentProgressed: progressed });
+  await lookAtActivity($, state.activity, { subagentProgressed: progressed });
   const sight = await pool;
   const candidates = await judgePool($, state.monitor, sight, acting);
   // Session listing and transcript reads can both wait. Take the notice snapshot after them.
@@ -364,7 +364,7 @@ async function loaded($: Engine, state: State): Promise<void> {
 /** When Claude Code loads the mod in an interactive session: the activity record (claude-session-pool-plugin::REQ-008/AC-01). */
 async function startActivity($: Engine, state: State): Promise<void> {
   await loadActivity($, state.activity);
-  await writeActivity($, state.activity, state.isTurnRunning);
+  await writeActivity($, state.activity);
 }
 
 /**

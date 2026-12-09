@@ -40,6 +40,13 @@ type Slot = {
   waiting: { sessionId: string; what: string | undefined; looks: number; reported: boolean } | undefined;
   /** The time of the last look that judged the slot and found it `waiting`, and the session ID it found (US-001/AC-06). */
   waited: { sessionId: string; at: number } | undefined;
+  /** What the last look that judged the slot found: its state, or the status and the session ID of its live session. */
+  judged: { state: string | undefined; sessionId: string | undefined } | undefined;
+  /**
+   * The time of the last look that found the slot `busy`, with a record that says no turn is running, after a look that
+   * found it `idle` under the session ID the record names, and that session ID (US-001/AC-06).
+   */
+  woke: { sessionId: string; at: number } | undefined;
   /** The looks in a row that found the slot unrecorded under one session ID (US-001/AC-08). */
   unrecorded: { sessionId: string | undefined; looks: number; reported: boolean } | undefined;
   /** The stall and the stop that were dealt with: reported, or for a stop, found told (US-001/AC-06, AC-07, AC-09). */
@@ -108,7 +115,7 @@ export const newMonitor = (): Monitor => ({
   transcript: undefined,
 });
 
-const newSlot = (): Slot => ({ livened: 0, live: false, goneReported: 0, ambiguousReported: undefined, waiting: undefined, waited: undefined, unrecorded: undefined, stall: undefined, stop: undefined });
+const newSlot = (): Slot => ({ livened: 0, live: false, goneReported: 0, ambiguousReported: undefined, waiting: undefined, waited: undefined, judged: undefined, woke: undefined, unrecorded: undefined, stall: undefined, stop: undefined });
 
 /**
  * The slot `name`, which a pool tool's call acted on: it counts as not seen live, so that it is not reported `gone` before
@@ -217,7 +224,9 @@ function firstLookLine(monitor: Monitor, slots: readonly SlotSight[], leftOut: (
 async function slotLines(slot: Slot, seen: SlotSight, at: number, loadedAt: number, transcript: () => Promise<Received | undefined>): Promise<Line[]> {
   const { name } = seen.slot;
   const { resolved, record } = seen;
+  const before = slot.judged;
   if (resolved.state !== "live") {
+    slot.judged = { state: resolved.state, sessionId: undefined };
     slot.live = false;
     slot.waiting = undefined;
     slot.unrecorded = undefined;
@@ -239,6 +248,7 @@ async function slotLines(slot: Slot, seen: SlotSight, at: number, loadedAt: numb
   const { session } = resolved;
   // A session ID not in form names no session: no record counts for it, and a `waiting` run needs one session ID.
   const sessionId = session.sessionId !== undefined && SESSION_ID_FORM.test(session.sessionId) ? session.sessionId : undefined;
+  slot.judged = { state: session.status, sessionId };
   const lines: Line[] = [];
   if (session.status === "waiting" && sessionId !== undefined) {
     const { waitingFor } = session;
@@ -261,9 +271,12 @@ async function slotLines(slot: Slot, seen: SlotSight, at: number, loadedAt: numb
   }
   slot.unrecorded = undefined;
   if (session.status === "busy") {
-    // US-001/AC-06: the last look that found the session `waiting` counts as progress, which the record does not show.
-    const { waited } = slot;
-    const progressAt = Math.max(Date.parse(record.progressAt), waited?.sessionId === record.sessionId ? waited.at : Number.NEGATIVE_INFINITY);
+    // US-001/AC-06: the last look that found the session `waiting` counts as progress, which the record does not show; so
+    // does the last look that found it `busy` right after it was `idle` while the record still says no turn is running,
+    // as a record not yet written since the turn started does.
+    if (!record.turnRunning && before?.state === "idle" && before.sessionId === record.sessionId) slot.woke = { sessionId: record.sessionId, at };
+    const since = (look: { sessionId: string; at: number } | undefined) => (look?.sessionId === record.sessionId ? look.at : Number.NEGATIVE_INFINITY);
+    const progressAt = Math.max(Date.parse(record.progressAt), since(slot.waited), since(slot.woke));
     const stall = `${record.sessionId} ${progressAt}`;
     if (at - progressAt >= STALLED_MS && slot.stall !== stall) {
       const { toolCall } = record;

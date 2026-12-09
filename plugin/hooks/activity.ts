@@ -1,6 +1,8 @@
 // The activity record of the plugin's mod (docs/specs/claude-session-pool-plugin.md, claude-session-pool-plugin::REQ-008):
 // what the mod keeps of its session's activity between the moments it writes it, and the record it writes, the file
-// `~/.claude-session-pool/activity/<sessionId>.json`, when Claude Code loads it and at every look.
+// `~/.claude-session-pool/activity/<sessionId>.json`, when Claude Code loads it, at every look, and at once when a turn or a
+// tool call of the main conversation starts or ends. The writes are made one after another, each with what the mod keeps
+// at that moment, so the last one stands for the last change.
 //
 // Like the module, this file imports nothing, and it passes Claude Code's interface for mods only to functions declared
 // at its top. The type below states the part of that interface it uses, as measured on Claude Code 2.1.327: `$.fs.write`
@@ -19,6 +21,8 @@ type Call = { tool: string; startedAt: number | undefined };
 
 /** What the mod keeps of the session's activity, in the memory of the session's process: a reload of the mod starts it anew. */
 export type Activity = {
+  /** Whether a turn of the main conversation is running. */
+  turnRunning: boolean;
   /** When the mod last found progress in the session; the time it was loaded until it finds some. */
   progressAt: number;
   /** The session IDs of the conversations in which a turn of the main conversation has started, as far as the mod knows. */
@@ -31,13 +35,24 @@ export type Activity = {
   calls: Set<Call>;
   /** The token count of the session's context that the last look found; undefined where it found none. */
   tokens: number | undefined;
+  /** The write of the record that was asked for last; the next waits for it. */
+  writing: Promise<void>;
 };
 
 const DIRECTORY = ".claude-session-pool/activity";
 const SESSION_ID = /^[A-Za-z0-9-]+$/;
 const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
 
-export const newActivity = (): Activity => ({ progressAt: 0, worked: new Set(), lastTurnEnded: new Map(), read: new Set(), calls: new Set(), tokens: undefined });
+export const newActivity = (): Activity => ({
+  turnRunning: false,
+  progressAt: 0,
+  worked: new Set(),
+  lastTurnEnded: new Map(),
+  read: new Set(),
+  calls: new Set(),
+  tokens: undefined,
+  writing: Promise.resolve(),
+});
 
 /** The path of the record of `sessionId`, where the session ID can name a file and the home directory is known. */
 async function recordPath($: ActivityEngine, sessionId: string): Promise<string | undefined> {
@@ -113,16 +128,19 @@ export async function progressed($: ActivityEngine, activity: Activity): Promise
 
 /** A turn of the main conversation started: progress, and a turn has started in the conversation it runs in. */
 export async function turnStarted($: ActivityEngine, activity: Activity): Promise<void> {
+  activity.turnRunning = true;
   await progressed($, activity);
   try {
     activity.worked.add(await $.session.id());
   } catch {
     // Without the session ID the mod cannot tell which conversation the turn is of.
   }
+  await writeActivity($, activity);
 }
 
 /** A turn of the main conversation ended: progress, and the end of the last turn of its conversation. */
 export async function turnEnded($: ActivityEngine, activity: Activity): Promise<void> {
+  activity.turnRunning = false;
   try {
     const at = await $.clock.now();
     activity.progressAt = Math.max(activity.progressAt, at);
@@ -130,6 +148,7 @@ export async function turnEnded($: ActivityEngine, activity: Activity): Promise<
   } catch {
     // Without the time or the session ID the end is not recorded.
   }
+  await writeActivity($, activity);
 }
 
 /** A tool call of the main conversation started: progress, and the call runs from now until `callReturned`. */
@@ -143,13 +162,14 @@ export function callStarted($: ActivityEngine, activity: Activity, tool: string)
     } catch {
       // Without the time the call is not recorded as running.
     }
+    await writeActivity($, activity);
   })();
   return call;
 }
 
 export function callReturned($: ActivityEngine, activity: Activity, call: Call): void {
   activity.calls.delete(call);
-  void progressed($, activity);
+  void progressed($, activity).then(() => writeActivity($, activity));
 }
 
 /**
@@ -157,7 +177,7 @@ export function callReturned($: ActivityEngine, activity: Activity, call: Call):
  * context that differs from the one the look before found, and writes the record. A look that finds no token count, as
  * before the session's first model response, compares none, nor does the look after it.
  */
-export async function lookAtActivity($: ActivityEngine, activity: Activity, { turnRunning, subagentProgressed }: { turnRunning: boolean; subagentProgressed: boolean }): Promise<void> {
+export async function lookAtActivity($: ActivityEngine, activity: Activity, { subagentProgressed }: { subagentProgressed: boolean }): Promise<void> {
   let tokens: number | undefined;
   try {
     tokens = (await $.session.usage()).context.tokens;
@@ -167,11 +187,19 @@ export async function lookAtActivity($: ActivityEngine, activity: Activity, { tu
   const tokensChanged = tokens !== undefined && activity.tokens !== undefined && tokens !== activity.tokens;
   activity.tokens = tokens;
   if (subagentProgressed || tokensChanged) await progressed($, activity);
-  await writeActivity($, activity, turnRunning);
+  await writeActivity($, activity);
 }
 
-/** Writes the record for the session's present session ID (claude-session-pool-plugin::REQ-008/AC-01), in place. */
-export async function writeActivity($: ActivityEngine, activity: Activity, turnRunning: boolean): Promise<void> {
+/**
+ * Writes the record for the session's present session ID (claude-session-pool-plugin::REQ-008/AC-01), in place, once the
+ * write asked for before has been made.
+ */
+export function writeActivity($: ActivityEngine, activity: Activity): Promise<void> {
+  activity.writing = activity.writing.then(() => write($, activity));
+  return activity.writing;
+}
+
+async function write($: ActivityEngine, activity: Activity): Promise<void> {
   try {
     const sessionId = await $.session.id();
     const path = await recordPath($, sessionId);
@@ -185,7 +213,7 @@ export async function writeActivity($: ActivityEngine, activity: Activity, turnR
       version: 1,
       sessionId,
       writtenAt: iso(writtenAt),
-      turnRunning,
+      turnRunning: activity.turnRunning,
       worked: activity.worked.has(sessionId),
       progressAt: iso(activity.progressAt),
       ...(ended === undefined ? {} : { lastTurnEndedAt: iso(ended) }),
@@ -193,7 +221,7 @@ export async function writeActivity($: ActivityEngine, activity: Activity, turnR
     };
     await $.fs.write(path, `${JSON.stringify(record)}\n`);
   } catch {
-    // The record is written again at the next look.
+    // The record is written again at the next change or look.
   }
 }
 
