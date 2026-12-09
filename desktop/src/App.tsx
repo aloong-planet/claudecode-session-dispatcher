@@ -39,6 +39,7 @@ import {
   type WorkerSettings,
 } from "./backend.ts";
 import { checkName, prefilledName } from "./dispatcherName.ts";
+import { Part, shared, testThrow, useTestThrow } from "./fault.tsx";
 import { TaskBoard } from "./TaskBoard.tsx";
 import { BoardIcon, CheckIcon, CloseIcon, FolderIcon, PlusIcon, SearchIcon, SettingsIcon, WorkspaceIcon } from "./icons.tsx";
 import { matching, moved, sourceLabels } from "./knownProjects.ts";
@@ -52,7 +53,7 @@ import {
   progressText,
   resultText,
 } from "./offline.ts";
-import { ancestorsOf, rosterProjects, sessionKey, shownState, stateLabels, workspaceCounts } from "./roster.ts";
+import { ancestorsOf, dispatcherKeyOf, rosterProjects, selectionOf, shownState, stateLabels, workspaceCounts } from "./roster.ts";
 import { TerminalView } from "./TerminalView.tsx";
 import {
   defaultWorkerSettings,
@@ -66,7 +67,21 @@ import {
 /** How often the window asks for the workspace's sessions and their states. */
 const REFRESH_MS = 2000;
 
+/** The tools Restore all needs that are missing (session-workspace::US-001/AC-08), as the creation card names them. */
+function missingForRestore(tools: readonly ToolState[]): string[] {
+  return tools.filter((tool) => (tool.tool === "claude" || tool.tool === "node") && !tool.found).map((tool) => toolNames[tool.tool]);
+}
+
+/** How many offline sessions Restore all would bring back once the tools it needs are found (session-workspace::US-003/AC-10). */
+function restorableCount(snapshot: Snapshot | undefined, tools: readonly ToolState[] | undefined): number {
+  if (!snapshot || !tools || missingForRestore(tools).length > 0) return 0;
+  return snapshot.sessions.filter((session) => session.offline?.code === "restorable").length;
+}
+
+// What the window draws, and what it computes for one part, is drawn and computed within that part; the rest is
+// contained by the window's own box (session-workspace::REQ-005).
 export function App() {
+  useTestThrow("window");
   // Undefined until the first check of the tools answers (session-workspace::US-001/AC-02).
   const [tools, setTools] = useState<ToolState[]>();
   // Undefined until the first snapshot arrives, so that a workspace with sessions never flashes the creation card.
@@ -98,12 +113,6 @@ export function App() {
   // have no state (session-workspace::US-001/AC-08).
   const listable = tools?.some((tool) => tool.tool === "tmux" && tool.found) ?? false;
   const statesKnown = tools?.some((tool) => tool.tool === "claude" && tool.found) ?? false;
-  // The tools Restore all needs that are missing (session-workspace::US-001/AC-08), as the creation card names them.
-  const missingForRestore = (tools ?? [])
-    .filter((tool) => (tool.tool === "claude" || tool.tool === "node") && !tool.found)
-    .map((tool) => toolNames[tool.tool]);
-  const restoreReady = tools !== undefined && missingForRestore.length === 0;
-
   const refresh = useCallback(
     () =>
       workspaceSnapshot().then(setSnapshot, (error: unknown) =>
@@ -139,23 +148,23 @@ export function App() {
 
   // At every refresh: the notice arises once an offline session is one Restore all would bring back, and ends once none
   // is (session-workspace::US-003/AC-10).
-  const restorable = snapshot && restoreReady ? snapshot.sessions.filter((session) => session.offline?.code === "restorable").length : 0;
   useEffect(() => {
     if (!snapshot) return;
+    const restorable = restorableCount(snapshot, tools);
     const first = !seenSnapshot.current;
     seenSnapshot.current = true;
     setNotice((was) => {
       if (restorable === 0) return null;
       return was ?? { aroseWithoutServer: first && snapshot.serverAbsentAtOpen, dismissed: false };
     });
-  }, [snapshot, restorable]);
+  }, [snapshot, tools]);
 
   async function restoreEverything() {
     // Choosing Restore all ends the notice, and with it the labels of the one before (session-workspace::US-003/AC-07).
     setNotice(null);
     setOutcome(null);
     setResultShown(false);
-    setProgress({ done: 0, total: restorable });
+    setProgress({ done: 0, total: restorableCount(snapshot, tools) });
     try {
       const result = await restoreAll();
       setOutcome(result);
@@ -174,7 +183,13 @@ export function App() {
     if (destination === "workspace" && tools && (!listable || snapshot?.sessions.length === 0)) setCreating(true);
     setDestination(next);
   }
-  const settings = <SettingsCard onLeave={() => setDestination("workspace")} />;
+  // Each destination is a part of its own (session-workspace::REQ-005), keyed so that leaving it and returning draws it
+  // anew (session-workspace::REQ-005/AC-03).
+  const settings = (
+    <Part key="settings" name="settings">
+      {() => <SettingsCard onLeave={() => setDestination("workspace")} />}
+    </Part>
+  );
   const rail = {
     destination,
     onBoard: () => visit("board"),
@@ -182,7 +197,7 @@ export function App() {
     onSettings: () => visit("settings"),
   };
 
-  if (!tools || (listable && !snapshot)) return <Shell {...rail} roster={null} detail={settingsOpen ? settings : null} />;
+  if (!tools || (listable && !snapshot)) return <Shell {...rail} roster={() => null} detail={settingsOpen ? settings : null} />;
   const sessions = (listable && snapshot?.sessions) || [];
   const stateOf = (session: Session) => (statesKnown ? shownState(session.state) : null);
   // An offline session's label and reason (session-workspace::US-002/AC-02, session-workspace::US-003/AC-09); after a
@@ -190,203 +205,229 @@ export function App() {
   const offlineOf = (session: Session) => {
     if (!session.offline) return null;
     const left = outcome?.left.find((each) => each.id === session.id);
+    const missing = missingForRestore(tools);
     const reason =
-      missingForRestore.length > 0
-        ? missingToolsReason(missingForRestore)
+      missing.length > 0
+        ? missingToolsReason(missing)
         : left?.failure
           ? failureText(left.failure)
           : offlineReason(session.offline);
     return { label: left ? offlineLabels[left.label] : offlineLabels.offline, reason };
   };
 
-  const projects = rosterProjects(sessions);
-  // The selected session; the one shown before, when its id has changed as it went offline or came back
-  // (session-workspace::US-002/AC-05); or the first in the roster when none is selected or the selected one has gone.
-  const byId = sessions.find((session) => session.id === selected);
-  const followed = byId ? undefined : sessions.find((session) => sessionKey(session, sessions) === shownKey);
-  const active = byId ?? followed ?? projects[0]?.dispatchers[0]?.session ?? null;
-  const activeKey = active ? sessionKey(active, sessions) : undefined;
-  if (activeKey !== shownKey) setShownKey(activeKey);
-  // Selected by its new id, as a tmux server started anew gives its sessions ids an earlier one gave others.
-  if (followed && selected !== null) setSelected(followed.id);
+  // The selection, which the roster, the session, the creation card and the task board need: an error in it is thrown
+  // within each of them, and the rail and settings are drawn (session-workspace::REQ-005).
+  const selection = shared(() => {
+    testThrow?.("selection");
+    return selectionOf(sessions, selected, shownKey);
+  });
+  if (!selection.failed) {
+    const { activeKey, followed } = selection.value;
+    if (activeKey !== shownKey) setShownKey(activeKey);
+    // Selected by its new id, as a tmux server started anew gives its sessions ids an earlier one gave others.
+    if (followed && selected !== null) setSelected(followed.id);
+  }
 
-  const cardOpen = creating || !active;
+  // Without a selection the card is not opened for the owner: the session's part shows the selection's error.
+  const cardOpen = creating || (!selection.failed && !selection.value.active);
   const showCard = destination === "workspace" && cardOpen;
   // Whether the terminal area shows the selected session, which its row then shows as selected.
   const sessionShown = !settingsOpen && !showCard;
-  const counts = workspaceCounts(sessions);
-  const roster = (
-    <>
-      <header className="swdesk-top">
-        <div className="swdesk-brandrow">
-          <h1>会话工作区</h1>
-          <span className="swdesk-meta">本机会话</span>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="swdesk-add"
-            aria-label="新建主会话"
-            title="新建主会话"
-            aria-expanded={showCard}
-            onClick={() => {
-              setCreating(true);
-              setDestination("workspace");
-            }}
-          >
-            <PlusIcon size={14} />
-          </Button>
-        </div>
-        {/* Without tmux nothing is listed, and nothing is counted (session-workspace::US-001/AC-08). */}
-        <span className="swdesk-summary">
-          {listable && (
-            <span data-alert="false">
-              <b>{counts.online}</b> 在线
-            </span>
-          )}
-          {listable && statesKnown && (
-            <span data-alert={String(counts.waiting > 0)}>
-              <b>{counts.waiting}</b> 等待处理
-            </span>
-          )}
-        </span>
-      </header>
-      <div className="swdesk-projects">
-        {!listable ? (
-          <div className="swdesk-emptyroster">
-            <strong>找不到 tmux</strong>
-            <span>无法列出会话。</span>
-          </div>
-        ) : projects.length === 0 ? (
-          <div className="swdesk-emptyroster">
-            <strong>还没有项目</strong>
-            <span>新建的主会话会按项目列在这里。</span>
-          </div>
-        ) : (
-          projects.map((project) => (
-            <details
-              key={project.key}
-              className="swdesk-project"
-              open={!collapsed.has(project.key)}
-              onToggle={(event) => {
-                const open = event.currentTarget.open;
-                setCollapsed((was) => {
-                  if (open !== was.has(project.key)) return was;
-                  const now = new Set(was);
-                  if (open) now.delete(project.key);
-                  else now.add(project.key);
-                  return now;
-                });
+  const roster = () => {
+    const { active } = selection.get();
+    testThrow?.("roster projects");
+    const projects = rosterProjects(sessions);
+    const counts = workspaceCounts(sessions);
+    return (
+      <>
+        <header className="swdesk-top">
+          <div className="swdesk-brandrow">
+            <h1>会话工作区</h1>
+            <span className="swdesk-meta">本机会话</span>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="swdesk-add"
+              aria-label="新建主会话"
+              title="新建主会话"
+              aria-expanded={showCard}
+              onClick={() => {
+                setCreating(true);
+                setDestination("workspace");
               }}
             >
-              <summary>
-                {project.name}
-                <small>{project.dispatchers.length} 个主会话</small>
-              </summary>
-              {project.dispatchers.map(({ session, workers }) => (
-                <div key={session.id} className="swdesk-branch">
-                  <SessionRow
-                    ancestors={ancestorsOf(session, sessions)}
-                    session={session}
-                    state={stateOf(session)}
-                    offline={offlineOf(session)}
-                    selected={sessionShown && session.id === active?.id}
-                    onSelect={() => {
-                      setSelected(session.id);
-                      if (destination !== "board") setCreating(false);
-                      if (settingsOpen) setDestination("workspace");
-                    }}
-                  />
-                  {workers.length > 0 && (
-                    <div className="swdesk-rows swdesk-children">
-                      {workers.map((worker) => (
-                        <SessionRow
-                          key={worker.id}
-                          ancestors={ancestorsOf(worker, sessions)}
-                          session={worker}
-                          state={stateOf(worker)}
-                          offline={offlineOf(worker)}
-                          selected={sessionShown && worker.id === active?.id}
-                          onSelect={() => {
-                            setSelected(worker.id);
-                            if (destination !== "board") setCreating(false);
-                            if (settingsOpen) setDestination("workspace");
-                          }}
-                        />
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </details>
-          ))
-        )}
-      </div>
-    </>
-  );
+              <PlusIcon size={14} />
+            </Button>
+          </div>
+          {/* Without tmux nothing is listed, and nothing is counted (session-workspace::US-001/AC-08). */}
+          <span className="swdesk-summary">
+            {listable && (
+              <span data-alert="false">
+                <b>{counts.online}</b> 在线
+              </span>
+            )}
+            {listable && statesKnown && (
+              <span data-alert={String(counts.waiting > 0)}>
+                <b>{counts.waiting}</b> 等待处理
+              </span>
+            )}
+          </span>
+        </header>
+        <div className="swdesk-projects">
+          {!listable ? (
+            <div className="swdesk-emptyroster">
+              <strong>找不到 tmux</strong>
+              <span>无法列出会话。</span>
+            </div>
+          ) : projects.length === 0 ? (
+            <div className="swdesk-emptyroster">
+              <strong>还没有项目</strong>
+              <span>新建的主会话会按项目列在这里。</span>
+            </div>
+          ) : (
+            projects.map((project) => (
+              <details
+                key={project.key}
+                className="swdesk-project"
+                open={!collapsed.has(project.key)}
+                onToggle={(event) => {
+                  const open = event.currentTarget.open;
+                  setCollapsed((was) => {
+                    if (open !== was.has(project.key)) return was;
+                    const now = new Set(was);
+                    if (open) now.delete(project.key);
+                    else now.add(project.key);
+                    return now;
+                  });
+                }}
+              >
+                <summary>
+                  {project.name}
+                  <small>{project.dispatchers.length} 个主会话</small>
+                </summary>
+                {project.dispatchers.map(({ session, workers }) => (
+                  <div key={session.id} className="swdesk-branch">
+                    <SessionRow
+                      ancestors={ancestorsOf(session, sessions)}
+                      session={session}
+                      state={stateOf(session)}
+                      offline={offlineOf(session)}
+                      selected={sessionShown && session.id === active?.id}
+                      onSelect={() => {
+                        setSelected(session.id);
+                        if (destination !== "board") setCreating(false);
+                        if (settingsOpen) setDestination("workspace");
+                      }}
+                    />
+                    {workers.length > 0 && (
+                      <div className="swdesk-rows swdesk-children">
+                        {workers.map((worker) => (
+                          <SessionRow
+                            key={worker.id}
+                            ancestors={ancestorsOf(worker, sessions)}
+                            session={worker}
+                            state={stateOf(worker)}
+                            offline={offlineOf(worker)}
+                            selected={sessionShown && worker.id === active?.id}
+                            onSelect={() => {
+                              setSelected(worker.id);
+                              if (destination !== "board") setCreating(false);
+                              if (settingsOpen) setDestination("workspace");
+                            }}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </details>
+            ))
+          )}
+        </div>
+      </>
+    );
+  };
 
-  // While a tool is missing the card shows the tools in place of folder and name (session-workspace::US-001/AC-02).
-  const dispatcher = active?.kind === "worker" ? sessions.find((s) => s.id === active.dispatcherId) : active;
   const stateLabelOf = (session: Session) => {
     const state = stateOf(session);
     return offlineOf(session)?.label ?? (state ? stateLabels[state] : null);
   };
-  const boardState = dispatcher && stateOf(dispatcher);
+  // The session's part and the task board are drawn anew when the owner selects a session they do not show yet, known
+  // by what was shown, which stays while the selection fails (session-workspace::REQ-005/AC-07).
   const detail = destination === "board" ? (
-    dispatcher ? <TaskBoard key={JSON.stringify([dispatcher.folder, dispatcher.project, dispatcher.name])} dispatcher={dispatcher}
-      workers={sessions.filter((s) => s.dispatcherId === dispatcher.id)} state={dispatcher.offline ? "offline" : boardState ?? null}
-      stateLabel={stateLabelOf(dispatcher)} workerStateLabel={stateLabelOf} /> : <div className="swboard-message">先选一个主会话</div>
+    <Part key="task board" name="task board" resetKey={dispatcherKeyOf(shownKey)}>
+      {() => {
+        const { active } = selection.get();
+        const dispatcher = active?.kind === "worker" ? sessions.find((s) => s.id === active.dispatcherId) : active;
+        return dispatcher ? <TaskBoard key={JSON.stringify([dispatcher.folder, dispatcher.project, dispatcher.name])} dispatcher={dispatcher}
+          workers={sessions.filter((s) => s.dispatcherId === dispatcher.id)} state={dispatcher.offline ? "offline" : stateOf(dispatcher) ?? null}
+          stateLabel={stateLabelOf(dispatcher)} workerStateLabel={stateLabelOf} /> : <div className="swboard-message">先选一个主会话</div>;
+      }}
+    </Part>
   ) : settingsOpen ? (
     settings
-  ) : cardOpen || !active ? null : (
-    <>
-      <SessionHeader
-        session={active}
-        ancestors={ancestorsOf(active, sessions)}
-        state={stateOf(active)}
-        offline={offlineOf(active)}
-        notice={
-          progress ? (
-            <WorkspaceNotice message={progressText(progress)} restoring onRestore={() => undefined} />
-          ) : resultShown && outcome ? (
-            <WorkspaceNotice message={resultText(outcome)} onDismiss={() => setResultShown(false)} />
-          ) : notice ? (
-            <WorkspaceNotice
-              message={notice.dismissed ? null : noticeText(notice.aroseWithoutServer, restorable)}
-              onRestore={() => void restoreEverything()}
-              onDismiss={() => setNotice({ ...notice, dismissed: true })}
+  ) : cardOpen ? null : (
+    <Part key="session" name="session" resetKey={shownKey}>
+      {() => {
+        const active = selection.get().active!;
+        return (
+          <>
+            <SessionHeader
+              session={active}
+              ancestors={ancestorsOf(active, sessions)}
+              state={stateOf(active)}
+              offline={offlineOf(active)}
+              notice={
+                progress ? (
+                  <WorkspaceNotice message={progressText(progress)} restoring onRestore={() => undefined} />
+                ) : resultShown && outcome ? (
+                  <WorkspaceNotice message={resultText(outcome)} onDismiss={() => setResultShown(false)} />
+                ) : notice ? (
+                  <WorkspaceNotice
+                    message={notice.dismissed ? null : noticeText(notice.aroseWithoutServer, restorableCount(snapshot, tools))}
+                    onRestore={() => void restoreEverything()}
+                    onDismiss={() => setNotice({ ...notice, dismissed: true })}
+                  />
+                ) : null
+              }
             />
-          ) : null
-        }
-      />
-      {active.offline ? (
-        <OfflineView offline={offlineOf(active)!} />
-      ) : (
-        <TerminalView sessionId={active.id} sizeRef={sizeRef} />
-      )}
-    </>
+            {active.offline ? (
+              <OfflineView offline={offlineOf(active)!} />
+            ) : (
+              <TerminalView sessionId={active.id} sizeRef={sizeRef} />
+            )}
+          </>
+        );
+      }}
+    </Part>
   );
 
-  // The card keeps its fields, scroll position and pending start while another destination is visible.
+  // The card keeps its fields, scroll position and pending start while another destination is visible. Being kept, it is
+  // drawn anew each time it is shown or hidden, which a failed card needs to be drawn again on returning to it
+  // (session-workspace::REQ-005/AC-03).
   const draft = cardOpen ? (
     <div hidden={!showCard} style={showCard ? { display: "contents" } : undefined}>
-      {ready ? (
-        <CreateCard
-          sessions={sessions}
-          sizeRef={sizeRef}
-          onCancel={active ? () => setCreating(false) : undefined}
-          onStarted={async (id) => {
-            await refresh();
-            setSelected(id);
-            setCreating(false);
-          }}
-        />
-      ) : (
-        <ToolsCard
-          tools={tools}
-          onRecheck={recheck}
-          onCancel={active ? () => setCreating(false) : undefined}
-        />
-      )}
+      <Part name="creation card" resetKey={showCard}>
+        {() => {
+          // The card can be left for the selected session, while there is one.
+          const cancel = selection.get().active ? () => setCreating(false) : undefined;
+          // While a tool is missing the card shows the tools in place of folder and name (session-workspace::US-001/AC-02).
+          return ready ? (
+            <CreateCard
+              sessions={sessions}
+              sizeRef={sizeRef}
+              onCancel={cancel}
+              onStarted={async (id) => {
+                await refresh();
+                setSelected(id);
+                setCreating(false);
+              }}
+            />
+          ) : (
+            <ToolsCard tools={tools} onRecheck={recheck} onCancel={cancel} />
+          );
+        }}
+      </Part>
     </div>
   ) : null;
   return <Shell {...rail} roster={roster} detail={<>{detail}{draft}</>} />;
@@ -404,47 +445,55 @@ function Shell({
   onBoard: () => void;
   onWorkspace: () => void;
   onSettings: () => void;
-  roster: ReactNode;
+  /** Draws the roster's part. */
+  roster: () => ReactNode;
+  /** The terminal area: the part of each destination shown. */
   detail: ReactNode;
 }) {
   return (
     <div className="swdesk-app">
       <nav className="swdesk-rail" aria-label="主导航">
-        <span className="swdesk-mark" title="Session Dispatcher" aria-hidden="true" />
-        <button
-          type="button"
-          className="swdesk-railbtn"
-          aria-current={destination === "workspace" ? "page" : undefined}
-          aria-label="会话工作区"
-          title="会话工作区"
-          onClick={onWorkspace}
-        >
-          <WorkspaceIcon size={20} />
-        </button>
-        <button type="button" className="swdesk-railbtn" aria-label="任务板" title="任务板"
-          aria-current={destination === "board" ? "page" : undefined} onClick={onBoard}>
-          <BoardIcon size={17} />
-        </button>
-        <button type="button" className="swdesk-railbtn" aria-label="项目" title="项目（占位）">
-          <FolderIcon size={17} />
-        </button>
-        <button type="button" className="swdesk-railbtn" aria-label="搜索" title="搜索（占位）">
-          <SearchIcon size={17} />
-        </button>
-        <span className="swdesk-railgap" />
-        <button
-          type="button"
-          className="swdesk-railbtn"
-          aria-current={destination === "settings" ? "page" : undefined}
-          aria-label="设置"
-          title="设置"
-          onClick={onSettings}
-        >
-          <SettingsIcon size={17} />
-        </button>
+        <Part name="rail">
+          {() => (
+            <>
+              <span className="swdesk-mark" title="Session Dispatcher" aria-hidden="true" />
+              <button
+                type="button"
+                className="swdesk-railbtn"
+                aria-current={destination === "workspace" ? "page" : undefined}
+                aria-label="会话工作区"
+                title="会话工作区"
+                onClick={onWorkspace}
+              >
+                <WorkspaceIcon size={20} />
+              </button>
+              <button type="button" className="swdesk-railbtn" aria-label="任务板" title="任务板"
+                aria-current={destination === "board" ? "page" : undefined} onClick={onBoard}>
+                <BoardIcon size={17} />
+              </button>
+              <button type="button" className="swdesk-railbtn" aria-label="项目" title="项目（占位）">
+                <FolderIcon size={17} />
+              </button>
+              <button type="button" className="swdesk-railbtn" aria-label="搜索" title="搜索（占位）">
+                <SearchIcon size={17} />
+              </button>
+              <span className="swdesk-railgap" />
+              <button
+                type="button"
+                className="swdesk-railbtn"
+                aria-current={destination === "settings" ? "page" : undefined}
+                aria-label="设置"
+                title="设置"
+                onClick={onSettings}
+              >
+                <SettingsIcon size={17} />
+              </button>
+            </>
+          )}
+        </Part>
       </nav>
       <nav className="swdesk-nav" aria-label="会话">
-        {roster}
+        <Part name="roster">{roster}</Part>
       </nav>
       <main className="swdesk-content">{detail}</main>
     </div>

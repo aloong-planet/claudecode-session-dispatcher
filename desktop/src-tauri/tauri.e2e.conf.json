@@ -1,5 +1,8 @@
 {
   "identifier": "io.github.aloong-planet.session-dispatcher.e2e",
+  "build": {
+    "beforeBuildCommand": "pnpm build --mode e2e"
+  },
   "app": {
     "windows": [
       {

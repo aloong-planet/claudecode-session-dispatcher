@@ -12,6 +12,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, ResourceId, State, Webview};
 
 use crate::dispatcher::{Workspace, dispatchers, worker_panes};
+use crate::frontend_log::{self, FrontendError, FrontendLog};
 use crate::group::group_key;
 use crate::group_command::{self, GroupCommand, Restoring};
 use crate::model_sources::{self, GatewayFailure, GatewayModel, ModelSettings};
@@ -726,4 +727,18 @@ pub fn gateway_models(
             let _ = helper_running.send(running);
         },
     )
+}
+
+/// Writes an error of the window's code to the front-end error log (session-workspace::REQ-005/AC-04). Not async, so
+/// that the window's entries are written one at a time; a log that cannot be written answers with its error, which the
+/// window drops (session-workspace::REQ-005/AC-05).
+#[tauri::command]
+pub fn log_frontend_error(app: AppHandle, error: FrontendError) -> Result<(), String> {
+    let folder = app
+        .path()
+        .app_log_dir()
+        .map_err(|error| error.to_string())?;
+    FrontendLog::new(folder)
+        .append(&frontend_log::entry(SystemTime::now(), &error))
+        .map_err(|error| error.to_string())
 }

@@ -56,6 +56,36 @@ export function sessionKey(session: Session, sessions: readonly Session[]): stri
 }
 
 /**
+ * What the dispatcher of the session known by `key` is known by: the dispatcher itself, or a worker's dispatcher. It
+ * names the task board the session shows (session-workspace::US-005/AC-01) without the sessions themselves.
+ */
+export function dispatcherKeyOf(key: string | undefined): string | undefined {
+  if (key === undefined) return undefined;
+  const [kind, projectKey, owner] = key.split("\u001f");
+  return kind === "worker" ? ["dispatcher", projectKey, "", owner].join("\u001f") : key;
+}
+
+/** The session the window shows, and what it is known by; `followed` when it was found by what it is known by. */
+export interface Selection {
+  active: Session | null;
+  activeKey: string | undefined;
+  followed: Session | undefined;
+}
+
+/**
+ * The selected session, the one `selected` names; the one shown before, known by `shownKey`, when its id has changed as
+ * it went offline or came back (session-workspace::US-002/AC-05); or the roster's first dispatcher when none is
+ * selected or the selected one has gone.
+ */
+export function selectionOf(sessions: readonly Session[], selected: string | null, shownKey: string | undefined): Selection {
+  const byId = sessions.find((session) => session.id === selected);
+  const followed = byId ? undefined : sessions.find((session) => sessionKey(session, sessions) === shownKey);
+  // The roster's first dispatcher is the snapshot's first (`rosterProjects`).
+  const active = byId ?? followed ?? sessions.find((session) => session.kind === "dispatcher") ?? null;
+  return { active, activeKey: active ? sessionKey(active, sessions) : undefined, followed };
+}
+
+/**
  * The state a row shows. A session Claude Code does not list yet is starting or asking whether to trust its folder,
  * and is shown as waiting for the owner.
  */
