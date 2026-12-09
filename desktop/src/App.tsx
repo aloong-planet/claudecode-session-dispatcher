@@ -53,7 +53,7 @@ import {
   progressText,
   resultText,
 } from "./offline.ts";
-import { ancestorsOf, rosterProjects, selectionOf, shownState, stateLabels, workspaceCounts } from "./roster.ts";
+import { ancestorsOf, dispatcherKeyOf, rosterProjects, selectionOf, shownState, stateLabels, workspaceCounts } from "./roster.ts";
 import { TerminalView } from "./TerminalView.tsx";
 import {
   defaultWorkerSettings,
@@ -352,8 +352,10 @@ export function App() {
     const state = stateOf(session);
     return offlineOf(session)?.label ?? (state ? stateLabels[state] : null);
   };
+  // The session's part and the task board are drawn anew when the owner selects a session they do not show yet, known
+  // by what was shown, which stays while the selection fails (session-workspace::REQ-005/AC-07).
   const detail = destination === "board" ? (
-    <Part key="task board" name="task board">
+    <Part key="task board" name="task board" resetKey={dispatcherKeyOf(shownKey)}>
       {() => {
         const { active } = selection.get();
         const dispatcher = active?.kind === "worker" ? sessions.find((s) => s.id === active.dispatcherId) : active;
@@ -365,7 +367,7 @@ export function App() {
   ) : settingsOpen ? (
     settings
   ) : cardOpen ? null : (
-    <Part key="session" name="session">
+    <Part key="session" name="session" resetKey={shownKey}>
       {() => {
         const active = selection.get().active!;
         return (

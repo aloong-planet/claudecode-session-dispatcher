@@ -55,6 +55,16 @@ export function sessionKey(session: Session, sessions: readonly Session[]): stri
   return [session.kind, session.projectKey, owner?.name ?? "", session.name].join("\u001f");
 }
 
+/**
+ * What the dispatcher of the session known by `key` is known by: the dispatcher itself, or a worker's dispatcher. It
+ * names the task board the session shows (session-workspace::US-005/AC-01) without the sessions themselves.
+ */
+export function dispatcherKeyOf(key: string | undefined): string | undefined {
+  if (key === undefined) return undefined;
+  const [kind, projectKey, owner] = key.split("\u001f");
+  return kind === "worker" ? ["dispatcher", projectKey, "", owner].join("\u001f") : key;
+}
+
 /** The session the window shows, and what it is known by; `followed` when it was found by what it is known by. */
 export interface Selection {
   active: Session | null;

@@ -80,8 +80,9 @@ export function logUncaughtErrors(): void {
 type PartProps = {
   name: PartName;
   /**
-   * A part that stays drawn while it is not shown is drawn anew when this changes, as a destination the owner leaves
-   * and returns to is (session-workspace::REQ-005/AC-03).
+   * The part is drawn anew when this changes: a part that stays drawn while it is not shown, as a destination the owner
+   * leaves and returns to is (session-workspace::REQ-005/AC-03), and a part drawn from the selected session, when the
+   * owner selects another (session-workspace::REQ-005/AC-07).
    */
   resetKey?: unknown;
   /**

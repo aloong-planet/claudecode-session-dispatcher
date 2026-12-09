@@ -1742,15 +1742,22 @@ describe("a part of the window that fails", () => {
   const SETTINGS_BUTTON = 'nav[aria-label="主导航"] button[aria-label="设置"]';
   const DISPATCHER_ROW = 'button.swdesk-row[aria-label^="atlas / dispatcher · "]';
   const WORKER_ROW = 'button.swdesk-row[aria-label^="atlas / dispatcher / worker-01 · "]';
+  const SECOND_DISPATCHER_ROW = 'button.swdesk-row[aria-label^="atlas / dispatcher-qa · "]';
 
   beforeAll(async () => {
-    run = await Run.start({ "atlas.dispatcher": SESSIONS["atlas.dispatcher"]!, "atlas.dispatcher.worker-01": SESSIONS["atlas.dispatcher.worker-01"]! });
+    run = await Run.start({
+      "atlas.dispatcher": SESSIONS["atlas.dispatcher"]!,
+      "atlas.dispatcher.worker-01": SESSIONS["atlas.dispatcher.worker-01"]!,
+      "atlas.dispatcher-qa": SESSIONS["atlas.dispatcher-qa"]!,
+    });
     log = join(run.home, "Library", "Logs", testIdentifier(DESKTOP), "frontend.log");
     const atlas = run.folder("atlas");
     await startDispatcher(run, atlas, "dispatcher");
     await openWorkers(run, atlas, "atlas.dispatcher", [["worker-01", "搜索回归"]]);
+    // A second dispatcher, whose task board is another than the first's.
+    await startDispatcher(run, atlas, "dispatcher-qa");
     await run.driver.resize(1200, 780);
-    await run.driver.waitFor<Drawn>(DRAWN, (drawn) => drawn.rows === 2);
+    await run.driver.waitFor<Drawn>(DRAWN, (drawn) => drawn.rows === 3);
   });
 
   afterAll(async () => {
@@ -1767,7 +1774,7 @@ describe("a part of the window that fails", () => {
   /** Where each part's box is, and what shows that the part is drawn. */
   const parts = {
     rail: { where: "rail", isDrawn: (shown: Drawn) => shown.rail === 5 },
-    roster: { where: "roster", isDrawn: (shown: Drawn) => shown.rows === 2 },
+    roster: { where: "roster", isDrawn: (shown: Drawn) => shown.rows === 3 },
     session: { where: "main", isDrawn: (shown: Drawn) => shown.session === "dispatcher" },
     "creation card": { where: "main", isDrawn: (shown: Drawn) => shown.card },
     "task board": { where: "main", isDrawn: (shown: Drawn) => shown.board },
@@ -1840,7 +1847,7 @@ describe("a part of the window that fails", () => {
     const others = await run.driver.execute<Drawn>(DRAWN);
     if (part !== "rail") expect(others.rail).toBe(5);
     if (part !== "roster") {
-      expect(others.rows).toBe(2);
+      expect(others.rows).toBe(3);
       await run.driver.click(WORKER_ROW);
       expect((await drawn((shown) => shown.selected?.startsWith("atlas / dispatcher / worker-01 · ") ?? false)).selected).toMatch(/^atlas \/ dispatcher \/ worker-01 · /);
     }
@@ -1880,7 +1887,7 @@ describe("a part of the window that fails", () => {
     await toggle("stopThrowing()");
     await run.driver.click(".swdesk-fault button");
     await boxes(0);
-    expect(await drawn((shown) => shown.rail === 5 && shown.rows === 2)).toMatchObject({ rail: 5, rows: 2 });
+    expect(await drawn((shown) => shown.rail === 5 && shown.rows === 3)).toMatchObject({ rail: 5, rows: 3 });
   });
 
   // session-workspace::REQ-005 (preamble): the selection, which the roster and the session need, throws within each.
@@ -1905,7 +1912,7 @@ describe("a part of the window that fails", () => {
     expect((await drawn(parts.session.isDrawn)).session).toBe("dispatcher");
     await run.driver.click(".swdesk-fault button");
     await boxes(0);
-    expect((await drawn(parts.roster.isDrawn)).rows).toBe(2);
+    expect((await drawn(parts.roster.isDrawn)).rows).toBe(3);
   });
 
   // session-workspace::REQ-005 (preamble) and AC-01: the roster's grouping of the sessions is computed within it.
@@ -1921,7 +1928,7 @@ describe("a part of the window that fails", () => {
     await toggle("stopThrowing()");
     await run.driver.click(".swdesk-fault button");
     await boxes(0);
-    expect((await drawn(parts.roster.isDrawn)).rows).toBe(2);
+    expect((await drawn(parts.roster.isDrawn)).rows).toBe(3);
   });
 
   /**
@@ -1954,8 +1961,8 @@ describe("a part of the window that fails", () => {
     expect(await reloadedPage()).toBe(true);
     // The reloaded page: its box again, with the other parts drawn once the check ends.
     await boxOf(part);
-    const others = await drawn((shown) => (part === "rail" ? shown.rows === 2 : shown.rail === 5));
-    if (part === "rail") expect(others.rows).toBe(2);
+    const others = await drawn((shown) => (part === "rail" ? shown.rows === 3 : shown.rail === 5));
+    if (part === "rail") expect(others.rows).toBe(3);
     else expect(others.rail).toBe(5);
     await run.driver.screenshot(join(OUTPUT, `req-005-box-${part}-at-start.png`));
     await toggle("stopThrowing()");
@@ -1984,6 +1991,32 @@ describe("a part of the window that fails", () => {
     await toggle("stopThrowing()");
     await run.driver.click(WORKSPACE_BUTTON);
     expect((await drawn(parts["creation card"].isDrawn)).card).toBe(true);
+    expect(await run.driver.execute<Box[]>(BOXES)).toEqual([]);
+  });
+
+  // session-workspace::REQ-005/AC-07: without 重试, the session's part once another session is selected, and the task
+  // board once a session of another dispatcher is.
+  it("draws the session or the task board that failed anew when the owner selects a session it does not show", async () => {
+    await show("session");
+    await toggle("throwIn('session')");
+    await boxOf("session");
+    await toggle("stopThrowing()");
+    await run.driver.click(WORKER_ROW);
+    const worker = await drawn((shown) => shown.session === "worker-01");
+    expect(worker.session).toBe("worker-01");
+    expect(worker.selected).toMatch(/^atlas \/ dispatcher \/ worker-01 · /);
+    expect(await run.driver.execute<Box[]>(BOXES)).toEqual([]);
+
+    await show("task board");
+    await toggle("throwIn('task board')");
+    await boxOf("task board");
+    await toggle("stopThrowing()");
+    // A worker of the same dispatcher shows the same board: the window is drawn anew and the box stays.
+    await run.driver.click(WORKER_ROW);
+    await drawn((shown) => shown.selected?.startsWith("atlas / dispatcher / worker-01 · ") ?? false);
+    expect(await run.driver.execute<Box[]>(BOXES)).toHaveLength(1);
+    await run.driver.click(SECOND_DISPATCHER_ROW);
+    expect((await drawn(parts["task board"].isDrawn)).board).toBe(true);
     expect(await run.driver.execute<Box[]>(BOXES)).toEqual([]);
   });
 
