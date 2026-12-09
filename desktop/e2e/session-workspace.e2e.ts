@@ -1733,11 +1733,11 @@ describe("a part of the window that fails", () => {
   let log: string;
 
   const BOXES =
-    "return [...document.querySelectorAll('.swdesk-fault')].map((box) => ({ where: box.closest('nav.swdesk-rail') ? 'rail' : box.closest('nav.swdesk-nav') ? 'roster' : box.closest('main') ? 'main' : 'elsewhere', title: box.querySelector('strong')?.textContent ?? null, line: box.querySelector('code')?.textContent ?? null, buttons: [...box.querySelectorAll('button')].map((button) => button.textContent) }))";
+    "return [...document.querySelectorAll('.swdesk-fault')].map((box) => ({ where: box.closest('nav.swdesk-rail') ? 'rail' : box.closest('nav.swdesk-nav') ? 'roster' : box.closest('main') ? 'main' : 'elsewhere', title: box.querySelector('strong')?.textContent ?? null, line: box.querySelector('code')?.textContent ?? null, select: box.querySelector('code') && getComputedStyle(box.querySelector('code')).webkitUserSelect, buttons: [...box.querySelectorAll('button')].map((button) => button.textContent) }))";
   /** What each part shows besides failure boxes. */
   const DRAWN =
     "return { rail: document.querySelectorAll('nav.swdesk-rail button.swdesk-railbtn').length, rows: document.querySelectorAll('nav.swdesk-nav button.swdesk-row').length, session: document.querySelector('main .swdesk-head h2')?.textContent ?? null, card: !!document.querySelector('main section[aria-label=\"新建主会话\"]:not([hidden] *)'), board: !!document.querySelector('main [class^=\"swboard\"]'), settings: document.querySelector('main section[aria-label=\"工作者设置\"] .swdesk-cardtitle')?.textContent ?? null, selected: document.querySelector('button.swdesk-row[aria-pressed=\"true\"]')?.getAttribute('aria-label') ?? null }";
-  type Box = { where: string; title: string | null; line: string | null; buttons: string[] };
+  type Box = { where: string; title: string | null; line: string | null; select: string | null; buttons: string[] };
   type Drawn = { rail: number; rows: number; session: string | null; card: boolean; board: boolean; settings: string | null; selected: string | null };
   const SETTINGS_BUTTON = 'nav[aria-label="主导航"] button[aria-label="设置"]';
   const DISPATCHER_ROW = 'button.swdesk-row[aria-label^="atlas / dispatcher · "]';
@@ -1795,7 +1795,8 @@ describe("a part of the window that fails", () => {
     const shown = await run.driver.waitFor<Box[]>(BOXES, (all) => all.length === 1 && all[0]!.line !== before);
     expect(shown).toHaveLength(1);
     const box = shown[0]!;
-    expect(box).toMatchObject({ where: parts[part].where, title: "这部分界面出错了。", buttons: ["重试"] });
+    // The summary line can be selected, and so copied (session-workspace::REQ-005/AC-02).
+    expect(box).toMatchObject({ where: parts[part].where, title: "这部分界面出错了。", select: "text", buttons: ["重试"] });
     expect(box.line).toMatch(new RegExp(`^Error: The test build made ${part} throw \\(\\d+\\)$`));
     expect(box.line).not.toBe(before);
     return box;
@@ -1858,14 +1859,35 @@ describe("a part of the window that fails", () => {
     expect(parts[part].isDrawn(await drawn(parts[part].isDrawn))).toBe(true);
   });
 
+  /**
+   * Whether the page reloaded within 60 s: the mark of the page before is gone and the switch is installed. While the
+   * page loads, WebDriver may answer a script with an error, such as a script timeout after 30 s, which is waited out.
+   */
+  async function reloadedPage(): Promise<boolean> {
+    const deadline = Date.now() + 60_000;
+    for (;;) {
+      try {
+        const done = await run.driver.execute<boolean>(
+          "return !window.beforeReload && document.readyState === 'complete' && !!window.sessionWorkspaceTestSwitch",
+        );
+        if (done) return true;
+      } catch {
+        // The page is between the two documents.
+      }
+      if (Date.now() > deadline) return false;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  }
+
   // session-workspace::REQ-005 (preamble): the window's state while the startup check runs and the roster is not yet
   // listed. A part made to throw before the page loads throws at its first draw, which is always during the check.
   it.each(["roster", "rail"] as const)("contains the %s when it throws while the startup check runs", async (part) => {
     await toggle("throwIn(arguments[0])", part);
     await boxOf(part);
-    await run.driver.execute("setTimeout(() => location.reload(), 0)");
+    // The page before the reload is marked, so that what follows is read from the reloaded page.
+    await run.driver.execute("window.beforeReload = true; setTimeout(() => location.reload(), 0)");
+    expect(await reloadedPage()).toBe(true);
     // The reloaded page: its box again, with the other parts drawn once the check ends.
-    await run.driver.waitFor<boolean>("return document.readyState === 'complete' && !!window.sessionWorkspaceTestSwitch", Boolean);
     await boxOf(part);
     const others = await drawn((shown) => (part === "rail" ? shown.rows === 2 : shown.rail === 5));
     if (part === "rail") expect(others.rows).toBe(2);

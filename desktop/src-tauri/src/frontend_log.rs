@@ -94,7 +94,7 @@ impl FrontendLog {
             Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
             Err(error) => return Err(error),
         };
-        if size > 0 && size + entry.len() as u64 > LIMIT {
+        if size + entry.len() as u64 > LIMIT {
             fs::rename(&path, self.folder.join(PREVIOUS))?;
         }
         OpenOptions::new()
