@@ -3,6 +3,7 @@ pub mod board_socket;
 pub mod dispatcher;
 #[cfg(any(test, feature = "e2e"))]
 mod e2e;
+pub mod frontend_log;
 pub mod group;
 pub mod group_command;
 pub mod known_projects;
@@ -75,6 +76,7 @@ pub fn run() {
             app::save_worker_settings,
             app::model_settings,
             app::gateway_models,
+            app::log_frontend_error,
         ])
         .build(tauri::generate_context!())
         .expect("the workspace window could not start")
