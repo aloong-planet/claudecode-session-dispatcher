@@ -1562,7 +1562,7 @@ describe("the task-board drawer", () => {
   }
 
   // session-workspace::US-005/AC-01
-  test("every dispatcher's row has the task-board button, also an offline one's, before its state's label; a worker's row and the rail have none", async () => {
+  test("every dispatcher's row has the task-board button, also an offline one's; a worker's row and the rail have none", async () => {
     const harborOffline: Session = { ...harborDispatcher, id: "offline\u001f/work/harbor\u001fdispatcher", created: 0, state: null, offline: { code: "restorable" } };
     backend({ sessions: [atlasDispatcher, ...atlasWorkers.slice(0, 2), atlasQa, atlasWorkers[2]!, harborOffline] });
     const screen = await showApp();
@@ -1579,22 +1579,44 @@ describe("the task-board drawer", () => {
       await expect.element(button).toBeVisible();
       await expect.element(button).toHaveAttribute("aria-pressed", "false");
     }
-    // Between the name and the label, on the row's own line.
-    const box = boardButton(screen, "atlas / dispatcher").element().getBoundingClientRect();
-    const idle = row(screen, /^atlas \/ dispatcher · /);
-    const name = idle.getByText("dispatcher", { exact: true }).element().getBoundingClientRect();
-    const label = idle.getByText("空闲").element().getBoundingClientRect();
-    const line = idle.element().getBoundingClientRect();
-    expect(box.left).toBeGreaterThanOrEqual(name.right);
-    expect(box.right).toBeLessThanOrEqual(label.left);
-    expect(box.top).toBeGreaterThanOrEqual(line.top);
-    expect(box.bottom).toBeLessThanOrEqual(line.bottom);
-    expect([box.width, box.height]).toEqual([22, 22]);
-    // The pointer reaches the button, not the row under it.
-    const middle = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
-    expect(middle && boardButton(screen, "atlas / dispatcher").element().contains(middle)).toBe(true);
     expect(screen.getByRole("navigation", { name: "主导航" }).getByRole("button", { name: "任务板" }).query()).toBeNull();
     expect(drawer(screen).query()).toBeNull();
+  });
+
+  // session-workspace::US-005/AC-01; the labels each width shows are session-workspace::US-002/AC-02's.
+  test.each([
+    { width: 1200, idleLabel: true, waitingLabel: true },
+    { width: 720, idleLabel: false, waitingLabel: true },
+    { width: 410, idleLabel: false, waitingLabel: false },
+  ])("at $width px the button stands on its row's line after the name and before the state's label, and takes the pointer", async ({ width, idleLabel, waitingLabel }) => {
+    await page.viewport(width, 780);
+    backend({ sessions: workspaceWithWorkers });
+    const screen = await showApp();
+    const cases = [
+      { path: "atlas / dispatcher", name: "dispatcher", label: idleLabel ? "空闲" : null },
+      { path: "atlas / dispatcher-qa", name: "dispatcher-qa", label: waitingLabel ? "等你处理" : null },
+    ];
+    for (const { path, name, label } of cases) {
+      const button = boardButton(screen, path);
+      await expect.element(button).toBeVisible();
+      const box = button.element().getBoundingClientRect();
+      const line = row(screen, new RegExp(`^${path} · `));
+      const lineBox = line.element().getBoundingClientRect();
+      // The name's own text, which is cut with … where the row is too narrow for it.
+      const nameBox = line.getByText(name, { exact: true }).element().getBoundingClientRect();
+      expect([box.width, box.height], path).toEqual([22, 22]);
+      expect(box.left, path).toBeGreaterThanOrEqual(nameBox.right);
+      expect(box.top, path).toBeGreaterThanOrEqual(lineBox.top);
+      expect(box.bottom, path).toBeLessThanOrEqual(lineBox.bottom);
+      expect(box.right, path).toBeLessThanOrEqual(lineBox.right);
+      if (label !== null) {
+        await expect.element(line.getByText(label)).toBeVisible();
+        expect(box.right, path).toBeLessThanOrEqual(line.getByText(label).element().getBoundingClientRect().left);
+      }
+      // The pointer reaches the button, not the row under it.
+      const middle = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      expect(middle && button.element().contains(middle), path).toBe(true);
+    }
   });
 
   // session-workspace::US-005/AC-01
@@ -1726,7 +1748,9 @@ describe("the task-board drawer", () => {
     const name = screen.getByRole("textbox", { name: "名称", includeHidden: true });
     expect(name.elements()).toHaveLength(1);
     expect(inert(name)).toBe(true);
-    for (const each of row(screen, / \/ dispatcher(-qa)? · /).all()) {
+    const rows = row(screen, / \/ dispatcher(-qa)? · /).all();
+    expect(rows).toHaveLength(3);
+    for (const each of rows) {
       await expect.element(each).toHaveAttribute("aria-pressed", "false");
     }
 

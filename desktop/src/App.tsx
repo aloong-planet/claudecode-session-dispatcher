@@ -184,7 +184,7 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [board]);
 
-  /** Closes the drawer from within it; the focus returns to the button that opened it. */
+  /** Closes the drawer; the focus goes to the button of the dispatcher whose board it showed, whichever way it closes. */
   function closeBoard() {
     document.querySelector<HTMLElement>('.swdesk-boardbtn[aria-pressed="true"]')?.focus();
     setBoard(null);
@@ -377,7 +377,7 @@ export function App() {
                       onSelect={() => choose(session)}
                       board={{
                         shown: sessionKey(session, sessions) === board,
-                        onToggle: () => setBoard((was) => (was === sessionKey(session, sessions) ? null : sessionKey(session, sessions))),
+                        onToggle: () => (sessionKey(session, sessions) === board ? closeBoard() : setBoard(sessionKey(session, sessions))),
                       }}
                     />
                     {workers.length > 0 && (

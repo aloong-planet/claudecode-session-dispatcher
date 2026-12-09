@@ -1315,7 +1315,7 @@ async function openDraftSettings(run: Run): Promise<void> {
 }
 
 // session-workspace::US-005/AC-01, session-workspace::US-001/AC-05.
-boardScenario("keeps the creation draft under the task-board drawer and cancels to the last selected session", async run => {
+boardScenario("keeps the creation draft under the task-board drawer, and Cancel then returns to the session", async run => {
   const folder = await fillDraft(run);
   const scroll = await run.driver.execute<number>("const list = document.querySelector('.swdesk-known'); list.scrollTop = 64; return list.scrollTop");
   expect(scroll).toBeGreaterThan(0);
