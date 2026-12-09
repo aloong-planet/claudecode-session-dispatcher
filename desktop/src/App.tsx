@@ -40,7 +40,19 @@ import {
 } from "./backend.ts";
 import { checkName, prefilledName } from "./dispatcherName.ts";
 import { TaskBoard } from "./TaskBoard.tsx";
-import { BoardIcon, CheckIcon, CloseIcon, FolderIcon, PlusIcon, SearchIcon, SettingsIcon, WorkspaceIcon } from "./icons.tsx";
+import {
+  BoardIcon,
+  CheckIcon,
+  CloseIcon,
+  CollapseAllIcon,
+  ExpandAllIcon,
+  FolderIcon,
+  NetworkIcon,
+  PlusIcon,
+  SearchIcon,
+  SettingsIcon,
+  WorkspaceIcon,
+} from "./icons.tsx";
 import { matching, moved, sourceLabels } from "./knownProjects.ts";
 import { gatewayNote, modelChoices, type Choice, type GatewayState } from "./modelChoices.ts";
 import {
@@ -215,12 +227,25 @@ export function App() {
   // Whether the terminal area shows the selected session, which its row then shows as selected.
   const sessionShown = !settingsOpen && !showCard;
   const counts = workspaceCounts(sessions);
+  // The roster header's button collapses every project while one is open, and expands them all while none is.
+  const anyOpen = projects.some((project) => !collapsed.has(project.key));
   const roster = (
     <>
       <header className="swdesk-top">
         <div className="swdesk-brandrow">
           <h1>会话工作区</h1>
-          <span className="swdesk-meta">本机会话</span>
+          {projects.length > 0 && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="swdesk-foldall"
+              aria-label={anyOpen ? "折叠所有项目" : "展开所有项目"}
+              title={anyOpen ? "折叠所有项目" : "展开所有项目"}
+              onClick={() => setCollapsed(anyOpen ? new Set(projects.map((project) => project.key)) : new Set())}
+            >
+              {anyOpen ? <CollapseAllIcon size={14} /> : <ExpandAllIcon size={14} />}
+            </Button>
+          )}
           <Button
             variant="ghost"
             size="icon-sm"
@@ -278,9 +303,11 @@ export function App() {
                 });
               }}
             >
-              <summary>
-                {project.name}
-                <small>{project.dispatchers.length} 个主会话</small>
+              <summary title={project.name}>
+                <span className="swdesk-projecticon" aria-hidden="true">
+                  <FolderIcon size={14} />
+                </span>
+                <span className="swdesk-projectname">{project.name}</span>
               </summary>
               {project.dispatchers.map(({ session, workers }) => (
                 <div key={session.id} className="swdesk-branch">
@@ -489,12 +516,20 @@ function SessionRow({
       aria-label={[path, session.title, ...(label ? [label] : [])].join(" · ")}
       onClick={onSelect}
     >
-      {/* Without a state the dot's column stays, so that the names line up with those of rows that have one. */}
-      {shown ? <StateDot state={shown} /> : <span aria-hidden="true" />}
-      <span className="swdesk-rowtext">
-        <strong>{session.name}</strong>
-        <small>{session.title}</small>
-      </span>
+      {/* A dispatcher has its icon, grey without a state. A worker has its state's dot; without a state the dot's
+          column stays, so that the names line up with those of rows that have one. */}
+      {session.kind === "dispatcher" ? (
+        <span className="swdesk-rowicon" data-s={shown ?? undefined} aria-hidden="true">
+          <NetworkIcon size={14} />
+        </span>
+      ) : shown ? (
+        <StateDot state={shown} />
+      ) : (
+        <span aria-hidden="true" />
+      )}
+      <strong>{session.name}</strong>
+      {/* A worker's task name; a dispatcher's latest prompt is in the detail header and the row's tooltip alone. */}
+      {session.kind === "worker" && <small>{session.title}</small>}
       {shown && (
         <span className="swdesk-pill" data-s={shown}>
           {label}

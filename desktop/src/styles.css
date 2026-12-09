@@ -19,6 +19,11 @@
   --purple: #6b4f92;
   --purple-deep: #523c71;
   --hover: #eae7ee;
+  --band: rgba(138, 103, 171, 0.24);
+  --band-hover: rgba(138, 103, 171, 0.34);
+  --band-line: rgba(107, 79, 146, 0.2);
+  --band-ink: #3f2c57;
+  --band-shine: rgba(255, 255, 255, 0.65);
   --rail-hover: rgba(60, 40, 90, 0.08);
   --lift: rgba(40, 30, 60, 0.08);
   --lift-soft: rgba(40, 30, 60, 0.06);
@@ -81,11 +86,12 @@
 .swdesk-railbtn[aria-current="page"]::before { content: ""; position: absolute; left: -8px; top: 9px; bottom: 9px; width: 3px; border-radius: 0 3px 3px 0; background: var(--purple); }
 
 /* ---------- Roster ---------- */
-.swdesk-nav { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--side); border-right: 1px solid var(--line); }
+.swdesk-nav { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--card); border-right: 1px solid var(--line); }
 .swdesk-top { flex: none; padding: 16px 16px 14px; border-bottom: 1px solid var(--line); }
 .swdesk-brandrow { display: flex; align-items: center; gap: 9px; margin-bottom: 5px; }
-.swdesk-brandrow h1 { font-size: 15px; font-weight: 650; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.swdesk-meta { margin-left: auto; flex: none; font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; background: var(--card); }
+.swdesk-brandrow h1 { flex: 1; font-size: 15px; font-weight: 650; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The button that collapses or expands every project stands 4 px before the new-dispatcher button. */
+.swdesk-foldall { margin-right: -5px; }
 /* The new-dispatcher button is the kit's 22 px ghost icon button, so the title row keeps its height. While the creation
    card is open it is marked by the card colour and a ring inside its box, which hovering does not give it. */
 .swdesk-add[aria-expanded="true"] { background: var(--card); color: var(--purple); box-shadow: inset 0 0 0 1px var(--line); }
@@ -93,35 +99,50 @@
 .swdesk-summary b { color: var(--ink); font-weight: 650; }
 .swdesk-summary [data-alert="true"], .swdesk-summary [data-alert="true"] b { color: var(--amber); }
 
-.swdesk-projects { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 8px 16px; }
+.swdesk-projects { flex: 1; min-height: 0; overflow-y: auto; padding: 0 0 16px; }
 .swdesk-emptyroster { margin: 28px 12px; display: grid; gap: 4px; text-align: center; color: var(--muted); font-size: 12.5px; }
 .swdesk-emptyroster strong { color: var(--ink); font-size: 13px; font-weight: 600; }
-.swdesk-project { padding-top: 8px; }
-.swdesk-project summary { list-style: none; display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 6px; cursor: pointer; font-size: 12px; font-weight: 650; color: var(--muted); letter-spacing: 0.03em; user-select: none; }
+/* A project runs from edge to edge of the roster: its name on a purple glass band, which stays at the top of the list
+   while the project's rows pass under it, and its sessions as single-line rows under the band. The band's icon and a
+   dispatcher's icon start 16 px in, under the roster's title; the project's name and the dispatcher's name start 22 px
+   further, after the icons, and a worker's dot stands under them. */
+.swdesk-project summary { position: sticky; top: 0; z-index: 1; list-style: none; display: flex; align-items: center; gap: 8px; padding: 6px 15px 6px 16px; background: var(--band); -webkit-backdrop-filter: blur(18px) saturate(1.7); backdrop-filter: blur(18px) saturate(1.7); box-shadow: inset 0 1px 0 var(--band-shine); border-bottom: 1px solid var(--band-line); cursor: pointer; font-size: 12px; font-weight: 650; color: var(--band-ink); user-select: none; }
+/* The band reaches the roster's edges, so its focus ring is drawn inside it. */
+.swdesk-app .swdesk-project summary:focus-visible { outline-offset: -2px; }
 .swdesk-project summary::-webkit-details-marker { display: none; }
-.swdesk-project summary::before { content: ""; width: 5px; height: 5px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform 0.15s; margin: 0 3px 0 1px; }
-.swdesk-project[open] summary::before { transform: rotate(45deg) translate(-1px, -1px); }
-.swdesk-project summary:hover { background: var(--hover); color: var(--ink); }
-.swdesk-project summary small { margin-left: auto; font-size: 11px; font-weight: 400; letter-spacing: 0; color: var(--faint); }
-.swdesk-branch { margin-top: 4px; }
-.swdesk-branch + .swdesk-branch { margin-top: 10px; }
+.swdesk-projecticon { flex: none; display: grid; }
+.swdesk-projectname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.swdesk-project summary::after { content: ""; flex: none; width: 5px; height: 5px; margin: 0 3px 0 auto; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform 0.15s; }
+.swdesk-project[open] summary::after { transform: rotate(45deg) translate(-1px, -1px); }
+.swdesk-project summary:hover { background: var(--band-hover); }
+.swdesk-branch { margin: 4px 8px 0; }
+.swdesk-branch:last-child { margin-bottom: 6px; }
+.swdesk-branch + .swdesk-branch { margin-top: 8px; }
 .swdesk-rows { display: grid; gap: 1px; }
-/* A dispatcher's workers, indented under its row. */
-.swdesk-children { margin: 1px 0 0 17px; padding-left: 6px; border-left: 1px solid var(--line); }
+.swdesk-children { margin-top: 1px; padding-left: 22px; }
 
-.swdesk-row { width: 100%; min-width: 0; display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: center; gap: 0 9px; padding: 6px 8px 6px 9px; border: 0; border-radius: 7px; background: transparent; color: var(--ink); text-align: left; cursor: pointer; }
-.swdesk-row:hover { background: var(--hover); }
-/* An offline session's row is muted; selecting it still marks its name (session-workspace::US-002/AC-02). */
+.swdesk-row { width: 100%; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 7px 8px; border: 0; border-radius: 7px; background: transparent; color: var(--ink); text-align: left; cursor: pointer; }
+.swdesk-row > :first-child { flex: none; width: 8px; }
+/* A dispatcher's row has an icon where a worker's has its dot, coloured by the state. */
+.swdesk-row > .swdesk-rowicon { display: grid; place-items: center; width: 14px; height: 14px; color: var(--muted); }
+.swdesk-rowicon[data-s="busy"] { color: var(--green); }
+.swdesk-rowicon[data-s="waiting"] { color: var(--amber); }
+.swdesk-rowicon[data-s="offline"] { color: var(--faint); }
+.swdesk-row:hover { background: var(--accent); }
+/* The selected row keeps its ground under the pointer: this rule comes after the hover rule, with the same specificity. */
+.swdesk-row[aria-pressed="true"] { background: var(--accent-strong); }
+/* An offline session's row is muted (session-workspace::US-002/AC-02). */
 .swdesk-row[data-s="offline"] strong { color: var(--muted); }
 .swdesk-row[data-s="offline"] small { color: var(--faint); }
-.swdesk-row[aria-pressed="true"] { background: var(--card); box-shadow: 0 0 0 1px var(--line), 0 1px 2px var(--lift-soft); }
-.swdesk-row[aria-pressed="true"] strong { color: var(--purple-deep); }
-.swdesk-rowtext { min-width: 0; display: grid; }
-.swdesk-row strong { font: 500 12.5px/1.45 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.swdesk-branch > .swdesk-row strong { font-weight: 700; }
-.swdesk-row small { font-size: 11.5px; line-height: 1.4; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.swdesk-row strong { flex: 0 1 auto; min-width: 0; font: 500 12.5px/1.45 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.swdesk-branch > .swdesk-row strong { font-weight: 650; }
+/* A worker's task name takes what its name leaves. */
+.swdesk-row small { flex: 1 1 0; min-width: 0; font-size: 11.5px; line-height: 1.4; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.swdesk-row strong:has(+ small) { max-width: 70%; }
+/* Grey text is a step darker on the selected ground. */
+.swdesk-row[aria-pressed="true"] small, .swdesk-row[aria-pressed="true"] .swdesk-pill[data-s="idle"] { color: var(--pill-ink); }
 
-/* Idle is a hollow dot, busy a pulsing green one, waiting an amber one (session-workspace::US-002/AC-02). */
+/* A worker's dot: idle is hollow, busy a pulsing green one, waiting an amber one (session-workspace::US-002/AC-02). */
 .swdesk-dot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--idle-ring); background: transparent; }
 .swdesk-dot[data-s="busy"] { border-color: var(--green); background: var(--green); animation: swdesk-pulse 1.8s ease-out infinite; }
 .swdesk-dot[data-s="waiting"] { border-color: var(--amber-dot); background: var(--amber-dot); }
@@ -133,9 +154,10 @@
 .swdesk-pill { display: inline-flex; align-items: center; gap: 6px; font: 600 11px/1.6 var(--sans); border-radius: 999px; padding: 1px 8px; background: var(--pill); color: var(--pill-ink); white-space: nowrap; }
 .swdesk-pill[data-s="busy"] { background: var(--green-wash); color: var(--green-ink); }
 .swdesk-pill[data-s="waiting"] { background: var(--amber-wash); color: var(--amber-ink); }
-.swdesk-row .swdesk-pill { font-size: 10.5px; padding: 0 7px; }
-.swdesk-row .swdesk-pill[data-s="idle"] { display: none; }
-.swdesk-row .swdesk-pill[data-s="busy"] { background: transparent; padding: 0; color: var(--green); font-weight: 500; }
+.swdesk-row .swdesk-pill { flex: none; margin-left: auto; font-size: 10.5px; padding: 0 7px; }
+/* Idle and busy are plain text; waiting and the offline labels keep the pill's ground. */
+.swdesk-row .swdesk-pill[data-s="idle"] { background: transparent; padding: 0; color: var(--muted); font-weight: 500; }
+.swdesk-row .swdesk-pill[data-s="busy"] { background: transparent; padding: 0; color: var(--green-ink); font-weight: 500; }
 
 /* ---------- Detail ---------- */
 .swdesk-content { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 16px clamp(12px, 2vw, 26px) 18px; }
@@ -222,12 +244,11 @@
   .swdesk-app { grid-template-columns: 44px minmax(150px, 34%) minmax(0, 1fr); }
   .swdesk-railbtn { width: 32px; height: 32px; }
   .swdesk-top { padding: 10px 10px 8px; }
-  .swdesk-meta { display: none; }
-  .swdesk-add { margin-left: auto; }
-  .swdesk-projects { padding: 4px 4px 12px; }
-  .swdesk-row { gap: 0 7px; padding: 6px 6px 6px 7px; }
-  .swdesk-row .swdesk-pill[data-s="busy"] { display: none; }
-  .swdesk-children { margin-left: 10px; padding-left: 4px; }
+  .swdesk-project summary { padding: 6px 9px 6px 10px; }
+  .swdesk-branch { margin: 4px 4px 0; }
+  .swdesk-row { gap: 7px; padding: 7px 6px; }
+  .swdesk-row .swdesk-pill[data-s="busy"], .swdesk-row .swdesk-pill[data-s="idle"] { display: none; }
+  .swdesk-children { padding-left: 10px; }
   .swdesk-content { padding: 12px 10px; gap: 10px; }
   .swdesk-head h2 { font-size: 17px; }
   .swdesk-head > div:first-child { flex: 1 1 auto; max-width: none; }
@@ -241,7 +262,7 @@
 @media (max-width: 480px) {
   /* The tools that list a known project (session-workspace::US-001/AC-09) are left out. */
   .swdesk-chips { display: none; }
-  .swdesk-row small, .swdesk-project summary small { display: none; }
+  .swdesk-row small { display: none; }
   .swdesk-row .swdesk-pill { display: none; }
   .swdesk-task { font-size: 13px; }
 }

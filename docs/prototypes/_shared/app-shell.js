@@ -26,14 +26,21 @@ window.AppShell = (() => {
     search: lucide('<path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/>'),
     // Lucide settings
     settings: lucide('<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/>'),
+    // Lucide chevrons-down-up and chevrons-up-down
+    fold: lucide('<path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/>', 14),
+    unfold: lucide('<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>', 14),
+    // Lucide folder, for a project's band
+    project: lucide('<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>', 14),
+    // Lucide network, for a dispatcher's row
+    dispatcher: lucide('<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/>', 14),
     // Lucide plus
     plus: lucide('<path d="M5 12h14"/><path d="M12 5v14"/>', 14),
   }
   // The shell's interface text
   const text = {
     rail: '主导航', workspace: '会话工作区', board: '任务板', projects: '项目', projectsTip: '项目（占位）', search: '搜索', searchTip: '搜索（占位）', settings: '设置',
-    roster: '会话', title: '会话工作区', meta: '本机会话', create: '新建主会话', online: ' 在线', waiting: ' 等待处理',
-    dispatchers: n => `${n} 个主会话`, noTmux: '找不到 tmux', noTmuxHint: '无法列出会话。', noProjects: '还没有项目', noProjectsHint: '新建的主会话会按项目列在这里。',
+    roster: '会话', title: '会话工作区', create: '新建主会话', fold: '折叠所有项目', unfold: '展开所有项目', online: ' 在线', waiting: ' 等待处理',
+    noTmux: '找不到 tmux', noTmuxHint: '无法列出会话。', noProjects: '还没有项目', noProjectsHint: '新建的主会话会按项目列在这里。',
   }
   const stateLabels = { idle: '空闲', busy: '工作中', waiting: '等你处理' }
   const offlineLabels = { offline: '已离线', skipped: '已跳过', failed: '恢复失败' }
@@ -59,17 +66,31 @@ window.AppShell = (() => {
     for (const b of scope.querySelectorAll('.swdesk-railbtn')) if (b.dataset.dest === dest) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current')
   }
 
-  function mount(app, { links = {} } = {}) {
+  // The roster column: its header and its list. `ids: false` leaves the ids out, for a page that draws more than one
+  // roster (a candidates page's cells); the page then takes the summary and the list from what this returns.
+  function roster({ links = {}, ids = true } = {}) {
     const nav = el('nav', 'swdesk-nav'), top = el('header', 'swdesk-top'), brand = el('div', 'swdesk-brandrow'), add = el('button', 'kit-btn swdesk-add')
     nav.setAttribute('aria-label', text.roster)
-    add.type = 'button'; add.dataset.v = 'ghost'; add.dataset.s = 'icon-sm'; add.id = 'create'; add.setAttribute('aria-label', text.create); add.title = text.create; add.setAttribute('aria-expanded', 'false'); add.innerHTML = icons.plus; link(add, links.create)
-    brand.append(el('h1', '', text.title), el('span', 'swdesk-meta', text.meta), add)
-    const summary = el('span', 'swdesk-summary'); summary.id = 'summary'
+    add.type = 'button'; add.dataset.v = 'ghost'; add.dataset.s = 'icon-sm'; add.setAttribute('aria-label', text.create); add.title = text.create; add.setAttribute('aria-expanded', 'false'); add.innerHTML = icons.plus; link(add, links.create)
+    const fold = el('button', 'kit-btn swdesk-foldall'); fold.type = 'button'; fold.dataset.v = 'ghost'; fold.dataset.s = 'icon-sm'; fold.hidden = true
+    fold.onclick = () => { const all = [...projects.querySelectorAll('details')], open = !all.some(d => d.open); for (const d of all) d.open = open; syncFold(projects) }
+    brand.append(el('h1', '', text.title), fold, add)
+    const summary = el('span', 'swdesk-summary'), projects = el('div', 'swdesk-projects')
+    if (ids) { add.id = 'create'; summary.id = 'summary'; projects.id = 'projects' }
     top.append(brand, summary)
-    const projects = el('div', 'swdesk-projects'); projects.id = 'projects'
     nav.append(top, projects)
+    return { nav, summary, projects }
+  }
+  function mount(app, { links = {} } = {}) {
     const main = el('main', 'swdesk-content'); main.id = 'detail'
-    app.prepend(rail({ links }), nav, main)
+    app.prepend(rail({ links }), roster({ links }).nav, main)
+  }
+
+  // The header's button collapses every project while one is open and expands them all while none is; without a
+  // project it is not shown
+  function syncFold(tree) {
+    const nav = tree.closest('.swdesk-nav'), b = nav.querySelector('.swdesk-foldall'), all = [...tree.querySelectorAll('details')], open = all.some(d => d.open)
+    b.hidden = !all.length; b.innerHTML = icons[open ? 'fold' : 'unfold']; b.title = text[open ? 'fold' : 'unfold']; b.setAttribute('aria-label', b.title)
   }
 
   // The roster header's counts; a count left out is not shown
@@ -83,32 +104,37 @@ window.AppShell = (() => {
   // [{ name, open, onToggle(open), dispatchers: [[dispatcher row, ...worker rows]] }], a row being
   // { path: [project, dispatcher, worker?], name, task, shown: state or 'offline' or null, label, pressed, onSelect }.
   function renderRoster(tree, { listable = true, projects }) {
-    tree.replaceChildren()
+    tree.replaceChildren(); syncFold(tree)
     const empty = (title, hint) => { const e = el('div', 'swdesk-emptyroster'); e.append(el('strong', '', title), el('span', '', hint)); tree.append(e) }
     if (!listable) return empty(text.noTmux, text.noTmuxHint)
     if (!projects.length) return empty(text.noProjects, text.noProjectsHint)
     for (const p of projects) {
-      const section = el('details', 'swdesk-project'); section.open = p.open; section.ontoggle = () => { if (section.isConnected) p.onToggle(section.open) }
-      const head = el('summary', '', p.name); head.append(el('small', '', text.dispatchers(p.dispatchers.length))); section.append(head)
+      const section = el('details', 'swdesk-project'); section.open = p.open; section.ontoggle = () => { if (section.isConnected) { p.onToggle(section.open); syncFold(tree) } }
+      const head = el('summary'), mark = el('span', 'swdesk-projecticon'); head.title = p.name; mark.setAttribute('aria-hidden', 'true'); mark.innerHTML = icons.project; head.append(mark, el('span', 'swdesk-projectname', p.name)); section.append(head)
       for (const rows of p.dispatchers) {
         const branch = el('div', 'swdesk-branch'), children = el('div', 'swdesk-rows swdesk-children')
-        rows.forEach((r, i) => (i === 0 ? branch : children).append(row(r)))
+        rows.forEach((r, i) => (i === 0 ? branch : children).append(row(r, i > 0)))
         if (children.childElementCount) branch.append(children)
         section.append(branch)
       }
       tree.append(section)
     }
+    syncFold(tree)
   }
-  function row(r) {
+  // A row is one line: a dispatcher's icon or a worker's dot, in the state's colour, the name, for a worker its task
+  // name, and the state's label
+  function row(r, worker) {
     const b = el('button', 'swdesk-row'); b.type = 'button'; if (r.shown) b.dataset.s = r.shown; b.title = `${r.name} · ${r.task}`
     b.setAttribute('aria-pressed', String(r.pressed)); b.setAttribute('aria-label', [r.path.join(' / '), r.task, ...(r.label ? [r.label] : [])].join(' · '))
-    // Without a state the dot's column stays, so that the names line up with those of rows that have one
-    if (r.shown) { const dot = el('span', 'swdesk-dot'); dot.dataset.s = r.shown; b.append(dot) } else { const gap = el('span'); gap.setAttribute('aria-hidden', 'true'); b.append(gap) }
-    const t = el('span', 'swdesk-rowtext'); t.append(el('strong', '', r.name), el('small', '', r.task)); b.append(t)
+    // Without a state a dispatcher's icon is grey; a worker's dot is left out and its column stays, so that the names
+    // line up with those of rows that have one
+    if (!worker) { const i = el('span', 'swdesk-rowicon'); i.innerHTML = icons.dispatcher; if (r.shown) i.dataset.s = r.shown; b.append(i) }
+    else if (r.shown) { const dot = el('span', 'swdesk-dot'); dot.dataset.s = r.shown; b.append(dot) } else { const gap = el('span'); gap.setAttribute('aria-hidden', 'true'); b.append(gap) }
+    b.append(el('strong', '', r.name)); if (worker) b.append(el('small', '', r.task))
     if (r.shown) { const pill = el('span', 'swdesk-pill', r.label); pill.dataset.s = r.shown; b.append(pill) }
     b.onclick = r.onSelect
     return b
   }
 
-  return { mount, rail, setCurrent, renderSummary, renderRoster, stateLabels, offlineLabels, icons, lucide }
+  return { mount, rail, roster, setCurrent, renderSummary, renderRoster, stateLabels, offlineLabels, icons, lucide }
 })()
