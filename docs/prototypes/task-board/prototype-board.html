@@ -204,9 +204,8 @@ function render(){
 function choose(gi,wi){selected={group:gi,worker:wi};open=null;render();$('projects').querySelector('.swdesk-rowmain[aria-pressed=true],button.swdesk-row[aria-pressed=true]')?.focus({preventScroll:true})}
 const boardButton=gi=>$('projects').querySelectorAll('.swdesk-boardbtn')[gi];
 // A dispatcher's board button opens the drawer with its board, or changes the open drawer to it; the button of the board shown closes the drawer.
-// The drawer slides in from the right only when it opens, not when it changes boards or is drawn again
-function toggleBoard(gi){if(open===gi)return closeBoard();const entering=open===null;open=gi;expanded.clear();render();boardButton(gi)?.focus({preventScroll:true});
- if(entering&&!matchMedia('(prefers-reduced-motion: reduce)').matches)document.querySelector('.tb-drawer').animate([{clipPath:'inset(0 0 0 100%)'},{clipPath:'inset(0 0 0 -40px)'}],{duration:180,easing:'cubic-bezier(.2,.7,.3,1)'})}
+// The drawer appears and goes at once, without a transition
+function toggleBoard(gi){if(open===gi)return closeBoard();open=gi;expanded.clear();render();boardButton(gi)?.focus({preventScroll:true})}
 function closeBoard(){const was=open;if(was===null)return;open=null;render();boardButton(was)?.focus({preventScroll:true})}
 addEventListener('keydown',e=>{if(e.key==='Escape'&&open!==null)closeBoard()});
 
