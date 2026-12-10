@@ -392,7 +392,7 @@ describe("a Mac missing a tool the workspace needs", () => {
 
       await expect.element(screen.getByLabelText("当前会话位置")).toBeVisible();
       const shown = screen.getByRole("navigation", { name: "会话" });
-      expect(shown.getByRole("button", { name: / · / }).elements().map((row) => row.getAttribute("aria-label"))).toEqual(rows);
+      expect(shown.getByRole("button", { name: /^(atlas|harbor) \/ / }).elements().map((row) => row.getAttribute("aria-label"))).toEqual(rows);
       expect(shown.element().querySelector(".swdesk-summary")?.textContent).toBe(summary);
       expect(screen.container.querySelector(".swdesk-head")?.textContent).toBe(header);
 
@@ -918,7 +918,7 @@ describe("a dispatcher created beside others", () => {
     await expect.element(plus(screen)).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByLabelText("当前会话位置").query()).toBeNull();
     expect(screen.getByRole("region", { name: "终端" }).query()).toBeNull();
-    const rows = screen.getByRole("button", { name: / \/ dispatcher/ }).all();
+    const rows = screen.getByRole("button", { name: /^(atlas|harbor) \/ dispatcher/ }).all();
     expect(rows).toHaveLength(3);
     for (const row of rows) {
       await expect.element(row).toHaveAttribute("aria-pressed", "false");
@@ -1055,7 +1055,7 @@ describe("the sidebar", () => {
   test("the header's button collapses every project, and expands them all once none is open", async () => {
     backend({ sessions: workspace });
     const screen = await showApp();
-    const rows = () => screen.getByRole("navigation", { name: "会话" }).getByRole("button", { name: / · / }).all();
+    const rows = () => screen.getByRole("navigation", { name: "会话" }).getByRole("button", { name: /^(atlas|harbor) \/ / }).all();
     expect(rows()).toHaveLength(3);
 
     await screen.getByRole("button", { name: "折叠所有项目" }).click();
@@ -1509,14 +1509,14 @@ describe("a workspace with offline sessions", () => {
   });
 });
 
-describe.each(["设置", "任务板"])("creation drafts while visiting %s", destination => {
+describe("creation drafts while visiting settings", () => {
   test("does not open a draft before the workspace has been listed", async () => {
     let release!: () => void;
     const waitForSnapshot = new Promise<void>(resolve => { release = resolve; });
     const rust = backend({ sessions: workspace, waitForSnapshot });
     const screen = await showApp();
     await expect.poll(() => rust.calls("workspace_snapshot").length).toBeGreaterThan(0);
-    await screen.getByRole("button", { name: destination, exact: true }).click();
+    await screen.getByRole("button", { name: "设置", exact: true }).click();
     release();
     await expect.element(screen.getByRole("button", { name: /^atlas \/ dispatcher-qa ·/ })).toBeVisible();
     await screen.getByRole("button", { name: "会话工作区", exact: true }).click();
@@ -1528,7 +1528,7 @@ describe.each(["设置", "任务板"])("creation drafts while visiting %s", dest
     const screen = await showApp();
     await screen.getByRole("button", { name: "选择…" }).click();
     await screen.getByRole("textbox", { name: "名称" }).fill("unfinished");
-    await screen.getByRole("button", { name: destination, exact: true }).click();
+    await screen.getByRole("button", { name: "设置", exact: true }).click();
     rust.list(workspace);
     await expect.element(screen.getByRole("button", { name: /^atlas \/ dispatcher-qa ·/ })).toBeVisible();
     await screen.getByRole("button", { name: "会话工作区", exact: true }).click();
@@ -1536,6 +1536,257 @@ describe.each(["设置", "任务板"])("creation drafts while visiting %s", dest
     await screen.getByRole("button", { name: "取消", exact: true }).click();
     await expect.element(screen.getByRole("button", { name: /^atlas \/ dispatcher ·/ })).toHaveAttribute("aria-pressed", "true");
     await expect.element(screen.getByLabelText("当前会话位置")).toHaveTextContent("atlas /");
+  });
+});
+
+describe("the task-board drawer", () => {
+  type Screen = Awaited<ReturnType<typeof showApp>>;
+  /** The task-board button on the row of the dispatcher at `path`. */
+  const boardButton = (screen: Screen, path: string) => screen.getByRole("button", { name: `任务板 · ${path}`, exact: true });
+  const drawer = (screen: Screen) => screen.getByRole("dialog", { name: / · 任务板$/ });
+  const drawerOf = (screen: Screen, path: string) => screen.getByRole("dialog", { name: `${path} · 任务板`, exact: true });
+  const row = (screen: Screen, name: RegExp) => screen.getByRole("button", { name });
+  /** Whether the element is in an inert part of the window, which takes neither the pointer nor the keyboard. */
+  const inert = (locator: Locator) => locator.element().closest("[inert]") !== null;
+  /** The boards read: each dispatcher's folder and its name in its project, as the board's reader takes them. */
+  const boardsRead = (rust: ReturnType<typeof backend>) => rust.calls("read_task_board").map(({ folder, dispatcher }) => `${String(folder)} ${String(dispatcher)}`);
+
+  /** The app with `atlas / dispatcher-qa` selected and the drawer opened on the board of `atlas / dispatcher`. */
+  async function opened(options: Parameters<typeof backend>[0] = { sessions: workspaceWithWorkers }) {
+    const rust = backend(options);
+    const screen = await showApp();
+    await row(screen, /^atlas \/ dispatcher-qa · /).click();
+    await boardButton(screen, "atlas / dispatcher").click();
+    await expect.element(drawerOf(screen, "atlas / dispatcher")).toBeVisible();
+    return { rust, screen };
+  }
+
+  // session-workspace::US-005/AC-01
+  test("every dispatcher's row has the task-board button, also an offline one's; a worker's row and the rail have none", async () => {
+    const harborOffline: Session = { ...harborDispatcher, id: "offline\u001f/work/harbor\u001fdispatcher", created: 0, state: null, offline: { code: "restorable" } };
+    backend({ sessions: [atlasDispatcher, ...atlasWorkers.slice(0, 2), atlasQa, atlasWorkers[2]!, harborOffline] });
+    const screen = await showApp();
+    const sidebar = screen.getByRole("navigation", { name: "会话" });
+    await expect.element(row(screen, /^harbor \/ dispatcher · .* · 已离线$/)).toBeVisible();
+
+    const buttons = sidebar.getByRole("button", { name: /^任务板 · / }).all();
+    expect(buttons.map((button) => button.element().getAttribute("aria-label"))).toEqual([
+      "任务板 · atlas / dispatcher",
+      "任务板 · atlas / dispatcher-qa",
+      "任务板 · harbor / dispatcher",
+    ]);
+    for (const button of buttons) {
+      await expect.element(button).toBeVisible();
+      await expect.element(button).toHaveAttribute("aria-pressed", "false");
+    }
+    expect(screen.getByRole("navigation", { name: "主导航" }).getByRole("button", { name: "任务板" }).query()).toBeNull();
+    expect(drawer(screen).query()).toBeNull();
+  });
+
+  // session-workspace::US-005/AC-01; the labels each width shows are session-workspace::US-002/AC-02's.
+  test.each([
+    { width: 1200, idleLabel: true, waitingLabel: true },
+    { width: 720, idleLabel: false, waitingLabel: true },
+    { width: 410, idleLabel: false, waitingLabel: false },
+  ])("at $width px the button stands on its row's line after the name and before the state's label, and takes the pointer", async ({ width, idleLabel, waitingLabel }) => {
+    await page.viewport(width, 780);
+    backend({ sessions: workspaceWithWorkers });
+    const screen = await showApp();
+    const cases = [
+      { path: "atlas / dispatcher", name: "dispatcher", label: idleLabel ? "空闲" : null },
+      { path: "atlas / dispatcher-qa", name: "dispatcher-qa", label: waitingLabel ? "等你处理" : null },
+    ];
+    for (const { path, name, label } of cases) {
+      const button = boardButton(screen, path);
+      await expect.element(button).toBeVisible();
+      const box = button.element().getBoundingClientRect();
+      const line = row(screen, new RegExp(`^${path} · `));
+      const lineBox = line.element().getBoundingClientRect();
+      // The name's own text, which is cut with … where the row is too narrow for it.
+      const nameBox = line.getByText(name, { exact: true }).element().getBoundingClientRect();
+      expect([box.width, box.height], path).toEqual([22, 22]);
+      expect(box.left, path).toBeGreaterThanOrEqual(nameBox.right);
+      expect(box.top, path).toBeGreaterThanOrEqual(lineBox.top);
+      expect(box.bottom, path).toBeLessThanOrEqual(lineBox.bottom);
+      expect(box.right, path).toBeLessThanOrEqual(lineBox.right);
+      if (label !== null) {
+        await expect.element(line.getByText(label)).toBeVisible();
+        expect(box.right, path).toBeLessThanOrEqual(line.getByText(label).element().getBoundingClientRect().left);
+      }
+      // The pointer reaches the button, not the row under it.
+      const middle = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      expect(middle && button.element().contains(middle), path).toBe(true);
+    }
+  });
+
+  // session-workspace::US-005/AC-01
+  test("the button opens the drawer over the terminal area with that dispatcher's board, is marked as pressed, and leaves the selection and the session under the drawer, which takes no input", async () => {
+    const { rust, screen } = await opened();
+
+    await expect.element(drawer(screen).getByRole("heading", { name: "任务板" })).toBeVisible();
+    await expect.element(drawer(screen).getByText("atlas / dispatcher", { exact: true })).toBeVisible();
+    expect(boardsRead(rust)).toEqual(["/work/atlas atlas.dispatcher"]);
+    await expect.element(boardButton(screen, "atlas / dispatcher")).toHaveAttribute("aria-pressed", "true");
+    await expect.element(boardButton(screen, "atlas / dispatcher-qa")).toHaveAttribute("aria-pressed", "false");
+    // The selection is the session under the drawer, not the board's dispatcher.
+    await expect.element(row(screen, /^atlas \/ dispatcher-qa · /)).toHaveAttribute("aria-pressed", "true");
+    await expect.element(row(screen, /^atlas \/ dispatcher · /)).toHaveAttribute("aria-pressed", "false");
+    expect(rust.calls("select_session").at(-1)?.id).toBe("$3");
+    // The drawer covers the terminal area and nothing else.
+    const main = screen.getByRole("main").element().getBoundingClientRect();
+    const box = drawer(screen).element().getBoundingClientRect();
+    expect([box.left, box.top, box.right, box.bottom]).toEqual([main.left, main.top, main.right, main.bottom]);
+    expect(getComputedStyle(drawer(screen).element()).transitionDuration).toBe("0s");
+    expect(getComputedStyle(drawer(screen).element()).animationName).toBe("none");
+    // The session stays under it, and takes neither the pointer nor the keyboard.
+    const under = screen.getByRole("region", { name: "终端", includeHidden: true });
+    expect(under.elements()).toHaveLength(1);
+    expect(inert(under)).toBe(true);
+    const middle = document.elementFromPoint(main.left + main.width / 2, main.top + main.height / 2);
+    expect(middle && drawer(screen).element().contains(middle)).toBe(true);
+    expect(inert(screen.getByRole("navigation", { name: "会话" }))).toBe(false);
+    expect(inert(screen.getByRole("navigation", { name: "主导航" }))).toBe(false);
+  });
+
+  // session-workspace::US-005/AC-01
+  test("another dispatcher's button changes the drawer to that dispatcher's board", async () => {
+    const { rust, screen } = await opened();
+
+    await boardButton(screen, "harbor / dispatcher").click();
+
+    await expect.element(drawerOf(screen, "harbor / dispatcher")).toBeVisible();
+    expect(drawer(screen).elements()).toHaveLength(1);
+    await expect.element(drawer(screen).getByText("harbor / dispatcher", { exact: true })).toBeVisible();
+    await expect.poll(() => boardsRead(rust).at(-1)).toBe("/work/harbor harbor.dispatcher");
+    await expect.element(boardButton(screen, "harbor / dispatcher")).toHaveAttribute("aria-pressed", "true");
+    await expect.element(boardButton(screen, "atlas / dispatcher")).toHaveAttribute("aria-pressed", "false");
+    await expect.element(row(screen, /^atlas \/ dispatcher-qa · /)).toHaveAttribute("aria-pressed", "true");
+  });
+
+  // session-workspace::US-005/AC-01
+  test.each([
+    { way: "the pressed button", close: (screen: Screen) => boardButton(screen, "atlas / dispatcher").click() },
+    { way: "the drawer's close button", close: (screen: Screen) => screen.getByRole("button", { name: "关闭任务板" }).click() },
+    { way: "Escape", close: () => userEvent.keyboard("{Escape}") },
+  ])("$way closes the drawer and shows the session under it again, which takes input", async ({ close }) => {
+    const { rust, screen } = await opened();
+
+    await close(screen);
+
+    await expect.poll(() => drawer(screen).query()).toBeNull();
+    await expect.element(boardButton(screen, "atlas / dispatcher")).toHaveAttribute("aria-pressed", "false");
+    await expect.element(boardButton(screen, "atlas / dispatcher")).toHaveFocus();
+    await expect.element(screen.getByRole("heading", { name: "dispatcher-qa", exact: true })).toBeVisible();
+    await expect.element(row(screen, /^atlas \/ dispatcher-qa · /)).toHaveAttribute("aria-pressed", "true");
+    const terminal = screen.getByRole("region", { name: "终端" });
+    expect(inert(terminal)).toBe(false);
+    // The session was not left: it is selected once, before the drawer opened.
+    expect(rust.calls("select_session").map(({ id }) => id).filter((id) => id === "$3")).toHaveLength(1);
+  });
+
+  // session-workspace::US-005/AC-01
+  test("the close button stands at the top right of the board's header", async () => {
+    const { screen } = await opened();
+
+    const close = screen.getByRole("button", { name: "关闭任务板" }).element().getBoundingClientRect();
+    const kicker = drawer(screen).getByText("atlas / dispatcher", { exact: true }).element().getBoundingClientRect();
+    // The header's first line runs the width of the board.
+    expect(Math.round(close.right)).toBe(Math.round(kicker.right));
+    expect(Math.round(close.top)).toBe(Math.round(kicker.top));
+    expect([close.width, close.height]).toEqual([22, 22]);
+    // The header's own text keeps clear of it.
+    const text = document.createRange();
+    text.selectNodeContents(drawer(screen).getByText("atlas / dispatcher", { exact: true }).element());
+    expect(text.getBoundingClientRect().right).toBeLessThanOrEqual(close.left);
+  });
+
+  // session-workspace::US-005/AC-01
+  test("choosing a row closes the drawer and shows that row's session", async () => {
+    const { rust, screen } = await opened();
+
+    await row(screen, /^atlas \/ dispatcher \/ worker-02 · /).click();
+
+    await expect.poll(() => drawer(screen).query()).toBeNull();
+    await expect.element(screen.getByRole("heading", { name: "worker-02", exact: true })).toBeVisible();
+    await expect.element(row(screen, /^atlas \/ dispatcher \/ worker-02 · /)).toHaveAttribute("aria-pressed", "true");
+    await expect.element(boardButton(screen, "atlas / dispatcher")).toHaveAttribute("aria-pressed", "false");
+    await expect.poll(() => rust.calls("select_session").at(-1)?.id).toBe("$6");
+  });
+
+  // session-workspace::US-005/AC-01
+  test.each([
+    { button: "会话工作区", shown: "the session" },
+    { button: "设置", shown: "settings" },
+    { button: "新建主会话", shown: "the creation card" },
+  ] as const)("$button closes the drawer and then shows $shown", async ({ button, shown }) => {
+    const { screen } = await opened();
+
+    await screen.getByRole("button", { name: button, exact: true }).click();
+
+    await expect.poll(() => drawer(screen).query()).toBeNull();
+    await expect.element(boardButton(screen, "atlas / dispatcher")).toHaveAttribute("aria-pressed", "false");
+    if (shown === "the session") {
+      await expect.element(screen.getByRole("heading", { name: "dispatcher-qa", exact: true })).toBeVisible();
+    } else {
+      await expect.element(screen.getByRole("region", { name: shown === "settings" ? "工作者设置" : "新建主会话" })).toBeVisible();
+      expect(screen.getByLabelText("当前会话位置").query()).toBeNull();
+    }
+    expect(inert(screen.getByRole("main").getByRole(shown === "the session" ? "heading" : "region").first())).toBe(false);
+  });
+
+  // session-workspace::US-005/AC-01, session-workspace::US-001/AC-05
+  test("opened over the creation card, it keeps the card's folder and name, which are shown again when it closes", async () => {
+    const rust = backend({ sessions: workspaceWithWorkers, chosen: "/wt/atlas/release", project: { name: "atlas", key: "/work/atlas", kind: "git", joins: true, renamedFrom: null } });
+    const screen = await showApp();
+    await screen.getByRole("button", { name: "新建主会话" }).click();
+    await screen.getByRole("button", { name: "选择…" }).click();
+    await screen.getByRole("textbox", { name: "名称" }).fill("unfinished");
+
+    await boardButton(screen, "harbor / dispatcher").click();
+
+    await expect.element(drawerOf(screen, "harbor / dispatcher")).toBeVisible();
+    const name = screen.getByRole("textbox", { name: "名称", includeHidden: true });
+    expect(name.elements()).toHaveLength(1);
+    expect(inert(name)).toBe(true);
+    const rows = row(screen, / \/ dispatcher(-qa)? · /).all();
+    expect(rows).toHaveLength(3);
+    for (const each of rows) {
+      await expect.element(each).toHaveAttribute("aria-pressed", "false");
+    }
+
+    await userEvent.keyboard("{Escape}");
+
+    await expect.poll(() => drawer(screen).query()).toBeNull();
+    await expect.element(screen.getByRole("textbox", { name: "名称" })).toHaveValue("unfinished");
+    await expect.element(screen.getByText("/wt/atlas/release", { exact: true })).toBeVisible();
+    expect(inert(screen.getByRole("textbox", { name: "名称" }))).toBe(false);
+    expect(rust.calls("start_dispatcher")).toEqual([]);
+  });
+
+  // session-workspace::US-005/AC-01, worker-settings::US-004/AC-01
+  test("opened over the settings card, it keeps a change not saved, which is shown again when it closes", async () => {
+    const rust = backend({ sessions: workspaceWithWorkers, settingsFile: { state: "usable", values: { model: "sonnet", effort: "xhigh", permissionMode: "plan" } } });
+    const screen = await showApp();
+    await screen.getByRole("button", { name: "设置", exact: true }).click();
+    const model = () => screen.getByRole("combobox", { name: "模型", includeHidden: true });
+    await expect.element(model()).toHaveTextContent("Sonnetsonnet");
+    await model().click();
+    await screen.getByRole("option", { name: /^Haiku/ }).click();
+
+    await boardButton(screen, "atlas / dispatcher").click();
+
+    await expect.element(drawerOf(screen, "atlas / dispatcher")).toBeVisible();
+    expect(model().elements()).toHaveLength(1);
+    expect(inert(model())).toBe(true);
+    await expect.element(screen.getByRole("button", { name: "设置", exact: true })).toHaveAttribute("aria-current", "page");
+
+    await screen.getByRole("button", { name: "关闭任务板" }).click();
+
+    await expect.poll(() => drawer(screen).query()).toBeNull();
+    await expect.element(model()).toHaveTextContent("Haikuhaiku");
+    await expect.element(screen.getByRole("button", { name: "保存" })).toBeEnabled();
+    expect(rust.calls("worker_settings")).toHaveLength(1);
+    expect(rust.calls("save_worker_settings")).toEqual([]);
   });
 });
 
@@ -1594,7 +1845,7 @@ describe("the worker settings", () => {
     expect(screen.getByRole("region", { name: "新建主会话" }).query()).toBeNull();
     expect(screen.getByLabelText("当前会话位置").query()).toBeNull();
     await expect.element(screen.getByRole("button", { name: "新建主会话" })).toHaveAttribute("aria-expanded", "false");
-    const rows = screen.getByRole("button", { name: / \/ dispatcher/ }).all();
+    const rows = screen.getByRole("button", { name: /^(atlas|harbor) \/ dispatcher/ }).all();
     expect(rows).toHaveLength(3);
     for (const row of rows) {
       await expect.element(row).toHaveAttribute("aria-pressed", "false");

@@ -4,9 +4,9 @@
 //
 //   <div class="swdesk-app" data-shared-block="app-shell"></div>
 //   <script src="../_shared/app-shell.js"></script>
-//   <script>AppShell.mount(document.querySelector('.swdesk-app'), { links: { board: { goto, href } } })</script>
+//   <script>AppShell.mount(document.querySelector('.swdesk-app'), { links: { settings: { goto, href } } })</script>
 //
-// mount() builds the rail (#rail-workspace, #rail-board, #rail-settings), the roster header (#create, #summary), the
+// mount() builds the rail (#rail-workspace, #rail-settings), the roster header (#create, #summary), the
 // roster's list (#projects) and the area (#detail). A rail entry or the new-dispatcher button given a link in `links`
 // carries data-goto and data-goto-href, so the page must also carry the cross-prototype navigation helper; one without
 // a link is left to the page's own click handler. The page marks the current destination with setCurrent() and fills
@@ -18,8 +18,8 @@ window.AppShell = (() => {
   const icons = {
     // The app's own drawing: a terminal window with a prompt
     workspace: svg('0 0 20 20', 20, 1.6, '<rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><path d="M6 8l2.5 2L6 12M10.5 12.5h3.5"/>'),
-    // Lucide square-kanban
-    board: lucide('<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M8 7v7"/><path d="M12 7v4"/><path d="M16 7v9"/>'),
+    // Lucide square-kanban, for the task-board button of a dispatcher's row
+    board: lucide('<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M8 7v7"/><path d="M12 7v4"/><path d="M16 7v9"/>', 14),
     // Lucide folder
     projects: lucide('<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>'),
     // Lucide search
@@ -44,7 +44,7 @@ window.AppShell = (() => {
   }
   const stateLabels = { idle: '空闲', busy: '工作中', waiting: '等你处理' }
   const offlineLabels = { offline: '已离线', skipped: '已跳过', failed: '恢复失败' }
-  const DESTS = ['workspace', 'board', 'settings']
+  const DESTS = ['workspace', 'settings']
 
   function el(tag, cls, content) { const n = document.createElement(tag); if (cls) n.className = cls; if (content != null) n.textContent = content; return n }
   function link(node, to) { if (to) { node.dataset.goto = to.goto; node.dataset.gotoHref = to.href } }
@@ -58,10 +58,10 @@ window.AppShell = (() => {
     }
     const mark = el('span', 'swdesk-mark'); mark.title = 'Session Dispatcher'; mark.setAttribute('aria-hidden', 'true')
     nav.setAttribute('aria-label', text.rail)
-    nav.append(mark, entry('workspace', text.workspace), entry('board', text.board), entry('projects', text.projects, text.projectsTip), entry('search', text.search, text.searchTip), el('span', 'swdesk-railgap'), entry('settings', text.settings))
+    nav.append(mark, entry('workspace', text.workspace), entry('projects', text.projects, text.projectsTip), entry('search', text.search, text.searchTip), el('span', 'swdesk-railgap'), entry('settings', text.settings))
     return nav
   }
-  // Marks `dest` (workspace, board or settings) as the current destination of every rail in `scope`
+  // Marks `dest` (workspace or settings) as the current destination of every rail in `scope`
   function setCurrent(dest, scope = document) {
     for (const b of scope.querySelectorAll('.swdesk-railbtn')) if (b.dataset.dest === dest) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current')
   }
@@ -103,6 +103,8 @@ window.AppShell = (() => {
   // The roster's list. `listable` false: tmux is missing and nothing is listed. Otherwise `projects` is
   // [{ name, open, onToggle(open), dispatchers: [[dispatcher row, ...worker rows]] }], a row being
   // { path: [project, dispatcher, worker?], name, task, shown: state or 'offline' or null, label, pressed, onSelect }.
+  // A dispatcher's row given `board: { pressed, onOpen, link }` has the task-board button: pressed while the drawer shows
+  // that dispatcher's board; `link` makes it a cross-prototype link instead of calling onOpen.
   function renderRoster(tree, { listable = true, projects }) {
     tree.replaceChildren(); syncFold(tree)
     const empty = (title, hint) => { const e = el('div', 'swdesk-emptyroster'); e.append(el('strong', '', title), el('span', '', hint)); tree.append(e) }
@@ -124,16 +126,25 @@ window.AppShell = (() => {
   // A row is one line: a dispatcher's icon or a worker's dot, in the state's colour, the name, for a worker its task
   // name, and the state's label
   function row(r, worker) {
-    const b = el('button', 'swdesk-row'); b.type = 'button'; if (r.shown) b.dataset.s = r.shown; b.title = `${r.name} · ${r.task}`
+    const host = !worker && r.board ? el('div', 'swdesk-row swdesk-rowhost') : null
+    const b = el('button', host ? 'swdesk-rowmain' : 'swdesk-row'), box = host || b; b.type = 'button'; if (r.shown) box.dataset.s = r.shown; b.title = `${r.name} · ${r.task}`
     b.setAttribute('aria-pressed', String(r.pressed)); b.setAttribute('aria-label', [r.path.join(' / '), r.task, ...(r.label ? [r.label] : [])].join(' · '))
     // Without a state a dispatcher's icon is grey; a worker's dot is left out and its column stays, so that the names
     // line up with those of rows that have one
-    if (!worker) { const i = el('span', 'swdesk-rowicon'); i.innerHTML = icons.dispatcher; if (r.shown) i.dataset.s = r.shown; b.append(i) }
+    if (!worker) { const i = el('span', 'swdesk-rowicon'); i.innerHTML = icons.dispatcher; if (r.shown) i.dataset.s = r.shown; box.append(i) }
     else if (r.shown) { const dot = el('span', 'swdesk-dot'); dot.dataset.s = r.shown; b.append(dot) } else { const gap = el('span'); gap.setAttribute('aria-hidden', 'true'); b.append(gap) }
     b.append(el('strong', '', r.name)); if (worker) b.append(el('small', '', r.task))
-    if (r.shown) { const pill = el('span', 'swdesk-pill', r.label); pill.dataset.s = r.shown; b.append(pill) }
+    // With the task-board button the row's own button is the name, stretched over the row by the stylesheet; the
+    // board button stands above it, before the state's label
+    if (host) {
+      const open = el('button', 'swdesk-boardbtn'); open.type = 'button'; open.innerHTML = icons.board; open.title = text.board
+      open.setAttribute('aria-label', `${r.path.join(' / ')} · ${text.board}`); open.setAttribute('aria-pressed', String(!!r.board.pressed))
+      if (r.board.link) link(open, r.board.link); else open.onclick = r.board.onOpen
+      host.append(b, open)
+    }
+    if (r.shown) { const pill = el('span', 'swdesk-pill', r.label); pill.dataset.s = r.shown; box.append(pill) }
     b.onclick = r.onSelect
-    return b
+    return box
   }
 
   return { mount, rail, roster, setCurrent, renderSummary, renderRoster, stateLabels, offlineLabels, icons, lucide }

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Session } from "../src/backend.ts";
-import { dispatcherKeyOf, sidebarProjects, selectionOf, sessionKey, workspaceCounts } from "../src/sidebar.ts";
+import { sidebarProjects, selectionOf, sessionKey, workspaceCounts } from "../src/sidebar.ts";
 
 function session(fields: Pick<Session, "id" | "project" | "projectKey" | "name" | "created"> & Partial<Session>): Session {
   return { kind: "dispatcher", dispatcherId: null, folder: fields.projectKey, state: "idle", title: "notes", offline: null, ...fields };
@@ -120,14 +120,5 @@ describe("the selected session", () => {
 
   test("is none in an empty workspace", () => {
     expect(selectionOf([], "$1", undefined)).toEqual({ active: null, activeKey: undefined, followed: undefined });
-  });
-
-  // session-workspace::REQ-005/AC-07
-  test.each([
-    ["a dispatcher's is the dispatcher's own", "dispatcher\u001f/work/atlas\u001f\u001fdispatcher", "dispatcher\u001f/work/atlas\u001f\u001fdispatcher"],
-    ["a worker's is its dispatcher's", workerKey, "dispatcher\u001f/work/atlas\u001f\u001fdispatcher"],
-    ["none without a session", undefined, undefined],
-  ])("names the task board it shows: %s", (_, key, board) => {
-    expect(dispatcherKeyOf(key)).toBe(board);
   });
 });
