@@ -69,6 +69,8 @@ export interface Snapshot {
    * standalone sessions in that order.
    */
   sessions: Session[];
+  /** The keys of the workspace's projects, in the order the app first started or found a session of each. */
+  projects: string[];
   /** Whether the app's tmux server was not running when the app first listed the workspace. */
   serverAbsentAtOpen: boolean;
 }

@@ -13,7 +13,7 @@ function worker(fields: Pick<Session, "id" | "project" | "projectKey" | "name" |
 
 describe("the sidebar", () => {
   // session-workspace::US-002/AC-01, session-workspace::REQ-001/AC-01
-  test("groups dispatchers under their project in the snapshot's order, projects in the order of their first dispatcher", () => {
+  test("groups dispatchers under their project in the snapshot's order, projects in the order of the snapshot's projects", () => {
     // The order the app first started or found them, which neither their start times nor their tmux ids give: an
     // offline dispatcher has neither, and one started again keeps its place.
     const sessions = [
@@ -23,12 +23,33 @@ describe("the sidebar", () => {
       session({ id: "$1", project: "atlas", projectKey: "/work/atlas", name: "dispatcher", created: 100 }),
     ];
 
-    const projects = sidebarProjects(sessions).map((project) => [project.name, project.dispatchers.map((d) => d.session.name)]);
+    const projects = (order: string[]) =>
+      sidebarProjects(sessions, order).map((project) => [project.name, project.dispatchers.map((d) => d.session.name)]);
 
-    expect(projects).toEqual([
+    expect(projects(["/work/harbor", "/work/atlas"])).toEqual([
       ["harbor", ["dispatcher", "lead"]],
       ["atlas", ["dispatcher-qa", "dispatcher"]],
     ]);
+    expect(projects(["/work/atlas", "/work/harbor"])).toEqual([
+      ["atlas", ["dispatcher-qa", "dispatcher"]],
+      ["harbor", ["dispatcher", "lead"]],
+    ]);
+  });
+
+  // session-workspace::US-002/AC-01
+  test("lists a project that began with a standalone session where the snapshot's projects have it, before a project whose dispatcher started later", () => {
+    // As the snapshot lists them: the dispatchers, then the standalone sessions.
+    const sessions = [
+      session({ id: "$1", project: "atlas", projectKey: "/work/atlas", name: "dispatcher", created: 100 }),
+      session({ id: "$3", project: "harbor", projectKey: "/work/harbor", name: "dispatcher", created: 300 }),
+      session({ id: "$2", project: "notes", projectKey: "/work/notes", name: "session", created: 200, kind: "standalone" }),
+    ];
+
+    const names = (order: string[]) => sidebarProjects(sessions, order).map((project) => project.name);
+
+    expect(names(["/work/atlas", "/work/notes", "/work/harbor"])).toEqual(["atlas", "notes", "harbor"]);
+    // A project the order does not name follows those it names, in the order of its first session.
+    expect(names(["/work/notes"])).toEqual(["notes", "atlas", "harbor"]);
   });
 
   // session-workspace::US-006/AC-06
@@ -45,7 +66,7 @@ describe("the sidebar", () => {
       session({ id: "offline:atlas-scratch", ...atlas, name: "scratch", created: 0, kind: "standalone", offline: { code: "restorable" } }),
     ];
 
-    const projects = sidebarProjects(sessions).map((project) => [
+    const projects = sidebarProjects(sessions, ["/work/atlas", "/work/notes"]).map((project) => [
       project.name,
       project.dispatchers.map((d) => [d.session.id, d.workers.map((w) => w.id)]),
       project.sessions.map((each) => each.id),
@@ -83,7 +104,7 @@ describe("the sidebar", () => {
       worker({ id: "$7", project: "atlas", projectKey: "/work/atlas", name: "worker-01", dispatcherId: "$3" }),
     ];
 
-    const dispatchers = sidebarProjects(sessions)[0]?.dispatchers.map((d) => [d.session.id, d.workers.map((w) => w.id)]);
+    const dispatchers = sidebarProjects(sessions, ["/work/atlas"])[0]?.dispatchers.map((d) => [d.session.id, d.workers.map((w) => w.id)]);
 
     expect(dispatchers).toEqual([
       ["$1", ["$6", "$5"]],
@@ -154,7 +175,7 @@ describe("the selected session", () => {
     ["the sidebar's first dispatcher when none is selected", null, undefined, "$4", false, "dispatcher\u001f/work/atlas\u001f\u001fdispatcher"],
     ["the sidebar's first dispatcher when neither id nor key is found", "$9", "dispatcher\u001f/gone\u001f\u001fx", "$4", false, "dispatcher\u001f/work/atlas\u001f\u001fdispatcher"],
   ])("is %s", (_, selected, shownKey, id, followed, key) => {
-    const selection = selectionOf(sessions, selected, shownKey);
+    const selection = selectionOf(sessions, ["/work/atlas", "/work/harbor"], selected, shownKey);
     expect(selection.active?.id).toBe(id);
     expect(selection.followed !== undefined).toBe(followed);
     expect(selection.activeKey).toBe(key);
@@ -167,12 +188,27 @@ describe("the selected session", () => {
       session({ id: "$3", project: "atlas", projectKey: "/work/atlas", name: "session", created: 300, kind: "standalone" }),
     ];
 
-    expect(selectionOf(standalone, null, undefined).active?.id).toBe("$2");
+    const order = ["/work/notes", "/work/atlas"];
+    expect(selectionOf(standalone, order, null, undefined).active?.id).toBe("$2");
     // The snapshot lists the dispatchers first; here one follows, to tell the fallback from the first session.
-    expect(selectionOf([...standalone, sessions[1]!], null, undefined).active?.id).toBe("$4");
+    expect(selectionOf([...standalone, sessions[1]!], order, null, undefined).active?.id).toBe("$4");
+  });
+
+  // session-workspace::US-002/AC-01, session-workspace-creation::US-001/AC-05
+  test("is the first dispatcher or standalone session of the sidebar, whose projects are in the snapshot's order of projects, not the snapshot's first", () => {
+    const listed = [
+      session({ id: "$1", project: "atlas", projectKey: "/work/atlas", name: "dispatcher", created: 100 }),
+      session({ id: "$3", project: "notes", projectKey: "/work/notes", name: "dispatcher", created: 300 }),
+      session({ id: "$5", project: "atlas", projectKey: "/work/atlas", name: "session", created: 500, kind: "standalone" }),
+      session({ id: "$2", project: "notes", projectKey: "/work/notes", name: "session", created: 200, kind: "standalone" }),
+    ];
+    const order = ["/work/notes", "/work/atlas"];
+
+    expect(selectionOf(listed, order, null, undefined).active?.id).toBe("$3");
+    expect(selectionOf([listed[2]!, listed[3]!], order, null, undefined).active?.id).toBe("$2");
   });
 
   test("is none in an empty workspace", () => {
-    expect(selectionOf([], "$1", undefined)).toEqual({ active: null, activeKey: undefined, followed: undefined });
+    expect(selectionOf([], [], "$1", undefined)).toEqual({ active: null, activeKey: undefined, followed: undefined });
   });
 });

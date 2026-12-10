@@ -17,14 +17,14 @@ export interface SidebarProject {
 }
 
 /**
- * The sessions grouped by project and then dispatcher (session-workspace::US-002/AC-01): dispatchers in the snapshot's
- * order, the order in which the app first started or found them, projects in the order of their first session in the
- * snapshot, which lists the dispatchers before the standalone sessions, and each dispatcher's workers in the order of
- * its roster, as the snapshot lists them. A project's standalone sessions follow its dispatchers, in the snapshot's
- * order (session-workspace::US-006/AC-06). Sessions of one project share its key, the main checkout or the plain
- * folder, whichever folder each started in.
+ * The sessions grouped by project and then dispatcher (session-workspace::US-002/AC-01): projects in the order of
+ * `order`, the keys of the snapshot's projects, dispatchers in the snapshot's order, the order in which the app first
+ * started or found them, and each dispatcher's workers in the order of its roster, as the snapshot lists them. A
+ * project's standalone sessions follow its dispatchers, in the snapshot's order (session-workspace::US-006/AC-06).
+ * Sessions of one project share its key, the main checkout or the plain folder, whichever folder each started in. A
+ * project that `order` does not name follows those it names, in the order of its first session in the snapshot.
  */
-export function sidebarProjects(sessions: readonly Session[]): SidebarProject[] {
+export function sidebarProjects(sessions: readonly Session[], order: readonly string[]): SidebarProject[] {
   const projects = new Map<string, SidebarProject>();
   for (const session of sessions.filter((each) => each.kind !== "worker")) {
     let project = projects.get(session.projectKey);
@@ -39,7 +39,11 @@ export function sidebarProjects(sessions: readonly Session[]): SidebarProject[] 
     const workers = sessions.filter((worker) => worker.kind === "worker" && worker.dispatcherId === session.id);
     project.dispatchers.push({ session, workers });
   }
-  return [...projects.values()];
+  const place = (project: SidebarProject) => {
+    const at = order.indexOf(project.key);
+    return at === -1 ? order.length : at;
+  };
+  return [...projects.values()].sort((one, other) => place(one) - place(other));
 }
 
 /**
@@ -72,13 +76,21 @@ export interface Selection {
 /**
  * The selected session, the one `selected` names; the one shown before, known by `shownKey`, when its id has changed as
  * it went offline or came back (session-workspace::US-002/AC-05); or, when none is selected or the selected one has
- * gone, the sidebar's first dispatcher, or its first standalone session while it has no dispatcher.
+ * gone, the sidebar's first dispatcher, or its first standalone session while it has no dispatcher, the sidebar's
+ * projects being in the order of `order` (`sidebarProjects`).
  */
-export function selectionOf(sessions: readonly Session[], selected: string | null, shownKey: string | undefined): Selection {
+export function selectionOf(
+  sessions: readonly Session[],
+  order: readonly string[],
+  selected: string | null,
+  shownKey: string | undefined,
+): Selection {
   const byId = sessions.find((session) => session.id === selected);
   const followed = byId ? undefined : sessions.find((session) => sessionKey(session, sessions) === shownKey);
-  // The sidebar's first dispatcher is the snapshot's first, and so is its first standalone session (`sidebarProjects`).
-  const first = sessions.find((session) => session.kind === "dispatcher") ?? sessions.find((session) => session.kind === "standalone");
+  const projects = sidebarProjects(sessions, order);
+  const first =
+    projects.find((project) => project.dispatchers.length > 0)?.dispatchers[0]?.session ??
+    projects.find((project) => project.sessions.length > 0)?.sessions[0];
   const active = byId ?? followed ?? first ?? null;
   return { active, activeKey: active ? sessionKey(active, sessions) : undefined, followed };
 }

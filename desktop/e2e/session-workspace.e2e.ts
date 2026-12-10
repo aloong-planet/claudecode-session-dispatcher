@@ -1126,6 +1126,8 @@ describe("the session workspace's standalone sessions", () => {
   const SCREENS: Record<string, SessionScript> = {
     "atlas.dispatcher": { status: "idle", screen: "atlas.dispatcher is waiting for the next task" },
     "atlas.session": { status: "idle", screen: "atlas.session is a plain conversation" },
+    "notes.session": { status: "idle", screen: "notes.session is a plain conversation" },
+    "harbor.dispatcher": { status: "idle", screen: "harbor.dispatcher is waiting for the next task" },
   };
   const CARD = 'section[aria-label="新建普通会话"]';
   /** Each session the app started on the run's tmux server: its id, its name as a dispatcher or as a standalone session, and its process. */
@@ -1242,6 +1244,27 @@ describe("the session workspace's standalone sessions", () => {
     expect(line).not.toContain("--plugin-dir");
     expect(line).not.toContain("CLAUDE_SESSION_POOL_DISPATCHER_PID=");
     await run.driver.screenshot(join(OUTPUT, "us-006-restored.png"));
+  });
+
+  // session-workspace::US-002/AC-01: the wiring from the workspace file's order of projects to the sidebar. Only this
+  // case goes red when the snapshot does not carry that order or the window does not follow it: the snapshot lists
+  // harbor's dispatcher before notes' standalone session.
+  it("lists a project that began with a standalone session before a project whose dispatcher started later", async () => {
+    const PROJECTS = "return [...document.querySelectorAll('.swdesk-projectname')].map((name) => name.textContent)";
+    await run.driver.execute(
+      "return window.__TAURI_INTERNALS__.invoke('start_standalone', { path: arguments[0], name: 'session', cols: 100, rows: 30 })",
+      run.folder("notes"),
+    );
+    await run.driver.waitFor<string[]>(PROJECTS, (names) => names.length === 2);
+    await startDispatcher(run, run.folder("harbor"), "dispatcher");
+
+    const expected = ["atlas", "notes", "harbor"];
+    expect(await run.driver.waitFor<string[]>(PROJECTS, (names) => names.length === 3)).toEqual(expected);
+    // Still so once the listing has both sessions' states, as at every later refresh.
+    const rows = ["atlas / dispatcher · atlas · 空闲", "atlas / session · 记要点 · 空闲", "notes / session · notes · 空闲", "harbor / dispatcher · harbor · 空闲"];
+    expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(rows))).toEqual(rows);
+    expect(await run.driver.execute<string[]>(PROJECTS)).toEqual(expected);
+    await run.driver.screenshot(join(OUTPUT, "us-002-project-order.png"));
   });
 });
 

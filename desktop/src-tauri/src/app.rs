@@ -264,6 +264,9 @@ pub fn check_tools(
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     sessions: Vec<SessionView>,
+    /// The keys of the workspace file's projects, in its order: the order in which the app first started or found a
+    /// session of each (session-workspace::US-002/AC-01).
+    projects: Vec<PathBuf>,
     /// Whether the app's tmux server was not running when the app first listed the workspace
     /// (session-workspace::US-003/AC-10).
     server_absent_at_open: bool,
@@ -282,14 +285,17 @@ pub fn workspace_snapshot(state: State<'_, AppState>) -> Result<Snapshot, String
             None => *absent.insert(!tools.tmux.server_running()?),
         }
     };
+    let (sessions, projects) = listing(&state, &tools)?;
     Ok(Snapshot {
-        sessions: listing(&state, &tools)?,
+        sessions,
+        projects,
         server_absent_at_open,
     })
 }
 
-/// The workspace's sessions, once the running dispatchers and standalone sessions are recorded in the workspace file.
-fn listing(state: &AppState, tools: &Tools) -> Result<Vec<SessionView>, String> {
+/// The workspace's sessions, and the keys of its projects in the workspace file's order, once the running dispatchers
+/// and standalone sessions are recorded in the workspace file.
+fn listing(state: &AppState, tools: &Tools) -> Result<(Vec<SessionView>, Vec<PathBuf>), String> {
     let running = started(&tools.tmux)?;
     let panes = worker_panes(&tools.tmux)?;
     // Without Claude Code no session has a state (session-workspace-creation::US-001/AC-08).
@@ -308,9 +314,15 @@ fn listing(state: &AppState, tools: &Tools) -> Result<Vec<SessionView>, String> 
         transcripts: &tools.transcripts,
         state: &tools.pool_state,
     };
-    Ok(session_views(running, &saved, &sources, |groups| {
+    let projects = saved
+        .projects
+        .iter()
+        .map(|project| project.key.clone())
+        .collect();
+    let views = session_views(running, &saved, &sources, |groups| {
         state.judge(tools, &agents, groups)
-    }))
+    });
+    Ok((views, projects))
 }
 
 /// Restore all (session-workspace::US-003/AC-03 to AC-07): brings back the offline sessions it would, telling the
@@ -331,7 +343,7 @@ fn restore_all_once(app: &AppHandle, state: &AppState) -> Result<RestoreResult, 
     let (Some(workspace), Some(claude)) = (&tools.workspace, &tools.claude) else {
         return Err("Restore all needs Claude Code and Git".to_string());
     };
-    let plan = plan(&listing(state, &tools)?);
+    let plan = plan(&listing(state, &tools)?.0);
     let mut steps = AppSteps {
         workspace,
         claude,

@@ -260,6 +260,7 @@ export function App() {
 
   if (!tools || (listable && !snapshot)) return <Shell {...rail} sidebar={() => null} detail={settingsOpen ? settings : null} />;
   const sessions = (listable && snapshot?.sessions) || [];
+  const projectOrder = snapshot?.projects ?? [];
   const stateOf = (session: Session) => (statesKnown ? shownState(session.state) : null);
   // An offline session's label and reason (session-workspace::US-002/AC-02, session-workspace::US-003/AC-09); after a
   // Restore all, those of a session it left offline.
@@ -280,7 +281,7 @@ export function App() {
   // them, and the rail, settings and the task board are drawn (session-workspace-part-failures::REQ-005).
   const selection = shared(() => {
     testThrow?.("selection");
-    return selectionOf(sessions, selected, shownKey);
+    return selectionOf(sessions, projectOrder, selected, shownKey);
   });
   if (!selection.failed) {
     const { activeKey, followed } = selection.value;
@@ -314,7 +315,7 @@ export function App() {
   const sidebar = () => {
     const { active } = selection.get();
     testThrow?.("sidebar projects");
-    const projects = sidebarProjects(sessions);
+    const projects = sidebarProjects(sessions, projectOrder);
     const counts = workspaceCounts(sessions);
     // The sidebar header's button collapses every project while one is open, and expands them all while none is.
     const anyOpen = projects.some((project) => !collapsed.has(project.key));

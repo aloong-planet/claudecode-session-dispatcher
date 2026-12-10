@@ -101,7 +101,12 @@ function backend({
           return toolsWithout(missing[Math.min(checks++, missing.length - 1)]!);
         case "workspace_snapshot":
           // A new list each time, as from the Rust side.
-          return Promise.resolve(waitForSnapshot).then(() => ({ sessions: [...listed], serverAbsentAtOpen }));
+          // The projects in the order of their first session, as in a workspace whose projects each began with a dispatcher.
+          return Promise.resolve(waitForSnapshot).then(() => ({
+            sessions: [...listed],
+            projects: [...new Set(listed.filter((each) => each.kind !== "worker").map((each) => each.projectKey))],
+            serverAbsentAtOpen,
+          }));
         case "read_task_board":
           return [];
         case "known_projects":
@@ -545,7 +550,7 @@ describe("the dispatcher name", () => {
     mockIPC(
       (command, payload) => {
         if (command === "check_tools") return toolsWithout([]);
-        if (command === "workspace_snapshot") return { sessions: [], serverAbsentAtOpen: false };
+        if (command === "workspace_snapshot") return { sessions: [], projects: [], serverAbsentAtOpen: false };
         if (command === "known_projects") return [];
         if (command === "plugin:dialog|open") return "/notes";
         if (command === "resolve_folder") return { name: "notes", key: "/notes", kind: "plain", joins: false, renamedFrom: null } satisfies Project;
@@ -595,7 +600,7 @@ describe("a failed start", () => {
     mockIPC(
       (command) => {
         if (command === "check_tools") return toolsWithout([]);
-        if (command === "workspace_snapshot") return { sessions: [], serverAbsentAtOpen: false };
+        if (command === "workspace_snapshot") return { sessions: [], projects: [], serverAbsentAtOpen: false };
         if (command === "known_projects") return [];
         if (command === "plugin:dialog|open") return "/notes";
         if (command === "resolve_folder") return { name: "notes", key: "/notes", kind: "plain", joins: false, renamedFrom: null } satisfies Project;
@@ -1884,7 +1889,7 @@ describe("standalone sessions", () => {
     mockIPC(
       (command, payload) => {
         if (command === "check_tools") return toolsWithout(["node"]);
-        if (command === "workspace_snapshot") return { sessions: [], serverAbsentAtOpen: false };
+        if (command === "workspace_snapshot") return { sessions: [], projects: [], serverAbsentAtOpen: false };
         if (command === "known_projects") return [];
         if (command === "plugin:dialog|open") return "/notes";
         if (command === "resolve_folder") return { name: "notes", key: "/notes", kind: "plain", joins: false, renamedFrom: null } satisfies Project;
