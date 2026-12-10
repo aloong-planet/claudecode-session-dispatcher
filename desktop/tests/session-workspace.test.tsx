@@ -46,6 +46,7 @@ function toolsWithout(missing: Tool[]) {
  * A Rust side holding `sessions`, listing the projects `known`, whose folder picker returns `chosen`, resolved to
  * `project`, and whose checks of the tools find all but `missing[0]`, then all but `missing[1]` and so on, the last
  * one again once each was given; its tmux server was not running when the app opened while `serverAbsentAtOpen`. Its
+ * snapshot names the projects in `projectOrder`, or without it in the order of their first sessions. Its
  * worker settings file holds
  * `settingsFile`, and a save of it fails with the text `saveFailure` while that is given; a save over an unusable one
  * renames it to `worker-settings.json.unreadable-20261205T081530Z`. A test can end a session, list others in place of
@@ -57,6 +58,7 @@ function toolsWithout(missing: Tool[]) {
  */
 function backend({
   sessions = [],
+  projectOrder,
   waitForSnapshot,
   known = [],
   chosen = null,
@@ -69,6 +71,7 @@ function backend({
   gatewayAnswer = [],
 }: {
   sessions?: Session[];
+  projectOrder?: string[];
   waitForSnapshot?: Promise<void>;
   known?: KnownProject[];
   chosen?: string | null;
@@ -101,10 +104,11 @@ function backend({
           return toolsWithout(missing[Math.min(checks++, missing.length - 1)]!);
         case "workspace_snapshot":
           // A new list each time, as from the Rust side.
-          // The projects in the order of their first session, as in a workspace whose projects each began with a dispatcher.
+          // Without `projectOrder`, the projects in the order of their first session, as in a workspace whose projects
+          // each began with a dispatcher.
           return Promise.resolve(waitForSnapshot).then(() => ({
             sessions: [...listed],
-            projects: [...new Set(listed.filter((each) => each.kind !== "worker").map((each) => each.projectKey))],
+            projects: projectOrder ?? [...new Set(listed.filter((each) => each.kind !== "worker").map((each) => each.projectKey))],
             serverAbsentAtOpen,
           }));
         case "read_task_board":
@@ -1109,6 +1113,17 @@ describe("the sidebar", () => {
     await expect.element(hidden(/^atlas \/ dispatcher · /)).not.toBeVisible();
     await expect.element(screen.getByRole("button", { name: /^harbor \/ dispatcher · / })).toBeVisible();
     await expect.element(screen.getByRole("heading", { name: "dispatcher-qa", exact: true })).toBeVisible();
+  });
+
+  // session-workspace::US-002/AC-01, session-workspace-creation::US-001/AC-05: the order is the rule of
+  // tests/sidebar.test.ts; this is its wiring to the snapshot's projects, for the bands and for the session shown first.
+  test("lists the projects in the order the snapshot names them and shows the first one's dispatcher", async () => {
+    backend({ sessions: [atlasDispatcher, harborDispatcher], projectOrder: ["/work/harbor", "/work/atlas"] });
+    const screen = await showApp();
+
+    await expect.element(screen.getByRole("button", { name: /^harbor \/ dispatcher · / })).toHaveAttribute("aria-pressed", "true");
+    const bands = [...screen.container.querySelectorAll(".swdesk-projects summary")].map((band) => band.textContent);
+    expect(bands).toEqual(["harbor", "atlas"]);
   });
 
   // session-workspace::US-002/AC-02
