@@ -41,7 +41,7 @@ window.AppShell = (() => {
   // The shell's interface text
   const text = {
     rail: '主导航', workspace: '会话工作区', board: '任务板', projects: '项目', projectsTip: '项目（占位）', search: '搜索', searchTip: '搜索（占位）', settings: '设置',
-    sidebar: '会话', title: '会话工作区', create: '新建会话', createIn: name => `在 ${name} 新建会话`, fold: '折叠所有项目', unfold: '展开所有项目', online: ' 在线', waiting: ' 等待处理',
+    sidebar: '会话', title: '会话工作区', create: '新建会话池', createAny: '新建会话', createIn: name => `在 ${name} 新建会话`, fold: '折叠所有项目', unfold: '展开所有项目', online: ' 在线', waiting: ' 等待处理',
     noTmux: '找不到 tmux', noTmuxHint: '无法列出会话。', noProjects: '还没有项目', noProjectsHint: '新建的会话会按项目列在这里。',
   }
   const stateLabels = { idle: '空闲', busy: '工作中', waiting: '等你处理' }
@@ -118,7 +118,7 @@ window.AppShell = (() => {
       const section = el('details', 'swdesk-project'); section.open = p.open; section.ontoggle = () => { if (section.isConnected) { p.onToggle(section.open); syncFold(tree) } }
       const head = el('summary'), mark = el('span', 'swdesk-projecticon'); head.title = p.name; mark.setAttribute('aria-hidden', 'true'); mark.innerHTML = icons.project; head.append(mark, el('span', 'swdesk-projectname', p.name))
       if (p.onCreate) {
-        const add = el('button', 'swdesk-projectadd'); add.type = 'button'; add.innerHTML = icons.plus; add.title = text.create; add.setAttribute('aria-label', text.createIn(p.name)); add.setAttribute('aria-haspopup', 'menu'); add.setAttribute('aria-expanded', 'false')
+        const add = el('button', 'swdesk-projectadd'); add.type = 'button'; add.innerHTML = icons.plus; add.title = text.createAny; add.setAttribute('aria-label', text.createIn(p.name)); add.setAttribute('aria-haspopup', 'menu'); add.setAttribute('aria-expanded', 'false')
         // The band is the project's collapse control; its create button does not collapse it
         add.onclick = e => { e.preventDefault(); e.stopPropagation(); p.onCreate(add) }
         head.append(add)

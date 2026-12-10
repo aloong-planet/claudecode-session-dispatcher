@@ -121,7 +121,7 @@ const seed=[
 // What the macOS folder picker returns; repo is the main checkout of a Git repository, or the folder itself
 const picks={worktree:{path:'~/worktrees/atlas/search-fix',repo:'~/work/atlas',git:true},other:{path:'~/oss/atlas',repo:'~/oss/atlas',git:true},plain:{path:'~/notes/release-research',repo:'~/notes/release-research',git:false}};
 // A standalone session does not load the plugin, so it needs no Node
-const kinds={dispatcher:{word:'主会话',base:'dispatcher',needs:['tmux','claude','node','git'],hint:'在所选文件夹启动一个 dispatcher，它会为任务开启自己的 worker。'},standalone:{word:'普通会话',base:'session',needs:['tmux','claude','git'],hint:'在所选文件夹启动一个 Claude Code 会话，没有 worker，也不加载 App 的插件。'}};
+const kinds={dispatcher:{word:'主会话',create:'会话池',base:'dispatcher',needs:['tmux','claude','node','git'],hint:'在所选文件夹启动一个会话池：一个主会话，它会为任务开启自己的 worker。'},standalone:{word:'普通会话',create:'普通会话',base:'session',needs:['tmux','claude','git'],hint:'在所选文件夹启动一个 Claude Code 会话，没有 worker，也不加载 App 的插件。'}};
 const kindOf=g=>g.standalone?'standalone':'dispatcher';
 const tools=[['tmux','tmux',{command:'brew install tmux'}],['claude','Claude Code',{help:'按 Claude Code 官方安装说明安装，确认终端里能运行 claude。'}],['node','Node',{help:'按 Node 官方安装说明安装，确认终端里能运行 node。'}],['git','Git',{command:'xcode-select --install'}]];
 const machines={ok:{tmux:true,claude:true,node:true,git:true},tmux:{tmux:false,claude:true,node:true,git:true},claude:{tmux:true,claude:false,node:true,git:true},node:{tmux:true,claude:true,node:false,git:true},all:{tmux:false,claude:false,node:false,git:false}};
@@ -232,17 +232,17 @@ function restoreAll(){const queue=[...sessions.filter(s=>canRestore(s)&&s.main),
 
 function card(label){const section=el('section','swdesk-create'),c=el('div','swdesk-card');section.setAttribute('aria-label',label);section.append(c);return[section,c]}
 function heading(title,hint){const head=el('div');head.append(el('h2','swdesk-cardtitle',title),el('p','swdesk-cardhint',hint));return head}
-function kindControl(){return segmented('dkind','类型',[['dispatcher','主会话'],['standalone','普通会话']],draft.kind,v=>{draft.kind=v;if(draft.folder&&!draft.edited)draft.name=defaultName(projectFor(draft.folder).name,v);render()})}
-function toolsCard(cancelable){const kind=kinds[draft.kind],[section,c]=card('新建'+kind.word),list=el('ul','swdesk-tools');list.setAttribute('aria-label','所需工具');
+function kindControl(){return segmented('dkind','类型',[['dispatcher',kinds.dispatcher.create],['standalone',kinds.standalone.create]],draft.kind,v=>{draft.kind=v;if(draft.folder&&!draft.edited)draft.name=defaultName(projectFor(draft.folder).name,v);render()})}
+function toolsCard(cancelable){const kind=kinds[draft.kind],[section,c]=card('新建'+kind.create),list=el('ul','swdesk-tools');list.setAttribute('aria-label','所需工具');
  for(const [k,label,install] of tools.filter(([k])=>kind.needs.includes(k))){const li=el('li','swdesk-tool');li.dataset.ok=String(detected[k]);li.append(el('span','swdesk-tooldot'),el('b','',label),el('span','swdesk-toolstate',detected[k]?'已安装':'未找到'));
   if(!detected[k]){const fix=el('div','swdesk-toolfix');if(install.command){const copy=kit('复制',()=>{copy.textContent='已复制';setTimeout(()=>{copy.textContent='复制'},1500)},null,'sm');fix.append(el('code','',install.command),copy)}else fix.append(el('span','swdesk-help',install.help));li.append(fix)}
   list.append(li)}
  const actions=el('div','swdesk-actions');if(cancelable)actions.append(kit('取消',()=>{view='session';draft=newDraft();render()}));
  actions.append(kit('重新检测',()=>{detect();render()},'primary'));
- c.append(heading('启动前需要安装',`新建${kind.word}需要本机装有下列工具。App 不会替你安装。`),kindControl(),list,actions);return section}
-function createCard(cancelable){const kind=kinds[draft.kind],[section,c]=card('新建'+kind.word),actions=el('div','swdesk-actions');
+ c.append(heading('启动前需要安装',`新建${kind.create}需要本机装有下列工具。App 不会替你安装。`),kindControl(),list,actions);return section}
+function createCard(cancelable){const kind=kinds[draft.kind],[section,c]=card('新建'+kind.create),actions=el('div','swdesk-actions');
  const folder=el('div','swdesk-field'),start=kit('启动',startDispatcher,'primary'),entries=known();
- c.append(heading('新建'+kind.word,kind.hint),kindControl(),folder);
+ c.append(heading('新建'+kind.create,kind.hint),kindControl(),folder);
  // With no project to list, the folder field is the picker row alone
  if(entries.length)knownProjects(folder,entries);
  else{const pick=el('div','swdesk-pick'),path=el('span','swdesk-path',draft.folder?draft.folder.path:'尚未选择文件夹');path.dataset.empty=String(!draft.folder);
@@ -285,7 +285,7 @@ function startDispatcher(){if(!draft.folder||nameError())return;const p=projectF
 // The create button of a project's band: a menu of the two kinds; choosing one opens the creation card for that
 // project, with its main checkout as the folder, which the card lets the owner change
 function createMenu(project,button){if(popup&&popup.trigger===button){closePopup();return}closePopup();const list=el('div','kit-popup'),repo=groups.find(g=>g.project===project).repo;list.setAttribute('role','menu');list.setAttribute('aria-label',button.getAttribute('aria-label'));
- for(const [kind,icon] of [['dispatcher',AppShell.icons.dispatcher],['standalone',AppShell.icons.session]]){const item=el('div','kit-item'),mark=el('span','swdesk-menuicon');item.setAttribute('role','menuitem');item.tabIndex=-1;mark.innerHTML=icon;item.append(mark,el('span','kit-itemtext',kinds[kind].word));
+ for(const [kind,icon] of [['dispatcher',AppShell.icons.dispatcher],['standalone',AppShell.icons.session]]){const item=el('div','kit-item'),mark=el('span','swdesk-menuicon');item.setAttribute('role','menuitem');item.tabIndex=-1;mark.innerHTML=icon;item.append(mark,el('span','kit-itemtext',kinds[kind].create));
   item.onclick=()=>{closePopup();view='create';settings=null;draft=newDraft(kind);draft.folder=known().find(e=>e.path===repo)||{path:repo,repo,git:true};draft.name=defaultName(project,kind);render();const input=$('dname');if(input){input.focus();input.select()}};list.append(item)}
  document.body.append(list);button.setAttribute('aria-expanded','true');popup={trigger:button,list};placePopup()}
 
