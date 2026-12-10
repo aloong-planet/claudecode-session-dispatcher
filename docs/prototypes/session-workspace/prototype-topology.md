@@ -11,7 +11,7 @@ The entry and the drawer follow the direction the owner chose. A project's band 
 The layout of the drawer's content is not settled: the page draws the three variants the owner asked to see side by side.
 
 - A draws one box per dispatcher: its node, its board's completion and a count per status; under it, hanging on a trunk, each worker with its state and the task it holds, then the tasks no worker holds, each with its status or the tasks it waits on. Dependencies are named, not drawn. A standalone session is a box of its own.
-- B draws one lane per dispatcher: its node, the completion and the workers that hold no task in the lane's header; under it the tasks as nodes in columns, each task in the column before the earliest task that depends on it, joined by lines from a task to those that depend on it. A line from a completed task is green, and one from a task not yet completed is dashed and amber. A worker stands on the node of the task it holds. A completed task is one line. The graph scrolls sideways when it does not fit. Standalone sessions share one lane at the end.
+- B draws one lane per dispatcher: its node, the completion and the workers that hold no task in the lane's header; under it the tasks as nodes in columns, each task in the column before the earliest task that depends on it, joined by lines from a task to those that depend on it. A line from a completed task is green, and one from a task not yet completed is dashed and amber. A worker stands on the node of the task it holds. A completed task is one line, with a green check in a circle in place of a dot. The graph scrolls sideways when it does not fit. Standalone sessions share one lane at the end.
 - C draws a table of two columns, a row per dispatcher: at the left its node and its workers, at the right its tasks, each listed under the deepest task it depends on and indented one step further. A worker and the task it holds light up together under the pointer or the focus. Where the drawer is 560 px wide or less the two columns stack.
 
 A board's completion counts every task of the board; completed tasks that no open task depends on are counted and not drawn.
@@ -26,7 +26,6 @@ Not part of the design; do not implement:
 ## Pending candidates
 
 - The topology button's icon: the page shows Lucide `waypoints` (recommended); the candidates are on `candidates-topology.html`.
-- A completed task in the dependency graph: the page shows a green check in a circle and a green line from it (recommended); the candidates are on `candidates-topology.html`.
 
 ## Uncovered dimensions
 
