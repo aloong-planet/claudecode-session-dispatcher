@@ -209,7 +209,7 @@ export async function chooseFolder(): Promise<string | null> {
 /** The tool whose configuration lists a known project. */
 export type KnownSource = "claude" | "codex";
 
-/** A folder that the configuration of Claude Code or of Codex lists as a project (session-workspace::US-001/AC-10). */
+/** A folder that the configuration of Claude Code or of Codex lists as a project (session-workspace-creation::US-001/AC-10). */
 export type KnownProject = {
   /** The folder's name. */
   name: string;
@@ -286,7 +286,7 @@ export async function saveWorkerSettings(values: WorkerSettings): Promise<string
   return saved.renamedTo;
 }
 
-/** An error of the window's code, as the front-end error log takes it (session-workspace::REQ-005/AC-04). */
+/** An error of the window's code, as the front-end error log takes it (session-workspace-part-failures::REQ-005/AC-04). */
 export interface FrontendError {
   /** The part it was thrown in, or `window` for an error no part caught. */
   place: string;

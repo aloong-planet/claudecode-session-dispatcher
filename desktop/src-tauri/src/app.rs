@@ -39,8 +39,8 @@ struct Tools {
     /// Absent while Claude Code is not found: the sessions are then listed without their states.
     claude: Option<PathBuf>,
     /// Present while Claude Code and Git are found, which placing and starting a session need. A dispatcher needs Node
-    /// as well, which `group_command` stands for (session-workspace::US-001/AC-08); a standalone session does not
-    /// (session-workspace::US-006/AC-05).
+    /// as well, which `group_command` stands for (session-workspace-creation::US-001/AC-08); a standalone session does not
+    /// (session-workspace-creation::US-006/AC-05).
     workspace: Option<Arc<Workspace>>,
     transcripts: Transcripts,
     /// `~/.claude-session-pool`, where the plugin's server keeps the dispatchers' rosters.
@@ -156,7 +156,7 @@ pub fn socket() -> Result<String, String> {
     Ok(SOCKET.to_string())
 }
 
-/// Looks for every tool the workspace needs on the owner's Mac (session-workspace::US-001/AC-02), using one login environment.
+/// Looks for every tool the workspace needs on the owner's Mac (session-workspace-creation::US-001/AC-02), using one login environment.
 fn find_tools(
     plugin_dir: &Path,
     socket: &str,
@@ -243,7 +243,7 @@ fn login_shell() -> PathBuf {
 }
 
 /// Looks for the tools the workspace needs, as the window does when it opens and when the owner chooses Recheck
-/// (session-workspace::US-001/AC-02): each tool, in the order the creation card lists them, with whether it was found.
+/// (session-workspace-creation::US-001/AC-02): each tool, in the order the creation card lists them, with whether it was found.
 #[tauri::command(async)]
 pub fn check_tools(
     state: State<'_, AppState>,
@@ -292,7 +292,7 @@ pub fn workspace_snapshot(state: State<'_, AppState>) -> Result<Snapshot, String
 fn listing(state: &AppState, tools: &Tools) -> Result<Vec<SessionView>, String> {
     let running = started(&tools.tmux)?;
     let panes = worker_panes(&tools.tmux)?;
-    // Without Claude Code no session has a state (session-workspace::US-001/AC-08).
+    // Without Claude Code no session has a state (session-workspace-creation::US-001/AC-08).
     let agents = match &tools.claude {
         Some(claude) => Agents::read(claude)?,
         None => Agents::default(),
@@ -327,7 +327,7 @@ pub fn restore_all(app: AppHandle, state: State<'_, AppState>) -> Result<Restore
 
 fn restore_all_once(app: &AppHandle, state: &AppState) -> Result<RestoreResult, String> {
     let tools = state.tools(|tools| Some(Arc::clone(tools)))?;
-    // Without Node only the standalone sessions are brought back (session-workspace::US-006/AC-05).
+    // Without Node only the standalone sessions are brought back (session-workspace-creation::US-006/AC-05).
     let (Some(workspace), Some(claude)) = (&tools.workspace, &tools.claude) else {
         return Err("Restore all needs Claude Code and Git".to_string());
     };
@@ -503,7 +503,7 @@ impl AppState {
 }
 
 /// The projects that the configuration of Claude Code and of Codex lists, read at each call
-/// (session-workspace::US-001/AC-10).
+/// (session-workspace-creation::US-001/AC-10).
 #[tauri::command(async)]
 pub fn known_projects() -> Vec<crate::known_projects::KnownProject> {
     use crate::known_projects::{Locations, list};
@@ -533,7 +533,7 @@ pub fn start_dispatcher(
     cols: u16,
     rows: u16,
 ) -> Result<String, String> {
-    // A dispatcher runs the plugin, which needs Node (session-workspace::US-001/AC-08).
+    // A dispatcher runs the plugin, which needs Node (session-workspace-creation::US-001/AC-08).
     let (workspace, claude) = state.tools(|tools| {
         tools.group_command.as_ref()?;
         tools.workspace.clone().zip(tools.claude.clone())
@@ -545,7 +545,7 @@ pub fn start_dispatcher(
     Ok(id)
 }
 
-/// Starts a standalone session, which needs no Node (session-workspace::US-006/AC-05).
+/// Starts a standalone session, which needs no Node (session-workspace-creation::US-006/AC-05).
 #[tauri::command(async)]
 pub fn start_standalone(
     app: AppHandle,
@@ -628,8 +628,8 @@ pub fn open_link(url: String) -> Result<(), String> {
 }
 
 /// Listens on the board socket and passes each board a message names to the window as the event `board-message`
-/// (session-workspace::US-005/AC-07). An app that cannot listen goes on without messages: it reads a board when it
-/// starts to show it (docs/specs/session-workspace.md, the failure-mode row "The app cannot listen on the board socket").
+/// (session-workspace-task-board::US-005/AC-07). An app that cannot listen goes on without messages: it reads a board when it
+/// starts to show it (docs/specs/session-workspace-task-board.md, the failure-mode row "The app cannot listen on the board socket").
 pub fn listen_for_board_messages(app: &AppHandle) {
     let path = crate::board_socket::path(&std::env::temp_dir());
     let handle = app.clone();
@@ -781,9 +781,9 @@ pub fn gateway_models(
     )
 }
 
-/// Writes an error of the window's code to the front-end error log (session-workspace::REQ-005/AC-04). Not async, so
+/// Writes an error of the window's code to the front-end error log (session-workspace-part-failures::REQ-005/AC-04). Not async, so
 /// that the window's entries are written one at a time; a log that cannot be written answers with its error, which the
-/// window drops (session-workspace::REQ-005/AC-05).
+/// window drops (session-workspace-part-failures::REQ-005/AC-05).
 #[tauri::command]
 pub fn log_frontend_error(app: AppHandle, error: FrontendError) -> Result<(), String> {
     let folder = app

@@ -1,5 +1,5 @@
-//! The front-end error log (docs/specs/session-workspace.md, the Implementation Decision "The front-end error log"):
-//! the errors of the window's code (session-workspace::REQ-005/AC-04), appended to `frontend.log` in the app's folder
+//! The front-end error log (docs/specs/session-workspace-part-failures.md, the Implementation Decision "The front-end error log"):
+//! the errors of the window's code (session-workspace-part-failures::REQ-005/AC-04), appended to `frontend.log` in the app's folder
 //! under `~/Library/Logs`, which is renamed to `frontend.log.1` before the entry that would take it past 1 MiB.
 
 use std::fs::{self, OpenOptions};

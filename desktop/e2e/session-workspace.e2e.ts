@@ -120,7 +120,7 @@ async function openWorkers(run: Run, folder: string, dispatcher: string, slots: 
   return ids;
 }
 
-/** The task-board button on the row of the dispatcher at `label` (session-workspace::US-005/AC-01). */
+/** The task-board button on the row of the dispatcher at `label` (session-workspace-task-board::US-005/AC-01). */
 const boardButton = (label: string) => `button.swdesk-boardbtn[aria-label="任务板 · ${label}"]`;
 const BOARD_CLOSE = "aside.swdesk-drawer button.swdesk-drawerclose";
 const WORKSPACE_BUTTON = 'nav[aria-label="主导航"] button[aria-label="会话工作区"]';
@@ -193,7 +193,7 @@ function boardScenario(name: string, check: (run: Run) => Promise<void>): void {
   });
 }
 
-// session-workspace::US-005/AC-01 and session-workspace::US-005/AC-05.
+// session-workspace-task-board::US-005/AC-01 and session-workspace-task-board::US-005/AC-05.
 boardScenario("distinguishes a missing board and an unreadable board", async (run) => {
   const atlas = run.folder("atlas");
   const board = temporaryBoard(run, atlas, "atlas.dispatcher");
@@ -225,8 +225,8 @@ boardScenario("distinguishes a missing board and an unreadable board", async (ru
   expect(readFileSync(board.path, "utf8")).toBe("broken SQLite database");
 });
 
-// session-workspace::US-005/AC-01, session-workspace::US-005/AC-02, session-workspace::US-005/AC-03,
-// session-workspace::US-005/AC-04 and session-workspace::US-005/AC-06.
+// session-workspace-task-board::US-005/AC-01, session-workspace-task-board::US-005/AC-02, session-workspace-task-board::US-005/AC-03,
+// session-workspace-task-board::US-005/AC-04 and session-workspace-task-board::US-005/AC-06.
 boardScenario("shows each card of the selected pool and keeps report controls read-only", async (run) => {
   const atlas = run.folder("atlas");
   const board = temporaryBoard(run, atlas, "atlas.dispatcher");
@@ -320,7 +320,7 @@ boardScenario("shows each card of the selected pool and keeps report controls re
   expect(board.list()).toBe(initialListing);
 });
 
-// session-workspace::US-005/AC-01 and session-workspace::US-005/AC-03.
+// session-workspace-task-board::US-005/AC-01 and session-workspace-task-board::US-005/AC-03.
 boardScenario("reads the board each time the drawer opens or changes, also an offline dispatcher's, and a chosen row closes it", async (run) => {
   const folder = run.folder("atlas");
   const first = temporaryBoard(run, folder, "atlas.dispatcher");
@@ -445,7 +445,7 @@ describe("the task board while the owner watches it", () => {
   });
   afterAll(async () => { await run?.finish(); });
 
-  // session-workspace::US-005/AC-07, task-board::REQ-006/AC-01; docs/specs/task-board.md, "Board messages"
+  // session-workspace-task-board::US-005/AC-07, task-board::REQ-006/AC-01; docs/specs/task-board.md, "Board messages"
   it("moves the card of a task the plugin changes while the board is shown, and counts it where it lands", async () => {
     const atlas = run.folder("atlas");
     const board = liveBoard(run, atlas, "atlas.dispatcher");
@@ -471,7 +471,7 @@ describe("the task board while the owner watches it", () => {
     expect(await run.driver.execute<number[]>(SCROLLS)).toEqual(scrolls);
   });
 
-  // session-workspace::US-005/AC-08
+  // session-workspace-task-board::US-005/AC-08
   it("sends the energy of a task accepted into 已完成 to the completion, which then grows, and drops it on a read", async () => {
     const beacon = run.folder("beacon");
     const board = liveBoard(run, beacon, "beacon.dispatcher");
@@ -513,7 +513,7 @@ describe("the task board while the owner watches it", () => {
     await realPageClock(run);
   });
 
-  // session-workspace::US-005/AC-08: several cards in one read, one of them leaving 已完成.
+  // session-workspace-task-board::US-005/AC-08: several cards in one read, one of them leaving 已完成.
   it("sends a dot for each card a read lands in 已完成, and shrinks the fill when a card leaving it lands, with no dot", async () => {
     const beacon = run.folder("beacon");
     const board = liveBoard(run, beacon, "beacon.dispatcher-qa");
@@ -557,7 +557,7 @@ describe("the task board while the owner watches it", () => {
     expect([await run.driver.execute<string | null>(COLUMN_OF(1)), await run.driver.execute<string | null>(COLUMN_OF(2)), await run.driver.execute<string | null>(COLUMN_OF(3))]).toEqual(["失败", "已完成", "已完成"]);
   });
 
-  // session-workspace::US-005/AC-09
+  // session-workspace-task-board::US-005/AC-09
   it("under reduced motion puts every card in its new place at once, with the counts and the completion, and no dot", async () => {
     const atlas = run.folder("atlas");
     const board = liveBoard(run, atlas, "atlas.dispatcher-qa");
@@ -650,7 +650,7 @@ describe("the app when another app answers on its board socket", () => {
   });
   afterAll(async () => { await run?.finish(); });
 
-  // docs/specs/session-workspace.md, "The board socket" and the failure-mode row "The app cannot listen on the board socket"
+  // docs/specs/session-workspace-task-board.md, "The board socket" and the failure-mode row "The app cannot listen on the board socket"
   it("leaves the other app's socket as it is, runs without board messages, and reads a board when it starts to show it", async () => {
     const socket = join(run.temporary, "claude-session-pool-board.sock");
     const { ino } = statSync(socket);
@@ -1119,9 +1119,9 @@ function commandAndEnvironment(pid: string): string {
   return execFileSync("ps", ["eww", "-o", "command=", "-p", pid], { encoding: "utf8" }).trim();
 }
 
-// session-workspace::US-006/AC-01, AC-02, AC-06 and AC-07: the wiring from a project's menu to the session the app
-// starts, and from Restore all to the session it resumes. The rules of each are covered by desktop/tests/ and
-// desktop/src-tauri/tests/.
+// session-workspace-creation::US-006/AC-01 and AC-02, session-workspace::US-006/AC-06 and AC-07: the wiring from a
+// project's menu to the session the app starts, and from Restore all to the session it resumes. The rules of each are
+// covered by desktop/tests/ and desktop/src-tauri/tests/.
 describe("the session workspace's standalone sessions", () => {
   const SCREENS: Record<string, SessionScript> = {
     "atlas.dispatcher": { status: "idle", screen: "atlas.dispatcher is waiting for the next task" },
@@ -1245,7 +1245,7 @@ describe("the session workspace's standalone sessions", () => {
   });
 });
 
-// session-workspace::US-006/AC-05 in the app's own backend: once Node is gone, a dispatcher is neither started nor
+// session-workspace-creation::US-006/AC-05 in the app's own backend: once Node is gone, a dispatcher is neither started nor
 // restored, and a standalone session is both. Only this case goes red when the backend asks for Node before it starts or
 // restores a standalone session, or restores a group without it.
 describe("the session workspace on a Mac without Node", () => {
@@ -1383,8 +1383,8 @@ describe("the session workspace when a restored dispatcher is not ready in time"
 });
 
 // The failure-mode row "Claude Code's sessions cannot be listed when the owner starts a dispatcher" of
-// docs/specs/session-workspace.md, whose failed start is session-workspace::US-001/AC-07; a standalone session is
-// started as a dispatcher is (session-workspace::US-006/AC-01).
+// docs/specs/session-workspace-creation.md, whose failed start is session-workspace-creation::US-001/AC-07; a standalone session is
+// started as a dispatcher is (session-workspace-creation::US-006/AC-01).
 describe("the session workspace when Claude Code's sessions cannot be listed", () => {
   let run: Run;
 
@@ -1408,7 +1408,7 @@ describe("the session workspace when Claude Code's sessions cannot be listed", (
   });
 });
 
-// session-workspace::US-001/AC-09 to session-workspace::US-001/AC-11: the app reads the files of Claude Code and of Codex
+// session-workspace-creation::US-001/AC-09 to session-workspace-creation::US-001/AC-11: the app reads the files of Claude Code and of Codex
 // when the card opens, and the row the owner chooses names the folder the dispatcher starts in. The rules of what is
 // listed and in which order are cases of src-tauri/tests/known_projects.rs and tests/known-projects.test.ts.
 describe("the session workspace's known projects", () => {
@@ -1529,7 +1529,7 @@ async function openDraftSettings(run: Run): Promise<void> {
   expect(await run.driver.execute(`return document.querySelector('${SEARCH}')?.checkVisibility() ?? false`)).toBe(false);
 }
 
-// session-workspace::US-005/AC-01, session-workspace::US-001/AC-05.
+// session-workspace-task-board::US-005/AC-01, session-workspace-creation::US-001/AC-05.
 boardScenario("keeps the creation draft under the task-board drawer, and Cancel then returns to the session", async run => {
   const folder = await fillDraft(run);
   const scroll = await run.driver.execute<number>("const list = document.querySelector('.swdesk-known'); list.scrollTop = 64; return list.scrollTop");
@@ -1612,7 +1612,7 @@ for (const [destination, button, mark] of [["the task-board drawer", boardButton
   }
 }
 
-// session-workspace::US-001/AC-02: the app looks for the tools it needs when it opens and when the owner chooses Recheck.
+// session-workspace-creation::US-001/AC-02: the app looks for the tools it needs when it opens and when the owner chooses Recheck.
 describe("the session workspace on a Mac without tmux", () => {
   let run: Run;
 
@@ -1662,7 +1662,7 @@ describe("the session workspace on a Mac without tmux", () => {
   });
 });
 
-// session-workspace::US-001/AC-02: a missing tool other than tmux stops only a new dispatcher; the sessions running are
+// session-workspace-creation::US-001/AC-02: a missing tool other than tmux stops only a new dispatcher; the sessions running are
 // listed, without their states while Claude Code is missing, and shown.
 describe("the session workspace on a Mac without Claude Code", () => {
   let run: Run;
@@ -1932,7 +1932,7 @@ describe("the session workspace's worker settings", () => {
   });
 });
 
-// session-workspace::REQ-005: a part of the window that throws while it is drawn is replaced by its failure box alone,
+// session-workspace-part-failures::REQ-005: a part of the window that throws while it is drawn is replaced by its failure box alone,
 // and the window's errors are written to the front-end error log. The test build's switch (src/throwSwitch.ts) makes a
 // part throw at each draw, and the window's code throw from a timer and reject a promise.
 //
@@ -2024,7 +2024,7 @@ describe("a part of the window that fails", () => {
     const shown = await run.driver.waitFor<Box[]>(BOXES, (all) => all.length === 1 && all[0]!.line !== before);
     expect(shown).toHaveLength(1);
     const box = shown[0]!;
-    // The summary line can be selected, and so copied (session-workspace::REQ-005/AC-02).
+    // The summary line can be selected, and so copied (session-workspace-part-failures::REQ-005/AC-02).
     expect(box).toMatchObject({ where, title: "这部分界面出错了。", select: "text", buttons: ["重试"] });
     expect(box.line).toMatch(new RegExp(`^Error: The test build made ${place} throw \\(\\d+\\)$`));
     expect(box.line).not.toBe(before);
@@ -2044,7 +2044,7 @@ describe("a part of the window that fails", () => {
     }
   }
 
-  // session-workspace::REQ-005 (preamble), session-workspace::REQ-005/AC-01, AC-02 and AC-04.
+  // session-workspace-part-failures::REQ-005 (preamble), session-workspace-part-failures::REQ-005/AC-01, AC-02 and AC-04.
   it.each(Object.keys(parts) as PartName[])("replaces the %s alone with its box, logs it, and draws it again on 重试", async (part) => {
     await show(part);
     await toggle("throwIn(arguments[0])", part);
@@ -2088,7 +2088,7 @@ describe("a part of the window that fails", () => {
     expect(parts[part].isDrawn(await drawn(parts[part].isDrawn))).toBe(true);
   });
 
-  // session-workspace::REQ-005/AC-06 and AC-04: the window's own code, outside every part.
+  // session-workspace-part-failures::REQ-005/AC-06 and AC-04: the window's own code, outside every part.
   it("replaces the whole window with its box when the window's own code throws, logs it, and draws the window again on 重试", async () => {
     await show("session");
     await toggle("throwIn('window')");
@@ -2107,7 +2107,7 @@ describe("a part of the window that fails", () => {
     expect(await drawn((shown) => shown.rail === 4 && shown.rows === 3)).toMatchObject({ rail: 4, rows: 3 });
   });
 
-  // session-workspace::REQ-005 (preamble): the selection, which the sidebar and the session need, throws within each.
+  // session-workspace-part-failures::REQ-005 (preamble): the selection, which the sidebar and the session need, throws within each.
   it("shows the box of each part that needs a computation they share when it throws, and draws the rail and settings", async () => {
     await show("session");
     await toggle("throwIn('selection')");
@@ -2132,7 +2132,7 @@ describe("a part of the window that fails", () => {
     expect((await drawn(parts.sidebar.isDrawn)).rows).toBe(3);
   });
 
-  // session-workspace::REQ-005 (preamble) and AC-01: the sidebar's grouping of the sessions is computed within it.
+  // session-workspace-part-failures::REQ-005 (preamble) and AC-01: the sidebar's grouping of the sessions is computed within it.
   it("replaces the sidebar alone when what it computes for itself throws", async () => {
     await show("session");
     await toggle("throwIn('sidebar projects')");
@@ -2168,7 +2168,7 @@ describe("a part of the window that fails", () => {
     }
   }
 
-  // session-workspace::REQ-005 (preamble): the window's state while the startup check runs and the sidebar is not yet
+  // session-workspace-part-failures::REQ-005 (preamble): the window's state while the startup check runs and the sidebar is not yet
   // listed. A part made to throw before the page loads throws at its first draw, which is always during the check.
   it.each(["sidebar", "rail"] as const)("contains the %s when it throws while the startup check runs", async (part) => {
     await toggle("throwIn(arguments[0])", part);
@@ -2187,7 +2187,7 @@ describe("a part of the window that fails", () => {
     await boxes(0);
   });
 
-  // session-workspace::REQ-005/AC-03: settings, which is drawn only while shown, and the creation card, which is kept
+  // session-workspace-part-failures::REQ-005/AC-03: settings, which is drawn only while shown, and the creation card, which is kept
   // drawn while another destination is shown.
   it("draws a destination that failed anew when the owner returns to it from another", async () => {
     await show("settings");
@@ -2211,7 +2211,7 @@ describe("a part of the window that fails", () => {
     expect(await run.driver.execute<Box[]>(BOXES)).toEqual([]);
   });
 
-  // session-workspace::REQ-005/AC-07: without 重试, the session's part once another session is selected, and the task
+  // session-workspace-part-failures::REQ-005/AC-07: without 重试, the session's part once another session is selected, and the task
   // board once its drawer is closed and opened again, or changed to another dispatcher's board.
   it("draws the session that failed anew when the owner selects another, and the task board that failed when its drawer is opened again or changed to another board", async () => {
     await show("session");
@@ -2245,7 +2245,7 @@ describe("a part of the window that fails", () => {
     expect(await run.driver.execute(BOARD_TEXT)).toMatch(/atlas\s*\/\s*dispatcher-qa/);
   });
 
-  // session-workspace::REQ-005/AC-04: errors no part catches are only logged.
+  // session-workspace-part-failures::REQ-005/AC-04: errors no part catches are only logged.
   it("logs an error thrown from a timer and a promise rejected with no handler, naming the window, and changes nothing in it", async () => {
     await show("settings");
     const before = await run.driver.execute<Drawn>(DRAWN);
@@ -2259,7 +2259,7 @@ describe("a part of the window that fails", () => {
     expect(await run.driver.execute<Box[]>(BOXES)).toEqual([]);
   });
 
-  // session-workspace::REQ-005/AC-05: a log that cannot be written changes nothing in the window.
+  // session-workspace-part-failures::REQ-005/AC-05: a log that cannot be written changes nothing in the window.
   it("shows a part's box as usual, and nothing else, when the log's folder cannot be made", async () => {
     const folder = dirname(log);
     rmSync(folder, { recursive: true, force: true });

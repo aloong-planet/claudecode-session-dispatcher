@@ -334,7 +334,7 @@ fn restore_all_brings_back_the_standalone_sessions_after_every_group_and_counts_
     );
 }
 
-// session-workspace::US-006/AC-05
+// session-workspace-creation::US-006/AC-05
 #[test]
 fn without_node_restore_all_brings_back_the_standalone_sessions_only_and_counts_the_groups_sessions_as_not_brought_back()
  {

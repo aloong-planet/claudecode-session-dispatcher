@@ -21,7 +21,7 @@ We adopt option 1, as [session-workspace::CON-003](../specs/session-workspace.md
 
 - Positive: the app's sessions have the pool's tools, hooks and mod whether or not the plugin is installed, under the same tool names.
 - Positive: the owner sets an option once, for the installed plugin, and it holds in the app's sessions too.
-- Negative: the app's sessions need Node on the Mac, which the app checks for ([session-workspace::US-001/AC-02](../specs/session-workspace.md)).
+- Negative: the app's sessions need Node on the Mac, which the app checks for ([session-workspace-creation::US-001/AC-02](../specs/session-workspace-creation.md)).
 - Negative: the app relies on two behaviours of `--plugin-dir` that Claude Code's documentation does not state: where the plugin is also installed, the session loads the app's copy alone, and it reads that copy's option values from the entry `cc-session-pool@inline` (measured on 2.1.327).
 - Negative: the app passes the values stored in the owner's user settings only; a value set for the plugin in another settings file does not reach the app's sessions.
 - Neutral: the app's sessions run the copy the app was built with, which can differ from the installed one.

@@ -12,7 +12,7 @@ const projects: KnownProject[] = [
 const names = (rows: KnownProject[]) => rows.map((row) => row.name);
 
 describe("the projects a search keeps", () => {
-  // session-workspace::US-001/AC-12
+  // session-workspace-creation::US-001/AC-12
   test.each([
     { typed: "", kept: ["atlas", "Harbor", "我的 笔记", "scratch"], because: "nothing is typed" },
     { typed: "   ", kept: ["atlas", "Harbor", "我的 笔记", "scratch"], because: "only spaces are typed" },
@@ -31,7 +31,7 @@ describe("the projects a search keeps", () => {
 });
 
 describe("the highlight's move", () => {
-  // session-workspace::US-001/AC-12
+  // session-workspace-creation::US-001/AC-12
   test.each([
     { highlight: 0, count: 3, key: "ArrowDown", to: 1 },
     { highlight: 1, count: 3, key: "ArrowDown", to: 2 },

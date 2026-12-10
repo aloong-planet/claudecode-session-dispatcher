@@ -29,7 +29,7 @@ type Flight = { id: number; moves: Flying[]; held: Counts };
 
 /**
  * The completion bar's fill. Its length follows `done`: at once, or, where `motion` is set, over 450 ms from wherever it
- * is, with a light sweeping along it while it grows (session-workspace::US-005/AC-08).
+ * is, with a light sweeping along it while it grows (session-workspace-task-board::US-005/AC-08).
  */
 function Fill({ done, total, motion }: { done: number; total: number; motion: boolean }) {
   const fill = useRef<HTMLDivElement>(null);
@@ -146,7 +146,7 @@ const box = (element: Element) => {
 };
 
 /**
- * The energy a card that lands in 已完成 brings to the completion (session-workspace::US-005/AC-08): a glowing dot from
+ * The energy a card that lands in 已完成 brings to the completion (session-workspace-task-board::US-005/AC-08): a glowing dot from
  * where the card landed, or the nearest visible point, on a curve to the end of the bar's fill; there the fill's end
  * flashes, and `grow` makes the fill grow. `cancel` drops the dot and the flash, as a read does.
  */
@@ -222,8 +222,8 @@ export function TaskBoard({ dispatcher, stateLabel, state, workers, workerStateL
     energies.current.clear();
   }, []);
 
-  // session-workspace::US-005/AC-07: shows a read, with its cards' moves unless the system asks for reduced motion
-  // (session-workspace::US-005/AC-09).
+  // session-workspace-task-board::US-005/AC-07: shows a read, with its cards' moves unless the system asks for reduced motion
+  // (session-workspace-task-board::US-005/AC-09).
   const show = useCallback((tasks: BoardTask[]) => {
     dropEnergy();
     const before = shownTasks.current;

@@ -4,7 +4,7 @@
 //! test run has them, as one inside Claude Code does; no case sets them or checks that they are gone.
 //!
 //! That the app starts no dispatcher when `claude agents --json` cannot be read (the failure-mode row "Claude Code's
-//! sessions cannot be listed when the owner starts a dispatcher" of docs/specs/session-workspace.md) is a case of the
+//! sessions cannot be listed when the owner starts a dispatcher" of docs/specs/session-workspace-creation.md) is a case of the
 //! end-to-end suite (desktop/e2e/session-workspace.e2e.ts), which drives the app's commands.
 //!
 //! Gap: a restored dispatcher whose tmux session cannot be created, or restored while `claude agents --json` cannot be
@@ -60,7 +60,7 @@ fn listed(tmux: &Tmux) -> Vec<(String, PathBuf, String, PathBuf)> {
 /// A stand-in for Claude Code that records its arguments in `.claude-args` of its folder, one per line.
 const RECORDS_ITS_ARGUMENTS: &str = "#!/bin/sh\n{ for arg; do echo \"$arg\"; done; } > .claude-args.tmp && mv .claude-args.tmp .claude-args\nexec cat\n";
 
-// session-workspace::US-001/AC-05
+// session-workspace-creation::US-001/AC-05
 #[test]
 fn before_its_first_dispatcher_the_workspace_has_no_server_and_lists_nothing() {
     let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
@@ -69,7 +69,7 @@ fn before_its_first_dispatcher_the_workspace_has_no_server_and_lists_nothing() {
     assert_eq!(test.tmux.client_ttys().unwrap(), Vec::<PathBuf>::new());
 }
 
-// session-workspace::US-001/AC-01, session-workspace::US-001/AC-04, session-workspace::REQ-001/AC-02,
+// session-workspace-creation::US-001/AC-01, session-workspace-creation::US-001/AC-04, session-workspace::REQ-001/AC-02,
 // session-workspace::REQ-002/AC-03
 #[test]
 fn a_started_dispatcher_runs_claude_in_its_folder_and_is_listed_under_its_project() {
@@ -143,7 +143,7 @@ fn a_started_dispatcher_is_marked_for_a_pool_of_its_own_in_the_app_server_and_lo
     );
 }
 
-// session-workspace::US-003/AC-03, session-workspace::US-001/AC-04, claude-session-pool::REQ-010
+// session-workspace::US-003/AC-03, session-workspace-creation::US-001/AC-04, claude-session-pool::REQ-010
 #[test]
 fn a_restored_dispatcher_resumes_its_conversation_under_its_names_with_its_role_and_the_app_plugin()
 {
@@ -227,7 +227,7 @@ fn a_started_dispatcher_gets_the_option_values_the_owner_stored_for_the_installe
     );
 }
 
-// session-workspace::REQ-002/AC-05, session-workspace::US-001/AC-07
+// session-workspace::REQ-002/AC-05, session-workspace-creation::US-001/AC-07
 #[test]
 fn a_session_name_a_live_session_answers_to_is_refused_with_that_session_and_nothing_starts() {
     let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
@@ -437,7 +437,7 @@ fn a_project_named_like_another_is_numbered_and_its_worktrees_join_it_under_that
     assert_eq!(listed(&test.tmux), expected);
 }
 
-// session-workspace::US-001/AC-03
+// session-workspace-creation::US-001/AC-03
 #[test]
 fn a_name_another_dispatcher_of_the_project_has_is_refused_from_any_of_its_worktrees() {
     let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
@@ -492,7 +492,7 @@ fn a_numbered_project_keeps_its_name_from_the_workspace_file_once_its_sessions_a
     assert_eq!(placed(&play), ("atlas".to_string(), true, None));
 }
 
-// session-workspace::US-001/AC-07; docs/specs/session-workspace.md, the failure-mode row "The folder of a chosen known
+// session-workspace-creation::US-001/AC-07; docs/specs/session-workspace-creation.md, the failure-mode row "The folder of a chosen known
 // project is gone"
 #[test]
 fn a_folder_that_is_gone_or_is_no_folder_is_refused_with_that_reason_and_nothing_starts() {
@@ -516,7 +516,7 @@ fn a_folder_that_is_gone_or_is_no_folder_is_refused_with_that_reason_and_nothing
     assert_eq!(dispatchers(&test.tmux).unwrap(), []);
 }
 
-// session-workspace::US-001/AC-03
+// session-workspace-creation::US-001/AC-03
 #[test]
 fn the_name_of_a_dispatcher_that_has_ended_is_refused_and_nothing_starts() {
     let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
@@ -626,7 +626,7 @@ fn a_tmux_session_marked_with_a_dispatcher_and_a_slot_is_listed_as_that_worker()
 /// `unset` when it has none, and then its arguments, one per line.
 const RECORDS_ITS_VARIABLES_AND_ARGUMENTS: &str = "#!/bin/sh\n{ echo \"${CLAUDE_SESSION_POOL_DISPATCHER_PID-unset}\"; echo \"${CLAUDE_SESSION_POOL_DISPATCHER_NAME-unset}\"; echo \"${CLAUDE_SESSION_POOL_TMUX-unset}\"; echo \"${CLAUDE_SESSION_POOL_TMUX_SOCKET-unset}\"; echo \"${CLAUDE_SESSION_POOL_BOARD_SOCKET-unset}\"; for arg; do echo \"$arg\"; done; } > .launch.tmp && mv .launch.tmp .launch\nexec cat\n";
 
-// session-workspace::US-006/AC-01, session-workspace::REQ-002/AC-03
+// session-workspace-creation::US-006/AC-01, session-workspace::REQ-002/AC-03
 #[test]
 fn a_started_standalone_session_runs_claude_under_its_session_name_without_the_mark_the_plugin_or_the_board_socket()
  {
@@ -688,7 +688,7 @@ fn a_started_standalone_session_runs_claude_under_its_session_name_without_the_m
     );
 }
 
-// session-workspace::US-006/AC-07, session-workspace::US-006/AC-01
+// session-workspace::US-006/AC-07, session-workspace-creation::US-006/AC-01
 #[test]
 fn a_restored_standalone_session_resumes_its_conversation_under_its_names_and_is_no_dispatcher_session()
  {
@@ -744,7 +744,7 @@ fn a_restored_standalone_session_resumes_its_conversation_under_its_names_and_is
     );
 }
 
-// session-workspace::REQ-002/AC-05 through session-workspace::US-006/AC-04
+// session-workspace::REQ-002/AC-05 through session-workspace-creation::US-006/AC-04
 #[test]
 fn a_standalone_session_is_neither_started_nor_restored_under_a_session_name_a_live_session_answers_to()
  {
@@ -784,7 +784,7 @@ fn a_standalone_session_is_neither_started_nor_restored_under_a_session_name_a_l
     assert_eq!(started(&test.tmux).unwrap(), []);
 }
 
-// session-workspace::US-006/AC-04
+// session-workspace-creation::US-006/AC-04
 #[test]
 fn a_name_is_refused_for_either_kind_while_a_session_of_the_other_kind_has_it_running_or_ended() {
     let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");

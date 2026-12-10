@@ -1,6 +1,6 @@
 //! Finding the tools the workspace needs: tmux and claude when the app is launched from Finder, whose PATH lacks
-//! Homebrew's directories (session-workspace::US-001/AC-01), and which of tmux, Claude Code, Node and Git are missing
-//! (session-workspace::US-001/AC-02).
+//! Homebrew's directories (session-workspace-creation::US-001/AC-01), and which of tmux, Claude Code, Node and Git are missing
+//! (session-workspace-creation::US-001/AC-02).
 
 mod common;
 
@@ -203,7 +203,7 @@ fn each_tool_missing_from_the_search_path_is_named_missing() {
     }
 }
 
-/// docs/specs/session-workspace.md, Implementation Decisions, "Git on macOS".
+/// docs/specs/session-workspace-creation.md, Implementation Decisions, "Git on macOS".
 #[test]
 fn the_macos_stand_in_for_git_counts_only_while_the_developer_folder_holds_git() {
     let dir = tempfile::tempdir().unwrap();

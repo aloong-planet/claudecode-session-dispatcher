@@ -1,4 +1,4 @@
-// When the window reads the board it shows (session-workspace::US-005/AC-07; ADR-0014): once as it starts to show it,
+// When the window reads the board it shows (session-workspace-task-board::US-005/AC-07; ADR-0014): once as it starts to show it,
 // and once for all the messages for that board that came since the last read began. A read waits while cards of the
 // last one are in flight, so that the board plays its reads in the order it made them.
 

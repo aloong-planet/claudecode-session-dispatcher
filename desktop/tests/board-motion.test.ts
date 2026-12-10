@@ -7,7 +7,7 @@ const task = (number: number, status: BoardTask["status"], title = `task ${numbe
   ({ number, title, tier: null, status, dependencies: [], slot: null, report: null, gate: null });
 
 describe("which cards a read moves", () => {
-  // session-workspace::US-005/AC-07
+  // session-workspace-task-board::US-005/AC-07
   test("moves the cards whose tasks both reads have in another status, and no new, gone or unchanged one", () => {
     const before = [task(1, "ready"), task(2, "pending"), task(3, "dispatched"), task(4, "awaiting_acceptance")];
     const after = [task(1, "ready", "renamed"), task(2, "ready"), task(4, "completed"), task(5, "pending")];
@@ -15,7 +15,7 @@ describe("which cards a read moves", () => {
     expect(movesBetween(before, after).map(({ number, from, to }) => [number, from, to])).toEqual([[2, "pending", "ready"], [4, "awaiting_acceptance", "completed"]]);
   });
 
-  // session-workspace::US-005/AC-07: the counts change when the cards land.
+  // session-workspace-task-board::US-005/AC-07: the counts change when the cards land.
   test("counts each moving card where it was until it lands", () => {
     const after = [task(1, "completed"), task(2, "ready"), task(3, "completed"), task(4, "failed")];
     const moves = movesBetween([task(1, "completed"), task(2, "pending"), task(3, "awaiting_acceptance"), task(4, "completed")], after);
@@ -32,7 +32,7 @@ describe("the paths and timing of a move", () => {
     expect(ease(0.5)).toBeCloseTo(0.8024, 3);
   });
 
-  // session-workspace::US-005/AC-08
+  // session-workspace-task-board::US-005/AC-08
   test.each([
     ["in view", { left: 120, top: 200, right: 320, bottom: 260 }, { x: 220, y: 230 }],
     ["below the column's visible part", { left: 120, top: 700, right: 320, bottom: 760 }, { x: 220, y: 500 }],
@@ -69,7 +69,7 @@ describe("when the window reads the board it shows", () => {
     return { queue, finish, count: () => count };
   }
 
-  // session-workspace::US-005/AC-07
+  // session-workspace-task-board::US-005/AC-07
   test("reads once as it starts to show the board, and once more for all the messages that came during a read", async () => {
     const { queue, finish, count } = reads();
     queue.start();

@@ -51,7 +51,7 @@ impl Saved {
     }
 
     /// The kind of the session that has the name `name` in the project with the key `key`, whose dispatchers and
-    /// standalone sessions share its names (session-workspace::US-006/AC-04).
+    /// standalone sessions share its names (session-workspace-creation::US-006/AC-04).
     pub fn holder(&self, key: &Path, name: &str) -> Option<Kind> {
         let has = |held: &[SavedDispatcher]| {
             held.iter()

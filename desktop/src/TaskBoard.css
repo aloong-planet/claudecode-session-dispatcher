@@ -52,7 +52,7 @@
 .swboard-message [role="log"] { max-width: 420px; text-align: left; }
 @media (max-width: 760px) { .swboard-header h2 { font-size: 17px; } }
 
-/* Moves (session-workspace::US-005/AC-07, AC-08). The flying card is placed in the board, not in a column, whose
+/* Moves (session-workspace-task-board::US-005/AC-07, AC-08). The flying card is placed in the board, not in a column, whose
    scrolling would clip it; the board's own edge clips it. The places a card leaves and takes are animated from script,
    as are the dot, the flash and the light, because a hidden window's document timeline does not advance. */
 .swboard-columns { position: relative; }

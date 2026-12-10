@@ -47,7 +47,7 @@ impl Kind {
 }
 
 /// What a session the app starts is: a dispatcher, which has a pool of its own, or a standalone session, which has
-/// none (session-workspace::US-006/AC-01).
+/// none (session-workspace-creation::US-006/AC-01).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Dispatcher,
@@ -141,7 +141,7 @@ impl Workspace {
 
     /// Starts a dispatcher named `name` in `folder`, records it in the workspace file and returns its id. A name another
     /// dispatcher or a standalone session of the same project has, running or offline, is refused before anything
-    /// starts (session-workspace::US-001/AC-03, session-workspace::US-006/AC-04), and so is a session name that a
+    /// starts (session-workspace-creation::US-001/AC-03, session-workspace-creation::US-006/AC-04), and so is a session name that a
     /// session of `listed`, the sessions Claude Code lists, answers to (session-workspace::REQ-002/AC-05), and a folder
     /// that is not there.
     pub fn start_dispatcher(
@@ -154,7 +154,7 @@ impl Workspace {
     }
 
     /// Starts a standalone session named `name` in `folder`, as a dispatcher is started and refused
-    /// (session-workspace::US-006/AC-01, session-workspace::US-006/AC-04).
+    /// (session-workspace-creation::US-006/AC-01, session-workspace-creation::US-006/AC-04).
     pub fn start_standalone(
         &self,
         folder: &Path,
@@ -172,7 +172,7 @@ impl Workspace {
         listed: &Agents,
     ) -> Result<String, String> {
         // A folder chosen from the list of known projects may have been taken away since the list was read
-        // (docs/specs/session-workspace.md, the failure-mode row "The folder of a chosen known project is gone").
+        // (docs/specs/session-workspace-creation.md, the failure-mode row "The folder of a chosen known project is gone").
         if !folder.is_dir() {
             return Err(format!("文件夹 {} 已不存在。", folder.display()));
         }
@@ -263,7 +263,7 @@ impl Workspace {
     /// Starts the session `name` of the project `project` in `folder` in a new tmux session, resuming `resume` where
     /// it is given, records it in the workspace file and returns its id. A dispatcher is marked as a dispatcher session
     /// and given the app's plugin, its options and the board socket; a standalone session none of them
-    /// (session-workspace::US-006/AC-01).
+    /// (session-workspace-creation::US-006/AC-01).
     fn launch(
         &self,
         kind: Kind,
@@ -294,7 +294,7 @@ impl Workspace {
         if let Some(conversation) = resume {
             command.extend(["--resume".into(), conversation.into()]);
         }
-        // No model and no permission mode, so that the owner's own defaults apply (session-workspace::US-001/AC-04).
+        // No model and no permission mode, so that the owner's own defaults apply (session-workspace-creation::US-001/AC-04).
         let key = key.to_string_lossy();
         let folder_text = folder.to_string_lossy();
         let mut environment: Vec<(&str, &OsStr)> = Vec::new();

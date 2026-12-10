@@ -120,7 +120,7 @@ A slot added by one server process is a slot for the next server process started
 
 - claude-session-pool::REQ-006/AC-01: To a dispatcher session the server offers `init`, `open`, `adopt`, `status`, `clear`, `compact`, `close`, `recycle`, `release` and `restore`, except as [session-workspace::REQ-002/AC-02](session-workspace.md) and session-workspace::REQ-002/AC-04 state for one the desktop app started.
 - claude-session-pool::REQ-006/AC-02: To any other attached session the server offers none of these tools. A call to one of them is answered with an error and does nothing.
-- claude-session-pool::REQ-006/AC-03: A session is a dispatcher session only when the start-up command started it ([claude-session-pool-startup::REQ-001](claude-session-pool-startup.md)) or the desktop app started it as a dispatcher (session-workspace::US-001/AC-01). A worker session the server opened, a session started with `claude` directly, and a session started from inside a dispatcher session are not dispatcher sessions.
+- claude-session-pool::REQ-006/AC-03: A session is a dispatcher session only when the start-up command started it ([claude-session-pool-startup::REQ-001](claude-session-pool-startup.md)) or the desktop app started it as a dispatcher ([session-workspace-creation::US-001/AC-01](session-workspace-creation.md)). A worker session the server opened, a session started with `claude` directly, and a session started from inside a dispatcher session are not dispatcher sessions.
 
 ### claude-session-pool::REQ-007 Delivering `clear` as a clear order or as a typed command
 

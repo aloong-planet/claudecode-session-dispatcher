@@ -1,7 +1,7 @@
-// A part of the window that fails (session-workspace::REQ-005): each part draws within a `Part`, which replaces it alone
+// A part of the window that fails (session-workspace-part-failures::REQ-005): each part draws within a `Part`, which replaces it alone
 // with its failure box when it throws while it is drawn, the whole window draws within the `Part` named `window`, whose
-// box takes the window's place (session-workspace::REQ-005/AC-06), and every error of the window's code goes to the
-// front-end error log (docs/specs/session-workspace.md, "The front-end error log").
+// box takes the window's place (session-workspace-part-failures::REQ-005/AC-06), and every error of the window's code goes to the
+// front-end error log (docs/specs/session-workspace-part-failures.md, "The front-end error log").
 //
 // A part is a class component because React catches an error thrown while a tree is drawn only in a class component's
 // `getDerivedStateFromError`; there is no hook for it. An error thrown in an event handler, a timer or a promise is not
@@ -26,7 +26,7 @@ export const testThrow = import.meta.env.MODE === "e2e" ? throwIfAimed : null;
 /**
  * What a computation several parts need gives, computed once while the window is drawn. Each part that needs it takes
  * it with `get`, which throws the computation's error within that part, so that the parts that need it show their
- * boxes and the others are drawn (session-workspace::REQ-005).
+ * boxes and the others are drawn (session-workspace-part-failures::REQ-005).
  */
 export type Shared<T> = { failed: false; value: T; get: () => T } | { failed: true; value: undefined; get: () => T };
 
@@ -51,7 +51,7 @@ function described(thrown: unknown): { name: string; message: string; stack: str
   return { name: "", message: String(thrown), stack: "" };
 }
 
-/** The one line a failure box gives of `thrown` (session-workspace::REQ-005/AC-02): its name and message. */
+/** The one line a failure box gives of `thrown` (session-workspace-part-failures::REQ-005/AC-02): its name and message. */
 export function errorSummary(thrown: unknown): string {
   const { name, message } = described(thrown);
   const line = message.replace(/\s*\n\s*/g, " ").trim();
@@ -60,8 +60,8 @@ export function errorSummary(thrown: unknown): string {
 }
 
 /**
- * Writes `thrown` to the front-end error log (session-workspace::REQ-005/AC-04). A log that cannot be written changes
- * nothing in the window (session-workspace::REQ-005/AC-05): its failure is dropped, and is never itself logged.
+ * Writes `thrown` to the front-end error log (session-workspace-part-failures::REQ-005/AC-04). A log that cannot be written changes
+ * nothing in the window (session-workspace-part-failures::REQ-005/AC-05): its failure is dropped, and is never itself logged.
  */
 function logError(place: PartName, thrown: unknown, components: string | null): void {
   try {
@@ -81,8 +81,8 @@ type PartProps = {
   name: PartName;
   /**
    * The part is drawn anew when this changes: a part that stays drawn while it is not shown, as a destination the owner
-   * leaves and returns to is (session-workspace::REQ-005/AC-03), and a part drawn from the selected session, when the
-   * owner selects another (session-workspace::REQ-005/AC-07).
+   * leaves and returns to is (session-workspace-part-failures::REQ-005/AC-03), and a part drawn from the selected session, when the
+   * owner selects another (session-workspace-part-failures::REQ-005/AC-07).
    */
   resetKey?: unknown;
   /**
@@ -94,7 +94,7 @@ type PartProps = {
 
 type PartState = { failed: { thrown: unknown } | null; resetKey: unknown };
 
-/** One of the window's parts (session-workspace::REQ-005): its children, or its failure box once they throw. */
+/** One of the window's parts (session-workspace-part-failures::REQ-005): its children, or its failure box once they throw. */
 export class Part extends Component<PartProps, PartState> {
   state: PartState = { failed: null, resetKey: this.props.resetKey };
 
@@ -114,7 +114,7 @@ export class Part extends Component<PartProps, PartState> {
     const { failed } = this.state;
     if (failed) {
       const box = <FailureBox thrown={failed.thrown} onRetry={() => this.setState({ failed: null })} />;
-      // The window's box stands alone in the window, which keeps its colours (session-workspace::REQ-005/AC-06).
+      // The window's box stands alone in the window, which keeps its colours (session-workspace-part-failures::REQ-005/AC-06).
       return this.props.name === "window" ? <div className="swdesk-app swdesk-whole">{box}</div> : box;
     }
     return (
@@ -132,7 +132,7 @@ function Drawn({ draw }: { draw: () => ReactNode }) {
   return draw();
 }
 
-/** A part's failure box (session-workspace::REQ-005/AC-02). */
+/** A part's failure box (session-workspace-part-failures::REQ-005/AC-02). */
 function FailureBox({ thrown, onRetry }: { thrown: unknown; onRetry: () => void }) {
   const summary = errorSummary(thrown);
   return (

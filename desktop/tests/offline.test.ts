@@ -16,7 +16,7 @@ describe("what the window says of an offline session", () => {
     expect(offlineReason(reason)).toBe(text);
   });
 
-  // session-workspace::US-003/AC-09, session-workspace::US-001/AC-08
+  // session-workspace::US-003/AC-09, session-workspace-creation::US-001/AC-08
   test.each([
     [["Claude Code"], "找不到 Claude Code，暂时无法恢复。"],
     [["Claude Code", "Node"], "找不到 Claude Code、Node，暂时无法恢复。"],

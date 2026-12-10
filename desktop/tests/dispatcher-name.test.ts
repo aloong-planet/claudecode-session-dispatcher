@@ -9,7 +9,7 @@ const TAKEN: TakenName[] = [
 ];
 
 describe("the dispatcher name", () => {
-  // session-workspace::US-001/AC-03, session-workspace::US-006/AC-04
+  // session-workspace-creation::US-001/AC-03, session-workspace-creation::US-006/AC-04
   test.each([
     { typed: "", checked: { refusal: "请输入名称。" } },
     { typed: "   ", checked: { refusal: "请输入名称。" } },
@@ -24,7 +24,7 @@ describe("the dispatcher name", () => {
     },
   );
 
-  // session-workspace::US-001/AC-01
+  // session-workspace-creation::US-001/AC-01
   test.each([
     { taken: [], offered: "dispatcher" },
     { taken: ["dispatcher"], offered: "dispatcher-2" },
@@ -35,7 +35,7 @@ describe("the dispatcher name", () => {
     expect(prefilledName(taken)).toBe(offered);
   });
 
-  // session-workspace::US-006/AC-03, session-workspace::US-006/AC-04
+  // session-workspace-creation::US-006/AC-03, session-workspace-creation::US-006/AC-04
   test.each([
     { taken: [], offered: "session" },
     { taken: ["dispatcher"], offered: "session" },

@@ -1,4 +1,4 @@
-// How the task board shows a read that found tasks in other statuses (session-workspace::US-005/AC-07 to AC-09): which
+// How the task board shows a read that found tasks in other statuses (session-workspace-task-board::US-005/AC-07 to AC-09): which
 // cards move, what the counts show until they land, and the paths and timing of the moves. The board drives these
 // with animation frames, which the test build gives a hidden window from a timer (desktop/e2e/README.md).
 import type { BoardTask } from "./backend.ts";
@@ -80,7 +80,7 @@ export type Box = { left: number; top: number; right: number; bottom: number };
 
 /**
  * Where the dot leaves: the centre of the card's box `card`, or, when that lies outside the visible part of the list
- * `list` within the board `board`, the nearest point of it (session-workspace::US-005/AC-08).
+ * `list` within the board `board`, the nearest point of it (session-workspace-task-board::US-005/AC-08).
  */
 export function dotStart(board: Box, list: Box, card: Box): Point {
   const seen = { left: Math.max(board.left, list.left), top: Math.max(board.top, list.top), right: Math.min(board.right, list.right), bottom: Math.min(board.bottom, list.bottom) };
@@ -125,7 +125,7 @@ export function tween(ms: number, ease: (t: number) => number, frame: (progress:
   return { done, cancel: () => { cancelAnimationFrame(id); finish(false); } };
 }
 
-/** Whether the system asks for reduced motion (session-workspace::US-005/AC-09); asked at each read. */
+/** Whether the system asks for reduced motion (session-workspace-task-board::US-005/AC-09); asked at each read. */
 export function motionReduced(): boolean {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }

@@ -70,7 +70,7 @@ pub enum Failure {
 /// The steps of Restore all that reach tmux, Claude Code and the plugin.
 pub trait Steps {
     /// Whether the groups' sessions can be brought back: they need Node, which runs the plugin, and a standalone
-    /// session does not (session-workspace::US-006/AC-05).
+    /// session does not (session-workspace-creation::US-006/AC-05).
     fn restores_groups(&self) -> bool;
 
     /// Starts the standalone session `session`, resuming its conversation, and waits until Claude Code lists it as

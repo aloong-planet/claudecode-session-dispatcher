@@ -1,5 +1,5 @@
-//! The projects that Claude Code's and Codex's configuration list (session-workspace::US-001/AC-09 to
-//! session-workspace::US-001/AC-12, "Known projects").
+//! The projects that Claude Code's and Codex's configuration list (session-workspace-creation::US-001/AC-09 to
+//! session-workspace-creation::US-001/AC-12, "Known projects").
 //!
 //! The fixtures follow the owner's real files as observed with Claude Code 2.1.327 and Codex CLI 0.170.0, not what the
 //! spec says of them: `~/.claude.json` is a large object whose `projects` is one key among the owner's account,
@@ -141,7 +141,7 @@ fn names(rows: &[KnownProject]) -> Vec<&str> {
     rows.iter().map(|row| row.name.as_str()).collect()
 }
 
-// session-workspace::US-001/AC-10
+// session-workspace-creation::US-001/AC-10
 #[test]
 fn a_project_that_either_tool_lists_is_one_row_with_the_tools_that_list_it() {
     let machine = Machine::new();
@@ -178,7 +178,7 @@ fn a_project_that_either_tool_lists_is_one_row_with_the_tools_that_list_it() {
     );
 }
 
-// session-workspace::US-001/AC-10
+// session-workspace-creation::US-001/AC-10
 #[test]
 fn two_paths_that_are_one_folder_once_links_are_resolved_make_one_row_with_claude_codes_path() {
     for (claude_lists_the_link, expected_name) in [(false, "atlas"), (true, "shortcut")] {
@@ -207,7 +207,7 @@ fn two_paths_that_are_one_folder_once_links_are_resolved_make_one_row_with_claud
     }
 }
 
-// session-workspace::US-001/AC-10
+// session-workspace-creation::US-001/AC-10
 #[test]
 fn a_path_that_is_not_a_folder_on_disk_is_not_listed() {
     let machine = Machine::new();
@@ -236,7 +236,7 @@ fn a_path_that_is_not_a_folder_on_disk_is_not_listed() {
     assert_eq!(paths(&rows), vec![atlas.as_str()]);
 }
 
-// session-workspace::US-001/AC-10
+// session-workspace-creation::US-001/AC-10
 #[test]
 fn a_project_in_a_temporary_folder_is_not_listed_by_either_spelling_of_its_path() {
     let machine = Machine::new();
@@ -256,7 +256,7 @@ fn a_project_in_a_temporary_folder_is_not_listed_by_either_spelling_of_its_path(
     assert_eq!(none_left_out.len(), 1);
 }
 
-// session-workspace::US-001/AC-10
+// session-workspace-creation::US-001/AC-10
 #[test]
 fn a_project_that_is_a_link_to_a_folder_in_a_temporary_folder_is_not_listed() {
     let machine = Machine::new();
@@ -274,7 +274,7 @@ fn a_project_that_is_a_link_to_a_folder_in_a_temporary_folder_is_not_listed() {
     assert_eq!(list(&machine.locations()).len(), 1);
 }
 
-// session-workspace::US-001/AC-10
+// session-workspace-creation::US-001/AC-10
 #[test]
 fn a_folder_is_under_a_temporary_folder_by_its_path_not_by_the_start_of_its_name() {
     let machine = Machine::new();
@@ -308,7 +308,7 @@ impl Spoil {
     }
 }
 
-// session-workspace::US-001/AC-10
+// session-workspace-creation::US-001/AC-10
 #[test]
 fn a_file_that_is_missing_or_not_understood_lists_nothing_and_the_other_tools_projects_stay() {
     let claude_files = [
@@ -367,7 +367,7 @@ fn a_file_that_is_missing_or_not_understood_lists_nothing_and_the_other_tools_pr
     }
 }
 
-// session-workspace::US-001/AC-11
+// session-workspace-creation::US-001/AC-11
 #[test]
 fn rows_with_a_last_input_time_come_first_newest_first_and_the_rest_follow_by_name() {
     let machine = Machine::new();
@@ -408,7 +408,7 @@ fn rows_with_a_last_input_time_come_first_newest_first_and_the_rest_follow_by_na
     );
 }
 
-// session-workspace::US-001/AC-11
+// session-workspace-creation::US-001/AC-11
 #[test]
 fn rows_alike_in_time_are_ordered_by_folder_name_ignoring_case_and_then_by_path() {
     let machine = Machine::new();
@@ -448,7 +448,7 @@ fn rows_alike_in_time_are_ordered_by_folder_name_ignoring_case_and_then_by_path(
     );
 }
 
-// session-workspace::US-001/AC-11
+// session-workspace-creation::US-001/AC-11
 #[test]
 fn a_history_line_that_is_not_understood_is_skipped() {
     let machine = Machine::new();
@@ -484,7 +484,7 @@ fn a_history_line_that_is_not_understood_is_skipped() {
     assert_eq!(names(&rows), vec!["bravo", "alpha", "charlie"]);
 }
 
-// session-workspace::US-001/AC-11
+// session-workspace-creation::US-001/AC-11
 #[test]
 fn a_history_that_does_not_exist_or_cannot_be_read_gives_no_times() {
     for what in ["does not exist", "is a folder"] {
@@ -502,7 +502,7 @@ fn a_history_that_does_not_exist_or_cannot_be_read_gives_no_times() {
     }
 }
 
-// session-workspace::US-001/AC-09
+// session-workspace-creation::US-001/AC-09
 #[test]
 fn the_window_gets_each_project_as_name_path_display_and_sources_and_nothing_of_the_files_besides()
 {
