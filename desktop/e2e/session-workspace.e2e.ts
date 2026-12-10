@@ -1,8 +1,8 @@
 // The session workspace in the running app (docs/specs/session-workspace.md), driven over WebDriver with its window
 // hidden: dispatchers the app started, the workers their pools opened, the terminal of the selected session, the
-// sessions kept when the app closes and shown again when it opens, the saved workspace after a host restart and Restore
-// all, also with a restored dispatcher that is not ready in time, a standalone session started from a project's menu
-// and restored, a start refused when Claude Code's sessions cannot be
+// sessions kept when the app closes and shown again when it opens, the saved workspace after a host restart and the
+// restore of a pool and of a standalone session, one waiting for the other, also with a restored dispatcher that is
+// not ready in time, a standalone session started from a project's menu and restored, a start refused when Claude Code's sessions cannot be
 // listed, the tools the app looks for on a Mac without tmux, the sessions it lists and shows on a Mac without Claude
 // Code, the known projects it lists from Claude Code's and Codex's files, and the worker settings it saves for the
 // plugin's server. The screenshots are saved in e2e/output/.
@@ -950,13 +950,15 @@ function writeLookRecord(run: Run, folder: string, dispatcher: string, slots: [s
   writeFileSync(join(states, `${groupKey(folder, dispatcher)}.json`), JSON.stringify({ version: 1, directory: folder, dispatcher, slots: entries }));
 }
 
-/** The workspace notice: its explanation or result, and its buttons with whether each is disabled. */
-const NOTICE =
-  "return { message: document.querySelector('.swdesk-banner .swdesk-message')?.textContent ?? null, buttons: [...document.querySelectorAll('.swdesk-banner button')].map((button) => [button.getAttribute('aria-label') ?? button.textContent, button.disabled]) }";
+/** The restore buttons of the sidebar, each with whether it is disabled, and whether anything is shown as a notice. */
+const RESTORES =
+  "return { buttons: [...document.querySelectorAll('.swdesk-projectrestore, .swdesk-restorebtn')].map((button) => [button.getAttribute('aria-label'), button.disabled]), notice: document.querySelector('[role=status]') !== null }";
+/** The button of an offline selection's view, with whether it is disabled; null while it has none. */
+const VIEW_BUTTON = "const button = document.querySelector('.swdesk-offline button'); return button ? [button.textContent, button.disabled] : null";
 /** The label and reason an offline selection shows in place of its terminal. */
 const REASON = "return document.querySelector('.swdesk-offline')?.innerText ?? null";
 
-// session-workspace::US-003/AC-02 to AC-07, AC-09 and AC-10, session-workspace::US-002/AC-05,
+// session-workspace::US-003/AC-02 to AC-07, AC-09 to AC-11, session-workspace::US-002/AC-05,
 // session-workspace::REQ-001/AC-03 and session-workspace::CON-002.
 describe("the session workspace after a host restart", () => {
   const DISPATCHER = "5848f792-6091-4f71-b52f-898b2cf6064e";
@@ -971,9 +973,11 @@ describe("the session workspace after a host restart", () => {
     "atlas.dispatcher.worker-03": { status: "idle", screen: "worker-03 of dispatcher wrote the release notes" },
     "atlas-2.dispatcher": { status: "idle", screen: "atlas-2.dispatcher is waiting for the next task" },
     "atlas-2.dispatcher.worker-01": { status: "idle", screen: "worker-01 of atlas-2 finished the keyboard acceptance" },
+    "atlas.notes": { status: "idle", screen: "atlas.notes is a plain conversation" },
   };
   let run: Run;
   let atlas: string;
+  let notes: string;
   let terminalPool: { path: string; text: string };
   let startedBefore: string[];
 
@@ -990,8 +994,18 @@ describe("the session workspace after a host restart", () => {
       ["worker-03", "发布说明"],
     ]);
     await openWorkers(run, other, "atlas-2.dispatcher", [["worker-01", "键盘验收"]]);
+    // A standalone session of atlas, which a restore brings back on its own.
+    await run.driver.execute(
+      "return window.__TAURI_INTERNALS__.invoke('start_standalone', { path: arguments[0], name: 'notes', cols: 100, rows: 30 })",
+      atlas,
+    );
     await run.driver.resize(1200, 780);
-    await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => labels.length === 6);
+    await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => labels.length === 7);
+    const workspaceFile = join(run.home, ".claude-session-pool", "workspace.json");
+    const notesConversation = () =>
+      (JSON.parse(readFileSync(workspaceFile, "utf8")) as { sessions: { sessionId?: string }[] }).sessions[0]?.sessionId;
+    expect(await waitUntil(() => notesConversation() !== undefined)).toBe(true);
+    notes = notesConversation()!;
     // What the plugin's mods and Claude Code wrote while the sessions ran: atlas's dispatcher has a conversation named for
     // it, worker-02's had no work, worker-03's transcript is gone, and atlas-2's dispatcher has no conversation the app
     // can find.
@@ -999,6 +1013,7 @@ describe("the session workspace after a host restart", () => {
     writeTranscript(run, atlas, WORKER_01, "atlas.dispatcher.worker-01", "跑搜索回归");
     writeTranscript(run, atlas, WORKER_02, "atlas.dispatcher.worker-02", "看一下");
     writeTranscript(run, other, OTHER_WORKER, "atlas-2.dispatcher.worker-01", "键盘验收");
+    writeTranscript(run, atlas, notes, "atlas.notes", "记要点");
     writeLookRecord(run, atlas, "atlas.dispatcher", [
       ["worker-01", WORKER_01, true],
       ["worker-02", WORKER_02, false],
@@ -1022,24 +1037,27 @@ describe("the session workspace after a host restart", () => {
     await run?.finish();
   });
 
-  it("lists every saved session offline with its reason before any starts, and offers Restore all", async () => {
+  it("lists every saved session offline with its reason before any starts, and offers the restore of each project, pool and standalone session it would bring back", async () => {
     const expected = [
       "atlas / dispatcher · 启动 3 个 worker · 已离线",
       "atlas / dispatcher / worker-01 · 搜索回归 · 已离线",
       "atlas / dispatcher / worker-02 · 整理文档 · 已离线",
       "atlas / dispatcher / worker-03 · 发布说明 · 已离线",
+      "atlas / notes · 记要点 · 已离线",
       "atlas-2 / dispatcher · atlas · 已离线",
       "atlas-2 / dispatcher / worker-01 · 键盘验收 · 已离线",
     ];
     expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(expected))).toEqual(expected);
     expect(await run.driver.execute<string[]>(COUNTS)).toEqual(["0", "0"]);
-    const notice = await run.driver.waitFor<{ message: string | null; buttons: [string, boolean][] }>(NOTICE, (shown) => shown.message !== null);
-    expect(notice).toEqual({
-      message: "会话进程已全部结束（如电脑重启）。可恢复主会话、普通会话和有记录的 worker。",
+    // atlas-2 has nothing a restore would bring back: its dispatcher's conversation cannot be found.
+    const restores = await run.driver.waitFor<{ buttons: [string, boolean][]; notice: boolean }>(RESTORES, (shown) => shown.buttons.length > 0);
+    expect(restores).toEqual({
       buttons: [
-        ["恢复所有项目", false],
-        ["关闭提示", false],
+        ["恢复项目 · atlas", false],
+        ["恢复会话池 · atlas / dispatcher", false],
+        ["恢复会话 · atlas / notes", false],
       ],
+      notice: false,
     });
     const reasons: string[] = [];
     for (const row of expected) {
@@ -1050,10 +1068,11 @@ describe("the session workspace after a host restart", () => {
       reasons.push(`${row.split(" · ")[0]}: ${await run.driver.execute<string | null>(REASON)}`);
     }
     expect(reasons).toEqual([
-      "atlas / dispatcher: 已离线\n进程已结束，可恢复上次对话。",
-      "atlas / dispatcher / worker-01: 已离线\n进程已结束，可恢复上次对话。",
-      "atlas / dispatcher / worker-02: 已离线\n没有需要恢复的对话，工位保留。",
-      "atlas / dispatcher / worker-03: 已离线\n找不到原对话记录，无法恢复。",
+      "atlas / dispatcher: 已离线\n进程已结束，可恢复上次对话。\n恢复会话池",
+      "atlas / dispatcher / worker-01: 已离线\n进程已结束，可恢复上次对话。\n恢复会话池",
+      "atlas / dispatcher / worker-02: 已离线\n没有需要恢复的对话，工位保留。\n恢复会话池",
+      "atlas / dispatcher / worker-03: 已离线\n找不到原对话记录，无法恢复。\n恢复会话池",
+      "atlas / notes: 已离线\n进程已结束，可恢复上次对话。\n恢复会话",
       "atlas-2 / dispatcher: 已离线\n找不到原对话记录，无法恢复。",
       "atlas-2 / dispatcher / worker-01: 已离线\n主会话未能恢复，这个 worker 暂不恢复。",
     ]);
@@ -1068,42 +1087,47 @@ describe("the session workspace after a host restart", () => {
     expect(() => run.tmuxCommand("list-sessions")).toThrow(/no server running|error connecting/);
   });
 
-  it("restores the dispatcher before its workers, resuming their own conversations and sending them nothing, and gives the result", async () => {
+  it("restores a pool, its dispatcher before its workers, while a standalone session's restore waits, then that session, resuming their own conversations and sending them nothing, and labels those left offline", async () => {
     // Selected while offline, and not the first dispatcher, to which the window would fall back.
     await run.driver.click('button.swdesk-row[aria-label^="atlas / dispatcher / worker-01 · "]');
-    await run.driver.click(".swdesk-banner button:not(.swdesk-x)");
+    await run.driver.click('.swdesk-offline button');
+    await run.driver.click('button[aria-label="恢复会话 · atlas / notes"]');
 
-    const result = await run.driver.waitFor<{ message: string | null; buttons: [string, boolean][] }>(
-      NOTICE,
-      (shown) => (shown.message ?? "").startsWith("已恢复"),
-      90_000,
-    );
-    expect(result).toEqual({
-      message: "已恢复 1 个主会话和 1 个 worker · 1 个空工位跳过 · 2 个缺少记录 · 1 个恢复失败。",
-      buttons: [["关闭提示", false]],
-    });
-    // The pool's restore records a slot it brings back at the end of its roster, whose order the workers keep.
+    // The pool's restore runs and the standalone session's waits (session-workspace::US-003/AC-11).
+    const queued = await run.driver.waitFor<{ buttons: [string, boolean][]; notice: boolean }>(RESTORES, (shown) => shown.buttons.length === 2);
+    expect(queued.buttons).toEqual([
+      ["正在恢复 · atlas / dispatcher", true],
+      ["取消等待 · atlas / notes", false],
+    ]);
+    expect(await run.driver.execute(VIEW_BUTTON)).toEqual(["正在恢复…", true]);
+    expect(await run.driver.execute<string[]>(ROW_LABELS)).toContain("atlas / notes · 记要点 · 等待恢复");
+    await run.driver.screenshot(join(OUTPUT, "us-003-restoring.png"));
+
+    // The pool's restore records a slot it brings back at the end of its roster, whose order the workers keep. atlas-2
+    // is covered by neither restore.
     const expected = [
       "atlas / dispatcher · 启动 3 个 worker · 空闲",
       "atlas / dispatcher / worker-02 · 整理文档 · 已跳过",
       "atlas / dispatcher / worker-03 · 发布说明 · 恢复失败",
       "atlas / dispatcher / worker-01 · 搜索回归 · 空闲",
-      "atlas-2 / dispatcher · atlas · 恢复失败",
-      "atlas-2 / dispatcher / worker-01 · 键盘验收 · 恢复失败",
+      "atlas / notes · 记要点 · 空闲",
+      "atlas-2 / dispatcher · atlas · 已离线",
+      "atlas-2 / dispatcher / worker-01 · 键盘验收 · 已离线",
     ];
-    expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(expected))).toEqual(expected);
+    expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(expected), 90_000)).toEqual(expected);
+    expect(await run.driver.waitFor<{ buttons: [string, boolean][]; notice: boolean }>(RESTORES, (shown) => shown.buttons.length === 0)).toEqual({ buttons: [], notice: false });
     // The worker selected while offline is still selected, now with its terminal (session-workspace::US-002/AC-05).
     const shown = await run.driver.waitFor<{ kicker: string | null; name: string | null; terminal: string | null }>(DETAIL, (detail) => detail.terminal !== null);
     expect([shown.kicker, shown.name]).toEqual(["atlas / dispatcher /", "worker-01"]);
     await run.driver.screenshot(join(OUTPUT, "us-002-selection-kept.png"));
-    expect(run.sessionsResumed()).toEqual([`atlas.dispatcher ${DISPATCHER}`, `atlas.dispatcher.worker-01 ${WORKER_01}`]);
+    expect(run.sessionsResumed()).toEqual([`atlas.dispatcher ${DISPATCHER}`, `atlas.dispatcher.worker-01 ${WORKER_01}`, `atlas.notes ${notes}`]);
     // Each restored session shows its own screen alone: nothing was typed into it (session-workspace::US-003/AC-06).
     const restored = run
-      .tmuxCommand("list-sessions", "-F", "#{session_id}\t#{@sw-project}.#{@sw-dispatcher}#{@sw-worker-of}#{?@sw-slot,.,}#{@sw-slot}")
+      .tmuxCommand("list-sessions", "-F", "#{session_id}\t#{@sw-project}.#{@sw-dispatcher}#{@sw-session}#{@sw-worker-of}#{?@sw-slot,.,}#{@sw-slot}")
       .trim()
       .split("\n")
       .map((line) => line.split("\t") as [string, string]);
-    expect(restored.map(([, name]) => name).sort()).toEqual([".atlas.dispatcher.worker-01", "atlas.dispatcher"]);
+    expect(restored.map(([, name]) => name).sort()).toEqual([".atlas.dispatcher.worker-01", "atlas.dispatcher", "atlas.notes"]);
     for (const [id, name] of restored) {
       const screen = SCREENS[name.replace(/^\./, "")]!.screen;
       expect(run.tmuxCommand("capture-pane", "-p", "-t", id).trim()).toBe(screen);
@@ -1120,7 +1144,7 @@ function commandAndEnvironment(pid: string): string {
 }
 
 // session-workspace-creation::US-006/AC-01 and AC-02, session-workspace::US-006/AC-06 and AC-07: the wiring from a
-// project's menu to the session the app starts, and from Restore all to the session it resumes. The rules of each are
+// project's menu to the session the app starts, and from a standalone session's restore to the session it resumes. The rules of each are
 // covered by desktop/tests/ and desktop/src-tauri/tests/.
 describe("the session workspace's standalone sessions", () => {
   const SCREENS: Record<string, SessionScript> = {
@@ -1214,7 +1238,7 @@ describe("the session workspace's standalone sessions", () => {
     await run.driver.resize(1200, 780);
   });
 
-  it("lists the session offline once it has ended, and Restore all resumes its conversation as a standalone session and counts it", async () => {
+  it("lists the session offline once it has ended, and its view's restore resumes its conversation as a standalone session", async () => {
     const conversation = workspaceFile().sessions[0]!.sessionId!;
     writeTranscript(run, atlas, conversation, "atlas.session", "记要点");
     run.tmuxCommand("kill-session", "-t", started().find(([, , standalone]) => standalone === "session")![0]);
@@ -1222,21 +1246,13 @@ describe("the session workspace's standalone sessions", () => {
     const offline = ["atlas / dispatcher · atlas · 空闲", "atlas / session · 记要点 · 已离线"];
     expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(offline))).toEqual(offline);
     // The session selected before it ended is still selected, offline.
-    expect(await run.driver.waitFor<string | null>(REASON, (reason) => reason !== null)).toBe("已离线\n进程已结束，可恢复上次对话。");
-    const notice = await run.driver.waitFor<{ message: string | null; buttons: [string, boolean][] }>(NOTICE, (shown) => shown.message !== null);
-    expect(notice.message).toBe("有 1 个会话已结束。可恢复主会话、普通会话和有记录的 worker。");
+    expect(await run.driver.waitFor<string | null>(REASON, (reason) => reason !== null)).toBe("已离线\n进程已结束，可恢复上次对话。\n恢复会话");
     await run.driver.screenshot(join(OUTPUT, "us-006-offline.png"));
 
-    await run.driver.click(".swdesk-banner button:not(.swdesk-x)");
+    await run.driver.click(".swdesk-offline button");
 
-    const result = await run.driver.waitFor<{ message: string | null; buttons: [string, boolean][] }>(
-      NOTICE,
-      (shown) => (shown.message ?? "").startsWith("已恢复"),
-      90_000,
-    );
-    expect(result.message).toBe("已恢复 0 个主会话、1 个普通会话和 0 个 worker · 0 个空工位跳过 · 0 个缺少记录。");
     const restored = ["atlas / dispatcher · atlas · 空闲", "atlas / session · 记要点 · 空闲"];
-    expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(restored))).toEqual(restored);
+    expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(restored), 90_000)).toEqual(restored);
     expect(run.sessionsResumed()).toEqual([`atlas.session ${conversation}`]);
     const again = started().find(([, , standalone]) => standalone === "session")!;
     const line = commandAndEnvironment(again[3]);
@@ -1327,22 +1343,19 @@ describe("the session workspace on a Mac without Node", () => {
     run.tmuxCommand("kill-session", "-t", sessionNamed("session"));
     const offline = ["atlas / dispatcher · 排任务 · 已离线", "atlas / session · 记要点 · 已离线", "atlas / notes · atlas · 空闲"];
     expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(offline))).toEqual(offline);
-    // The notice counts the standalone session alone.
-    const notice = await run.driver.waitFor<{ message: string | null; buttons: [string, boolean][] }>(NOTICE, (shown) => shown.message !== null);
-    expect(notice.message).toBe("有 1 个会话已结束。可恢复主会话、普通会话和有记录的 worker。");
+    // Only the standalone session is one a restore would bring back: no pool's restore is offered.
+    const restores = await run.driver.waitFor<{ buttons: [string, boolean][]; notice: boolean }>(RESTORES, (shown) => shown.buttons.length > 0);
+    expect(restores.buttons).toEqual([
+      ["恢复项目 · atlas", false],
+      ["恢复会话 · atlas / session", false],
+    ]);
 
-    await run.driver.click(".swdesk-banner button:not(.swdesk-x)");
+    await run.driver.click('button[aria-label="恢复项目 · atlas"]');
 
-    const result = await run.driver.waitFor<{ message: string | null; buttons: [string, boolean][] }>(
-      NOTICE,
-      (shown) => (shown.message ?? "").startsWith("已恢复"),
-      90_000,
-    );
-    // The dispatcher, offline when Restore all was chosen, counts as not brought back (session-workspace::US-003/AC-07).
-    expect(result.message).toBe("已恢复 0 个主会话、1 个普通会话和 0 个 worker · 0 个空工位跳过 · 0 个缺少记录 · 1 个恢复失败。");
-    expect(run.sessionsResumed()).toEqual([`atlas.session ${ofSession}`]);
+    // The dispatcher, offline when the project's restore started, is left offline and labelled (session-workspace::US-003/AC-07).
     const restored = ["atlas / dispatcher · 排任务 · 恢复失败", "atlas / session · 记要点 · 空闲", "atlas / notes · atlas · 空闲"];
-    expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(restored))).toEqual(restored);
+    expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(restored), 90_000)).toEqual(restored);
+    expect(run.sessionsResumed()).toEqual([`atlas.session ${ofSession}`]);
     await run.driver.click('button.swdesk-row[aria-label^="atlas / dispatcher · "]');
     expect(await run.driver.waitFor<string | null>(REASON, (shown) => shown !== null)).toContain("找不到 Node，暂时无法恢复。");
   });
@@ -1380,28 +1393,19 @@ describe("the session workspace when a restored dispatcher is not ready in time"
     await run?.finish();
   });
 
-  it("counts the dispatcher as not restored, leaves its tmux session running and defers its workers", async () => {
-    await run.driver.waitFor<{ message: string | null; buttons: [string, boolean][] }>(NOTICE, (shown) =>
-      shown.buttons.some(([label, disabled]) => label === "恢复所有项目" && !disabled),
+  it("labels the dispatcher's worker as not restored, leaves the dispatcher's tmux session running and defers its workers", async () => {
+    await run.driver.waitFor<{ buttons: [string, boolean][]; notice: boolean }>(RESTORES, (shown) =>
+      shown.buttons.some(([label, disabled]) => label === "恢复会话池 · atlas / dispatcher" && !disabled),
     );
 
-    await run.driver.click(".swdesk-banner button:not(.swdesk-x)");
+    await run.driver.click('button[aria-label="恢复会话池 · atlas / dispatcher"]');
 
-    const result = await run.driver.waitFor<{ message: string | null; buttons: [string, boolean][] }>(
-      NOTICE,
-      (shown) => (shown.message ?? "").startsWith("已恢复"),
-      90_000,
-    );
-    expect(result).toEqual({
-      message: "已恢复 0 个主会话和 0 个 worker · 0 个空工位跳过 · 0 个缺少记录 · 2 个恢复失败。",
-      buttons: [["关闭提示", false]],
-    });
     const expected = ["atlas / dispatcher · 启动 1 个 worker · 工作中", "atlas / dispatcher / worker-01 · 搜索回归 · 恢复失败"];
-    expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(expected))).toEqual(expected);
+    expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(expected), 90_000)).toEqual(expected);
     expect(run.tmuxCommand("list-sessions", "-F", "#{@sw-project}.#{@sw-dispatcher}").trim().split("\n")).toEqual(["atlas.dispatcher"]);
     expect(run.sessionsResumed()).toEqual([`atlas.dispatcher ${DISPATCHER}`]);
     await run.driver.click('button.swdesk-row[aria-label^="atlas / dispatcher / worker-01 · "]');
-    expect(await run.driver.waitFor<string | null>(REASON, (shown) => shown !== null)).toBe("恢复失败\n主会话未能恢复，这个 worker 暂不恢复。");
+    expect(await run.driver.waitFor<string | null>(REASON, (shown) => shown !== null)).toBe("恢复失败\n主会话未能恢复，这个 worker 暂不恢复。\n恢复会话池");
   });
 });
 

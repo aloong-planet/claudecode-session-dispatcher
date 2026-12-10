@@ -1,17 +1,20 @@
-//! Restore all: the order in which it brings sessions back, the standalone sessions after the groups, how far it tells the window it has got, and the result it
-//! counts (session-workspace::US-003/AC-03 to AC-07), with its steps on tmux, Claude Code and the plugin stood in for;
-//! and how long it waits for a restored dispatcher (session-workspace::US-003/AC-05); and that stopping it, as the app
-//! does when it ends, ends the plugin's command before it brings back further slots.
+//! A restore: the order in which it brings sessions back, the standalone sessions after the groups, the sessions it tells
+//! the window it has still to finish with, and the label of each session it leaves offline
+//! (session-workspace::US-003/AC-03 to AC-07), with its steps on tmux, Claude Code and the plugin stood in for; how long
+//! it waits for a restored dispatcher (session-workspace::US-003/AC-05); and that stopping it, as the app does when it
+//! ends, ends the plugin's command before it brings back further slots.
 //!
-//! What it is given and its steps are covered elsewhere: the groups it sets out from by `tests/snapshot.rs`, starting a
-//! dispatcher by `tests/dispatcher.rs`, the plugin's restore by the plugin's own tests, and Restore all on the app's own
-//! tmux server by the end-to-end suite, in two cases: two offline dispatchers, one restored with a worker and one whose
-//! conversation cannot be found, and one dispatcher not idle in time.
+//! What it is given and its steps are covered elsewhere: the sessions a project's, a pool's or a standalone session's
+//! restore sets out from by `tests/snapshot.rs`, starting a dispatcher by `tests/dispatcher.rs`, the plugin's restore by
+//! the plugin's own tests, the window's queue of restores (session-workspace::US-003/AC-11) by the window's tests, and
+//! restores on the app's own tmux server by the end-to-end suite.
 //!
 //! Not covered: that the app's end reaches that stop, and that the sessions brought back before it keep running. Both
 //! need the app closed while the plugin restores, which the end-to-end suite does not do. Nor a dispatcher changing its
-//! roster while Restore all brings back its workers (the spec's failure modes): it needs the dispatcher's own plugin and
-//! the plugin's command acting on one roster at the same moment, which no case can arrange.
+//! roster while a restore brings back its workers (the spec's failure modes): it needs the dispatcher's own plugin and
+//! the plugin's command acting on one roster at the same moment, which no case can arrange. Nor that the app's command
+//! holds a second restore until the first ends: the window never starts one while another runs, and the command needs
+//! the app's own state, which no case builds.
 
 mod common;
 
@@ -26,7 +29,7 @@ use serde_json::json;
 use session_workspace::group_command::{GroupCommand, Restoring, SlotRestore, stop};
 use session_workspace::offline::Reason;
 use session_workspace::restore::{
-    Failure, GroupPlan, OfflineDispatcher, OfflineWorker, Plan, Progress, Steps, restore_all,
+    Failure, GroupPlan, OfflineDispatcher, OfflineWorker, Plan, Progress, Steps, restore,
     wait_until_ready,
 };
 use session_workspace::status::SessionState;
@@ -128,7 +131,7 @@ impl Steps for StoodIn {
 // session-workspace::US-003/AC-03, session-workspace::US-003/AC-04, session-workspace::US-003/AC-05,
 // session-workspace::US-003/AC-07
 #[test]
-fn restore_all_brings_back_each_group_dispatcher_first_defers_the_workers_of_one_that_fails_and_counts_the_result()
+fn a_restore_brings_back_each_group_dispatcher_first_defers_the_workers_of_one_that_fails_and_labels_those_it_leaves_offline()
  {
     let name_taken = Reason::NameTaken {
         session_name: "atlas.lead.w1".into(),
@@ -196,8 +199,8 @@ fn restore_all_brings_back_each_group_dispatcher_first_defers_the_workers_of_one
     };
     let mut progress = Vec::new();
 
-    let result = restore_all(&plan, &mut steps, &mut |seen: Progress| {
-        progress.push((seen.done, seen.total))
+    let result = restore(&plan, &mut steps, &mut |seen: Progress| {
+        progress.push(seen.pending)
     });
 
     assert_eq!(
@@ -210,28 +213,19 @@ fn restore_all_brings_back_each_group_dispatcher_first_defers_the_workers_of_one
             "workers of atlas.four: w1",
         ]
     );
+    // Each it set out to bring back, until it has finished with it.
+    let set_out = [
+        "one", "one/w1", "two", "two/w1", "lead/w1", "lead/w2", "four/w1",
+    ];
     assert_eq!(
         progress,
-        [
-            (0, 7),
-            (1, 7),
-            (2, 7),
-            (3, 7),
-            (4, 7),
-            (5, 7),
-            (6, 7),
-            (7, 7)
-        ]
+        (0..=7)
+            .map(|done| set_out[done..].to_vec())
+            .collect::<Vec<_>>()
     );
     assert_eq!(
         serde_json::to_value(&result).unwrap(),
         json!({
-            "dispatchersRestored": 1,
-            "standaloneRestored": 0,
-            "workersRestored": 2,
-            "skipped": 2,
-            "missing": 1,
-            "failed": 6,
             "left": [
                 {"id": "one/w2", "label": "skipped", "failure": null},
                 {"id": "one/w3", "label": "failed", "failure": null},
@@ -249,7 +243,7 @@ fn restore_all_brings_back_each_group_dispatcher_first_defers_the_workers_of_one
 
 // session-workspace::US-006/AC-07, session-workspace::US-003/AC-07
 #[test]
-fn restore_all_brings_back_the_standalone_sessions_after_every_group_and_counts_them_as_it_counts_dispatchers()
+fn a_restore_brings_back_the_standalone_sessions_after_every_group_and_labels_them_as_it_labels_dispatchers()
  {
     let name_taken = Reason::NameTaken {
         session_name: "atlas.s4".into(),
@@ -295,8 +289,8 @@ fn restore_all_brings_back_the_standalone_sessions_after_every_group_and_counts_
     };
     let mut progress = Vec::new();
 
-    let result = restore_all(&plan, &mut steps, &mut |seen: Progress| {
-        progress.push((seen.done, seen.total))
+    let result = restore(&plan, &mut steps, &mut |seen: Progress| {
+        progress.push(seen.pending)
     });
 
     assert_eq!(
@@ -309,19 +303,16 @@ fn restore_all_brings_back_the_standalone_sessions_after_every_group_and_counts_
             "standalone s5",
         ]
     );
+    let set_out = ["one", "one/w1", "lead/w1", "s1", "s4", "s5"];
     assert_eq!(
         progress,
-        [(0, 6), (1, 6), (2, 6), (3, 6), (4, 6), (5, 6), (6, 6)]
+        (0..=6)
+            .map(|done| set_out[done..].to_vec())
+            .collect::<Vec<_>>()
     );
     assert_eq!(
         serde_json::to_value(&result).unwrap(),
         json!({
-            "dispatchersRestored": 0,
-            "standaloneRestored": 2,
-            "workersRestored": 1,
-            "skipped": 1,
-            "missing": 1,
-            "failed": 4,
             "left": [
                 {"id": "one", "label": "failed", "failure": {"code": "notReady"}},
                 {"id": "one/w1", "label": "failed", "failure": {"code": "deferred"}},
@@ -336,7 +327,7 @@ fn restore_all_brings_back_the_standalone_sessions_after_every_group_and_counts_
 
 // session-workspace-creation::US-006/AC-05
 #[test]
-fn without_node_restore_all_brings_back_the_standalone_sessions_only_and_counts_the_groups_sessions_as_not_brought_back()
+fn without_node_a_restore_brings_back_the_standalone_sessions_only_and_labels_the_groups_sessions_as_not_brought_back()
  {
     let plan = Plan {
         groups: vec![
@@ -365,21 +356,15 @@ fn without_node_restore_all_brings_back_the_standalone_sessions_only_and_counts_
     };
     let mut progress = Vec::new();
 
-    let result = restore_all(&plan, &mut steps, &mut |seen: Progress| {
-        progress.push((seen.done, seen.total))
+    let result = restore(&plan, &mut steps, &mut |seen: Progress| {
+        progress.push(seen.pending)
     });
 
     assert_eq!(steps.asked, ["standalone s1"]);
-    assert_eq!(progress, [(0, 1), (1, 1)]);
+    assert_eq!(progress, [vec!["s1"], vec![]]);
     assert_eq!(
         serde_json::to_value(&result).unwrap(),
         json!({
-            "dispatchersRestored": 0,
-            "standaloneRestored": 1,
-            "workersRestored": 0,
-            "skipped": 1,
-            "missing": 0,
-            "failed": 3,
             "left": [
                 {"id": "one", "label": "failed", "failure": null},
                 {"id": "one/w1", "label": "failed", "failure": null},
@@ -480,9 +465,9 @@ fn a_restored_dispatcher_is_ready_once_listed_idle_in_its_conversation_within_60
     }
 }
 
-// session-workspace.md, the failure-mode row "The app is closed while Restore all runs"
+// session-workspace.md, the failure-mode row "The app is closed while a restore runs or waits"
 #[test]
-fn stopping_restore_all_ends_the_plugins_command_before_it_brings_back_further_slots() {
+fn stopping_a_restore_ends_the_plugins_command_before_it_brings_back_further_slots() {
     let folder = tempfile::tempdir().unwrap();
     let node = folder.path().join("node");
     let slot = |name: &str| {
@@ -522,7 +507,7 @@ fn stopping_restore_all_ends_the_plugins_command_before_it_brings_back_further_s
 
     assert_eq!(
         running.join().unwrap(),
-        Err("Restore all was stopped".to_string())
+        Err("The restore was stopped".to_string())
     );
     assert_eq!(
         received.try_iter().collect::<Vec<_>>(),

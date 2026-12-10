@@ -21,7 +21,7 @@ import {
   knownProjects,
   onRestoreProgress,
   resolveFolder,
-  restoreAll,
+  restore,
   saveWorkerSettings,
   startDispatcher,
   startStandalone,
@@ -32,8 +32,8 @@ import {
   type ModelSettings,
   type KnownProject,
   type Project,
-  type RestoreProgress,
-  type RestoreResult,
+  type RestoreLeft,
+  type RestoreScope,
   type Session,
   type SettingsFile,
   type SessionState,
@@ -53,24 +53,29 @@ import {
   CollapseAllIcon,
   ExpandAllIcon,
   FolderIcon,
+  LoaderIcon,
   MessageSquareIcon,
   NetworkIcon,
   PlusIcon,
+  RestoreIcon,
   SearchIcon,
   SettingsIcon,
   WorkspaceIcon,
 } from "./icons.tsx";
 import { matching, moved, sourceLabels } from "./knownProjects.ts";
 import { gatewayNote, modelChoices, type Choice, type GatewayState } from "./modelChoices.ts";
+import { failureText, missingToolsReason, offlineLabels, offlineReason } from "./offline.ts";
 import {
-  failureText,
-  missingToolsReason,
-  noticeText,
-  offlineLabels,
-  offlineReason,
-  progressText,
-  resultText,
-} from "./offline.ts";
+  covers,
+  noRestores,
+  restoreLabel,
+  restoreShown,
+  restoreState,
+  rowScope,
+  sameScope,
+  viewScope,
+  type Restores,
+} from "./restoring.ts";
 import { ancestorsOf, sidebarProjects, selectionOf, sessionKey, shownState, stateLabels, workspaceCounts } from "./sidebar.ts";
 import { TerminalView } from "./TerminalView.tsx";
 import {
@@ -99,12 +104,9 @@ function missingForRestore(tools: readonly ToolState[], kind: Session["kind"]): 
   return tools.filter((tool) => needed(tool.tool) && !tool.found).map((tool) => toolNames[tool.tool]);
 }
 
-/** How many offline sessions Restore all would bring back with the tools that are found (session-workspace::US-003/AC-10). */
-function restorableCount(snapshot: Snapshot | undefined, tools: readonly ToolState[] | undefined): number {
-  if (!snapshot || !tools) return 0;
-  return snapshot.sessions.filter(
-    (session) => session.offline?.code === "restorable" && missingForRestore(tools, session.kind).length === 0,
-  ).length;
+/** Whether a restore would bring back `session` with the tools that are found (session-workspace::US-003/AC-09). */
+function wouldRestore(session: Session, tools: readonly ToolState[] | undefined): boolean {
+  return session.offline?.code === "restorable" && tools !== undefined && missingForRestore(tools, session.kind).length === 0;
 }
 
 // What the window draws, and what it computes for one part, is drawn and computed within that part; the rest is
@@ -115,16 +117,12 @@ export function App() {
   const [tools, setTools] = useState<ToolState[]>();
   // Undefined until the first snapshot arrives, so that a workspace with sessions never flashes the creation card.
   const [snapshot, setSnapshot] = useState<Snapshot>();
-  // The notice that offers Restore all while an offline session is one it would bring back (session-workspace::US-003/AC-10):
-  // whether it arose as the app opened without its tmux server, and whether the owner dismissed its explanation.
-  const [notice, setNotice] = useState<{ aroseWithoutServer: boolean; dismissed: boolean } | null>(null);
-  const seenSnapshot = useRef(false);
-  // How far Restore all has got while it runs (session-workspace::US-003/AC-07).
-  const [progress, setProgress] = useState<RestoreProgress | null>(null);
-  // The latest result of Restore all, which labels the sessions it left offline until it is chosen again.
-  const [outcome, setOutcome] = useState<RestoreResult | null>(null);
-  // Whether the notice holds that result, until the owner dismisses it.
-  const [resultShown, setResultShown] = useState(false);
+  // The restore that runs and those that wait (session-workspace::US-003/AC-11); whether a call to restore is under way,
+  // which the state shows only once it is drawn again.
+  const [restores, setRestores] = useState<Restores>(noRestores);
+  const restoreRuns = useRef(false);
+  // The sessions restores left offline, each with its label until a later restore covers it (session-workspace::US-003/AC-07).
+  const [left, setLeft] = useState<ReadonlyMap<string, RestoreLeft>>(new Map());
   const [selected, setSelected] = useState<string | null>(null);
   // What the session shown last is known by, so that the selection follows it when its id changes.
   const [shownKey, setShownKey] = useState<string | undefined>(undefined);
@@ -172,31 +170,72 @@ export function App() {
     return () => clearInterval(timer);
   }, [listable, refresh]);
 
+  // The running restore's progress names the sessions it has still to finish with; the sessions it has brought back are
+  // listed at once.
   useEffect(() => {
     let stop: (() => void) | undefined;
     let stopped = false;
-    onRestoreProgress((got) => setProgress((running) => (running ? got : running))).then(
+    onRestoreProgress((got) => {
+      setRestores((was) => (was.running ? { ...was, running: { ...was.running, pending: got.pending } } : was));
+      void refresh();
+    }).then(
       (unlisten) => (stopped ? unlisten() : (stop = unlisten)),
-      (error: unknown) => console.error("Listening to Restore all failed:", error),
+      (error: unknown) => console.error("Listening to restores failed:", error),
     );
     return () => {
       stopped = true;
       stop?.();
     };
-  }, []);
+  }, [refresh]);
 
-  // At every refresh: the notice arises once an offline session is one Restore all would bring back, and ends once none
-  // is (session-workspace::US-003/AC-10).
-  useEffect(() => {
-    if (!snapshot) return;
-    const restorable = restorableCount(snapshot, tools);
-    const first = !seenSnapshot.current;
-    seenSnapshot.current = true;
-    setNotice((was) => {
-      if (restorable === 0) return null;
-      return was ?? { aroseWithoutServer: first && snapshot.serverAbsentAtOpen, dismissed: false };
-    });
-  }, [snapshot, tools]);
+  /**
+   * Starts the restore of `scope` (session-workspace::US-003/AC-11), which sets out from the sessions it covers as they are
+   * now; until its progress says otherwise, those it would bring back are the ones it has still to finish with.
+   */
+  function startRestore(scope: RestoreScope) {
+    if (restoreRuns.current) return;
+    restoreRuns.current = true;
+    const listed = snapshot?.sessions ?? [];
+    const covered = new Set(listed.filter((session) => covers(scope, session, listed)).map((session) => session.id));
+    const pending = listed.filter((session) => covered.has(session.id) && wouldRestore(session, tools)).map((session) => session.id);
+    setRestores((was) => ({ running: { scope, pending }, waiting: was.waiting.filter((each) => !sameScope(each, scope)) }));
+    // It takes away the labels earlier restores gave the sessions it covers (session-workspace::US-003/AC-07).
+    setLeft((was) => new Map([...was].filter(([id]) => !covered.has(id))));
+    restore(scope)
+      .then(
+        (result) => setLeft((was) => new Map([...was, ...result.left.map((each) => [each.id, each] as const)])),
+        (error: unknown) => console.error("Restoring failed:", error),
+      )
+      .finally(() => {
+        restoreRuns.current = false;
+        setRestores((was) => ({ ...was, running: null }));
+        void refresh();
+      });
+  }
+
+  // Once none runs, the restore that has waited longest starts.
+  const startWaiting = useEffectEvent(() => {
+    const next = restores.waiting[0];
+    if (restores.running === null && next) startRestore(next);
+  });
+  useEffect(() => startWaiting(), [restores]);
+
+  /**
+   * What a restore button does (session-workspace::US-003/AC-11): it starts the restore while none runs or waits, puts it
+   * in the queue while one does, and takes a waiting restore off the queue; a running one cannot be chosen.
+   */
+  function chooseRestore(scope: RestoreScope) {
+    switch (restoreState(scope, restores)) {
+      case "running":
+        return;
+      case "waiting":
+        setRestores((was) => ({ ...was, waiting: was.waiting.filter((each) => !sameScope(each, scope)) }));
+        return;
+      case null:
+        if (restores.running === null && restores.waiting.length === 0) startRestore(scope);
+        else setRestores((was) => ({ ...was, waiting: [...was.waiting, scope] }));
+    }
+  }
 
   // Escape closes the task-board drawer (session-workspace-task-board::US-005/AC-01).
   useEffect(() => {
@@ -212,24 +251,6 @@ export function App() {
   function closeBoard() {
     document.querySelector<HTMLElement>('.swdesk-boardbtn[aria-pressed="true"]')?.focus();
     setBoard(null);
-  }
-
-  async function restoreEverything() {
-    // Choosing Restore all ends the notice, and with it the labels of the one before (session-workspace::US-003/AC-07).
-    setNotice(null);
-    setOutcome(null);
-    setResultShown(false);
-    setProgress({ done: 0, total: restorableCount(snapshot, tools) });
-    try {
-      const result = await restoreAll();
-      setOutcome(result);
-      setResultShown(true);
-    } catch (error) {
-      console.error("Restore all failed:", error);
-    } finally {
-      setProgress(null);
-      void refresh();
-    }
   }
 
   // In an empty workspace the creation card opens implicitly. Keep that draft open while settings shows
@@ -262,20 +283,28 @@ export function App() {
   const sessions = (listable && snapshot?.sessions) || [];
   const projectOrder = snapshot?.projects ?? [];
   const stateOf = (session: Session) => (statesKnown ? shownState(session.state) : null);
-  // An offline session's label and reason (session-workspace::US-002/AC-02, session-workspace::US-003/AC-09); after a
-  // Restore all, those of a session it left offline.
+  const restorable = (session: Session) => wouldRestore(session, tools);
+  // An offline session's label and reason (session-workspace::US-002/AC-02, session-workspace::US-003/AC-07, AC-09): while a
+  // restore runs or waits to bring it back, and after a restore that left it offline.
   const offlineOf = (session: Session) => {
     if (!session.offline) return null;
-    const left = outcome?.left.find((each) => each.id === session.id);
+    const after = left.get(session.id);
     const missing = missingForRestore(tools, session.kind);
     const reason =
       missing.length > 0
         ? missingToolsReason(missing)
-        : left?.failure
-          ? failureText(left.failure)
+        : after?.failure
+          ? failureText(after.failure)
           : offlineReason(session.offline);
-    return { label: left ? offlineLabels[left.label] : offlineLabels.offline, reason };
+    const now = restoreLabel(session, sessions, restores, restorable);
+    return { label: offlineLabels[now ?? after?.label ?? "offline"], reason };
   };
+  // The restore button of a project's band or a session's row, and of an offline session's view, while it is shown
+  // (session-workspace::US-003/AC-10).
+  const restoreOf = (scope: RestoreScope | null) =>
+    scope && restoreShown(scope, sessions, restores, restorable)
+      ? { state: restoreState(scope, restores), onChoose: () => chooseRestore(scope) }
+      : null;
 
   // The selection, which the sidebar, the session and the creation card need: an error in it is thrown within each of
   // them, and the rail, settings and the task board are drawn (session-workspace-part-failures::REQ-005).
@@ -395,6 +424,12 @@ export function App() {
                     <FolderIcon size={14} />
                   </span>
                   <span className="swdesk-projectname">{project.name}</span>
+                  <RestoreButton
+                    restore={restoreOf({ kind: "project", key: project.key })}
+                    name="恢复项目"
+                    path={project.name}
+                    band
+                  />
                   {/* The band's create button opens its menu and does not collapse the project
                       (session-workspace-creation::US-006/AC-02). */}
                   <button
@@ -423,6 +458,7 @@ export function App() {
                       offline={offlineOf(session)}
                       selected={sessionShown && session.id === active?.id}
                       onSelect={() => choose(session)}
+                      restore={restoreOf(rowScope(session))}
                       board={{
                         shown: sessionKey(session, sessions) === board,
                         onToggle: () => (sessionKey(session, sessions) === board ? closeBoard() : setBoard(sessionKey(session, sessions))),
@@ -455,6 +491,7 @@ export function App() {
                       offline={offlineOf(session)}
                       selected={sessionShown && session.id === active?.id}
                       onSelect={() => choose(session)}
+                      restore={restoreOf(rowScope(session))}
                     />
                   </div>
                 ))}
@@ -499,22 +536,13 @@ export function App() {
               ancestors={ancestorsOf(active, sessions)}
               state={stateOf(active)}
               offline={offlineOf(active)}
-              notice={
-                progress ? (
-                  <WorkspaceNotice message={progressText(progress)} restoring onRestore={() => undefined} />
-                ) : resultShown && outcome ? (
-                  <WorkspaceNotice message={resultText(outcome)} onDismiss={() => setResultShown(false)} />
-                ) : notice ? (
-                  <WorkspaceNotice
-                    message={notice.dismissed ? null : noticeText(notice.aroseWithoutServer, restorableCount(snapshot, tools))}
-                    onRestore={() => void restoreEverything()}
-                    onDismiss={() => setNotice({ ...notice, dismissed: true })}
-                  />
-                ) : null
-              }
             />
             {active.offline ? (
-              <OfflineView offline={offlineOf(active)!} />
+              <OfflineView
+                offline={offlineOf(active)!}
+                restore={restoreOf(viewScope(active, sessions))}
+                name={active.kind === "standalone" ? "恢复会话" : "恢复会话池"}
+              />
             ) : (
               <TerminalView sessionId={active.id} sizeRef={sizeRef} />
             )}
@@ -663,6 +691,7 @@ function SessionRow({
   offline,
   selected,
   onSelect,
+  restore = null,
   board,
 }: {
   /** The project, and for a worker its dispatcher's name. */
@@ -674,6 +703,8 @@ function SessionRow({
   offline: Offline | null;
   selected: boolean;
   onSelect: () => void;
+  /** The row's restore button, while it is shown (session-workspace::US-003/AC-10). */
+  restore?: Restore | null;
   /** A dispatcher's task-board button (session-workspace-task-board::US-005/AC-01): whether the drawer shows its board, and what the button does. */
   board?: { shown: boolean; onToggle: () => void };
 }) {
@@ -711,25 +742,70 @@ function SessionRow({
       )}
     </button>
   );
-  // A standalone session's row is laid out on a dispatcher's line, without the button (session-workspace::US-006/AC-06).
-  if (!board) return session.kind === "standalone" ? <div className="swdesk-rowline">{row}</div> : row;
-  // The button is the row's sibling on the row's own line, between the name and the state's label: a button cannot
+  // A worker's row has neither button. A standalone session's row is laid out on a dispatcher's line, without the
+  // task-board button (session-workspace::US-006/AC-06).
+  if (session.kind === "worker") return row;
+  // The buttons are the row's siblings on the row's own line, between the name and the state's label: a button cannot
   // hold another.
+  const restoreName = session.kind === "dispatcher" ? "恢复会话池" : "恢复会话";
   return (
     <div className="swdesk-rowline">
       {row}
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        className="swdesk-boardbtn"
-        aria-label={`任务板 · ${path}`}
-        title="任务板"
-        aria-pressed={board.shown}
-        onClick={board.onToggle}
-      >
-        <BoardIcon size={14} />
-      </Button>
+      <RestoreButton restore={restore} name={restoreName} path={path} />
+      {board && (
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="swdesk-boardbtn"
+          aria-label={`任务板 · ${path}`}
+          title="任务板"
+          aria-pressed={board.shown}
+          onClick={board.onToggle}
+        >
+          <BoardIcon size={14} />
+        </Button>
+      )}
     </div>
+  );
+}
+
+/** A restore button: what it does and whether its restore runs or waits (session-workspace::US-003/AC-11). */
+type Restore = { state: "running" | "waiting" | null; onChoose: () => void };
+
+/**
+ * The restore button of a project's band or a session's row (session-workspace::US-003/AC-10, AC-11), named `name`, for
+ * the project or session at `path`; nothing while `restore` is null. A waiting restore's button takes it off the queue;
+ * a running one's cannot be chosen.
+ */
+function RestoreButton({ restore, name, path, band = false }: { restore: Restore | null; name: string; path: string; band?: boolean }) {
+  if (!restore) return null;
+  const title = restore.state === "running" ? "正在恢复" : restore.state === "waiting" ? "取消等待" : name;
+  const icon =
+    restore.state === "running" ? <LoaderIcon size={14} /> : restore.state === "waiting" ? <CloseIcon size={14} /> : <RestoreIcon size={14} />;
+  const shared = {
+    "aria-label": `${title} · ${path}`,
+    title,
+    disabled: restore.state === "running",
+    "data-restore": restore.state ?? undefined,
+  };
+  // The band's button does not collapse the project, as its create button does not.
+  return band ? (
+    <button
+      type="button"
+      className="swdesk-projectadd swdesk-projectrestore"
+      {...shared}
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        restore.onChoose();
+      }}
+    >
+      {icon}
+    </button>
+  ) : (
+    <Button variant="ghost" size="icon-sm" className="swdesk-restorebtn" {...shared} onClick={restore.onChoose}>
+      {icon}
+    </Button>
   );
 }
 
@@ -738,7 +814,6 @@ function SessionHeader({
   ancestors,
   state,
   offline,
-  notice,
 }: {
   session: Session;
   ancestors: string[];
@@ -746,8 +821,6 @@ function SessionHeader({
   state: SessionState | null;
   /** How the header shows an offline session; null while it runs. */
   offline: Offline | null;
-  /** The workspace notice, which shares the header at desktop width (session-workspace::US-003/AC-07). */
-  notice: ReactNode;
 }) {
   const shown = offline ? "offline" : state;
   return (
@@ -761,7 +834,6 @@ function SessionHeader({
           <span className="swdesk-task">{session.title}</span>
         </div>
       </div>
-      {notice}
       {shown && (
         <span className="swdesk-pill" data-s={shown}>
           <StateDot state={shown} />
@@ -773,49 +845,26 @@ function SessionHeader({
 }
 
 /**
- * The workspace notice (session-workspace::US-003/AC-07, AC-10): an explanation, Restore all, and a button that dismisses
- * the explanation, or the whole notice when it holds a result. Each part is left out where its handler or text is.
+ * An offline selection: its label and its reason in place of the terminal; it takes no input (session-workspace::US-002/AC-04).
+ * While its row's restore button, or its pool's, is shown, so is a button named `name` below the reason that does what
+ * that one does (session-workspace::US-003/AC-10).
  */
-function WorkspaceNotice({
-  message,
-  restoring = false,
-  onRestore,
-  onDismiss,
-}: {
-  message: string | null;
-  /** Whether Restore all runs, so that it cannot be chosen again. */
-  restoring?: boolean;
-  onRestore?: () => void;
-  onDismiss?: () => void;
-}) {
-  return (
-    <div className="swdesk-banner" role="status">
-      {message !== null && (
-        <span className="swdesk-message" title={message}>
-          {message}
-        </span>
-      )}
-      {onRestore && (
-        <Button variant="primary" size="sm" disabled={restoring} onClick={onRestore}>
-          恢复所有项目
-        </Button>
-      )}
-      {onDismiss && message !== null && (
-        <Button variant="ghost" size="icon-sm" className="swdesk-x" aria-label="关闭提示" title="关闭提示" onClick={onDismiss}>
-          <CloseIcon size={14} />
-        </Button>
-      )}
-    </div>
-  );
-}
-
-/** An offline selection: its label and its reason in place of the terminal; it takes no input (session-workspace::US-002/AC-04). */
-function OfflineView({ offline }: { offline: Offline }) {
+function OfflineView({ offline, restore, name }: { offline: Offline; restore: Restore | null; name: string }) {
   return (
     <section className="swdesk-terminal" aria-label="离线会话">
       <div className="swdesk-offline">
         <strong>{offline.label}</strong>
         <span>{offline.reason}</span>
+        {restore && (
+          <Button
+            variant={restore.state === "waiting" ? "default" : "primary"}
+            size="sm"
+            disabled={restore.state === "running"}
+            onClick={restore.onChoose}
+          >
+            {restore.state === "running" ? "正在恢复…" : restore.state === "waiting" ? "取消等待" : name}
+          </Button>
+        )}
       </div>
     </section>
   );

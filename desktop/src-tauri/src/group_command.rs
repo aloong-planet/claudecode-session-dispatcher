@@ -86,7 +86,7 @@ pub struct SlotRestore {
 }
 
 impl SlotRestore {
-    /// The outcome for Restore all of the slot of the group whose dispatcher's session name is `session_name`: a refusal
+    /// The outcome for a restore of the slot of the group whose dispatcher's session name is `session_name`: a refusal
     /// whose reason the app words (session-workspace::US-003/AC-09), and otherwise the pool's own text.
     pub fn outcome(&self, session_name: &str) -> Result<(), Failure> {
         if self.outcome == "restored" {
@@ -223,7 +223,7 @@ impl GroupCommand {
         }
         let held = restoring.lock().map_err(|error| error.to_string())?.take();
         let Some(mut child) = held else {
-            return Err("Restore all was stopped".to_string());
+            return Err("The restore was stopped".to_string());
         };
         let mut said = String::new();
         if let Some(errors) = errors.as_mut() {

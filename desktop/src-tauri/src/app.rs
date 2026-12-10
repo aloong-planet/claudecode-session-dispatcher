@@ -4,7 +4,6 @@ use std::collections::hash_map::DefaultHasher;
 use std::ffi::CStr;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -19,7 +18,7 @@ use crate::model_sources::{self, GatewayFailure, GatewayModel, ModelSettings};
 use crate::plugin::PluginCopy;
 use crate::project::Placement;
 use crate::restore::{
-    Failure, OfflineDispatcher, Progress, RestoreResult, Steps, wait_until_ready,
+    Failure, OfflineDispatcher, Progress, RestoreResult, Scope, Steps, wait_until_ready,
 };
 use crate::snapshot::{Group, Judged, SessionView, Sources, plan, session_views};
 use crate::status::Agents;
@@ -67,13 +66,11 @@ pub struct AppState {
     saved: Arc<WorkspaceFile>,
     /// `~/.claude-session-pool/worker-settings.json`; held while it is saved, so that two saves do not cross.
     worker_settings: Mutex<WorkerSettingsFile>,
-    /// Whether the app's tmux server ran when the app first listed the workspace; unknown until then.
-    absent_at_open: Mutex<Option<bool>>,
     /// The plugin's latest judgement, with what it was made from.
     judged: Mutex<Option<(u64, Judged)>>,
-    /// Whether Restore all runs.
-    restoring: AtomicBool,
-    /// The plugin's command while Restore all has it restore slots.
+    /// Held while a restore runs, so that two never run at the same time (session-workspace::US-003/AC-11).
+    restoring: Mutex<()>,
+    /// The plugin's command while a restore has it restore slots.
     restore_command: Restoring,
 }
 
@@ -89,14 +86,13 @@ impl AppState {
             worker_settings: Mutex::new(WorkerSettingsFile::new(
                 &home.join(".claude-session-pool"),
             )),
-            absent_at_open: Mutex::new(None),
             judged: Mutex::new(None),
-            restoring: AtomicBool::new(false),
+            restoring: Mutex::new(()),
             restore_command: Restoring::default(),
         })
     }
 
-    /// Stops Restore all as the app ends: the plugin's command, which would otherwise go on bringing workers back, is
+    /// Stops a restore as the app ends: the plugin's command, which would otherwise go on bringing workers back, is
     /// ended; a dispatcher being waited for ends its wait with the app.
     pub fn stop_restoring(&self) {
         group_command::stop(&self.restore_command);
@@ -267,30 +263,13 @@ pub struct Snapshot {
     /// The keys of the workspace file's projects, in its order: the order in which the app first started or found a
     /// session of each (session-workspace::US-002/AC-01).
     projects: Vec<PathBuf>,
-    /// Whether the app's tmux server was not running when the app first listed the workspace
-    /// (session-workspace::US-003/AC-10).
-    server_absent_at_open: bool,
 }
 
 #[tauri::command(async)]
 pub fn workspace_snapshot(state: State<'_, AppState>) -> Result<Snapshot, String> {
     let tools = state.tools(|tools| Some(Arc::clone(tools)))?;
-    let server_absent_at_open = {
-        let mut absent = state
-            .absent_at_open
-            .lock()
-            .map_err(|error| error.to_string())?;
-        match *absent {
-            Some(known) => known,
-            None => *absent.insert(!tools.tmux.server_running()?),
-        }
-    };
     let (sessions, projects) = listing(&state, &tools)?;
-    Ok(Snapshot {
-        sessions,
-        projects,
-        server_absent_at_open,
-    })
+    Ok(Snapshot { sessions, projects })
 }
 
 /// The workspace's sessions, and the keys of its projects in the workspace file's order, once the running dispatchers
@@ -325,25 +304,23 @@ fn listing(state: &AppState, tools: &Tools) -> Result<(Vec<SessionView>, Vec<Pat
     Ok((views, projects))
 }
 
-/// Restore all (session-workspace::US-003/AC-03 to AC-07): brings back the offline sessions it would, telling the
-/// window how far it has got with `restore-progress` events, and gives the result.
+/// A restore of `scope` (session-workspace::US-003/AC-03 to AC-07, AC-11): brings back the offline sessions it covers
+/// and would bring back, telling the window how far it has got with `restore-progress` events, and gives the result. One
+/// chosen while another runs starts once that one has ended.
 #[tauri::command(async)]
-pub fn restore_all(app: AppHandle, state: State<'_, AppState>) -> Result<RestoreResult, String> {
-    if state.restoring.swap(true, Ordering::SeqCst) {
-        return Err("Restore all already runs".to_string());
-    }
-    let result = restore_all_once(&app, &state);
-    state.restoring.store(false, Ordering::SeqCst);
-    result
-}
-
-fn restore_all_once(app: &AppHandle, state: &AppState) -> Result<RestoreResult, String> {
+pub fn restore(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    scope: Scope,
+) -> Result<RestoreResult, String> {
+    let _running = state.restoring.lock().map_err(|error| error.to_string())?;
     let tools = state.tools(|tools| Some(Arc::clone(tools)))?;
     // Without Node only the standalone sessions are brought back (session-workspace-creation::US-006/AC-05).
     let (Some(workspace), Some(claude)) = (&tools.workspace, &tools.claude) else {
-        return Err("Restore all needs Claude Code and Git".to_string());
+        return Err("A restore needs Claude Code and Git".to_string());
     };
-    let plan = plan(&listing(state, &tools)?.0);
+    // What it sets out from is taken as it starts (session-workspace::US-003/AC-11).
+    let plan = plan(&listing(&state, &tools)?.0, &scope);
     let mut steps = AppSteps {
         workspace,
         claude,
@@ -351,7 +328,7 @@ fn restore_all_once(app: &AppHandle, state: &AppState) -> Result<RestoreResult, 
         tmux: &tools.tmux,
         restoring: &state.restore_command,
     };
-    Ok(crate::restore::restore_all(
+    Ok(crate::restore::restore(
         &plan,
         &mut steps,
         &mut |progress: Progress| {
@@ -360,7 +337,7 @@ fn restore_all_once(app: &AppHandle, state: &AppState) -> Result<RestoreResult, 
     ))
 }
 
-/// The steps of Restore all on the owner's Mac.
+/// The steps of a restore on the owner's Mac.
 struct AppSteps<'a> {
     workspace: &'a Workspace,
     claude: &'a Path,
@@ -487,7 +464,7 @@ impl AppState {
         {
             return judged.clone();
         }
-        // What the plugin could not judge is logged: its sessions are then taken as ones Restore all would bring back.
+        // What the plugin could not judge is logged: its sessions are then taken as ones a restore would bring back.
         let judged: Judged = match command.judge(agents.text(), groups) {
             Ok(results) => groups
                 .iter()

@@ -1,9 +1,18 @@
-// What the window says of offline sessions and of Restore all (session-workspace::US-003/AC-07, AC-09, AC-10).
+// What the window says of offline sessions and of restoring them (session-workspace::US-003/AC-07, AC-09).
 
-import type { OfflineReason, RestoreFailure, RestoreProgress, RestoreResult } from "./backend.ts";
+import type { OfflineReason, RestoreFailure } from "./backend.ts";
 
-/** The label of an offline session; after a Restore all, of one it skipped or did not bring back. */
-export const offlineLabels = { offline: "已离线", skipped: "已跳过", failed: "恢复失败" } as const;
+/**
+ * The label of an offline session: while a restore runs or waits to bring it back; after a restore, of one it skipped or
+ * did not bring back (session-workspace::US-003/AC-07).
+ */
+export const offlineLabels = {
+  offline: "已离线",
+  restoring: "恢复中",
+  waiting: "等待恢复",
+  skipped: "已跳过",
+  failed: "恢复失败",
+} as const;
 
 /** Why a session is offline, in the window's words. */
 export function offlineReason(reason: OfflineReason): string {
@@ -49,7 +58,7 @@ function refused(reason: OfflineReason): string {
   }
 }
 
-/** Why Restore all did not bring back a session it set out to: in Chinese where the app knows why, else the error's text. */
+/** Why a restore did not bring back a session it set out to: in Chinese where the app knows why, else the error's text. */
 export function failureText(failure: RestoreFailure): string {
   switch (failure.code) {
     case "deferred":
@@ -61,23 +70,4 @@ export function failureText(failure: RestoreFailure): string {
     case "error":
       return `恢复失败：${failure.text}`;
   }
-}
-
-/** The notice's explanation while it offers Restore all for `count` sessions. */
-export function noticeText(aroseWithoutServer: boolean, count: number): string {
-  return aroseWithoutServer
-    ? "会话进程已全部结束（如电脑重启）。可恢复主会话、普通会话和有记录的 worker。"
-    : `有 ${count} 个会话已结束。可恢复主会话、普通会话和有记录的 worker。`;
-}
-
-/** The notice's explanation while Restore all runs: the session it works on, of those it set out to bring back. */
-export function progressText({ done, total }: RestoreProgress): string {
-  return `正在恢复 ${Math.min(done + 1, total)} / ${total}…`;
-}
-
-/** The notice's result of Restore all, which names the standalone sessions only when it brought one back. */
-export function resultText(result: RestoreResult): string {
-  const failed = result.failed > 0 ? ` · ${result.failed} 个恢复失败` : "";
-  const standalone = result.standaloneRestored > 0 ? `、${result.standaloneRestored} 个普通会话` : "";
-  return `已恢复 ${result.dispatchersRestored} 个主会话${standalone}和 ${result.workersRestored} 个 worker · ${result.skipped} 个空工位跳过 · ${result.missing} 个缺少记录${failed}。`;
 }
