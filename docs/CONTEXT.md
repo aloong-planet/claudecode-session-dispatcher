@@ -7,7 +7,7 @@ A Claude Code plugin whose MCP server lets one Claude Code session open, reset, 
 - Sessions and pools: Dispatcher session, Attached session, Worker session, Slot, Pool, Roster, Typed command, Clear order, Wake request, Hook record, Activity record, Mod, Look, Look record
 - Tasks: Task name, Task, Task board, Dispatch, Task report, Decision gate
 - Settings: Worker settings, Model gateway
-- Desktop app: Workspace, Sidebar, Project, Known project
+- Desktop app: Workspace, Sidebar, Project, Known project, Standalone session
 
 ## Language
 
@@ -114,3 +114,7 @@ _Avoid_: repository, repo (a plain folder is a project too), folder
 **Known project**:
 A local folder that Claude Code's or Codex's own configuration lists as a project. It is not a project of the workspace: a dispatcher started in it joins one, as in any other folder.
 _Avoid_: recent folder (the list is not ordered by recency alone), configured project
+
+**Standalone session**:
+An interactive Claude Code session that the desktop app started in a project without a pool. It is neither a dispatcher session nor a worker session, and no slot holds it.
+_Avoid_: ordinary session, plain session, normal session
