@@ -1,4 +1,4 @@
-//! The board socket (docs/specs/session-workspace.md, "The board socket"), on a path in a temporary folder of its own:
+//! The board socket (docs/specs/session-workspace-task-board.md, "The board socket"), on a path in a temporary folder of its own:
 //! never the owner's.
 
 use std::io::Write;
@@ -15,7 +15,7 @@ fn send(path: &std::path::Path, text: &str) {
     connection.write_all(text.as_bytes()).unwrap();
 }
 
-// docs/specs/session-workspace.md, "The board socket"; docs/specs/task-board.md, "Board messages"
+// docs/specs/session-workspace-task-board.md, "The board socket"; docs/specs/task-board.md, "Board messages"
 #[test]
 fn the_app_replaces_a_socket_left_at_the_path_and_hears_each_board_a_message_names_in_turn() {
     let dir = tempfile::tempdir().unwrap();
@@ -39,7 +39,7 @@ fn the_app_replaces_a_socket_left_at_the_path_and_hears_each_board_a_message_nam
     assert!(boards.recv_timeout(Duration::from_millis(300)).is_err());
 }
 
-// docs/specs/session-workspace.md, "The board socket" and the failure-mode row "The app cannot listen on the board socket"
+// docs/specs/session-workspace-task-board.md, "The board socket" and the failure-mode row "The app cannot listen on the board socket"
 #[test]
 fn the_app_leaves_a_socket_another_app_answers_on_and_listens_on_none() {
     let dir = tempfile::tempdir().unwrap();

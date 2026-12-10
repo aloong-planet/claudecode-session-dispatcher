@@ -25,7 +25,7 @@ export function offlineReason(reason: OfflineReason): string {
   }
 }
 
-/** The reason of every offline session while Claude Code or Node, named as `tools`, is missing. */
+/** The reason of an offline session while a tool that restoring it needs, named in `tools`, is missing. */
 export function missingToolsReason(tools: readonly string[]): string {
   return `找不到 ${tools.join("、")}，暂时无法恢复。`;
 }
@@ -66,8 +66,8 @@ export function failureText(failure: RestoreFailure): string {
 /** The notice's explanation while it offers Restore all for `count` sessions. */
 export function noticeText(aroseWithoutServer: boolean, count: number): string {
   return aroseWithoutServer
-    ? "会话进程已全部结束（如电脑重启）。可恢复主会话和有记录的 worker。"
-    : `有 ${count} 个会话已结束。可恢复主会话和有记录的 worker。`;
+    ? "会话进程已全部结束（如电脑重启）。可恢复主会话、普通会话和有记录的 worker。"
+    : `有 ${count} 个会话已结束。可恢复主会话、普通会话和有记录的 worker。`;
 }
 
 /** The notice's explanation while Restore all runs: the session it works on, of those it set out to bring back. */
@@ -75,8 +75,9 @@ export function progressText({ done, total }: RestoreProgress): string {
   return `正在恢复 ${Math.min(done + 1, total)} / ${total}…`;
 }
 
-/** The notice's result of Restore all. */
+/** The notice's result of Restore all, which names the standalone sessions only when it brought one back. */
 export function resultText(result: RestoreResult): string {
   const failed = result.failed > 0 ? ` · ${result.failed} 个恢复失败` : "";
-  return `已恢复 ${result.dispatchersRestored} 个主会话和 ${result.workersRestored} 个 worker · ${result.skipped} 个空工位跳过 · ${result.missing} 个缺少记录${failed}。`;
+  const standalone = result.standaloneRestored > 0 ? `、${result.standaloneRestored} 个普通会话` : "";
+  return `已恢复 ${result.dispatchersRestored} 个主会话${standalone}和 ${result.workersRestored} 个 worker · ${result.skipped} 个空工位跳过 · ${result.missing} 个缺少记录${failed}。`;
 }

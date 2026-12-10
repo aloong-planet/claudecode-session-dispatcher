@@ -1,10 +1,10 @@
-//! Starting dispatchers in the app's tmux server and typing into the one that is selected.
+//! Starting dispatchers and standalone sessions in the app's tmux server and typing into the one that is selected.
 //!
 //! Gap: the variables the app's tmux server must not inherit (`TMUX`, Claude Code's own) are removed only when the
 //! test run has them, as one inside Claude Code does; no case sets them or checks that they are gone.
 //!
 //! That the app starts no dispatcher when `claude agents --json` cannot be read (the failure-mode row "Claude Code's
-//! sessions cannot be listed when the owner starts a dispatcher" of docs/specs/session-workspace.md) is a case of the
+//! sessions cannot be listed when the owner starts a dispatcher" of docs/specs/session-workspace-creation.md) is a case of the
 //! end-to-end suite (desktop/e2e/session-workspace.e2e.ts), which drives the app's commands.
 //!
 //! Gap: a restored dispatcher whose tmux session cannot be created, or restored while `claude agents --json` cannot be
@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use common::{TestWorkspace, no_sessions, wait_for};
-use session_workspace::dispatcher::{dispatchers, worker_panes};
+use session_workspace::dispatcher::{Dispatcher, Kind, started, worker_panes};
 use session_workspace::offline::Reason;
 use session_workspace::restore::Failure;
 use session_workspace::status::Agents;
@@ -30,6 +30,13 @@ const WAIT: Duration = Duration::from_secs(10);
 
 fn read(path: &Path) -> Option<String> {
     fs::read_to_string(path).ok()
+}
+
+/// The dispatchers among the sessions the app's server runs.
+fn dispatchers(tmux: &Tmux) -> Result<Vec<Dispatcher>, String> {
+    let mut all = started(tmux)?;
+    all.retain(|session| session.kind == Kind::Dispatcher);
+    Ok(all)
 }
 
 /// Each listed dispatcher as its project's name and key, its own name and its folder.
@@ -53,7 +60,7 @@ fn listed(tmux: &Tmux) -> Vec<(String, PathBuf, String, PathBuf)> {
 /// A stand-in for Claude Code that records its arguments in `.claude-args` of its folder, one per line.
 const RECORDS_ITS_ARGUMENTS: &str = "#!/bin/sh\n{ for arg; do echo \"$arg\"; done; } > .claude-args.tmp && mv .claude-args.tmp .claude-args\nexec cat\n";
 
-// session-workspace::US-001/AC-05
+// session-workspace-creation::US-001/AC-05
 #[test]
 fn before_its_first_dispatcher_the_workspace_has_no_server_and_lists_nothing() {
     let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
@@ -62,7 +69,7 @@ fn before_its_first_dispatcher_the_workspace_has_no_server_and_lists_nothing() {
     assert_eq!(test.tmux.client_ttys().unwrap(), Vec::<PathBuf>::new());
 }
 
-// session-workspace::US-001/AC-01, session-workspace::US-001/AC-04, session-workspace::REQ-001/AC-02,
+// session-workspace-creation::US-001/AC-01, session-workspace-creation::US-001/AC-04, session-workspace::REQ-001/AC-02,
 // session-workspace::REQ-002/AC-03
 #[test]
 fn a_started_dispatcher_runs_claude_in_its_folder_and_is_listed_under_its_project() {
@@ -136,7 +143,7 @@ fn a_started_dispatcher_is_marked_for_a_pool_of_its_own_in_the_app_server_and_lo
     );
 }
 
-// session-workspace::US-003/AC-03, session-workspace::US-001/AC-04, claude-session-pool::REQ-010
+// session-workspace::US-003/AC-03, session-workspace-creation::US-001/AC-04, claude-session-pool::REQ-010
 #[test]
 fn a_restored_dispatcher_resumes_its_conversation_under_its_names_with_its_role_and_the_app_plugin()
 {
@@ -220,7 +227,7 @@ fn a_started_dispatcher_gets_the_option_values_the_owner_stored_for_the_installe
     );
 }
 
-// session-workspace::REQ-002/AC-05, session-workspace::US-001/AC-07
+// session-workspace::REQ-002/AC-05, session-workspace-creation::US-001/AC-07
 #[test]
 fn a_session_name_a_live_session_answers_to_is_refused_with_that_session_and_nothing_starts() {
     let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
@@ -430,7 +437,7 @@ fn a_project_named_like_another_is_numbered_and_its_worktrees_join_it_under_that
     assert_eq!(listed(&test.tmux), expected);
 }
 
-// session-workspace::US-001/AC-03
+// session-workspace-creation::US-001/AC-03
 #[test]
 fn a_name_another_dispatcher_of_the_project_has_is_refused_from_any_of_its_worktrees() {
     let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
@@ -485,7 +492,7 @@ fn a_numbered_project_keeps_its_name_from_the_workspace_file_once_its_sessions_a
     assert_eq!(placed(&play), ("atlas".to_string(), true, None));
 }
 
-// session-workspace::US-001/AC-07; docs/specs/session-workspace.md, the failure-mode row "The folder of a chosen known
+// session-workspace-creation::US-001/AC-07; docs/specs/session-workspace-creation.md, the failure-mode row "The folder of a chosen known
 // project is gone"
 #[test]
 fn a_folder_that_is_gone_or_is_no_folder_is_refused_with_that_reason_and_nothing_starts() {
@@ -509,7 +516,7 @@ fn a_folder_that_is_gone_or_is_no_folder_is_refused_with_that_reason_and_nothing
     assert_eq!(dispatchers(&test.tmux).unwrap(), []);
 }
 
-// session-workspace::US-001/AC-03
+// session-workspace-creation::US-001/AC-03
 #[test]
 fn the_name_of_a_dispatcher_that_has_ended_is_refused_and_nothing_starts() {
     let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
@@ -613,4 +620,202 @@ fn a_tmux_session_marked_with_a_dispatcher_and_a_slot_is_listed_as_that_worker()
             "worker-01"
         )]
     );
+}
+
+/// A stand-in for Claude Code that records in `.launch` of its folder each variable a dispatcher session is given, as
+/// `unset` when it has none, and then its arguments, one per line.
+const RECORDS_ITS_VARIABLES_AND_ARGUMENTS: &str = "#!/bin/sh\n{ echo \"${CLAUDE_SESSION_POOL_DISPATCHER_PID-unset}\"; echo \"${CLAUDE_SESSION_POOL_DISPATCHER_NAME-unset}\"; echo \"${CLAUDE_SESSION_POOL_TMUX-unset}\"; echo \"${CLAUDE_SESSION_POOL_TMUX_SOCKET-unset}\"; echo \"${CLAUDE_SESSION_POOL_BOARD_SOCKET-unset}\"; for arg; do echo \"$arg\"; done; } > .launch.tmp && mv .launch.tmp .launch\nexec cat\n";
+
+// session-workspace-creation::US-006/AC-01, session-workspace::REQ-002/AC-03
+#[test]
+fn a_started_standalone_session_runs_claude_under_its_session_name_without_the_mark_the_plugin_or_the_board_socket()
+ {
+    let test = TestWorkspace::new(RECORDS_ITS_VARIABLES_AND_ARGUMENTS);
+    // Options the owner stored for the installed plugin, which a dispatcher would be given.
+    fs::write(
+        &test.plugin.user_settings,
+        r#"{"pluginConfigs":{"cc-session-pool@cc-session-pool":{"options":{"compact_self_min_input_tokens":400000}}}}"#,
+    )
+    .unwrap();
+    let folder = test.folder("atlas");
+
+    let id = test
+        .workspace
+        .start_standalone(&folder, "session", &no_sessions())
+        .unwrap();
+
+    let launch = wait_for(WAIT, "the stand-in to start", || {
+        read(&folder.join(".launch"))
+    });
+    assert_eq!(
+        launch.lines().collect::<Vec<_>>(),
+        [
+            "unset",
+            "unset",
+            "unset",
+            "unset",
+            "unset",
+            "-n",
+            "atlas.session"
+        ]
+    );
+    let running = started(&test.tmux).unwrap();
+    assert_eq!(running.len(), 1);
+    assert_eq!(
+        (
+            running[0].kind,
+            running[0].id.as_str(),
+            running[0].project.as_str(),
+            running[0].project_key.as_path(),
+            running[0].name.as_str(),
+            running[0].folder.as_path()
+        ),
+        (
+            Kind::Standalone,
+            id.as_str(),
+            "atlas",
+            folder.as_path(),
+            "session",
+            folder.as_path()
+        )
+    );
+    assert_eq!(dispatchers(&test.tmux).unwrap(), []);
+    assert_eq!(
+        test.saved
+            .record(&[], |_| None, std::time::SystemTime::now())
+            .holder(&folder, "session"),
+        Some(Kind::Standalone)
+    );
+}
+
+// session-workspace::US-006/AC-07, session-workspace-creation::US-006/AC-01
+#[test]
+fn a_restored_standalone_session_resumes_its_conversation_under_its_names_and_is_no_dispatcher_session()
+ {
+    let test = TestWorkspace::new(RECORDS_ITS_VARIABLES_AND_ARGUMENTS);
+    let folder = test.folder("atlas-fix");
+    let key = test.dir.path().join("work").join("atlas");
+
+    let id = test
+        .workspace
+        .restore_standalone(
+            ("atlas-2", &key),
+            "session",
+            &folder,
+            "5848f792-6091-4f71-b52f-898b2cf6064e",
+            &no_sessions(),
+        )
+        .unwrap();
+
+    let launch = wait_for(WAIT, "the stand-in to start", || {
+        read(&folder.join(".launch"))
+    });
+    assert_eq!(
+        launch.lines().collect::<Vec<_>>(),
+        [
+            "unset",
+            "unset",
+            "unset",
+            "unset",
+            "unset",
+            "-n",
+            "atlas-2.session",
+            "--resume",
+            "5848f792-6091-4f71-b52f-898b2cf6064e"
+        ]
+    );
+    let running = started(&test.tmux).unwrap();
+    assert_eq!(running.len(), 1);
+    assert_eq!(
+        (
+            running[0].kind,
+            running[0].id.as_str(),
+            running[0].project.as_str(),
+            running[0].project_key.as_path(),
+            running[0].name.as_str()
+        ),
+        (
+            Kind::Standalone,
+            id.as_str(),
+            "atlas-2",
+            key.as_path(),
+            "session"
+        )
+    );
+}
+
+// session-workspace::REQ-002/AC-05 through session-workspace-creation::US-006/AC-04
+#[test]
+fn a_standalone_session_is_neither_started_nor_restored_under_a_session_name_a_live_session_answers_to()
+ {
+    let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
+    let folder = test.folder("atlas");
+    // Shaped like the output of `claude agents --json`.
+    let listed = Agents::parse(
+        r#"[
+          {"pid":37993,"cwd":"/Users/owner/elsewhere","kind":"interactive","startedAt":1796263449647,"sessionId":"0c46968e-f033-4a32-bcc4-dcbcfe4040c6","name":"atlas.session","status":"idle"}
+        ]"#,
+    )
+    .unwrap();
+
+    let refused = test.workspace.start_standalone(&folder, "session", &listed);
+    let not_restored = test.workspace.restore_standalone(
+        ("atlas", &folder),
+        "session",
+        &folder,
+        "5848f792-6091-4f71-b52f-898b2cf6064e",
+        &listed,
+    );
+
+    assert_eq!(
+        refused,
+        Err(
+            "已有会话使用名称 atlas.session（进程 37993，在 /Users/owner/elsewhere）。".to_string()
+        )
+    );
+    assert_eq!(
+        not_restored,
+        Err(Failure::Refused {
+            reason: Reason::NameTaken {
+                session_name: "atlas.session".to_string()
+            }
+        })
+    );
+    assert_eq!(started(&test.tmux).unwrap(), []);
+}
+
+// session-workspace-creation::US-006/AC-04
+#[test]
+fn a_name_is_refused_for_either_kind_while_a_session_of_the_other_kind_has_it_running_or_ended() {
+    let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
+    let folder = test.folder("atlas");
+    let dispatcher = test
+        .workspace
+        .start_dispatcher(&folder, "lead", &no_sessions())
+        .unwrap();
+    let standalone = test
+        .workspace
+        .start_standalone(&folder, "notes", &no_sessions())
+        .unwrap();
+    let refusals = |workspace: &session_workspace::dispatcher::Workspace| {
+        [
+            workspace.start_standalone(&folder, "lead", &no_sessions()),
+            workspace.start_dispatcher(&folder, "notes", &no_sessions()),
+            workspace.start_standalone(&folder, "notes", &no_sessions()),
+        ]
+    };
+    let expected = [
+        Err("atlas 已有名为 lead 的主会话。".to_string()),
+        Err("atlas 已有名为 notes 的普通会话。".to_string()),
+        Err("atlas 已有名为 notes 的普通会话。".to_string()),
+    ];
+
+    let while_running = refusals(&test.workspace);
+    test.end(&dispatcher);
+    test.end(&standalone);
+    let once_ended = refusals(&test.reopened());
+
+    assert_eq!(while_running, expected);
+    assert_eq!(once_ended, expected);
+    assert_eq!(started(&test.tmux).unwrap(), []);
 }

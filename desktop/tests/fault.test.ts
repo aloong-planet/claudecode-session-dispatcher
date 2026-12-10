@@ -1,4 +1,4 @@
-// The one line a part's failure box gives of the error it threw (session-workspace::REQ-005/AC-02). That each part shows
+// The one line a part's failure box gives of the error it threw (session-workspace-part-failures::REQ-005/AC-02). That each part shows
 // its box, and that its errors reach the log, is checked in the running app (desktop/e2e/session-workspace.e2e.ts).
 
 import { expect, test } from "vitest";

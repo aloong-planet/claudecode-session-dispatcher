@@ -14,12 +14,12 @@ Each record states one decision that is in force in this project, with the optio
 |---|---|---|
 | [0001](0001-interactive-terminal-worker-sessions.md) | Worker sessions of the start-up command's dispatcher sessions are interactive sessions in Terminal windows, and worker sessions are cleared through the plugin's mod where its hooks run | Accepted (2026-12-03) |
 | [0002](0002-wake-a-self-compacting-session.md) | A self-compacting session is woken by the plugin's mod, or by a hook where the mod does not run | Accepted (2026-11-26) |
-| [0004](0004-one-plugin-installed-once.md) | The server, the hooks and the mod are one plugin, installed once at user scope | Accepted (2026-12-03) |
+| [0004](0004-one-plugin-installed-once.md) | The server, the hooks and the mod are one plugin, installed once at user scope | Accepted (2026-12-10) |
 | [0005](0005-app-managed-sessions-in-the-apps-own-tmux-server.md) | App-managed sessions run in a tmux server of the desktop app's own | Accepted (2026-12-03) |
 | [0006](0006-a-pool-per-app-dispatcher.md) | A dispatcher the app started has a pool of its own, and its worker sessions answer to qualified session names | Accepted (2026-12-04) |
-| [0007](0007-the-app-ships-the-plugin.md) | The desktop app ships the plugin and starts its sessions with that copy and the owner's option values | Accepted (2026-12-04) |
+| [0007](0007-the-app-ships-the-plugin.md) | The desktop app ships the plugin, and its dispatchers and their workers start with that copy and the owner's option values | Accepted (2026-12-10) |
 | [0008](0008-a-test-build-driven-over-webdriver-in-the-background.md) | The desktop app's end-to-end suite drives a test build of the app over WebDriver, with its window hidden | Accepted (2026-12-05) |
-| [0009](0009-the-app-saves-its-workspace-and-restores-groups-through-the-plugin.md) | The desktop app saves its workspace beside the plugin's state and restores each group's workers through the plugin's restore | Accepted (2026-12-05) |
+| [0009](0009-the-app-saves-its-workspace-and-restores-groups-through-the-plugin.md) | The desktop app saves its workspace beside the plugin's state and restores each group's workers through the plugin's restore | Accepted (2026-12-10) |
 | [0010](0010-a-pools-task-board-and-completion-on-acceptance.md) | A pool keeps a task board whose tasks are dispatched by the dispatcher session, settled by task reports and completed only on acceptance | Accepted (2026-12-07) |
 | [0011](0011-task-reports-reach-the-dispatcher-through-notices.md) | Task reports reach the dispatcher session through notices that the plugin's mod is told of, not through Claude Code channels | Accepted (2026-12-07) |
 | [0012](0012-the-task-board-is-a-sqlite-database.md) | A task board is a SQLite database that the plugin's servers change in transactions through Node's built-in module | Accepted (2026-12-07) |

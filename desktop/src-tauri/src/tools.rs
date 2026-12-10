@@ -70,7 +70,7 @@ impl SearchPath {
     }
 }
 
-/// A tool the workspace needs on the owner's Mac (session-workspace::US-001/AC-02), in the order the creation card
+/// A tool the workspace needs on the owner's Mac (session-workspace-creation::US-001/AC-02), in the order the creation card
 /// lists them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -96,7 +96,7 @@ impl Tool {
 }
 
 /// macOS's `/usr/bin/git`: the same file as `/usr/bin/make` and `/usr/bin/clang`, a stand-in for the Command Line
-/// Tools that runs no Git while those tools are not installed (docs/specs/session-workspace.md, "Git on macOS").
+/// Tools that runs no Git while those tools are not installed (docs/specs/session-workspace-creation.md, "Git on macOS").
 /// Running it then may open the system's dialog to install them, so it is not run to find out.
 pub const GIT_STAND_IN: &str = "/usr/bin/git";
 

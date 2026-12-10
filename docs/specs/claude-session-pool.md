@@ -57,7 +57,7 @@ As a dispatcher session, I read the current state of every slot, so that I notic
 - claude-session-pool::US-005/AC-03: A slot that more than one live interactive session in the pool directory answers to is listed as `ambiguous`.
 - claude-session-pool::US-005/AC-04: For a `gone` slot that has an entry in the pool's look record ("Look records"), `status` also states the session ID, the state and the time of that entry, and whether the entry says that the conversation had work in it.
 - claude-session-pool::US-005/AC-05: The server instructs the dispatcher to query pool status only with the callable function named exactly `mcp__plugin_cc-session-pool_pool__status`. When that function is unavailable, the dispatcher reports that pool status is unavailable and ends the lookup without calling a substitute.
-- claude-session-pool::US-005/AC-06: In a dispatcher session with the plugin's mod loaded, including one resumed from an ordinary session, the model request includes the full definitions and argument schemas of every pool tool alongside `compact_self` in the top-level tool list. Each is callable directly.
+- claude-session-pool::US-005/AC-06: In a dispatcher session with the plugin's mod loaded, including one resumed from a session that is not a dispatcher session, the model request includes the full definitions and argument schemas of every pool tool alongside `compact_self` in the top-level tool list. Each is callable directly.
 
 ### claude-session-pool::US-006 Close or replace a worker session
 
@@ -120,7 +120,7 @@ A slot added by one server process is a slot for the next server process started
 
 - claude-session-pool::REQ-006/AC-01: To a dispatcher session the server offers `init`, `open`, `adopt`, `status`, `clear`, `compact`, `close`, `recycle`, `release` and `restore`, except as [session-workspace::REQ-002/AC-02](session-workspace.md) and session-workspace::REQ-002/AC-04 state for one the desktop app started.
 - claude-session-pool::REQ-006/AC-02: To any other attached session the server offers none of these tools. A call to one of them is answered with an error and does nothing.
-- claude-session-pool::REQ-006/AC-03: A session is a dispatcher session only when the start-up command started it ([claude-session-pool-startup::REQ-001](claude-session-pool-startup.md)) or the desktop app started it as a dispatcher (session-workspace::US-001/AC-01). A worker session the server opened, a session started with `claude` directly, and a session started from inside a dispatcher session are not dispatcher sessions.
+- claude-session-pool::REQ-006/AC-03: A session is a dispatcher session only when the start-up command started it ([claude-session-pool-startup::REQ-001](claude-session-pool-startup.md)) or the desktop app started it as a dispatcher ([session-workspace-creation::US-001/AC-01](session-workspace-creation.md)). A worker session the server opened, a session started with `claude` directly, and a session started from inside a dispatcher session are not dispatcher sessions.
 
 ### claude-session-pool::REQ-007 Delivering `clear` as a clear order or as a typed command
 

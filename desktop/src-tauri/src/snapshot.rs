@@ -5,21 +5,22 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::dispatcher::{Dispatcher, WorkerPane};
+use crate::dispatcher::{Dispatcher, Kind, WorkerPane};
 use crate::group::{Slot, roster};
 use crate::group_command::SlotJudgement;
 use crate::offline::{Reason, dispatcher_reason, worker_reason};
 use crate::project::folder_name;
-use crate::restore::{GroupPlan, OfflineDispatcher, OfflineWorker};
+use crate::restore::{GroupPlan, OfflineDispatcher, OfflineWorker, Plan};
 use crate::status::{Agents, SessionState};
 use crate::transcript::Transcripts;
-use crate::workspace_file::Saved;
+use crate::workspace_file::{Saved, SavedDispatcher, SavedProject};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SessionKind {
     Dispatcher,
     Worker,
+    Standalone,
 }
 
 /// A session as the window shows it.
@@ -32,7 +33,7 @@ pub struct SessionView {
     dispatcher_id: Option<String>,
     project: String,
     project_key: PathBuf,
-    /// The dispatcher's name, or the worker's slot name.
+    /// The name of the dispatcher or standalone session, or the worker's slot name.
     name: String,
     folder: PathBuf,
     created: u64,
@@ -44,7 +45,7 @@ pub struct SessionView {
     /// The group of the dispatcher, or of the worker's dispatcher.
     #[serde(skip)]
     group: Group,
-    /// For an offline dispatcher, its conversation ("A dispatcher's conversation").
+    /// For an offline dispatcher or standalone session, its conversation ("A dispatcher's conversation").
     #[serde(skip)]
     conversation: Option<String>,
 }
@@ -74,9 +75,11 @@ struct Listed {
     slots: Vec<Slot>,
 }
 
-/// The dispatchers, each followed by its workers, as the window shows them: every dispatcher of `saved`, the workspace
-/// file, in its order, running as a dispatcher of `running` or else offline, and after them any of `running` it does not
-/// hold (session-workspace::US-002/AC-01, session-workspace::US-003/AC-08). Each running session has the state Claude
+/// The dispatchers, each followed by its workers, and after them the standalone sessions, as the window shows them:
+/// every dispatcher of `saved`, the workspace file, in its order, running as a dispatcher of `running` or else offline,
+/// and after them any of `running` it does not hold (session-workspace::US-002/AC-01, session-workspace::US-003/AC-08);
+/// then the standalone sessions likewise, each listed and offline as a dispatcher is
+/// (session-workspace::US-006/AC-06, session-workspace::US-006/AC-07). Each running session has the state Claude
 /// Code lists for its process; each offline one the reason it is offline, for which `judge` is asked once, about the
 /// groups with a slot no tmux session runs (session-workspace::US-003/AC-09). A dispatcher is titled by the latest prompt
 /// of its conversation, or by its folder until it has one, and a worker by its task name, or else as a dispatcher is
@@ -87,59 +90,25 @@ pub fn session_views(
     sources: &Sources,
     judge: impl FnOnce(&[Group]) -> Judged,
 ) -> Vec<SessionView> {
-    let mut running = running;
-    let mut listed: Vec<Listed> = Vec::new();
-    for held in &saved.dispatchers {
-        if let Some(at) = running.iter().position(|dispatcher| {
-            dispatcher.project_key == held.project && dispatcher.name == held.name
-        }) {
-            listed.push(running_dispatcher(running.remove(at), sources));
-        } else if let Some(project) = saved.project(&held.project) {
-            let session_name = format!("{}.{}", project.name, held.name);
-            // "A dispatcher's conversation"
-            let conversation = sources
-                .transcripts
-                .named_conversation(&held.folder, &session_name)
-                .or_else(|| held.session_id.clone());
-            let reason = dispatcher_reason(
-                &session_name,
-                conversation.as_deref(),
-                sources.transcripts,
-                sources.agents,
-            );
-            let title = conversation
-                .as_deref()
-                .and_then(|conversation| sources.transcripts.latest_prompt(conversation))
-                .unwrap_or_else(|| folder_name(&held.folder));
-            let view = SessionView {
-                id: offline_id(&held.project, &held.name, None),
-                kind: SessionKind::Dispatcher,
-                dispatcher_id: None,
-                project: project.name.clone(),
-                project_key: held.project.clone(),
-                name: held.name.clone(),
-                folder: held.folder.clone(),
-                created: 0,
-                state: None,
-                title,
-                offline: Some(reason),
-                group: Group::default(),
-                conversation,
-            };
-            listed.push(listed_dispatcher(
-                view,
-                session_name,
-                &held.folder,
-                sources.state,
-            ));
-        }
-    }
-    running.sort_by_key(|dispatcher| dispatcher.created);
-    listed.extend(
-        running
-            .into_iter()
-            .map(|dispatcher| running_dispatcher(dispatcher, sources)),
-    );
+    let (dispatchers, standalone): (Vec<Dispatcher>, Vec<Dispatcher>) = running
+        .into_iter()
+        .partition(|session| session.kind == Kind::Dispatcher);
+    let listed: Vec<Listed> = in_order(dispatchers, &saved.dispatchers, saved)
+        .into_iter()
+        .map(|session| match session {
+            Found::Running(dispatcher) => {
+                let folder = dispatcher.folder.clone();
+                let (view, session_name) =
+                    running_view(dispatcher, SessionKind::Dispatcher, sources);
+                listed_dispatcher(view, session_name, &folder, sources.state)
+            }
+            Found::Offline(held, project) => {
+                let (view, session_name) =
+                    offline_view(held, project, SessionKind::Dispatcher, sources);
+                listed_dispatcher(view, session_name, &held.folder, sources.state)
+            }
+        })
+        .collect();
 
     let mut unrun: Vec<Group> = Vec::new();
     for dispatcher in &listed {
@@ -166,12 +135,95 @@ pub fn session_views(
         views.push(dispatcher.view);
         views.extend(workers);
     }
+    views.extend(
+        in_order(standalone, &saved.sessions, saved)
+            .into_iter()
+            .map(|session| match session {
+                Found::Running(session) => {
+                    running_view(session, SessionKind::Standalone, sources).0
+                }
+                Found::Offline(held, project) => {
+                    offline_view(held, project, SessionKind::Standalone, sources).0
+                }
+            }),
+    );
     views
 }
 
-/// The id of the offline dispatcher `name` of the project with the key `key`, or of the offline worker of its slot
-/// `slot`. It names the session whether or not its dispatcher runs, so that the window knows it again once Restore all
-/// has brought its dispatcher back.
+/// A session of one kind as the listing finds it: running, or held by the workspace file and not running.
+enum Found<'a> {
+    Running(Dispatcher),
+    Offline(&'a SavedDispatcher, &'a SavedProject),
+}
+
+/// The sessions of one kind in the listing's order: each of `held`, those the workspace file `saved` holds, in its
+/// order, running as one of `running` or else offline, then, oldest first, those of `running` it does not hold.
+fn in_order<'a>(
+    mut running: Vec<Dispatcher>,
+    held: &'a [SavedDispatcher],
+    saved: &'a Saved,
+) -> Vec<Found<'a>> {
+    let mut found = Vec::new();
+    for held in held {
+        if let Some(at) = running
+            .iter()
+            .position(|session| session.project_key == held.project && session.name == held.name)
+        {
+            found.push(Found::Running(running.remove(at)));
+        } else if let Some(project) = saved.project(&held.project) {
+            found.push(Found::Offline(held, project));
+        }
+    }
+    running.sort_by_key(|session| session.created);
+    found.extend(running.into_iter().map(Found::Running));
+    found
+}
+
+/// The view and the session name of the dispatcher or standalone session `held` of `project`, which no tmux session
+/// of the app's server runs.
+fn offline_view(
+    held: &SavedDispatcher,
+    project: &SavedProject,
+    kind: SessionKind,
+    sources: &Sources,
+) -> (SessionView, String) {
+    let session_name = format!("{}.{}", project.name, held.name);
+    // "A dispatcher's conversation"
+    let conversation = sources
+        .transcripts
+        .named_conversation(&held.folder, &session_name)
+        .or_else(|| held.session_id.clone());
+    let reason = dispatcher_reason(
+        &session_name,
+        conversation.as_deref(),
+        sources.transcripts,
+        sources.agents,
+    );
+    let title = conversation
+        .as_deref()
+        .and_then(|conversation| sources.transcripts.latest_prompt(conversation))
+        .unwrap_or_else(|| folder_name(&held.folder));
+    let view = SessionView {
+        id: offline_id(&held.project, &held.name, None),
+        kind,
+        dispatcher_id: None,
+        project: project.name.clone(),
+        project_key: held.project.clone(),
+        name: held.name.clone(),
+        folder: held.folder.clone(),
+        created: 0,
+        state: None,
+        title,
+        offline: Some(reason),
+        group: Group::default(),
+        conversation,
+    };
+    (view, session_name)
+}
+
+/// The id of the offline dispatcher or standalone session `name` of the project with the key `key`, whose names the
+/// two kinds share, or of the offline worker of its slot `slot`. It names the session whether or not its dispatcher
+/// runs, so that the window knows it again once Restore all has brought its dispatcher back.
 fn offline_id(key: &Path, name: &str, slot: Option<&str>) -> String {
     let id = format!("offline\u{1f}{}\u{1f}{name}", key.display());
     match slot {
@@ -180,18 +232,21 @@ fn offline_id(key: &Path, name: &str, slot: Option<&str>) -> String {
     }
 }
 
-/// A dispatcher that runs in a tmux session of the app's server.
-fn running_dispatcher(dispatcher: Dispatcher, sources: &Sources) -> Listed {
+/// The view and the session name of a dispatcher or standalone session that runs in a tmux session of the app's server.
+fn running_view(
+    dispatcher: Dispatcher,
+    kind: SessionKind,
+    sources: &Sources,
+) -> (SessionView, String) {
     let session_name = format!("{}.{}", dispatcher.project, dispatcher.name);
     let listed = dispatcher.pid.and_then(|pid| sources.agents.by_pid(pid));
     let title = listed
         .as_ref()
         .and_then(|listed| sources.transcripts.latest_prompt(&listed.session_id))
         .unwrap_or_else(|| folder_name(&dispatcher.folder));
-    let folder = dispatcher.folder.clone();
     let view = SessionView {
         title,
-        kind: SessionKind::Dispatcher,
+        kind,
         dispatcher_id: None,
         state: listed.map(|listed| listed.state),
         id: dispatcher.id,
@@ -204,7 +259,7 @@ fn running_dispatcher(dispatcher: Dispatcher, sources: &Sources) -> Listed {
         group: Group::default(),
         conversation: None,
     };
-    listed_dispatcher(view, session_name, &folder, sources.state)
+    (view, session_name)
 }
 
 fn listed_dispatcher(
@@ -317,21 +372,23 @@ fn workers(dispatcher: &Listed, sources: &Sources, judged: &Judged) -> Vec<Sessi
 }
 
 /// What Restore all sets out from: each group with an offline session, in the listing's order of `views`, with its
-/// offline dispatcher and workers and their reasons.
-pub fn plan(views: &[SessionView]) -> Vec<GroupPlan> {
+/// offline dispatcher and workers and their reasons, and the offline standalone sessions with theirs.
+pub fn plan(views: &[SessionView]) -> Plan {
+    let offline = |view: &SessionView, reason: &Reason| OfflineDispatcher {
+        id: view.id.clone(),
+        project: view.project.clone(),
+        key: view.project_key.clone(),
+        name: view.name.clone(),
+        folder: view.folder.clone(),
+        conversation: view.conversation.clone(),
+        reason: reason.clone(),
+    };
     let mut groups: Vec<(String, GroupPlan)> = Vec::new();
+    let mut standalone = Vec::new();
     for view in views {
         match view.kind {
             SessionKind::Dispatcher => {
-                let dispatcher = view.offline.as_ref().map(|reason| OfflineDispatcher {
-                    id: view.id.clone(),
-                    project: view.project.clone(),
-                    key: view.project_key.clone(),
-                    name: view.name.clone(),
-                    folder: view.folder.clone(),
-                    conversation: view.conversation.clone(),
-                    reason: reason.clone(),
-                });
+                let dispatcher = view.offline.as_ref().map(|reason| offline(view, reason));
                 let (folder, session_name) = view.group.clone();
                 groups.push((
                     view.id.clone(),
@@ -355,11 +412,17 @@ pub fn plan(views: &[SessionView]) -> Vec<GroupPlan> {
                     });
                 }
             }
+            SessionKind::Standalone => {
+                standalone.extend(view.offline.as_ref().map(|reason| offline(view, reason)));
+            }
         }
     }
-    groups
-        .into_iter()
-        .map(|(_, group)| group)
-        .filter(|group| group.dispatcher.is_some() || !group.workers.is_empty())
-        .collect()
+    Plan {
+        groups: groups
+            .into_iter()
+            .map(|(_, group)| group)
+            .filter(|group| group.dispatcher.is_some() || !group.workers.is_empty())
+            .collect(),
+        standalone,
+    }
 }

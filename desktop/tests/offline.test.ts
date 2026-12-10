@@ -16,7 +16,7 @@ describe("what the window says of an offline session", () => {
     expect(offlineReason(reason)).toBe(text);
   });
 
-  // session-workspace::US-003/AC-09, session-workspace::US-001/AC-08
+  // session-workspace::US-003/AC-09, session-workspace-creation::US-001/AC-08
   test.each([
     [["Claude Code"], "找不到 Claude Code，暂时无法恢复。"],
     [["Claude Code", "Node"], "找不到 Claude Code、Node，暂时无法恢复。"],
@@ -41,8 +41,8 @@ describe("what the window says of an offline session", () => {
 describe("what the workspace notice says", () => {
   // session-workspace::US-003/AC-10
   test.each([
-    [true, 3, "会话进程已全部结束（如电脑重启）。可恢复主会话和有记录的 worker。"],
-    [false, 3, "有 3 个会话已结束。可恢复主会话和有记录的 worker。"],
+    [true, 3, "会话进程已全部结束（如电脑重启）。可恢复主会话、普通会话和有记录的 worker。"],
+    [false, 3, "有 3 个会话已结束。可恢复主会话、普通会话和有记录的 worker。"],
   ])("explains the notice that arose without the server: %s, for %i sessions", (aroseWithoutServer, count, text) => {
     expect(noticeText(aroseWithoutServer, count)).toBe(text);
   });
@@ -58,10 +58,12 @@ describe("what the workspace notice says", () => {
 
   // session-workspace::US-003/AC-07
   test.each([
-    [0, "已恢复 1 个主会话和 2 个 worker · 3 个空工位跳过 · 4 个缺少记录。"],
-    [5, "已恢复 1 个主会话和 2 个 worker · 3 个空工位跳过 · 4 个缺少记录 · 5 个恢复失败。"],
-  ])("gives the result with %i failures", (failed, text) => {
-    const result: RestoreResult = { dispatchersRestored: 1, workersRestored: 2, skipped: 3, missing: 4, failed, left: [] };
+    [0, 0, "已恢复 1 个主会话和 2 个 worker · 3 个空工位跳过 · 4 个缺少记录。"],
+    [5, 0, "已恢复 1 个主会话和 2 个 worker · 3 个空工位跳过 · 4 个缺少记录 · 5 个恢复失败。"],
+    [0, 6, "已恢复 1 个主会话、6 个普通会话和 2 个 worker · 3 个空工位跳过 · 4 个缺少记录。"],
+    [5, 6, "已恢复 1 个主会话、6 个普通会话和 2 个 worker · 3 个空工位跳过 · 4 个缺少记录 · 5 个恢复失败。"],
+  ])("gives the result with %i failures and %i standalone sessions brought back", (failed, standaloneRestored, text) => {
+    const result: RestoreResult = { dispatchersRestored: 1, standaloneRestored, workersRestored: 2, skipped: 3, missing: 4, failed, left: [] };
 
     expect(resultText(result)).toBe(text);
   });

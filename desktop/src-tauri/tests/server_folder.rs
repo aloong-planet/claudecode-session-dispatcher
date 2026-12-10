@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use common::{TestWorkspace, no_sessions, wait_for};
 
-// session-workspace::US-001/AC-01, session-workspace::REQ-001/AC-01
+// session-workspace-creation::US-001/AC-01, session-workspace::REQ-001/AC-01
 #[test]
 fn a_dispatcher_starts_in_its_folder_after_the_folder_the_app_was_started_from_is_gone() {
     let test = TestWorkspace::new(

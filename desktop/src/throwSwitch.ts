@@ -1,6 +1,6 @@
 // The test build's switch (desktop/e2e/README.md), with which a run makes a chosen part of the window throw while it is
 // drawn, the window's own code throw while it is drawn outside every part (`window`), a computation of the window
-// throw where it is computed, and the window's code throw from a timer and reject a promise (session-workspace::REQ-005). Only the test build
+// throw where it is computed, and the window's code throw from a timer and reject a promise (session-workspace-part-failures::REQ-005). Only the test build
 // installs it and draws its probes (`vite build --mode e2e`); in the release build `import.meta.env.MODE` is
 // "production", so nothing here is referenced and none of it is bundled.
 

@@ -1,4 +1,4 @@
-//! The board socket (docs/specs/session-workspace.md, "The board socket"): the Unix domain socket on which the app
+//! The board socket (docs/specs/session-workspace-task-board.md, "The board socket"): the Unix domain socket on which the app
 //! hears from the plugin's servers which task board they changed (docs/specs/task-board.md, "Board messages";
 //! ADR-0014). A message only names a board; the window reads the board itself.
 

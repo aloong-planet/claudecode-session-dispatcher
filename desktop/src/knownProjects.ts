@@ -1,9 +1,9 @@
 // What the creation card does with the list of known projects that needs no window: which rows a search keeps and where
-// the highlight goes (session-workspace::US-001/AC-12).
+// the highlight goes (session-workspace-creation::US-001/AC-12).
 
 import type { KnownProject, KnownSource } from "./backend.ts";
 
-/** How each tool is named on a row (session-workspace::US-001/AC-09). */
+/** How each tool is named on a row (session-workspace-creation::US-001/AC-09). */
 export const sourceLabels: Record<KnownSource, string> = { claude: "Claude Code", codex: "Codex" };
 
 /**

@@ -1,7 +1,8 @@
 // The session workspace in the running app (docs/specs/session-workspace.md), driven over WebDriver with its window
 // hidden: dispatchers the app started, the workers their pools opened, the terminal of the selected session, the
 // sessions kept when the app closes and shown again when it opens, the saved workspace after a host restart and Restore
-// all, also with a restored dispatcher that is not ready in time, a start refused when Claude Code's sessions cannot be
+// all, also with a restored dispatcher that is not ready in time, a standalone session started from a project's menu
+// and restored, a start refused when Claude Code's sessions cannot be
 // listed, the tools the app looks for on a Mac without tmux, the sessions it lists and shows on a Mac without Claude
 // Code, the known projects it lists from Claude Code's and Codex's files, and the worker settings it saves for the
 // plugin's server. The screenshots are saved in e2e/output/.
@@ -19,6 +20,7 @@
 // - A board socket that cannot be created is not driven: a run's own temporary folder always allows it. The case of a
 //   socket another app answers on is.
 
+import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -118,7 +120,7 @@ async function openWorkers(run: Run, folder: string, dispatcher: string, slots: 
   return ids;
 }
 
-/** The task-board button on the row of the dispatcher at `label` (session-workspace::US-005/AC-01). */
+/** The task-board button on the row of the dispatcher at `label` (session-workspace-task-board::US-005/AC-01). */
 const boardButton = (label: string) => `button.swdesk-boardbtn[aria-label="任务板 · ${label}"]`;
 const BOARD_CLOSE = "aside.swdesk-drawer button.swdesk-drawerclose";
 const WORKSPACE_BUTTON = 'nav[aria-label="主导航"] button[aria-label="会话工作区"]';
@@ -191,7 +193,7 @@ function boardScenario(name: string, check: (run: Run) => Promise<void>): void {
   });
 }
 
-// session-workspace::US-005/AC-01 and session-workspace::US-005/AC-05.
+// session-workspace-task-board::US-005/AC-01 and session-workspace-task-board::US-005/AC-05.
 boardScenario("distinguishes a missing board and an unreadable board", async (run) => {
   const atlas = run.folder("atlas");
   const board = temporaryBoard(run, atlas, "atlas.dispatcher");
@@ -223,8 +225,8 @@ boardScenario("distinguishes a missing board and an unreadable board", async (ru
   expect(readFileSync(board.path, "utf8")).toBe("broken SQLite database");
 });
 
-// session-workspace::US-005/AC-01, session-workspace::US-005/AC-02, session-workspace::US-005/AC-03,
-// session-workspace::US-005/AC-04 and session-workspace::US-005/AC-06.
+// session-workspace-task-board::US-005/AC-01, session-workspace-task-board::US-005/AC-02, session-workspace-task-board::US-005/AC-03,
+// session-workspace-task-board::US-005/AC-04 and session-workspace-task-board::US-005/AC-06.
 boardScenario("shows each card of the selected pool and keeps report controls read-only", async (run) => {
   const atlas = run.folder("atlas");
   const board = temporaryBoard(run, atlas, "atlas.dispatcher");
@@ -318,7 +320,7 @@ boardScenario("shows each card of the selected pool and keeps report controls re
   expect(board.list()).toBe(initialListing);
 });
 
-// session-workspace::US-005/AC-01 and session-workspace::US-005/AC-03.
+// session-workspace-task-board::US-005/AC-01 and session-workspace-task-board::US-005/AC-03.
 boardScenario("reads the board each time the drawer opens or changes, also an offline dispatcher's, and a chosen row closes it", async (run) => {
   const folder = run.folder("atlas");
   const first = temporaryBoard(run, folder, "atlas.dispatcher");
@@ -443,7 +445,7 @@ describe("the task board while the owner watches it", () => {
   });
   afterAll(async () => { await run?.finish(); });
 
-  // session-workspace::US-005/AC-07, task-board::REQ-006/AC-01; docs/specs/task-board.md, "Board messages"
+  // session-workspace-task-board::US-005/AC-07, task-board::REQ-006/AC-01; docs/specs/task-board.md, "Board messages"
   it("moves the card of a task the plugin changes while the board is shown, and counts it where it lands", async () => {
     const atlas = run.folder("atlas");
     const board = liveBoard(run, atlas, "atlas.dispatcher");
@@ -469,7 +471,7 @@ describe("the task board while the owner watches it", () => {
     expect(await run.driver.execute<number[]>(SCROLLS)).toEqual(scrolls);
   });
 
-  // session-workspace::US-005/AC-08
+  // session-workspace-task-board::US-005/AC-08
   it("sends the energy of a task accepted into 已完成 to the completion, which then grows, and drops it on a read", async () => {
     const beacon = run.folder("beacon");
     const board = liveBoard(run, beacon, "beacon.dispatcher");
@@ -511,7 +513,7 @@ describe("the task board while the owner watches it", () => {
     await realPageClock(run);
   });
 
-  // session-workspace::US-005/AC-08: several cards in one read, one of them leaving 已完成.
+  // session-workspace-task-board::US-005/AC-08: several cards in one read, one of them leaving 已完成.
   it("sends a dot for each card a read lands in 已完成, and shrinks the fill when a card leaving it lands, with no dot", async () => {
     const beacon = run.folder("beacon");
     const board = liveBoard(run, beacon, "beacon.dispatcher-qa");
@@ -555,7 +557,7 @@ describe("the task board while the owner watches it", () => {
     expect([await run.driver.execute<string | null>(COLUMN_OF(1)), await run.driver.execute<string | null>(COLUMN_OF(2)), await run.driver.execute<string | null>(COLUMN_OF(3))]).toEqual(["失败", "已完成", "已完成"]);
   });
 
-  // session-workspace::US-005/AC-09
+  // session-workspace-task-board::US-005/AC-09
   it("under reduced motion puts every card in its new place at once, with the counts and the completion, and no dot", async () => {
     const atlas = run.folder("atlas");
     const board = liveBoard(run, atlas, "atlas.dispatcher-qa");
@@ -648,7 +650,7 @@ describe("the app when another app answers on its board socket", () => {
   });
   afterAll(async () => { await run?.finish(); });
 
-  // docs/specs/session-workspace.md, "The board socket" and the failure-mode row "The app cannot listen on the board socket"
+  // docs/specs/session-workspace-task-board.md, "The board socket" and the failure-mode row "The app cannot listen on the board socket"
   it("leaves the other app's socket as it is, runs without board messages, and reads a board when it starts to show it", async () => {
     const socket = join(run.temporary, "claude-session-pool-board.sock");
     const { ino } = statSync(socket);
@@ -1033,7 +1035,7 @@ describe("the session workspace after a host restart", () => {
     expect(await run.driver.execute<string[]>(COUNTS)).toEqual(["0", "0"]);
     const notice = await run.driver.waitFor<{ message: string | null; buttons: [string, boolean][] }>(NOTICE, (shown) => shown.message !== null);
     expect(notice).toEqual({
-      message: "会话进程已全部结束（如电脑重启）。可恢复主会话和有记录的 worker。",
+      message: "会话进程已全部结束（如电脑重启）。可恢复主会话、普通会话和有记录的 worker。",
       buttons: [
         ["恢复所有项目", false],
         ["关闭提示", false],
@@ -1112,6 +1114,240 @@ describe("the session workspace after a host restart", () => {
   });
 });
 
+/** The command line of the process `pid` followed by its environment, as `ps` gives them for a process of the same user. */
+function commandAndEnvironment(pid: string): string {
+  return execFileSync("ps", ["eww", "-o", "command=", "-p", pid], { encoding: "utf8" }).trim();
+}
+
+// session-workspace-creation::US-006/AC-01 and AC-02, session-workspace::US-006/AC-06 and AC-07: the wiring from a
+// project's menu to the session the app starts, and from Restore all to the session it resumes. The rules of each are
+// covered by desktop/tests/ and desktop/src-tauri/tests/.
+describe("the session workspace's standalone sessions", () => {
+  const SCREENS: Record<string, SessionScript> = {
+    "atlas.dispatcher": { status: "idle", screen: "atlas.dispatcher is waiting for the next task" },
+    "atlas.session": { status: "idle", screen: "atlas.session is a plain conversation" },
+    "notes.session": { status: "idle", screen: "notes.session is a plain conversation" },
+    "harbor.dispatcher": { status: "idle", screen: "harbor.dispatcher is waiting for the next task" },
+  };
+  const CARD = 'section[aria-label="新建普通会话"]';
+  /** Each session the app started on the run's tmux server: its id, its name as a dispatcher or as a standalone session, and its process. */
+  const started = () =>
+    run
+      .tmuxCommand("list-sessions", "-F", "#{session_id}\t#{@sw-dispatcher}\t#{@sw-session}\t#{pane_pid}")
+      .trim()
+      .split("\n")
+      .map((line) => line.split("\t") as [string, string, string, string]);
+  const workspaceFile = () =>
+    JSON.parse(readFileSync(join(run.home, ".claude-session-pool", "workspace.json"), "utf8")) as {
+      dispatchers: { name: string }[];
+      sessions: { project: string; name: string; folder: string; sessionId?: string }[];
+    };
+  let run: Run;
+  let atlas: string;
+
+  beforeAll(async () => {
+    run = await Run.start(SCREENS);
+    atlas = run.folder("atlas");
+    await startDispatcher(run, atlas, "dispatcher");
+    await run.driver.resize(1200, 780);
+    await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => labels.length === 1);
+  });
+
+  afterAll(async () => {
+    await run?.finish();
+  });
+
+  it("starts the session chosen in a project's menu without the plugin and the dispatcher mark, lists it after the dispatcher and keeps it in the workspace file", async () => {
+    await run.driver.click('button.swdesk-row[aria-label^="atlas / dispatcher · "]');
+    await run.driver.click('button.swdesk-projectadd[aria-label="在 atlas 新建会话"]');
+    const items = await run.driver.waitFor<string[]>(
+      "return [...document.querySelectorAll('.swdesk-menu [role=menuitem]')].map((item) => item.textContent)",
+      (shown) => shown.length > 0,
+    );
+    expect(items).toEqual(["会话池", "普通会话"]);
+    await run.driver.screenshot(join(OUTPUT, "us-006-create-menu.png"));
+
+    await run.driver.click(".swdesk-menu [role=menuitem]:nth-child(2)");
+
+    const card = await run.driver.waitFor<{ title: string | null; folder: string | null; name: string | null }>(
+      `const card = document.querySelector('${CARD}'); return { title: card?.querySelector('.swdesk-cardtitle')?.textContent ?? null, folder: card?.querySelector('.swdesk-path')?.textContent ?? null, name: card?.querySelector('input[type=text], input:not([type])')?.value ?? null }`,
+      (shown) => shown.name !== null && shown.name !== "",
+    );
+    expect(card).toEqual({ title: "新建普通会话", folder: atlas, name: "session" });
+    await run.driver.screenshot(join(OUTPUT, "us-006-create-card.png"));
+
+    await run.driver.click(`${CARD} .swdesk-actions button:last-child`);
+
+    const expected = ["atlas / dispatcher · atlas · 空闲", "atlas / session · atlas · 空闲"];
+    expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(expected))).toEqual(expected);
+    // The new session is selected, and typing reaches it.
+    const shown = await run.driver.waitFor<{ kicker: string | null; name: string | null; terminal: string | null }>(
+      DETAIL,
+      (detail) => detail.name === "session" && (detail.terminal ?? "").includes("atlas.session is a plain conversation"),
+    );
+    expect(shown).toMatchObject({ kicker: "atlas /", name: "session" });
+    const sessions = started();
+    expect(sessions.map(([, dispatcher, standalone]) => [dispatcher, standalone])).toEqual([
+      ["dispatcher", ""],
+      ["", "session"],
+    ]);
+    const [dispatcher, standalone] = sessions as [[string, string, string, string], [string, string, string, string]];
+    await run.driver.execute("return window.__TAURI_INTERNALS__.invoke('terminal_input', { data: 'typed to session' })");
+    expect(await waitUntil(() => run.tmuxCommand("capture-pane", "-p", "-t", standalone[0]).includes("typed to session"))).toBe(true);
+    expect(run.tmuxCommand("capture-pane", "-p", "-t", dispatcher[0])).not.toContain("typed to session");
+    // A dispatcher is given the plugin, the mark and the board socket; the standalone session none of them.
+    const ofDispatcher = commandAndEnvironment(dispatcher[3]);
+    const ofStandalone = commandAndEnvironment(standalone[3]);
+    expect(ofStandalone).toContain("-n atlas.session");
+    for (const given of ["--plugin-dir", "CLAUDE_SESSION_POOL_DISPATCHER_PID=", "CLAUDE_SESSION_POOL_DISPATCHER_NAME=", "CLAUDE_SESSION_POOL_TMUX=", "CLAUDE_SESSION_POOL_TMUX_SOCKET=", "CLAUDE_SESSION_POOL_BOARD_SOCKET="]) {
+      expect(ofDispatcher).toContain(given);
+      expect(ofStandalone).not.toContain(given);
+    }
+    expect(await waitUntil(() => workspaceFile().sessions[0]?.sessionId !== undefined)).toBe(true);
+    const file = workspaceFile();
+    expect(file.dispatchers.map((each) => each.name)).toEqual(["dispatcher"]);
+    expect(file.sessions).toEqual([{ project: atlas, name: "session", folder: atlas, sessionId: file.sessions[0]!.sessionId }]);
+    await run.driver.screenshot(join(OUTPUT, "us-006-sidebar-1200.png"));
+    await run.driver.resize(410, 780);
+    await run.driver.waitFor<number>("return window.innerWidth", (inner) => inner === 410);
+    await run.driver.screenshot(join(OUTPUT, "us-006-sidebar-410.png"));
+    await run.driver.resize(1200, 780);
+  });
+
+  it("lists the session offline once it has ended, and Restore all resumes its conversation as a standalone session and counts it", async () => {
+    const conversation = workspaceFile().sessions[0]!.sessionId!;
+    writeTranscript(run, atlas, conversation, "atlas.session", "记要点");
+    run.tmuxCommand("kill-session", "-t", started().find(([, , standalone]) => standalone === "session")![0]);
+
+    const offline = ["atlas / dispatcher · atlas · 空闲", "atlas / session · 记要点 · 已离线"];
+    expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(offline))).toEqual(offline);
+    // The session selected before it ended is still selected, offline.
+    expect(await run.driver.waitFor<string | null>(REASON, (reason) => reason !== null)).toBe("已离线\n进程已结束，可恢复上次对话。");
+    const notice = await run.driver.waitFor<{ message: string | null; buttons: [string, boolean][] }>(NOTICE, (shown) => shown.message !== null);
+    expect(notice.message).toBe("有 1 个会话已结束。可恢复主会话、普通会话和有记录的 worker。");
+    await run.driver.screenshot(join(OUTPUT, "us-006-offline.png"));
+
+    await run.driver.click(".swdesk-banner button:not(.swdesk-x)");
+
+    const result = await run.driver.waitFor<{ message: string | null; buttons: [string, boolean][] }>(
+      NOTICE,
+      (shown) => (shown.message ?? "").startsWith("已恢复"),
+      90_000,
+    );
+    expect(result.message).toBe("已恢复 0 个主会话、1 个普通会话和 0 个 worker · 0 个空工位跳过 · 0 个缺少记录。");
+    const restored = ["atlas / dispatcher · atlas · 空闲", "atlas / session · 记要点 · 空闲"];
+    expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(restored))).toEqual(restored);
+    expect(run.sessionsResumed()).toEqual([`atlas.session ${conversation}`]);
+    const again = started().find(([, , standalone]) => standalone === "session")!;
+    const line = commandAndEnvironment(again[3]);
+    expect(line).toContain(`-n atlas.session --resume ${conversation}`);
+    expect(line).not.toContain("--plugin-dir");
+    expect(line).not.toContain("CLAUDE_SESSION_POOL_DISPATCHER_PID=");
+    await run.driver.screenshot(join(OUTPUT, "us-006-restored.png"));
+  });
+
+  // session-workspace::US-002/AC-01: the wiring from the workspace file's order of projects to the sidebar. Only this
+  // case goes red when the snapshot does not carry that order or the window does not follow it: the snapshot lists
+  // harbor's dispatcher before notes' standalone session.
+  it("lists a project that began with a standalone session before a project whose dispatcher started later", async () => {
+    const PROJECTS = "return [...document.querySelectorAll('.swdesk-projectname')].map((name) => name.textContent)";
+    await run.driver.execute(
+      "return window.__TAURI_INTERNALS__.invoke('start_standalone', { path: arguments[0], name: 'session', cols: 100, rows: 30 })",
+      run.folder("notes"),
+    );
+    await run.driver.waitFor<string[]>(PROJECTS, (names) => names.length === 2);
+    await startDispatcher(run, run.folder("harbor"), "dispatcher");
+
+    const expected = ["atlas", "notes", "harbor"];
+    expect(await run.driver.waitFor<string[]>(PROJECTS, (names) => names.length === 3)).toEqual(expected);
+    // Still so once the listing has both sessions' states, as at every later refresh.
+    const rows = ["atlas / dispatcher · atlas · 空闲", "atlas / session · 记要点 · 空闲", "notes / session · notes · 空闲", "harbor / dispatcher · harbor · 空闲"];
+    expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(rows))).toEqual(rows);
+    expect(await run.driver.execute<string[]>(PROJECTS)).toEqual(expected);
+    await run.driver.screenshot(join(OUTPUT, "us-002-project-order.png"));
+  });
+});
+
+// session-workspace-creation::US-006/AC-05 in the app's own backend: once Node is gone, a dispatcher is neither started nor
+// restored, and a standalone session is both. Only this case goes red when the backend asks for Node before it starts or
+// restores a standalone session, or restores a group without it.
+describe("the session workspace on a Mac without Node", () => {
+  const SCREENS: Record<string, SessionScript> = {
+    "atlas.dispatcher": { status: "idle", screen: "atlas.dispatcher is waiting for the next task" },
+    "atlas.session": { status: "idle", screen: "atlas.session is a plain conversation" },
+    "atlas.notes": { status: "idle", screen: "atlas.notes is another plain conversation" },
+  };
+  const start = (command: string, name: string) =>
+    run.driver.execute<{ started?: string; refused?: string }>(
+      "return window.__TAURI_INTERNALS__.invoke(arguments[0], { path: arguments[1], name: arguments[2], cols: 100, rows: 30 }).then((id) => ({ started: id }), (reason) => ({ refused: String(reason) }))",
+      command,
+      atlas,
+      name,
+    );
+  const workspaceFile = () =>
+    JSON.parse(readFileSync(join(run.home, ".claude-session-pool", "workspace.json"), "utf8")) as Record<"dispatchers" | "sessions", { name: string; sessionId?: string }[]>;
+  const sessionNamed = (name: string) =>
+    run
+      .tmuxCommand("list-sessions", "-F", "#{session_id}\t#{@sw-dispatcher}#{@sw-session}")
+      .trim()
+      .split("\n")
+      .map((line) => line.split("\t"))
+      .find(([, named]) => named === name)![0]!;
+  let run: Run;
+  let atlas: string;
+
+  beforeAll(async () => {
+    run = await Run.start(SCREENS);
+    atlas = run.folder("atlas");
+    await startDispatcher(run, atlas, "dispatcher");
+    expect(await start("start_standalone", "session")).toHaveProperty("started");
+    expect(await waitUntil(() => workspaceFile().dispatchers[0]?.sessionId !== undefined && workspaceFile().sessions[0]?.sessionId !== undefined)).toBe(true);
+  });
+
+  afterAll(async () => {
+    await run?.finish();
+  });
+
+  it("starts and restores a standalone session, and neither starts nor restores a dispatcher", async () => {
+    const file = workspaceFile();
+    const [ofDispatcher, ofSession] = [file.dispatchers[0]!.sessionId!, file.sessions[0]!.sessionId!];
+    run.hideNode();
+    await run.restartApp();
+    await run.driver.resize(1200, 780);
+    await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => labels.length === 2);
+
+    expect(await start("start_dispatcher", "second")).toEqual({ refused: "找不到 node" });
+    expect(await start("start_standalone", "notes")).toHaveProperty("started");
+    const running = ["atlas / dispatcher · atlas · 空闲", "atlas / session · atlas · 空闲", "atlas / notes · atlas · 空闲"];
+    expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(running))).toEqual(running);
+
+    writeTranscript(run, atlas, ofDispatcher, "atlas.dispatcher", "排任务");
+    writeTranscript(run, atlas, ofSession, "atlas.session", "记要点");
+    run.tmuxCommand("kill-session", "-t", sessionNamed("dispatcher"));
+    run.tmuxCommand("kill-session", "-t", sessionNamed("session"));
+    const offline = ["atlas / dispatcher · 排任务 · 已离线", "atlas / session · 记要点 · 已离线", "atlas / notes · atlas · 空闲"];
+    expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(offline))).toEqual(offline);
+    // The notice counts the standalone session alone.
+    const notice = await run.driver.waitFor<{ message: string | null; buttons: [string, boolean][] }>(NOTICE, (shown) => shown.message !== null);
+    expect(notice.message).toBe("有 1 个会话已结束。可恢复主会话、普通会话和有记录的 worker。");
+
+    await run.driver.click(".swdesk-banner button:not(.swdesk-x)");
+
+    const result = await run.driver.waitFor<{ message: string | null; buttons: [string, boolean][] }>(
+      NOTICE,
+      (shown) => (shown.message ?? "").startsWith("已恢复"),
+      90_000,
+    );
+    // The dispatcher, offline when Restore all was chosen, counts as not brought back (session-workspace::US-003/AC-07).
+    expect(result.message).toBe("已恢复 0 个主会话、1 个普通会话和 0 个 worker · 0 个空工位跳过 · 0 个缺少记录 · 1 个恢复失败。");
+    expect(run.sessionsResumed()).toEqual([`atlas.session ${ofSession}`]);
+    const restored = ["atlas / dispatcher · 排任务 · 恢复失败", "atlas / session · 记要点 · 空闲", "atlas / notes · atlas · 空闲"];
+    expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(restored))).toEqual(restored);
+    await run.driver.click('button.swdesk-row[aria-label^="atlas / dispatcher · "]');
+    expect(await run.driver.waitFor<string | null>(REASON, (shown) => shown !== null)).toContain("找不到 Node，暂时无法恢复。");
+  });
+});
+
 // session-workspace::US-003/AC-05: a restored dispatcher that Claude Code does not list as idle within 60 seconds.
 describe("the session workspace when a restored dispatcher is not ready in time", () => {
   const DISPATCHER = "6a1f3c2e-5b7d-4e08-a6c4-1d2e3f405163";
@@ -1170,7 +1406,8 @@ describe("the session workspace when a restored dispatcher is not ready in time"
 });
 
 // The failure-mode row "Claude Code's sessions cannot be listed when the owner starts a dispatcher" of
-// docs/specs/session-workspace.md, whose failed start is session-workspace::US-001/AC-07.
+// docs/specs/session-workspace-creation.md, whose failed start is session-workspace-creation::US-001/AC-07; a standalone session is
+// started as a dispatcher is (session-workspace-creation::US-006/AC-01).
 describe("the session workspace when Claude Code's sessions cannot be listed", () => {
   let run: Run;
 
@@ -1182,10 +1419,11 @@ describe("the session workspace when Claude Code's sessions cannot be listed", (
     await run?.finish();
   });
 
-  it("starts no dispatcher, and says that the sessions could not be listed and why", async () => {
+  it.each(["start_dispatcher", "start_standalone"])("%s starts nothing, and says that the sessions could not be listed and why", async (command) => {
     const outcome = await run.driver.execute<{ started?: string; refused?: string }>(
-      "return window.__TAURI_INTERNALS__.invoke('start_dispatcher', { path: arguments[0], name: 'dispatcher', cols: 100, rows: 30 }).then((id) => ({ started: id }), (reason) => ({ refused: String(reason) }))",
+      "return window.__TAURI_INTERNALS__.invoke(arguments[1], { path: arguments[0], name: 'dispatcher', cols: 100, rows: 30 }).then((id) => ({ started: id }), (reason) => ({ refused: String(reason) }))",
       run.folder("atlas"),
+      command,
     );
     expect(outcome).toEqual({ refused: "无法列出 Claude Code 的会话：agents: no session list in this scenario" });
     // The private server was never started: its socket does not exist.
@@ -1193,7 +1431,7 @@ describe("the session workspace when Claude Code's sessions cannot be listed", (
   });
 });
 
-// session-workspace::US-001/AC-09 to session-workspace::US-001/AC-11: the app reads the files of Claude Code and of Codex
+// session-workspace-creation::US-001/AC-09 to session-workspace-creation::US-001/AC-11: the app reads the files of Claude Code and of Codex
 // when the card opens, and the row the owner chooses names the folder the dispatcher starts in. The rules of what is
 // listed and in which order are cases of src-tauri/tests/known_projects.rs and tests/known-projects.test.ts.
 describe("the session workspace's known projects", () => {
@@ -1267,7 +1505,7 @@ describe("the session workspace's known projects", () => {
 
 const SETTINGS_BUTTON = '.swdesk-rail button[aria-label="设置"]';
 const SEARCH = 'input[placeholder="搜索项目名或路径…"]';
-const CREATE = 'section[aria-label="新建主会话"]';
+const CREATE = 'section[aria-label="新建会话池"]';
 const START = `${CREATE} .swdesk-actions button:last-child`;
 const SETTINGS = 'section[aria-label="工作者设置"]';
 const TERMINAL_TEXT = "return document.querySelector('.xterm-rows')?.innerText ?? ''";
@@ -1287,7 +1525,7 @@ async function fillDraft(run: Run, empty = false): Promise<string> {
   expect(await run.driver.waitFor<string[]>(KNOWN_ROWS, rows => rows.length === 12)).toHaveLength(12);
   await run.driver.click('[role=option]:first-child');
   expect(await run.driver.waitFor("return document.querySelector('.swdesk-wherepath')?.textContent", path => path === folder)).toBe(folder);
-  await run.driver.type(`${CREATE} input:not([placeholder="搜索项目名或路径…"])`, "release");
+  await run.driver.type(`${CREATE} input:not([placeholder]):not([type=radio]):not([type=hidden]):not([aria-hidden=true])`, "release");
   await run.driver.type(SEARCH, "draft-");
   await run.driver.execute(`const search = document.querySelector(arguments[0]);
     search.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true}));`, SEARCH);
@@ -1300,7 +1538,7 @@ async function expectDraft(run: Run, folder: string): Promise<void> {
     return [search.value, document.querySelector('.swdesk-wherepath')?.textContent,
       document.querySelector('[role=option][aria-selected=true] .swdesk-knownname')?.textContent,
       document.getElementById(search.getAttribute('aria-activedescendant'))?.querySelector('.swdesk-knownname')?.textContent,
-      document.querySelector('${CREATE} input:not([placeholder="搜索项目名或路径…"])')?.value];`, value => value !== null);
+      document.querySelector('${CREATE} input:not([placeholder]):not([type=radio]):not([type=hidden]):not([aria-hidden=true])')?.value];`, value => value !== null);
   expect(shown).toEqual(["draft-", folder, "draft-01", "draft-02", "release"]);
 }
 
@@ -1314,7 +1552,7 @@ async function openDraftSettings(run: Run): Promise<void> {
   expect(await run.driver.execute(`return document.querySelector('${SEARCH}')?.checkVisibility() ?? false`)).toBe(false);
 }
 
-// session-workspace::US-005/AC-01, session-workspace::US-001/AC-05.
+// session-workspace-task-board::US-005/AC-01, session-workspace-creation::US-001/AC-05.
 boardScenario("keeps the creation draft under the task-board drawer, and Cancel then returns to the session", async run => {
   const folder = await fillDraft(run);
   const scroll = await run.driver.execute<number>("const list = document.querySelector('.swdesk-known'); list.scrollTop = 64; return list.scrollTop");
@@ -1397,7 +1635,7 @@ for (const [destination, button, mark] of [["the task-board drawer", boardButton
   }
 }
 
-// session-workspace::US-001/AC-02: the app looks for the tools it needs when it opens and when the owner chooses Recheck.
+// session-workspace-creation::US-001/AC-02: the app looks for the tools it needs when it opens and when the owner chooses Recheck.
 describe("the session workspace on a Mac without tmux", () => {
   let run: Run;
 
@@ -1438,16 +1676,16 @@ describe("the session workspace on a Mac without tmux", () => {
     await run.driver.click(RECHECK);
     const card = await run.driver.waitFor<{ title: string | null; buttons: string[] }>(
       "return { title: document.querySelector('.swdesk-cardtitle')?.textContent ?? null, buttons: [...document.querySelectorAll('.swdesk-card button')].map((button) => button.textContent) }",
-      (shown) => shown.title === "新建主会话",
+      (shown) => shown.title === "新建会话池",
     );
-    expect(card).toEqual({ title: "新建主会话", buttons: ["选择…", "启动"] });
-    expect(await run.driver.execute<string | null>(EMPTY_SIDEBAR)).toBe("还没有项目新建的主会话会按项目列在这里。");
+    expect(card).toEqual({ title: "新建会话池", buttons: ["选择…", "启动"] });
+    expect(await run.driver.execute<string | null>(EMPTY_SIDEBAR)).toBe("还没有项目新建的会话会按项目列在这里。");
     expect(await run.driver.execute<string | null>(SUMMARY)).toBe("0 在线0 等待处理");
     await run.driver.screenshot(join(OUTPUT, "us-001-tools-rechecked.png"));
   });
 });
 
-// session-workspace::US-001/AC-02: a missing tool other than tmux stops only a new dispatcher; the sessions running are
+// session-workspace-creation::US-001/AC-02: a missing tool other than tmux stops only a new dispatcher; the sessions running are
 // listed, without their states while Claude Code is missing, and shown.
 describe("the session workspace on a Mac without Claude Code", () => {
   let run: Run;
@@ -1568,7 +1806,7 @@ describe("the session workspace's worker settings", () => {
       JSON.stringify({ env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}/`, ANTHROPIC_AUTH_TOKEN: "e2e-token", NO_PROXY: "*" } }),
     );
     // The workspace the card is opened over has loaded.
-    expect(await run.driver.waitFor<string | null>(EMPTY_SIDEBAR, (shown) => shown !== null)).toBe("还没有项目新建的主会话会按项目列在这里。");
+    expect(await run.driver.waitFor<string | null>(EMPTY_SIDEBAR, (shown) => shown !== null)).toBe("还没有项目新建的会话会按项目列在这里。");
     const state = join(run.home, ".claude-session-pool");
     const refused = JSON.stringify({ version: 1, model: "opus", effort: "huge", permissionMode: "auto" });
     writeFileSync(workerSettingsPath(state), refused);
@@ -1601,7 +1839,7 @@ describe("the session workspace's worker settings", () => {
     // A save that succeeds leaves the card for the creation card of the empty workspace.
     expect(
       await run.driver.waitFor<boolean>(
-        "return document.querySelector('section[aria-label=\"工作者设置\"]') === null && document.querySelector('[aria-label=\"新建主会话\"]') !== null",
+        "return document.querySelector('section[aria-label=\"工作者设置\"]') === null && document.querySelector('[aria-label=\"新建会话池\"]') !== null",
         (left) => left,
       ),
     ).toBe(true);
@@ -1717,7 +1955,7 @@ describe("the session workspace's worker settings", () => {
   });
 });
 
-// session-workspace::REQ-005: a part of the window that throws while it is drawn is replaced by its failure box alone,
+// session-workspace-part-failures::REQ-005: a part of the window that throws while it is drawn is replaced by its failure box alone,
 // and the window's errors are written to the front-end error log. The test build's switch (src/throwSwitch.ts) makes a
 // part throw at each draw, and the window's code throw from a timer and reject a promise.
 //
@@ -1734,7 +1972,7 @@ describe("a part of the window that fails", () => {
     "return [...document.querySelectorAll('.swdesk-fault')].map((box) => ({ where: box.closest('nav.swdesk-rail') ? 'rail' : box.closest('nav.swdesk-nav') ? 'sidebar' : box.closest('main') ? 'main' : 'elsewhere', title: box.querySelector('strong')?.textContent ?? null, line: box.querySelector('code')?.textContent ?? null, select: box.querySelector('code') && getComputedStyle(box.querySelector('code')).webkitUserSelect, buttons: [...box.querySelectorAll('button')].map((button) => button.textContent) }))";
   /** What each part shows besides failure boxes. */
   const DRAWN =
-    "return { rail: document.querySelectorAll('nav.swdesk-rail button.swdesk-railbtn').length, rows: document.querySelectorAll('nav.swdesk-nav button.swdesk-row').length, session: document.querySelector('main .swdesk-head h2')?.textContent ?? null, card: !!document.querySelector('main section[aria-label=\"新建主会话\"]:not([hidden] *)'), board: !!document.querySelector('main [class^=\"swboard\"]'), settings: document.querySelector('main section[aria-label=\"工作者设置\"] .swdesk-cardtitle')?.textContent ?? null, selected: document.querySelector('button.swdesk-row[aria-pressed=\"true\"]')?.getAttribute('aria-label') ?? null }";
+    "return { rail: document.querySelectorAll('nav.swdesk-rail button.swdesk-railbtn').length, rows: document.querySelectorAll('nav.swdesk-nav button.swdesk-row').length, session: document.querySelector('main .swdesk-head h2')?.textContent ?? null, card: !!document.querySelector('main section[aria-label=\"新建会话池\"]:not([hidden] *)'), board: !!document.querySelector('main [class^=\"swboard\"]'), settings: document.querySelector('main section[aria-label=\"工作者设置\"] .swdesk-cardtitle')?.textContent ?? null, selected: document.querySelector('button.swdesk-row[aria-pressed=\"true\"]')?.getAttribute('aria-label') ?? null }";
   type Box = { where: string; title: string | null; line: string | null; select: string | null; buttons: string[] };
   type Drawn = { rail: number; rows: number; session: string | null; card: boolean; board: boolean; settings: string | null; selected: string | null };
   const SETTINGS_BUTTON = 'nav[aria-label="主导航"] button[aria-label="设置"]';
@@ -1809,7 +2047,7 @@ describe("a part of the window that fails", () => {
     const shown = await run.driver.waitFor<Box[]>(BOXES, (all) => all.length === 1 && all[0]!.line !== before);
     expect(shown).toHaveLength(1);
     const box = shown[0]!;
-    // The summary line can be selected, and so copied (session-workspace::REQ-005/AC-02).
+    // The summary line can be selected, and so copied (session-workspace-part-failures::REQ-005/AC-02).
     expect(box).toMatchObject({ where, title: "这部分界面出错了。", select: "text", buttons: ["重试"] });
     expect(box.line).toMatch(new RegExp(`^Error: The test build made ${place} throw \\(\\d+\\)$`));
     expect(box.line).not.toBe(before);
@@ -1829,7 +2067,7 @@ describe("a part of the window that fails", () => {
     }
   }
 
-  // session-workspace::REQ-005 (preamble), session-workspace::REQ-005/AC-01, AC-02 and AC-04.
+  // session-workspace-part-failures::REQ-005 (preamble), session-workspace-part-failures::REQ-005/AC-01, AC-02 and AC-04.
   it.each(Object.keys(parts) as PartName[])("replaces the %s alone with its box, logs it, and draws it again on 重试", async (part) => {
     await show(part);
     await toggle("throwIn(arguments[0])", part);
@@ -1873,7 +2111,7 @@ describe("a part of the window that fails", () => {
     expect(parts[part].isDrawn(await drawn(parts[part].isDrawn))).toBe(true);
   });
 
-  // session-workspace::REQ-005/AC-06 and AC-04: the window's own code, outside every part.
+  // session-workspace-part-failures::REQ-005/AC-06 and AC-04: the window's own code, outside every part.
   it("replaces the whole window with its box when the window's own code throws, logs it, and draws the window again on 重试", async () => {
     await show("session");
     await toggle("throwIn('window')");
@@ -1892,7 +2130,7 @@ describe("a part of the window that fails", () => {
     expect(await drawn((shown) => shown.rail === 4 && shown.rows === 3)).toMatchObject({ rail: 4, rows: 3 });
   });
 
-  // session-workspace::REQ-005 (preamble): the selection, which the sidebar and the session need, throws within each.
+  // session-workspace-part-failures::REQ-005 (preamble): the selection, which the sidebar and the session need, throws within each.
   it("shows the box of each part that needs a computation they share when it throws, and draws the rail and settings", async () => {
     await show("session");
     await toggle("throwIn('selection')");
@@ -1917,7 +2155,7 @@ describe("a part of the window that fails", () => {
     expect((await drawn(parts.sidebar.isDrawn)).rows).toBe(3);
   });
 
-  // session-workspace::REQ-005 (preamble) and AC-01: the sidebar's grouping of the sessions is computed within it.
+  // session-workspace-part-failures::REQ-005 (preamble) and AC-01: the sidebar's grouping of the sessions is computed within it.
   it("replaces the sidebar alone when what it computes for itself throws", async () => {
     await show("session");
     await toggle("throwIn('sidebar projects')");
@@ -1953,7 +2191,7 @@ describe("a part of the window that fails", () => {
     }
   }
 
-  // session-workspace::REQ-005 (preamble): the window's state while the startup check runs and the sidebar is not yet
+  // session-workspace-part-failures::REQ-005 (preamble): the window's state while the startup check runs and the sidebar is not yet
   // listed. A part made to throw before the page loads throws at its first draw, which is always during the check.
   it.each(["sidebar", "rail"] as const)("contains the %s when it throws while the startup check runs", async (part) => {
     await toggle("throwIn(arguments[0])", part);
@@ -1972,7 +2210,7 @@ describe("a part of the window that fails", () => {
     await boxes(0);
   });
 
-  // session-workspace::REQ-005/AC-03: settings, which is drawn only while shown, and the creation card, which is kept
+  // session-workspace-part-failures::REQ-005/AC-03: settings, which is drawn only while shown, and the creation card, which is kept
   // drawn while another destination is shown.
   it("draws a destination that failed anew when the owner returns to it from another", async () => {
     await show("settings");
@@ -1996,7 +2234,7 @@ describe("a part of the window that fails", () => {
     expect(await run.driver.execute<Box[]>(BOXES)).toEqual([]);
   });
 
-  // session-workspace::REQ-005/AC-07: without 重试, the session's part once another session is selected, and the task
+  // session-workspace-part-failures::REQ-005/AC-07: without 重试, the session's part once another session is selected, and the task
   // board once its drawer is closed and opened again, or changed to another dispatcher's board.
   it("draws the session that failed anew when the owner selects another, and the task board that failed when its drawer is opened again or changed to another board", async () => {
     await show("session");
@@ -2030,7 +2268,7 @@ describe("a part of the window that fails", () => {
     expect(await run.driver.execute(BOARD_TEXT)).toMatch(/atlas\s*\/\s*dispatcher-qa/);
   });
 
-  // session-workspace::REQ-005/AC-04: errors no part catches are only logged.
+  // session-workspace-part-failures::REQ-005/AC-04: errors no part catches are only logged.
   it("logs an error thrown from a timer and a promise rejected with no handler, naming the window, and changes nothing in it", async () => {
     await show("settings");
     const before = await run.driver.execute<Drawn>(DRAWN);
@@ -2044,7 +2282,7 @@ describe("a part of the window that fails", () => {
     expect(await run.driver.execute<Box[]>(BOXES)).toEqual([]);
   });
 
-  // session-workspace::REQ-005/AC-05: a log that cannot be written changes nothing in the window.
+  // session-workspace-part-failures::REQ-005/AC-05: a log that cannot be written changes nothing in the window.
   it("shows a part's box as usual, and nothing else, when the log's folder cannot be made", async () => {
     const folder = dirname(log);
     rmSync(folder, { recursive: true, force: true });

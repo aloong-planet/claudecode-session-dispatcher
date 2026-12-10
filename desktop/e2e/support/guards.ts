@@ -110,11 +110,13 @@ export function assertClaudeFound(shell: string, env: NodeJS.ProcessEnv, standIn
 /**
  * Refuses the run unless the `node` the app would find with the environment `env` is `own`, the run's link to the
  * suite's own Node: the app runs the plugin's command with it, which another Node, such as one of the owner's, may not
- * run.
+ * run. When `own` is null, refuses it unless the app would find none.
  */
-export function assertNodeFound(shell: string, env: NodeJS.ProcessEnv, own: string): void {
+export function assertNodeFound(shell: string, env: NodeJS.ProcessEnv, own: string | null): void {
   const found = foundByApp(shell, env, "node");
-  if (found !== own) throw new Error(`The app would run ${found ?? "no node"} instead of the run's own ${own}.`);
+  if (own === null) {
+    if (found !== undefined) throw new Error(`The app would run ${found} though the run hid Node.`);
+  } else if (found !== own) throw new Error(`The app would run ${found ?? "no node"} instead of the run's own ${own}.`);
 }
 
 function isExecutable(path: string): boolean {

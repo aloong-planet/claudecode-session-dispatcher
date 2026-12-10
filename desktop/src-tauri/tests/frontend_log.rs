@@ -1,4 +1,4 @@
-//! The front-end error log (docs/specs/session-workspace.md, the Implementation Decision "The front-end error log"):
+//! The front-end error log (docs/specs/session-workspace-part-failures.md, the Implementation Decision "The front-end error log"):
 //! the form of an entry, the folder made when it is missing, and the rename at the 1 MiB limit.
 //!
 //! That the window's errors reach the log through the app's command is checked in the end-to-end suite

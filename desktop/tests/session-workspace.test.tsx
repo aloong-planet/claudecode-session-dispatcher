@@ -46,6 +46,7 @@ function toolsWithout(missing: Tool[]) {
  * A Rust side holding `sessions`, listing the projects `known`, whose folder picker returns `chosen`, resolved to
  * `project`, and whose checks of the tools find all but `missing[0]`, then all but `missing[1]` and so on, the last
  * one again once each was given; its tmux server was not running when the app opened while `serverAbsentAtOpen`. Its
+ * snapshot names the projects in `projectOrder`, or without it in the order of their first sessions. Its
  * worker settings file holds
  * `settingsFile`, and a save of it fails with the text `saveFailure` while that is given; a save over an unusable one
  * renames it to `worker-settings.json.unreadable-20261205T081530Z`. A test can end a session, list others in place of
@@ -57,6 +58,7 @@ function toolsWithout(missing: Tool[]) {
  */
 function backend({
   sessions = [],
+  projectOrder,
   waitForSnapshot,
   known = [],
   chosen = null,
@@ -69,6 +71,7 @@ function backend({
   gatewayAnswer = [],
 }: {
   sessions?: Session[];
+  projectOrder?: string[];
   waitForSnapshot?: Promise<void>;
   known?: KnownProject[];
   chosen?: string | null;
@@ -101,7 +104,13 @@ function backend({
           return toolsWithout(missing[Math.min(checks++, missing.length - 1)]!);
         case "workspace_snapshot":
           // A new list each time, as from the Rust side.
-          return Promise.resolve(waitForSnapshot).then(() => ({ sessions: [...listed], serverAbsentAtOpen }));
+          // Without `projectOrder`, the projects in the order of their first session, as in a workspace whose projects
+          // each began with a dispatcher.
+          return Promise.resolve(waitForSnapshot).then(() => ({
+            sessions: [...listed],
+            projects: projectOrder ?? [...new Set(listed.filter((each) => each.kind !== "worker").map((each) => each.projectKey))],
+            serverAbsentAtOpen,
+          }));
         case "read_task_board":
           return [];
         case "known_projects":
@@ -145,12 +154,13 @@ function backend({
         case "resolve_folder":
           if (resolved instanceof Error) throw resolved;
           return resolved;
-        case "start_dispatcher": {
+        case "start_dispatcher":
+        case "start_standalone": {
           const placed = resolved instanceof Error ? undefined : resolved;
           const id = `$${listed.length + 1}`;
           listed.push({
             id,
-            kind: "dispatcher",
+            kind: command === "start_dispatcher" ? "dispatcher" : "standalone",
             dispatcherId: null,
             project: placed?.name ?? "",
             projectKey: placed?.key ?? "",
@@ -265,14 +275,14 @@ afterEach(async () => {
 });
 
 describe("an empty workspace", () => {
-  // session-workspace::US-001/AC-05, session-workspace::US-002/AC-01
+  // session-workspace-creation::US-001/AC-05, session-workspace::US-002/AC-01
   test("says there are no projects yet and shows the creation card without Cancel", async () => {
     backend({});
     const screen = await showApp();
 
     await expect.element(screen.getByText("还没有项目")).toBeVisible();
-    await expect.element(screen.getByText("新建的主会话会按项目列在这里。")).toBeVisible();
-    await expect.element(screen.getByRole("region", { name: "新建主会话" })).toBeVisible();
+    await expect.element(screen.getByText("新建的会话会按项目列在这里。")).toBeVisible();
+    await expect.element(screen.getByRole("region", { name: "新建会话池" })).toBeVisible();
     await expect.element(screen.getByText("尚未选择文件夹")).toBeVisible();
     await expect.element(screen.getByRole("button", { name: "启动" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "取消" }).query()).toBeNull();
@@ -281,7 +291,7 @@ describe("an empty workspace", () => {
     expect(screen.getByLabelText("当前会话位置").query()).toBeNull();
   });
 
-  // session-workspace::US-001/AC-06, session-workspace::REQ-001/AC-01, session-workspace::REQ-001/AC-02
+  // session-workspace-creation::US-001/AC-06, session-workspace::REQ-001/AC-01, session-workspace::REQ-001/AC-02
   test.each([
     { chosen: "/wt/atlas/search-fix", project: { name: "atlas", key: "/work/atlas", kind: "git", joins: false, renamedFrom: null }, shown: "atlas · Git 仓库" },
     { chosen: "/notes", project: { name: "notes", key: "/notes", kind: "plain", joins: false, renamedFrom: null }, shown: "notes · 普通文件夹" },
@@ -306,7 +316,7 @@ describe("an empty workspace", () => {
     },
   );
 
-  // session-workspace::US-001/AC-01, session-workspace::US-001/AC-06
+  // session-workspace-creation::US-001/AC-01, session-workspace-creation::US-001/AC-06
   test("starts the first dispatcher in the chosen folder and selects it", async () => {
     const rust = backend({
       chosen: "/wt/atlas/search-fix",
@@ -320,7 +330,7 @@ describe("an empty workspace", () => {
     await expect.element(screen.getByLabelText("当前会话位置")).toHaveTextContent("atlas /");
     await expect.element(screen.getByRole("heading", { name: "dispatcher", exact: true })).toBeVisible();
     await expect.element(screen.getByRole("button", { name: /^atlas \/ dispatcher · / })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("region", { name: "新建主会话" }).query()).toBeNull();
+    expect(screen.getByRole("region", { name: "新建会话池" }).query()).toBeNull();
     const [start] = rust.calls("start_dispatcher");
     expect(start).toMatchObject({ path: "/wt/atlas/search-fix", name: "dispatcher" });
     expect(start?.cols).toBeGreaterThan(0);
@@ -336,7 +346,7 @@ describe("a Mac missing a tool the workspace needs", () => {
     return list.getByRole("listitem").elements().map((row) => row.textContent);
   }
 
-  // session-workspace::US-001/AC-02, session-workspace::REQ-004
+  // session-workspace-creation::US-001/AC-02, session-workspace::REQ-004
   test.each([
     {
       missing: ["tmux", "node"],
@@ -347,7 +357,7 @@ describe("a Mac missing a tool the workspace needs", () => {
     {
       missing: ["claude", "git"],
       rows: ["tmux已安装", "Claude Code未找到按 Claude Code 官方安装说明安装，确认终端里能运行 claude。", "Node已安装", "Git未找到xcode-select --install复制"],
-      sidebar: ["还没有项目", "新建的主会话会按项目列在这里。"],
+      sidebar: ["还没有项目", "新建的会话会按项目列在这里。"],
       summary: "0 在线",
     },
   ] satisfies { missing: Tool[]; rows: string[]; sidebar: string[]; summary: string }[])(
@@ -367,7 +377,7 @@ describe("a Mac missing a tool the workspace needs", () => {
     },
   );
 
-  // session-workspace::US-001/AC-02, session-workspace::US-002/AC-02. With Claude Code missing, the Rust side lists
+  // session-workspace-creation::US-001/AC-02, session-workspace::US-002/AC-02. With Claude Code missing, the Rust side lists
   // every session without a state, and titles a dispatcher by its folder.
   test.each([
     {
@@ -396,7 +406,7 @@ describe("a Mac missing a tool the workspace needs", () => {
       expect(shown.element().querySelector(".swdesk-summary")?.textContent).toBe(summary);
       expect(screen.container.querySelector(".swdesk-head")?.textContent).toBe(header);
 
-      await screen.getByRole("button", { name: "新建主会话" }).click();
+      await screen.getByRole("button", { name: "新建会话池" }).click();
 
       await expect.element(screen.getByRole("heading", { name: "启动前需要安装" })).toBeVisible();
       expect(screen.getByRole("button", { name: "启动" }).query()).toBeNull();
@@ -408,7 +418,7 @@ describe("a Mac missing a tool the workspace needs", () => {
     },
   );
 
-  // session-workspace::US-001/AC-02
+  // session-workspace-creation::US-001/AC-02
   test("a recheck that still finds a tool missing shows each tool's new state and no note", async () => {
     backend({ missing: [["tmux", "node"], ["node"]] });
     const screen = await showApp();
@@ -426,10 +436,10 @@ describe("a Mac missing a tool the workspace needs", () => {
     // Besides the tools, the card still says only what it said before the recheck: no note was added.
     const card = screen.container.querySelector(".swdesk-card");
     const list = card?.querySelector("ul")?.textContent ?? "";
-    expect(card?.textContent?.replace(list, "")).toBe("启动前需要安装新建主会话需要本机装有下列工具。App 不会替你安装。重新检测");
+    expect(card?.textContent?.replace(list, "")).toBe("启动前需要安装新建会话池需要本机装有下列工具。App 不会替你安装。类型会话池普通会话重新检测");
   });
 
-  // session-workspace::US-001/AC-02, session-workspace::US-001/AC-05
+  // session-workspace-creation::US-001/AC-02, session-workspace-creation::US-001/AC-05
   test("a recheck that finds every tool offers the folder and Start", async () => {
     backend({ missing: [["tmux"], []] });
     const screen = await showApp();
@@ -437,13 +447,13 @@ describe("a Mac missing a tool the workspace needs", () => {
 
     await screen.getByRole("button", { name: "重新检测" }).click();
 
-    await expect.element(screen.getByRole("heading", { name: "新建主会话" })).toBeVisible();
+    await expect.element(screen.getByRole("heading", { name: "新建会话池" })).toBeVisible();
     await expect.element(screen.getByRole("button", { name: "选择…" })).toBeVisible();
     await expect.element(screen.getByRole("button", { name: "启动" })).toBeDisabled();
     expect(screen.getByRole("list", { name: "所需工具" }).query()).toBeNull();
   });
 
-  // session-workspace::US-001/AC-02. The clipboard is the Mac's own: a test that wrote to it would replace what the
+  // session-workspace-creation::US-001/AC-02. The clipboard is the Mac's own: a test that wrote to it would replace what the
   // owner copied, so the page's clipboard is a stand-in that takes or refuses the text.
   test.each([
     { missing: ["tmux"], command: "brew install tmux", refused: false, shown: "已复制" },
@@ -513,7 +523,7 @@ async function cardForAtlas() {
 }
 
 describe("the dispatcher name", () => {
-  // session-workspace::US-001/AC-03
+  // session-workspace-creation::US-001/AC-03
   test("refuses an empty name before anything starts", async () => {
     const { rust, screen, name } = await cardForAtlas();
 
@@ -527,7 +537,7 @@ describe("the dispatcher name", () => {
     expect(rust.calls("start_dispatcher")).toEqual([]);
   });
 
-  // session-workspace::US-001/AC-01, session-workspace::US-001/AC-06
+  // session-workspace-creation::US-001/AC-01, session-workspace-creation::US-001/AC-06
   test("starts the dispatcher under the typed name when Return is pressed", async () => {
     const { rust, screen, name } = await cardForAtlas();
 
@@ -538,13 +548,13 @@ describe("the dispatcher name", () => {
     expect(rust.calls("start_dispatcher")).toMatchObject([{ path: "/wt/atlas/search-fix", name: "lead" }]);
   });
 
-  // session-workspace::US-001/AC-06
+  // session-workspace-creation::US-001/AC-06
   test("starts one dispatcher however often Return is pressed while it starts", async () => {
     const starts: unknown[] = [];
     mockIPC(
       (command, payload) => {
         if (command === "check_tools") return toolsWithout([]);
-        if (command === "workspace_snapshot") return { sessions: [], serverAbsentAtOpen: false };
+        if (command === "workspace_snapshot") return { sessions: [], projects: [], serverAbsentAtOpen: false };
         if (command === "known_projects") return [];
         if (command === "plugin:dialog|open") return "/notes";
         if (command === "resolve_folder") return { name: "notes", key: "/notes", kind: "plain", joins: false, renamedFrom: null } satisfies Project;
@@ -568,7 +578,7 @@ describe("the dispatcher name", () => {
     expect(starts).toHaveLength(1);
   });
 
-  // session-workspace::US-001/AC-06: Chromium marks the Return that commits an input method's text as composing;
+  // session-workspace-creation::US-001/AC-06: Chromium marks the Return that commits an input method's text as composing;
   // WebKit without the fix for its bug 165004 sends it after the composition ends, with key code 229.
   test.each([{ isComposing: true }, { keyCode: 229 }])(
     "leaves a Return that commits an input method's text to the input method: %o",
@@ -589,12 +599,12 @@ describe("the dispatcher name", () => {
 });
 
 describe("a failed start", () => {
-  // session-workspace::US-001/AC-07
+  // session-workspace-creation::US-001/AC-07
   test("keeps the card with the reason and lets the owner start again", async () => {
     mockIPC(
       (command) => {
         if (command === "check_tools") return toolsWithout([]);
-        if (command === "workspace_snapshot") return { sessions: [], serverAbsentAtOpen: false };
+        if (command === "workspace_snapshot") return { sessions: [], projects: [], serverAbsentAtOpen: false };
         if (command === "known_projects") return [];
         if (command === "plugin:dialog|open") return "/notes";
         if (command === "resolve_folder") return { name: "notes", key: "/notes", kind: "plain", joins: false, renamedFrom: null } satisfies Project;
@@ -612,7 +622,7 @@ describe("a failed start", () => {
     await screen.getByRole("button", { name: "启动" }).click();
 
     await expect.element(screen.getByText("tmux: server exited unexpectedly")).toBeVisible();
-    await expect.element(screen.getByRole("region", { name: "新建主会话" })).toBeVisible();
+    await expect.element(screen.getByRole("region", { name: "新建会话池" })).toBeVisible();
     await expect.element(screen.getByText("/notes", { exact: true })).toBeVisible();
     await expect.element(screen.getByRole("textbox", { name: "名称" })).toHaveValue("lead");
     await expect.element(screen.getByRole("button", { name: "启动" })).toBeEnabled();
@@ -644,7 +654,7 @@ describe("the known projects of Claude Code and Codex", () => {
     return { rust, screen };
   }
 
-  // session-workspace::US-001/AC-09, session-workspace::US-001/AC-12
+  // session-workspace-creation::US-001/AC-09, session-workspace-creation::US-001/AC-12
   test("offers the projects in a list, in the order they are given, under a search box with the cursor in it, and the folder picker under the list", async () => {
     const { screen } = await opened();
 
@@ -672,7 +682,7 @@ describe("the known projects of Claude Code and Codex", () => {
   }));
   const scrollBox = (screen: Screen) => screen.getByRole("listbox", { name: "项目" }).element().parentElement!;
 
-  // session-workspace::US-001/AC-09
+  // session-workspace-creation::US-001/AC-09
   test("shows at most 253 px of the list and scrolls the rest, and keeps its scroll position after a choice", async () => {
     const { screen } = await opened({ known: many, project: harbor });
     const box = scrollBox(screen);
@@ -687,7 +697,7 @@ describe("the known projects of Claude Code and Codex", () => {
     expect(box.scrollTop).toBe(120);
   });
 
-  // session-workspace::US-001/AC-09, session-workspace::US-001/AC-06
+  // session-workspace-creation::US-001/AC-09, session-workspace-creation::US-001/AC-06
   test("chooses the folder of a row as the picker does, with its path in full above its project, and a check mark on the row", async () => {
     const { rust, screen } = await opened({ project: harbor });
 
@@ -716,7 +726,7 @@ describe("the known projects of Claude Code and Codex", () => {
     await expect.poll(() => rust.calls("start_dispatcher")).toMatchObject([{ path: "/Users/owner/work/harbor", name: "dispatcher" }]);
   });
 
-  // session-workspace::US-001/AC-09
+  // session-workspace-creation::US-001/AC-09
   test("keeps the label of the folder line on one line however long the path is", async () => {
     // No character of the path is a place for a line to break, so that the label is what the browser may split.
     const path = `/Users/owner/${"nested".repeat(30)}/atlas`;
@@ -729,7 +739,7 @@ describe("the known projects of Claude Code and Codex", () => {
     expect(screen.getByText("文件夹：", { exact: true }).element().getBoundingClientRect().height).toBeLessThan(20);
   });
 
-  // session-workspace::US-001/AC-09
+  // session-workspace-creation::US-001/AC-09
   test.each([
     { chosen: "/Users/owner/play/atlas", marked: ["atlasClaude Code~/play/atlas"] },
     { chosen: "/Volumes/Elsewhere/sketches", marked: [] },
@@ -745,7 +755,7 @@ describe("the known projects of Claude Code and Codex", () => {
     expect(rows(screen)).toHaveLength(4);
   });
 
-  // session-workspace::US-001/AC-12: which rows a text keeps is the rule of tests/known-projects.test.ts; this is its wiring.
+  // session-workspace-creation::US-001/AC-12: which rows a text keeps is the rule of tests/known-projects.test.ts; this is its wiring.
   test("keeps the rows whose folder name or path holds what is typed in the search box", async () => {
     const { screen } = await opened();
 
@@ -754,7 +764,7 @@ describe("the known projects of Claude Code and Codex", () => {
     await expect.poll(() => shownPaths(screen)).toEqual(["~/work/atlas", "~/play/atlas"]);
   });
 
-  // session-workspace::US-001/AC-12
+  // session-workspace-creation::US-001/AC-12
   test("says that no project matches when none is left, and keeps the text and its rows after a choice", async () => {
     const { rust, screen } = await opened({ project: harbor });
 
@@ -777,7 +787,7 @@ describe("the known projects of Claude Code and Codex", () => {
     expect(rust.calls("resolve_folder")).toEqual([{ path: "/Users/owner/work/harbor" }]);
   });
 
-  // session-workspace::US-001/AC-12
+  // session-workspace-creation::US-001/AC-12
   test("highlights the first row, moves the highlight with the arrow keys round the list, and chooses the highlighted row with Return", async () => {
     const { rust, screen } = await opened({ project: harbor });
     const highlighted = () => search(screen).element().getAttribute("aria-activedescendant");
@@ -796,7 +806,7 @@ describe("the known projects of Claude Code and Codex", () => {
     expect(rust.calls("resolve_folder")).toEqual([{ path: "/Users/owner/work/harbor" }]);
   });
 
-  // session-workspace::US-001/AC-12
+  // session-workspace-creation::US-001/AC-12
   test("highlights the first row again after the text changes", async () => {
     const { screen } = await opened();
     const highlighted = () => search(screen).element().getAttribute("aria-activedescendant");
@@ -808,7 +818,7 @@ describe("the known projects of Claude Code and Codex", () => {
     await expect.poll(highlighted).toBe(rows(screen)[0]!.element().id);
   });
 
-  // session-workspace::US-001/AC-12
+  // session-workspace-creation::US-001/AC-12
   test("keeps the highlighted row in view as the arrow keys move it, and scrolls to the first row when the text changes", async () => {
     const { screen } = await opened({ known: many });
     const box = scrollBox(screen);
@@ -833,7 +843,7 @@ describe("the known projects of Claude Code and Codex", () => {
     await expect.poll(() => box.scrollTop).toBe(0);
   });
 
-  // session-workspace::US-001/AC-12
+  // session-workspace-creation::US-001/AC-12
   test("shows the highlighted row only while the search box has the focus", async () => {
     const { screen } = await opened();
     const background = (index: number) => getComputedStyle(rows(screen)[index]!.element()).backgroundColor;
@@ -846,7 +856,7 @@ describe("the known projects of Claude Code and Codex", () => {
     expect(background(0)).toBe(background(1));
   });
 
-  // session-workspace::US-001/AC-12: Chromium marks the Return that commits an input method's text as composing;
+  // session-workspace-creation::US-001/AC-12: Chromium marks the Return that commits an input method's text as composing;
   // WebKit without the fix for its bug 165004 sends it after the composition ends, with key code 229.
   test.each([{ isComposing: true }, { keyCode: 229 }])(
     "leaves a Return that commits an input method's text in the search box to the input method: %o",
@@ -864,11 +874,11 @@ describe("the known projects of Claude Code and Codex", () => {
     },
   );
 
-  // session-workspace::US-001/AC-10
+  // session-workspace-creation::US-001/AC-10
   test("reads the projects again each time the card opens, with the search box empty and the cursor in it", async () => {
     const rust = backend({ sessions: workspace, known });
     const screen = await showApp();
-    const plus = screen.getByRole("button", { name: "新建主会话" });
+    const plus = screen.getByRole("button", { name: "新建会话池" });
     await plus.click();
     await expect.element(search(screen)).toBeVisible();
     await userEvent.keyboard("harbor");
@@ -885,7 +895,7 @@ describe("the known projects of Claude Code and Codex", () => {
     expect(rust.calls("known_projects")).toHaveLength(2);
   });
 
-  // session-workspace::US-001/AC-09
+  // session-workspace-creation::US-001/AC-09
   test.each([
     { width: 480, shown: false },
     { width: 481, shown: true },
@@ -902,10 +912,10 @@ describe("the known projects of Claude Code and Codex", () => {
 describe("a dispatcher created beside others", () => {
   const atlasJoined: Project = { name: "atlas", key: "/work/atlas", kind: "git", joins: true, renamedFrom: null };
   const atlasNumbered: Project = { name: "atlas-2", key: "/play/atlas", kind: "git", joins: false, renamedFrom: "atlas" };
-  const card = (screen: Awaited<ReturnType<typeof showApp>>) => screen.getByRole("region", { name: "新建主会话" });
-  const plus = (screen: Awaited<ReturnType<typeof showApp>>) => screen.getByRole("button", { name: "新建主会话" });
+  const card = (screen: Awaited<ReturnType<typeof showApp>>) => screen.getByRole("region", { name: "新建会话池" });
+  const plus = (screen: Awaited<ReturnType<typeof showApp>>) => screen.getByRole("button", { name: "新建会话池" });
 
-  // session-workspace::US-001/AC-05, session-workspace::REQ-004
+  // session-workspace-creation::US-001/AC-05, session-workspace::REQ-004
   test("opens from the sidebar's button with no row selected, and Cancel returns to the selected session", async () => {
     const rust = backend({ sessions: workspace });
     const screen = await showApp();
@@ -932,7 +942,7 @@ describe("a dispatcher created beside others", () => {
     await expect.poll(() => rust.calls("select_session").at(-1)?.id).toBe("$2");
   });
 
-  // session-workspace::US-001/AC-05
+  // session-workspace-creation::US-001/AC-05
   test("gives way to the session of a row chosen while it is open", async () => {
     backend({ sessions: workspace });
     const screen = await showApp();
@@ -945,7 +955,7 @@ describe("a dispatcher created beside others", () => {
     await expect.element(screen.getByRole("button", { name: /^atlas \/ dispatcher-qa · / })).toHaveAttribute("aria-pressed", "true");
   });
 
-  // session-workspace::US-001/AC-01, session-workspace::US-001/AC-06
+  // session-workspace-creation::US-001/AC-01, session-workspace-creation::US-001/AC-06
   test.each([
     { kind: "git", shown: "项目：atlas · 加入已有项目（同一 Git 仓库）" },
     { kind: "plain", shown: "项目：atlas · 加入已有项目" },
@@ -968,7 +978,7 @@ describe("a dispatcher created beside others", () => {
     expect(rust.calls("start_dispatcher")).toMatchObject([{ path: "/wt/atlas/release", name: "dispatcher-2" }]);
   });
 
-  // session-workspace::US-001/AC-03
+  // session-workspace-creation::US-001/AC-03
   test("refuses a name another dispatcher of the project has before anything starts", async () => {
     const rust = backend({ sessions: workspace, chosen: "/wt/atlas/release", project: atlasJoined });
     const screen = await showApp();
@@ -985,7 +995,7 @@ describe("a dispatcher created beside others", () => {
     expect(rust.calls("start_dispatcher")).toEqual([]);
   });
 
-  // session-workspace::US-001/AC-01, session-workspace::US-001/AC-03
+  // session-workspace-creation::US-001/AC-01, session-workspace-creation::US-001/AC-03
   test("takes only the names of the project's dispatchers as taken, not the slot names of their workers", async () => {
     // A slot may be named anything the dispatcher's pool opened it under.
     const slot = workerOf(atlasDispatcher, { id: "$8", name: "dispatcher-2", state: "idle", title: "复查" });
@@ -1000,7 +1010,7 @@ describe("a dispatcher created beside others", () => {
     await expect.poll(() => rust.calls("start_dispatcher")).toMatchObject([{ path: "/wt/atlas/release", name: "dispatcher-2" }]);
   });
 
-  // session-workspace::US-001/AC-06, session-workspace::REQ-001/AC-03
+  // session-workspace-creation::US-001/AC-06, session-workspace::REQ-001/AC-03
   test("shows a project numbered for another of the same name, offering the first name of its own", async () => {
     backend({ sessions: workspace, chosen: "/play/atlas", project: atlasNumbered });
     const screen = await showApp();
@@ -1012,7 +1022,7 @@ describe("a dispatcher created beside others", () => {
     await expect.element(screen.getByRole("textbox", { name: "名称" })).toHaveValue("dispatcher");
   });
 
-  // session-workspace::US-001/AC-06, session-workspace::REQ-001/AC-03
+  // session-workspace-creation::US-001/AC-06, session-workspace::REQ-001/AC-03
   test("shows the project the chosen folder belongs to once the sidebar's projects change", async () => {
     const rust = backend({ sessions: workspace, chosen: "/play/atlas", project: atlasNumbered });
     const screen = await showApp();
@@ -1029,7 +1039,7 @@ describe("a dispatcher created beside others", () => {
     await expect.element(screen.getByRole("textbox", { name: "名称" })).toHaveValue("dispatcher");
   });
 
-  // session-workspace::US-001/AC-06
+  // session-workspace-creation::US-001/AC-06
   test("keeps the project it shows when resolving the folder again fails", async () => {
     const rust = backend({ sessions: workspace, chosen: "/play/atlas", project: atlasNumbered });
     const screen = await showApp();
@@ -1103,6 +1113,17 @@ describe("the sidebar", () => {
     await expect.element(hidden(/^atlas \/ dispatcher · /)).not.toBeVisible();
     await expect.element(screen.getByRole("button", { name: /^harbor \/ dispatcher · / })).toBeVisible();
     await expect.element(screen.getByRole("heading", { name: "dispatcher-qa", exact: true })).toBeVisible();
+  });
+
+  // session-workspace::US-002/AC-01, session-workspace-creation::US-001/AC-05: the order is the rule of
+  // tests/sidebar.test.ts; this is its wiring to the snapshot's projects, for the bands and for the session shown first.
+  test("lists the projects in the order the snapshot names them and shows the first one's dispatcher", async () => {
+    backend({ sessions: [atlasDispatcher, harborDispatcher], projectOrder: ["/work/harbor", "/work/atlas"] });
+    const screen = await showApp();
+
+    await expect.element(screen.getByRole("button", { name: /^harbor \/ dispatcher · / })).toHaveAttribute("aria-pressed", "true");
+    const bands = [...screen.container.querySelectorAll(".swdesk-projects summary")].map((band) => band.textContent);
+    expect(bands).toEqual(["harbor", "atlas"]);
   });
 
   // session-workspace::US-002/AC-02
@@ -1308,8 +1329,8 @@ describe("a workspace with offline sessions", () => {
 
   // session-workspace::US-003/AC-10, session-workspace::REQ-004
   test.each([
-    { serverAbsentAtOpen: true, explanation: "会话进程已全部结束（如电脑重启）。可恢复主会话和有记录的 worker。" },
-    { serverAbsentAtOpen: false, explanation: "有 3 个会话已结束。可恢复主会话和有记录的 worker。" },
+    { serverAbsentAtOpen: true, explanation: "会话进程已全部结束（如电脑重启）。可恢复主会话、普通会话和有记录的 worker。" },
+    { serverAbsentAtOpen: false, explanation: "有 3 个会话已结束。可恢复主会话、普通会话和有记录的 worker。" },
   ])("offers Restore all, explained for a server absent at open: $serverAbsentAtOpen", async ({ serverAbsentAtOpen, explanation }) => {
     backend({ sessions: restarted, serverAbsentAtOpen });
     const screen = await showApp();
@@ -1334,7 +1355,7 @@ describe("a workspace with offline sessions", () => {
     expect(restoreButton(screen).query()).toBeNull();
   });
 
-  // session-workspace::US-001/AC-08, session-workspace::US-003/AC-09, session-workspace::US-003/AC-10
+  // session-workspace-creation::US-001/AC-08, session-workspace::US-003/AC-09, session-workspace::US-003/AC-10
   test.each([
     { missing: ["claude"] as Tool[], reason: "找不到 Claude Code，暂时无法恢复。" },
     { missing: ["node"] as Tool[], reason: "找不到 Node，暂时无法恢复。" },
@@ -1400,7 +1421,7 @@ describe("a workspace with offline sessions", () => {
     rust.list([atlasDispatcher, harborDispatcher]);
     await expect.element(restoreButton(screen)).not.toBeInTheDocument();
     rust.list([atlasDispatcher, harborDispatcher, harborWorker]);
-    await expect.element(notice(screen).getByText("有 1 个会话已结束。可恢复主会话和有记录的 worker。")).toBeVisible();
+    await expect.element(notice(screen).getByText("有 1 个会话已结束。可恢复主会话、普通会话和有记录的 worker。")).toBeVisible();
   });
 
   // session-workspace::US-003/AC-07
@@ -1429,6 +1450,7 @@ describe("a workspace with offline sessions", () => {
     act(() =>
       rust.answerRestore({
         dispatchersRestored: 1,
+        standaloneRestored: 0,
         workersRestored: 1,
         skipped: 1,
         missing: 1,
@@ -1521,7 +1543,7 @@ describe("a workspace with offline sessions", () => {
     expect(middle && banner.element().contains(middle)).toBe(true);
   });
 
-  // session-workspace::US-001/AC-01, session-workspace::US-001/AC-03
+  // session-workspace-creation::US-001/AC-01, session-workspace-creation::US-001/AC-03
   test("takes the name of an offline dispatcher as taken when a dispatcher is created in its project", async () => {
     const rust = backend({
       sessions: restarted,
@@ -1529,7 +1551,7 @@ describe("a workspace with offline sessions", () => {
       project: { name: "atlas", key: "/work/atlas", kind: "git", joins: true, renamedFrom: null },
     });
     const screen = await showApp();
-    await screen.getByRole("button", { name: "新建主会话" }).click();
+    await screen.getByRole("button", { name: "新建会话池" }).click();
     await screen.getByRole("button", { name: "选择…" }).click();
     const name = screen.getByRole("textbox", { name: "名称" });
     await expect.element(name).toHaveValue("dispatcher-2");
@@ -1539,6 +1561,390 @@ describe("a workspace with offline sessions", () => {
     await expect.element(screen.getByText("atlas 已有名为 dispatcher 的主会话。")).toBeVisible();
     await expect.element(screen.getByRole("button", { name: "启动" })).toBeDisabled();
     expect(rust.calls("start_dispatcher")).toEqual([]);
+  });
+});
+
+describe("standalone sessions", () => {
+  type Screen = Awaited<ReturnType<typeof showApp>>;
+  const atlasJoined: Project = { name: "atlas", key: "/work/atlas", kind: "git", joins: true, renamedFrom: null };
+  // A standalone session of atlas, which the snapshot lists after every dispatcher and its workers.
+  const atlasSession: Session = { ...atlasDispatcher, id: "$20", kind: "standalone", name: "session", created: 800, state: "busy", title: "atlas" };
+  const withStandalone = [...workspaceWithWorkers, atlasSession];
+  const row = (screen: Screen, name: RegExp) => screen.getByRole("button", { name });
+  const createIn = (screen: Screen, project: string) => screen.getByRole("button", { name: `在 ${project} 新建会话`, exact: true });
+  const menu = (screen: Screen) => screen.getByRole("menu");
+  const kind = (screen: Screen, label: "会话池" | "普通会话") => screen.getByRole("radio", { name: label, exact: true });
+  const nameField = (screen: Screen) => screen.getByRole("textbox", { name: "名称" });
+  const box = (locator: Locator) => locator.element().getBoundingClientRect();
+
+  // session-workspace::US-006/AC-06
+  test("a standalone session's row is listed after its project's dispatchers and workers, at a dispatcher's level, with its icon and state and without a task-board button", async () => {
+    const rust = backend({ sessions: withStandalone });
+    const screen = await showApp();
+    const sidebar = screen.getByRole("navigation", { name: "会话" });
+    await expect.element(row(screen, /^atlas \/ session · /)).toBeVisible();
+
+    expect(sidebar.getByRole("button", { name: /^(atlas|harbor) \/ / }).elements().map((each) => each.getAttribute("aria-label"))).toEqual([
+      "atlas / dispatcher · 调度与派工 · 空闲",
+      "atlas / dispatcher / worker-01 · 修复登录 · 工作中",
+      "atlas / dispatcher / worker-02 · 整理发布说明 · 等你处理",
+      "atlas / dispatcher-qa · search-fix · 等你处理",
+      "atlas / dispatcher-qa / worker-01 · 键盘验收 · 空闲",
+      "atlas / session · atlas · 工作中",
+      "harbor / dispatcher · 发布调度 · 工作中",
+    ]);
+    expect(sidebar.getByRole("button", { name: /^任务板 · / }).elements().map((each) => each.getAttribute("aria-label"))).toEqual([
+      "任务板 · atlas / dispatcher",
+      "任务板 · atlas / dispatcher-qa",
+      "任务板 · harbor / dispatcher",
+    ]);
+    const standalone = row(screen, /^atlas \/ session · /);
+    const dispatcher = row(screen, /^harbor \/ dispatcher · /);
+    const icon = (of: Locator) => of.element().querySelector(".swdesk-rowicon")!;
+    const nameOf = (of: Locator) => of.element().querySelector("strong")!;
+    // Its icon and its name stand where a dispatcher's do, the icon in the colour of a busy dispatcher's.
+    expect(icon(standalone).querySelector("svg")).not.toBeNull();
+    expect(icon(standalone).getBoundingClientRect().left).toBe(icon(dispatcher).getBoundingClientRect().left);
+    expect(nameOf(standalone).getBoundingClientRect().left).toBe(nameOf(dispatcher).getBoundingClientRect().left);
+    expect(getComputedStyle(nameOf(standalone)).fontWeight).toBe(getComputedStyle(nameOf(dispatcher)).fontWeight);
+    expect(getComputedStyle(icon(standalone)).color).toBe(getComputedStyle(icon(dispatcher)).color);
+    expect(getComputedStyle(icon(standalone)).color).not.toBe(getComputedStyle(icon(row(screen, /^atlas \/ dispatcher · /))).color);
+    await expect.element(standalone.getByText("工作中")).toBeVisible();
+
+    await standalone.click();
+
+    await expect.element(screen.getByLabelText("当前会话位置")).toHaveTextContent("atlas /");
+    await expect.element(screen.getByRole("heading", { name: "session", exact: true })).toBeVisible();
+    await expect.element(standalone).toHaveAttribute("aria-pressed", "true");
+    await expect.element(screen.getByRole("region", { name: "终端" })).toBeVisible();
+    await expect.poll(() => rust.calls("select_session").at(-1)?.id).toBe("$20");
+  });
+
+  // session-workspace-creation::US-006/AC-02, session-workspace-creation::US-006/AC-03
+  test("a project's create button opens a menu under it without collapsing the project, and each item opens the card of its kind for the project's folder", async () => {
+    const rust = backend({ sessions: withStandalone, project: atlasJoined });
+    const screen = await showApp();
+    const create = createIn(screen, "atlas");
+    await expect.element(create).toHaveAttribute("aria-expanded", "false");
+
+    await create.click();
+
+    await expect.element(menu(screen)).toBeVisible();
+    await expect.element(create).toHaveAttribute("aria-expanded", "true");
+    expect(menu(screen).getByRole("menuitem").elements().map((item) => item.textContent)).toEqual(["会话池", "普通会话"]);
+    for (const item of menu(screen).getByRole("menuitem").elements()) expect(item.querySelector("svg")).not.toBeNull();
+    await expect.element(menu(screen).getByRole("menuitem", { name: "会话池" })).toHaveFocus();
+    // The project stays open.
+    await expect.element(row(screen, /^atlas \/ dispatcher · /)).toBeVisible();
+    // The menu is under its button and is what the pointer meets there.
+    const shown = box(menu(screen));
+    expect(shown.top).toBeGreaterThanOrEqual(box(create).bottom);
+    expect(shown.top - box(create).bottom).toBeLessThanOrEqual(8);
+    expect(Math.abs(shown.left - box(create).left)).toBeLessThanOrEqual(1);
+    const met = document.elementFromPoint(shown.left + shown.width / 2, shown.top + shown.height / 2);
+    expect(menu(screen).element().contains(met)).toBe(true);
+
+    await menu(screen).getByRole("menuitem", { name: "普通会话" }).click();
+
+    expect(menu(screen).query()).toBeNull();
+    await expect.element(create).toHaveAttribute("aria-expanded", "false");
+    const card = screen.getByRole("region", { name: "新建普通会话" });
+    await expect.element(card.getByRole("heading", { name: "新建普通会话" })).toBeVisible();
+    await expect.element(card.getByText("在所选文件夹启动一个 Claude Code 会话，没有 worker，也不加载 App 的插件。")).toBeVisible();
+    await expect.element(kind(screen, "普通会话")).toBeChecked();
+    await expect.element(card.getByText("/work/atlas", { exact: true })).toBeVisible();
+    expect(rust.calls("resolve_folder")).toEqual([{ path: "/work/atlas" }]);
+    // atlas has a standalone session named session.
+    await expect.element(nameField(screen)).toHaveValue("session-2");
+    await expect.element(nameField(screen)).toHaveFocus();
+    const typed = nameField(screen).element() as HTMLInputElement;
+    expect([typed.selectionStart, typed.selectionEnd]).toEqual([0, "session-2".length]);
+
+    await create.click();
+    await menu(screen).getByRole("menuitem", { name: "会话池" }).click();
+
+    const pool = screen.getByRole("region", { name: "新建会话池" });
+    await expect.element(pool.getByRole("heading", { name: "新建会话池" })).toBeVisible();
+    await expect.element(pool.getByText("在所选文件夹启动一个会话池：一个主会话，它会为任务开启自己的 worker。")).toBeVisible();
+    await expect.element(kind(screen, "会话池")).toBeChecked();
+    // atlas has the dispatchers dispatcher and dispatcher-qa.
+    await expect.element(nameField(screen)).toHaveValue("dispatcher-2");
+  });
+
+  // session-workspace-creation::US-006/AC-02
+  test("the create menu closes on Escape, with the focus back on its button, and on a press elsewhere; the header's button opens the card for a session pool", async () => {
+    backend({ sessions: withStandalone, project: atlasJoined });
+    const screen = await showApp();
+    await createIn(screen, "atlas").click();
+    await expect.element(menu(screen)).toBeVisible();
+
+    await expect.element(createIn(screen, "atlas")).toHaveAttribute("title", "新建会话");
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(menu(screen).getByRole("menuitem", { name: "普通会话" })).toHaveFocus();
+    await userEvent.keyboard("{ArrowUp}");
+    await expect.element(menu(screen).getByRole("menuitem", { name: "会话池" })).toHaveFocus();
+    await userEvent.keyboard("{ArrowUp}");
+    await expect.element(menu(screen).getByRole("menuitem", { name: "普通会话" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+
+    await expect.poll(() => menu(screen).query()).toBeNull();
+    await expect.element(createIn(screen, "atlas")).toHaveFocus();
+    // No item was chosen: the session is still shown.
+    await expect.element(screen.getByLabelText("当前会话位置")).toBeVisible();
+
+    await createIn(screen, "harbor").click();
+    await expect.element(menu(screen)).toHaveAttribute("aria-label", "在 harbor 新建会话");
+    await screen.getByRole("heading", { name: "会话工作区" }).click();
+    await expect.poll(() => menu(screen).query()).toBeNull();
+
+    await createIn(screen, "harbor").click();
+    await expect.element(menu(screen).getByRole("menuitem", { name: "会话池" })).toHaveFocus();
+    await userEvent.keyboard("{Tab}");
+    await expect.poll(() => menu(screen).query()).toBeNull();
+
+    // The header's button after a standalone card was opened: it opens the card with 会话池 chosen.
+    await createIn(screen, "atlas").click();
+    await menu(screen).getByRole("menuitem", { name: "普通会话" }).click();
+    await expect.element(screen.getByRole("region", { name: "新建普通会话" })).toBeVisible();
+    await screen.getByRole("button", { name: "新建会话池", exact: true }).click();
+    await expect.element(screen.getByRole("region", { name: "新建会话池" })).toBeVisible();
+    await expect.element(kind(screen, "会话池")).toBeChecked();
+  });
+
+  // session-workspace-creation::US-006/AC-02: the menu is placed by its button's measured box.
+  test("the create menu follows its button when the window is resized, and closes when the sidebar scrolls", async () => {
+    // Workers enough for the list to be taller than a low window's sidebar.
+    const harborWorkers = [1, 2, 3, 4, 5, 6].map((n) => workerOf(harborDispatcher, { id: `$3${n}`, name: `worker-0${n}`, state: "idle", title: "发版检查" }));
+    backend({ sessions: [...workspaceWithWorkers, ...harborWorkers, atlasSession], project: atlasJoined });
+    const screen = await showApp();
+    await createIn(screen, "harbor").click();
+    await expect.element(menu(screen)).toBeVisible();
+
+    // Narrower and too low for the list: the sidebar is narrower, and its list scrolls.
+    await page.viewport(700, 420);
+
+    await expect.poll(() => Math.abs(box(menu(screen)).left - box(createIn(screen, "harbor")).left)).toBeLessThanOrEqual(1);
+    expect(box(menu(screen)).top - box(createIn(screen, "harbor")).bottom).toBe(4);
+    await expect.element(menu(screen)).toBeVisible();
+
+    // After the time in which a scroll is taken as the resize's own (`RESIZE_SCROLL_MS` in src/App.tsx).
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const list = screen.container.querySelector(".swdesk-projects")!;
+    expect(list.scrollHeight).toBeGreaterThan(list.clientHeight);
+    list.scrollTop = 40;
+
+    await expect.poll(() => menu(screen).query()).toBeNull();
+  });
+
+  // session-workspace-creation::US-006/AC-02
+  test("the create menu stays open and follows its button when resizing the window scrolls the sidebar", async () => {
+    const harborWorkers = [1, 2, 3, 4, 5, 6].map((n) => workerOf(harborDispatcher, { id: `$3${n}`, name: `worker-0${n}`, state: "idle", title: "发版检查" }));
+    backend({ sessions: [...workspaceWithWorkers, ...harborWorkers, atlasSession], project: atlasJoined });
+    const screen = await showApp();
+    // Too low for the list, which is scrolled to its end before the menu is opened.
+    await page.viewport(700, 420);
+    const list = screen.container.querySelector(".swdesk-projects")!;
+    await expect.poll(() => list.scrollHeight - list.clientHeight).toBeGreaterThan(0);
+    list.scrollTop = list.scrollHeight;
+    const scrolled = list.scrollTop;
+    expect(scrolled).toBeGreaterThan(0);
+    await createIn(screen, "harbor").click();
+    await expect.element(menu(screen)).toBeVisible();
+
+    // Higher: the list has less to scroll, so the resize itself scrolls it.
+    await page.viewport(700, 520);
+
+    await expect.poll(() => list.scrollTop).toBeLessThan(scrolled);
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    await expect.element(menu(screen)).toBeVisible();
+    await expect.poll(() => box(menu(screen)).top - box(createIn(screen, "harbor")).bottom).toBe(4);
+  });
+
+  // session-workspace-creation::US-006/AC-03, session-workspace-creation::US-006/AC-01
+  test("the kind control changes the card's title, hint and prefilled name, keeps a typed name, and Start starts a session of the chosen kind and selects it", async () => {
+    const rust = backend({ sessions: withStandalone, chosen: "/wt/atlas/release", project: atlasJoined });
+    const screen = await showApp();
+    await screen.getByRole("button", { name: "新建会话池", exact: true }).click();
+    await screen.getByRole("button", { name: "选择…" }).click();
+    await expect.element(nameField(screen)).toHaveValue("dispatcher-2");
+
+    await kind(screen, "普通会话").click();
+
+    await expect.element(screen.getByRole("heading", { name: "新建普通会话" })).toBeVisible();
+    await expect.element(screen.getByText("在所选文件夹启动一个 Claude Code 会话，没有 worker，也不加载 App 的插件。")).toBeVisible();
+    await expect.element(nameField(screen)).toHaveValue("session-2");
+
+    await nameField(screen).fill("notes");
+    await kind(screen, "会话池").click();
+
+    await expect.element(screen.getByRole("heading", { name: "新建会话池" })).toBeVisible();
+    await expect.element(nameField(screen)).toHaveValue("notes");
+
+    await kind(screen, "普通会话").click();
+    await screen.getByRole("button", { name: "启动" }).click();
+
+    await expect.element(screen.getByRole("heading", { name: "notes", exact: true })).toBeVisible();
+    await expect.element(row(screen, /^atlas \/ notes · /)).toHaveAttribute("aria-pressed", "true");
+    expect(rust.calls("start_standalone")).toMatchObject([{ path: "/wt/atlas/release", name: "notes" }]);
+    expect(rust.calls("start_dispatcher")).toEqual([]);
+    // A standalone session has no task-board button.
+    expect(screen.getByRole("button", { name: "任务板 · atlas / notes", exact: true }).query()).toBeNull();
+  });
+
+  // session-workspace-creation::US-006/AC-04
+  test("a name is refused for either kind while a session of the other kind of the project has it, naming that session's kind", async () => {
+    const rust = backend({ sessions: withStandalone, chosen: "/wt/atlas/release", project: atlasJoined });
+    const screen = await showApp();
+    await screen.getByRole("button", { name: "新建会话池", exact: true }).click();
+    await screen.getByRole("button", { name: "选择…" }).click();
+
+    await nameField(screen).fill("session");
+
+    await expect.element(screen.getByText("atlas 已有名为 session 的普通会话。")).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "启动" })).toBeDisabled();
+
+    await kind(screen, "普通会话").click();
+    await nameField(screen).fill("dispatcher-qa");
+
+    await expect.element(screen.getByText("atlas 已有名为 dispatcher-qa 的主会话。")).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "启动" })).toBeDisabled();
+    // A worker's slot name is no session name of the project.
+    await nameField(screen).fill("worker-01");
+    await expect.element(screen.getByRole("button", { name: "启动" })).toBeEnabled();
+    expect(rust.calls("start_standalone")).toEqual([]);
+  });
+
+  // session-workspace-creation::US-006/AC-05, session-workspace-creation::US-006/AC-03
+  test.each([
+    {
+      missing: ["node"],
+      pool: ["tmux已安装", "Claude Code已安装", "Node未找到按 Node 官方安装说明安装，确认终端里能运行 node。", "Git已安装"],
+      standalone: null,
+    },
+    {
+      missing: ["tmux", "node"],
+      pool: ["tmux未找到brew install tmux复制", "Claude Code已安装", "Node未找到按 Node 官方安装说明安装，确认终端里能运行 node。", "Git已安装"],
+      standalone: ["tmux未找到brew install tmux复制", "Claude Code已安装", "Git已安装"],
+    },
+  ] satisfies { missing: Tool[]; pool: string[]; standalone: string[] | null }[])(
+    "with $missing missing, the card lists the tools the chosen kind needs, and offers the folder and Start once none of them is missing",
+    async ({ missing, pool, standalone }) => {
+      backend({ missing: [missing] });
+      const screen = await showApp();
+      const tools = () => screen.getByRole("list", { name: "所需工具" }).getByRole("listitem").elements().map((each) => each.textContent);
+      await expect.element(screen.getByRole("region", { name: "新建会话池" }).getByRole("heading", { name: "启动前需要安装" })).toBeVisible();
+      expect(tools()).toEqual(pool);
+
+      await kind(screen, "普通会话").click();
+
+      if (standalone) {
+        await expect.element(screen.getByText("新建普通会话需要本机装有下列工具。App 不会替你安装。")).toBeVisible();
+        expect(tools()).toEqual(standalone);
+        expect(screen.getByRole("button", { name: "启动" }).query()).toBeNull();
+      } else {
+        await expect.element(screen.getByRole("heading", { name: "新建普通会话" })).toBeVisible();
+        await expect.element(screen.getByRole("button", { name: "选择…" })).toBeVisible();
+        await expect.element(screen.getByRole("button", { name: "启动" })).toBeDisabled();
+        expect(screen.getByRole("list", { name: "所需工具" }).query()).toBeNull();
+
+        await kind(screen, "会话池").click();
+        expect(tools()).toEqual(pool);
+      }
+    },
+  );
+
+  // session-workspace-creation::US-006/AC-03
+  test("without Node the card keeps the chosen folder and the typed name while the kind is changed to 会话池 and back", async () => {
+    backend({ sessions: withStandalone, missing: [["node"]], chosen: "/wt/atlas/release", project: atlasJoined });
+    const screen = await showApp();
+    await createIn(screen, "harbor").click();
+    await menu(screen).getByRole("menuitem", { name: "普通会话" }).click();
+    await screen.getByRole("button", { name: "更换…" }).click();
+    await expect.element(nameField(screen)).toHaveValue("session-2");
+    await nameField(screen).fill("notes");
+
+    await kind(screen, "会话池").click();
+
+    await expect.element(screen.getByRole("heading", { name: "启动前需要安装" })).toBeVisible();
+    expect(nameField(screen).query()).toBeNull();
+
+    await kind(screen, "普通会话").click();
+
+    await expect.element(screen.getByRole("heading", { name: "新建普通会话" })).toBeVisible();
+    await expect.element(nameField(screen)).toHaveValue("notes");
+    await expect.element(screen.getByText("/wt/atlas/release", { exact: true })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "启动" })).toBeEnabled();
+  });
+
+  // session-workspace-creation::US-001/AC-05
+  test("without Node the card keeps the search text while the kind is changed to 会话池 and back", async () => {
+    const known: KnownProject[] = [
+      { name: "atlas", path: "/Users/owner/work/atlas", display: "~/work/atlas", sources: ["claude"] },
+      { name: "harbor", path: "/Users/owner/work/harbor", display: "~/work/harbor", sources: ["claude"] },
+    ];
+    backend({ sessions: withStandalone, missing: [["node"]], known, project: atlasJoined });
+    const screen = await showApp();
+    const search = () => screen.getByRole("searchbox", { name: "项目" });
+    await createIn(screen, "atlas").click();
+    await menu(screen).getByRole("menuitem", { name: "普通会话" }).click();
+    await search().fill("harbor");
+    await expect.poll(() => screen.getByRole("option").all().length).toBe(1);
+
+    await kind(screen, "会话池").click();
+    await expect.element(screen.getByRole("heading", { name: "启动前需要安装" })).toBeVisible();
+    await kind(screen, "普通会话").click();
+
+    await expect.element(search()).toHaveValue("harbor");
+    expect(screen.getByRole("option").all().length).toBe(1);
+  });
+
+  // session-workspace-creation::US-001/AC-05, session-workspace-creation::US-006/AC-04
+  test("without Node a start that is pending leaves no second Start after the kind is changed to 会话池 and back", async () => {
+    const starts: unknown[] = [];
+    mockIPC(
+      (command, payload) => {
+        if (command === "check_tools") return toolsWithout(["node"]);
+        if (command === "workspace_snapshot") return { sessions: [], projects: [], serverAbsentAtOpen: false };
+        if (command === "known_projects") return [];
+        if (command === "plugin:dialog|open") return "/notes";
+        if (command === "resolve_folder") return { name: "notes", key: "/notes", kind: "plain", joins: false, renamedFrom: null } satisfies Project;
+        if (command === "start_standalone") {
+          starts.push(payload);
+          // The session is still starting.
+          return new Promise(() => undefined);
+        }
+        return null;
+      },
+      { shouldMockEvents: true },
+    );
+    const screen = await showApp();
+    await kind(screen, "普通会话").click();
+    await screen.getByRole("button", { name: "选择…" }).click();
+    await expect.element(nameField(screen)).toHaveValue("session");
+    await screen.getByRole("button", { name: "启动" }).click();
+    await expect.poll(() => starts.length).toBe(1);
+
+    await kind(screen, "会话池").click();
+    await expect.element(screen.getByRole("heading", { name: "启动前需要安装" })).toBeVisible();
+    await kind(screen, "普通会话").click();
+
+    await expect.element(nameField(screen)).toHaveValue("session");
+    await expect.element(screen.getByRole("button", { name: "启动" })).toBeDisabled();
+    expect(starts).toMatchObject([{ path: "/notes", name: "session" }]);
+  });
+
+  // session-workspace-creation::US-006/AC-05, session-workspace::US-006/AC-07, session-workspace::US-003/AC-10
+  test("without Node an offline standalone session has its own reason and counts for the notice, and an offline dispatcher neither", async () => {
+    const ended = (session: Session): Session => ({ ...session, id: `offline\u001f${session.projectKey}\u001f${session.name}`, created: 0, state: null, offline: { code: "restorable" } });
+    backend({ sessions: [ended(atlasDispatcher), ended(atlasSession)], missing: [["node"]] });
+    const screen = await showApp();
+
+    await expect.element(screen.getByRole("status").getByText("有 1 个会话已结束。可恢复主会话、普通会话和有记录的 worker。", { exact: true })).toBeVisible();
+    await expect.element(screen.getByRole("region", { name: "离线会话" }).getByText("找不到 Node，暂时无法恢复。")).toBeVisible();
+
+    await row(screen, /^atlas \/ session · .* · 已离线$/).click();
+
+    await expect.element(screen.getByRole("region", { name: "离线会话" }).getByText("进程已结束，可恢复上次对话。")).toBeVisible();
   });
 });
 
@@ -1594,7 +2000,7 @@ describe("the task-board drawer", () => {
     return { rust, screen };
   }
 
-  // session-workspace::US-005/AC-01
+  // session-workspace-task-board::US-005/AC-01
   test("every dispatcher's row has the task-board button, also an offline one's; a worker's row and the rail have none", async () => {
     const harborOffline: Session = { ...harborDispatcher, id: "offline\u001f/work/harbor\u001fdispatcher", created: 0, state: null, offline: { code: "restorable" } };
     backend({ sessions: [atlasDispatcher, ...atlasWorkers.slice(0, 2), atlasQa, atlasWorkers[2]!, harborOffline] });
@@ -1616,7 +2022,7 @@ describe("the task-board drawer", () => {
     expect(drawer(screen).query()).toBeNull();
   });
 
-  // session-workspace::US-005/AC-01; the labels each width shows are session-workspace::US-002/AC-02's.
+  // session-workspace-task-board::US-005/AC-01; the labels each width shows are session-workspace::US-002/AC-02's.
   test.each([
     { width: 1200, idleLabel: true, waitingLabel: true },
     { width: 720, idleLabel: false, waitingLabel: true },
@@ -1652,7 +2058,7 @@ describe("the task-board drawer", () => {
     }
   });
 
-  // session-workspace::US-005/AC-01
+  // session-workspace-task-board::US-005/AC-01
   test("the button opens the drawer over the terminal area with that dispatcher's board, is marked as pressed, and leaves the selection and the session under the drawer, which takes no input", async () => {
     const { rust, screen } = await opened();
 
@@ -1681,7 +2087,7 @@ describe("the task-board drawer", () => {
     expect(inert(screen.getByRole("navigation", { name: "主导航" }))).toBe(false);
   });
 
-  // session-workspace::US-005/AC-01
+  // session-workspace-task-board::US-005/AC-01
   test("another dispatcher's button changes the drawer to that dispatcher's board", async () => {
     const { rust, screen } = await opened();
 
@@ -1696,7 +2102,7 @@ describe("the task-board drawer", () => {
     await expect.element(row(screen, /^atlas \/ dispatcher-qa · /)).toHaveAttribute("aria-pressed", "true");
   });
 
-  // session-workspace::US-005/AC-01
+  // session-workspace-task-board::US-005/AC-01
   test.each([
     { way: "the pressed button", close: (screen: Screen) => boardButton(screen, "atlas / dispatcher").click() },
     { way: "the drawer's close button", close: (screen: Screen) => screen.getByRole("button", { name: "关闭任务板" }).click() },
@@ -1717,7 +2123,7 @@ describe("the task-board drawer", () => {
     expect(rust.calls("select_session").map(({ id }) => id).filter((id) => id === "$3")).toHaveLength(1);
   });
 
-  // session-workspace::US-005/AC-01
+  // session-workspace-task-board::US-005/AC-01
   test("the close button stands at the top right of the board's header", async () => {
     const { screen } = await opened();
 
@@ -1733,7 +2139,7 @@ describe("the task-board drawer", () => {
     expect(text.getBoundingClientRect().right).toBeLessThanOrEqual(close.left);
   });
 
-  // session-workspace::US-005/AC-01
+  // session-workspace-task-board::US-005/AC-01
   test("choosing a row closes the drawer and shows that row's session", async () => {
     const { rust, screen } = await opened();
 
@@ -1746,11 +2152,11 @@ describe("the task-board drawer", () => {
     await expect.poll(() => rust.calls("select_session").at(-1)?.id).toBe("$6");
   });
 
-  // session-workspace::US-005/AC-01
+  // session-workspace-task-board::US-005/AC-01
   test.each([
     { button: "会话工作区", shown: "the session" },
     { button: "设置", shown: "settings" },
-    { button: "新建主会话", shown: "the creation card" },
+    { button: "新建会话池", shown: "the creation card" },
   ] as const)("$button closes the drawer and then shows $shown", async ({ button, shown }) => {
     const { screen } = await opened();
 
@@ -1761,17 +2167,39 @@ describe("the task-board drawer", () => {
     if (shown === "the session") {
       await expect.element(screen.getByRole("heading", { name: "dispatcher-qa", exact: true })).toBeVisible();
     } else {
-      await expect.element(screen.getByRole("region", { name: shown === "settings" ? "工作者设置" : "新建主会话" })).toBeVisible();
+      await expect.element(screen.getByRole("region", { name: shown === "settings" ? "工作者设置" : "新建会话池" })).toBeVisible();
       expect(screen.getByLabelText("当前会话位置").query()).toBeNull();
     }
     expect(inert(screen.getByRole("main").getByRole(shown === "the session" ? "heading" : "region").first())).toBe(false);
   });
 
-  // session-workspace::US-005/AC-01, session-workspace::US-001/AC-05
+  // session-workspace-task-board::US-005/AC-01, session-workspace-creation::US-006/AC-02
+  test("a project's create menu closes on Escape and leaves the drawer, and choosing one of its items closes the drawer for the creation card", async () => {
+    const { screen } = await opened({ sessions: workspaceWithWorkers, project: { name: "harbor", key: "/work/harbor", kind: "git", joins: true, renamedFrom: null } });
+    const create = screen.getByRole("button", { name: "在 harbor 新建会话", exact: true });
+    await create.click();
+    await expect.element(screen.getByRole("menu")).toBeVisible();
+
+    await userEvent.keyboard("{Escape}");
+
+    await expect.poll(() => screen.getByRole("menu").query()).toBeNull();
+    await expect.element(drawerOf(screen, "atlas / dispatcher")).toBeVisible();
+
+    await create.click();
+    await screen.getByRole("menuitem", { name: "普通会话" }).click();
+
+    await expect.poll(() => drawer(screen).query()).toBeNull();
+    await expect.element(boardButton(screen, "atlas / dispatcher")).toHaveAttribute("aria-pressed", "false");
+    const card = screen.getByRole("region", { name: "新建普通会话" });
+    await expect.element(card).toBeVisible();
+    expect(inert(card)).toBe(false);
+  });
+
+  // session-workspace-task-board::US-005/AC-01, session-workspace-creation::US-001/AC-05
   test("opened over the creation card, it keeps the card's folder and name, which are shown again when it closes", async () => {
     const rust = backend({ sessions: workspaceWithWorkers, chosen: "/wt/atlas/release", project: { name: "atlas", key: "/work/atlas", kind: "git", joins: true, renamedFrom: null } });
     const screen = await showApp();
-    await screen.getByRole("button", { name: "新建主会话" }).click();
+    await screen.getByRole("button", { name: "新建会话池" }).click();
     await screen.getByRole("button", { name: "选择…" }).click();
     await screen.getByRole("textbox", { name: "名称" }).fill("unfinished");
 
@@ -1796,7 +2224,7 @@ describe("the task-board drawer", () => {
     expect(rust.calls("start_dispatcher")).toEqual([]);
   });
 
-  // session-workspace::US-005/AC-01, worker-settings::US-004/AC-01
+  // session-workspace-task-board::US-005/AC-01, worker-settings::US-004/AC-01
   test("opened over the settings card, it keeps a change not saved, which is shown again when it closes", async () => {
     const rust = backend({ sessions: workspaceWithWorkers, settingsFile: { state: "usable", values: { model: "sonnet", effort: "xhigh", permissionMode: "plan" } } });
     const screen = await showApp();
@@ -1857,7 +2285,7 @@ describe("the worker settings", () => {
   test("opens from the rail's settings, marked as the current destination, with no row selected, the creation card hidden and the model drop-down focused", async () => {
     backend({ sessions: workspace, chosen: "/wt/atlas/release", project: { name: "atlas", key: "/work/atlas", kind: "git", joins: true, renamedFrom: null } });
     const screen = await showApp();
-    await screen.getByRole("button", { name: "新建主会话" }).click();
+    await screen.getByRole("button", { name: "新建会话池" }).click();
     await screen.getByRole("button", { name: "选择…" }).click();
     await expect.element(screen.getByText("/wt/atlas/release", { exact: true })).toBeVisible();
 
@@ -1875,16 +2303,16 @@ describe("the worker settings", () => {
       .toBeVisible();
     await expect.element(railButton(screen, "设置")).toHaveAttribute("aria-current", "page");
     await expect.element(railButton(screen, "会话工作区")).not.toHaveAttribute("aria-current");
-    expect(screen.getByRole("region", { name: "新建主会话" }).query()).toBeNull();
+    expect(screen.getByRole("region", { name: "新建会话池" }).query()).toBeNull();
     expect(screen.getByLabelText("当前会话位置").query()).toBeNull();
-    await expect.element(screen.getByRole("button", { name: "新建主会话" })).toHaveAttribute("aria-expanded", "false");
+    await expect.element(screen.getByRole("button", { name: "新建会话池" })).toHaveAttribute("aria-expanded", "false");
     const rows = screen.getByRole("button", { name: /^(atlas|harbor) \/ dispatcher/ }).all();
     expect(rows).toHaveLength(3);
     for (const row of rows) {
       await expect.element(row).toHaveAttribute("aria-pressed", "false");
     }
 
-    await screen.getByRole("button", { name: "新建主会话" }).click();
+    await screen.getByRole("button", { name: "新建会话池" }).click();
     await expect.element(screen.getByText("/wt/atlas/release", { exact: true })).toBeVisible();
   });
 
@@ -1893,7 +2321,7 @@ describe("the worker settings", () => {
     { way: "Cancel", sessions: workspace, leave: (screen: Screen) => screen.getByRole("button", { name: "取消" }).click(), shown: "harbor" },
     { way: "the rail's workspace button", sessions: workspace, leave: (screen: Screen) => railButton(screen, "会话工作区").click(), shown: "harbor" },
     { way: "a row", sessions: workspace, leave: (screen: Screen) => screen.getByRole("button", { name: /^atlas \/ dispatcher-qa · / }).click(), shown: "dispatcher-qa" },
-    { way: "the new-dispatcher button", sessions: workspace, leave: (screen: Screen) => screen.getByRole("button", { name: "新建主会话" }).click(), shown: "creation card" },
+    { way: "the new-dispatcher button", sessions: workspace, leave: (screen: Screen) => screen.getByRole("button", { name: "新建会话池" }).click(), shown: "creation card" },
     { way: "Cancel in an empty workspace", sessions: [], leave: (screen: Screen) => screen.getByRole("button", { name: "取消" }).click(), shown: "creation card" },
   ])("is left by $way for the $shown, dropping the changes not saved", async ({ sessions, leave, shown }) => {
     const rust = backend({ sessions, settingsFile: sonnetPlan });
@@ -1907,7 +2335,7 @@ describe("the worker settings", () => {
     expect(card(screen).query()).toBeNull();
     await expect.element(railButton(screen, "会话工作区")).toHaveAttribute("aria-current", "page");
     if (shown === "creation card") {
-      await expect.element(screen.getByRole("region", { name: "新建主会话" })).toBeVisible();
+      await expect.element(screen.getByRole("region", { name: "新建会话池" })).toBeVisible();
     } else {
       await expect.element(screen.getByRole("heading", { name: shown === "harbor" ? "dispatcher" : shown, exact: true })).toBeVisible();
       if (shown === "harbor") await expect.element(screen.getByLabelText("当前会话位置")).toHaveTextContent("harbor /");
@@ -2112,7 +2540,7 @@ describe("the worker settings", () => {
     await expect.poll(() => card(screen).query()).toBeNull();
     expect(rust.calls("save_worker_settings")).toEqual([{ values: { model: "sonnet", effort: "max", permissionMode: "acceptEdits" } }]);
     await expect.element(railButton(screen, "会话工作区")).toHaveAttribute("aria-current", "page");
-    await expect.element(screen.getByRole("region", { name: "新建主会话" })).toBeVisible();
+    await expect.element(screen.getByRole("region", { name: "新建会话池" })).toBeVisible();
   });
 
   // worker-settings::US-004/AC-01, AC-06

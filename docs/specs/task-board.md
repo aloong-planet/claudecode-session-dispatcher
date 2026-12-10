@@ -129,7 +129,7 @@ Applies to: every task board. Only the plugin's servers write it, through Node's
 
 ### Status changes
 
-Each trigger is the condition in the cited rule. For the board’s columns, see [session-workspace::US-005/AC-03](session-workspace.md).
+Each trigger is the condition in the cited rule. For the board’s columns, see [session-workspace-task-board::US-005/AC-03](session-workspace-task-board.md).
 
 | From | Trigger | To |
 |---|---|---|
@@ -188,7 +188,7 @@ A task is `dispatched` if and only if it has a dispatch in force. It is `gated` 
 
 ### Board messages
 
-- The desktop app gives the sessions of the dispatchers it starts, and the plugin's server gives the worker sessions it opens for them, the path of the app's board socket in the environment variable `CLAUDE_SESSION_POOL_BOARD_SOCKET`. Its address is defined in [session-workspace](session-workspace.md), "The board socket".
+- The desktop app gives the sessions of the dispatchers it starts, and the plugin's server gives the worker sessions it opens for them, the path of the app's board socket in the environment variable `CLAUDE_SESSION_POOL_BOARD_SOCKET`. Its address is defined in [session-workspace-task-board](session-workspace-task-board.md), "The board socket".
 - A message is one line of JSON followed by a line feed: an object with `version` (the number `1`) and `board`, the `<key>` of the board file under `group-boards/`. The server closes the connection after the line. A line not in this form is ignored by the app.
 
 ### Text of a report
@@ -203,4 +203,4 @@ A task is `dispatched` if and only if it has a dispatch in force. It is `gated` 
 - **Dispatching by the server**: the server never chooses a slot or dispatches on its own (ADR-0010).
 - **Retries with a limit, answering a worker session's permission prompts, other agents, worktrees made by the server, other machines, messages to groups of slots** (ADR-0010).
 - **Reading a ticket file**: a task names a ticket only in its description; its dependencies are entered by the dispatcher session.
-- **Editing the board in the desktop app**: [session-workspace::US-005/AC-06](session-workspace.md).
+- **Editing the board in the desktop app**: [session-workspace-task-board::US-005/AC-06](session-workspace-task-board.md).

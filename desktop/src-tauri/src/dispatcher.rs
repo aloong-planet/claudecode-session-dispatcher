@@ -1,4 +1,5 @@
-//! Dispatchers the app starts: each one an interactive Claude Code session in a tmux session of the app's server.
+//! Dispatchers and standalone sessions the app starts: each one an interactive Claude Code session in a tmux session
+//! of the app's server.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -16,7 +17,10 @@ use crate::workspace_file::{Saved, WorkspaceFile};
 /// tmux user options holding what the app knows about a session.
 const PROJECT: &str = "@sw-project";
 const PROJECT_KEY: &str = "@sw-project-key";
+/// A dispatcher's name.
 const DISPATCHER: &str = "@sw-dispatcher";
+/// A standalone session's name, which it has in place of a dispatcher's.
+const STANDALONE: &str = "@sw-session";
 const FOLDER: &str = "@sw-folder";
 
 /// The variables in which a dispatcher session finds, beside the mark, its session name and the app's tmux server, so
@@ -29,9 +33,32 @@ const TMUX_SOCKET: &str = "CLAUDE_SESSION_POOL_TMUX_SOCKET";
 /// What the login shell runs: it marks the session as a dispatcher session with its own process id, which Claude Code
 /// keeps once the shell has replaced itself with it, as the plugin's start-up command marks one.
 const MARK_AND_RUN: &str = "export CLAUDE_SESSION_POOL_DISPATCHER_PID=$$; exec \"$0\" \"$@\"";
+/// What the login shell runs for a standalone session, which is not marked.
+const RUN: &str = "exec \"$0\" \"$@\"";
 
+impl Kind {
+    /// What the interface calls a session of this kind.
+    fn word(self) -> &'static str {
+        match self {
+            Kind::Dispatcher => "主会话",
+            Kind::Standalone => "普通会话",
+        }
+    }
+}
+
+/// What a session the app starts is: a dispatcher, which has a pool of its own, or a standalone session, which has
+/// none (session-workspace-creation::US-006/AC-01).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Dispatcher,
+    Standalone,
+}
+
+/// A session the app started that runs in its tmux server: a dispatcher or, with a dispatcher's fields, a standalone
+/// session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dispatcher {
+    pub kind: Kind,
     /// The tmux session's id.
     pub id: String,
     pub project: String,
@@ -94,12 +121,12 @@ impl Workspace {
         }
     }
 
-    /// Where a dispatcher started in `folder` would go in the sidebar: among the projects of the workspace file, once
-    /// the running dispatchers are recorded in it.
+    /// Where a session started in `folder` would go in the sidebar: among the projects of the workspace file, once
+    /// the running sessions are recorded in it.
     pub fn place(&self, folder: &Path) -> Result<Placement, String> {
         let saved = self
             .saved
-            .record(&dispatchers(&self.tmux)?, |_| None, SystemTime::now());
+            .record(&started(&self.tmux)?, |_| None, SystemTime::now());
         Ok(self.place_among(folder, &saved))
     }
 
@@ -113,17 +140,39 @@ impl Workspace {
     }
 
     /// Starts a dispatcher named `name` in `folder`, records it in the workspace file and returns its id. A name another
-    /// dispatcher of the same project has, running or offline, is refused before anything starts
-    /// (session-workspace::US-001/AC-03), and so is a session name that a session of `listed`, the sessions Claude Code
-    /// lists, answers to (session-workspace::REQ-002/AC-05), and a folder that is not there.
+    /// dispatcher or a standalone session of the same project has, running or offline, is refused before anything
+    /// starts (session-workspace-creation::US-001/AC-03, session-workspace-creation::US-006/AC-04), and so is a session name that a
+    /// session of `listed`, the sessions Claude Code lists, answers to (session-workspace::REQ-002/AC-05), and a folder
+    /// that is not there.
     pub fn start_dispatcher(
         &self,
         folder: &Path,
         name: &str,
         listed: &Agents,
     ) -> Result<String, String> {
+        self.start(Kind::Dispatcher, folder, name, listed)
+    }
+
+    /// Starts a standalone session named `name` in `folder`, as a dispatcher is started and refused
+    /// (session-workspace-creation::US-006/AC-01, session-workspace-creation::US-006/AC-04).
+    pub fn start_standalone(
+        &self,
+        folder: &Path,
+        name: &str,
+        listed: &Agents,
+    ) -> Result<String, String> {
+        self.start(Kind::Standalone, folder, name, listed)
+    }
+
+    fn start(
+        &self,
+        kind: Kind,
+        folder: &Path,
+        name: &str,
+        listed: &Agents,
+    ) -> Result<String, String> {
         // A folder chosen from the list of known projects may have been taken away since the list was read
-        // (docs/specs/session-workspace.md, the failure-mode row "The folder of a chosen known project is gone").
+        // (docs/specs/session-workspace-creation.md, the failure-mode row "The folder of a chosen known project is gone").
         if !folder.is_dir() {
             return Err(format!("文件夹 {} 已不存在。", folder.display()));
         }
@@ -131,10 +180,14 @@ impl Workspace {
             |dispatcher: &Dispatcher| Some(listed.by_pid(dispatcher.pid?)?.session_id);
         let saved = self
             .saved
-            .record(&dispatchers(&self.tmux)?, conversation, SystemTime::now());
+            .record(&started(&self.tmux)?, conversation, SystemTime::now());
         let project = self.place_among(folder, &saved).project;
-        if saved.dispatcher(&project.key, name).is_some() {
-            return Err(format!("{} 已有名为 {name} 的主会话。", project.name));
+        if let Some(holder) = saved.holder(&project.key, name) {
+            return Err(format!(
+                "{} 已有名为 {name} 的{}。",
+                project.name,
+                holder.word()
+            ));
         }
         let session_name = format!("{}.{name}", project.name);
         if let Some((pid, cwd)) = listed.live_named(&session_name) {
@@ -142,7 +195,7 @@ impl Workspace {
                 "已有会话使用名称 {session_name}（进程 {pid}，在 {cwd}）。"
             ));
         }
-        self.launch(folder, &project.name, &project.key, name, None)
+        self.launch(kind, folder, &project.name, &project.key, name, None)
     }
 
     /// Starts the offline dispatcher `name` of the project `project`, whose key is `key`, in its folder `folder`,
@@ -158,20 +211,62 @@ impl Workspace {
         conversation: &str,
         listed: &Agents,
     ) -> Result<String, Failure> {
+        self.restore(
+            Kind::Dispatcher,
+            (project, key),
+            name,
+            folder,
+            conversation,
+            listed,
+        )
+    }
+
+    /// Starts the offline standalone session `name`, as an offline dispatcher is restored
+    /// (session-workspace::US-006/AC-07).
+    pub fn restore_standalone(
+        &self,
+        (project, key): (&str, &Path),
+        name: &str,
+        folder: &Path,
+        conversation: &str,
+        listed: &Agents,
+    ) -> Result<String, Failure> {
+        self.restore(
+            Kind::Standalone,
+            (project, key),
+            name,
+            folder,
+            conversation,
+            listed,
+        )
+    }
+
+    fn restore(
+        &self,
+        kind: Kind,
+        (project, key): (&str, &Path),
+        name: &str,
+        folder: &Path,
+        conversation: &str,
+        listed: &Agents,
+    ) -> Result<String, Failure> {
         let session_name = format!("{project}.{name}");
         if listed.live_named(&session_name).is_some() {
             return Err(Failure::Refused {
                 reason: Reason::NameTaken { session_name },
             });
         }
-        self.launch(folder, project, key, name, Some(conversation))
+        self.launch(kind, folder, project, key, name, Some(conversation))
             .map_err(|text| Failure::Error { text })
     }
 
-    /// Starts the dispatcher `name` of the project `project` in `folder` in a new tmux session, resuming `resume` where
-    /// it is given, records it in the workspace file and returns its id.
+    /// Starts the session `name` of the project `project` in `folder` in a new tmux session, resuming `resume` where
+    /// it is given, records it in the workspace file and returns its id. A dispatcher is marked as a dispatcher session
+    /// and given the app's plugin, its options and the board socket; a standalone session none of them
+    /// (session-workspace-creation::US-006/AC-01).
     fn launch(
         &self,
+        kind: Kind,
         folder: &Path,
         project: &str,
         key: &Path,
@@ -187,7 +282,11 @@ impl Workspace {
             "-l".into(),
             "-i".into(),
             "-c".into(),
-            MARK_AND_RUN.into(),
+            match kind {
+                Kind::Dispatcher => MARK_AND_RUN,
+                Kind::Standalone => RUN,
+            }
+            .into(),
             self.claude.clone().into(),
             "-n".into(),
             session_name.clone().into(),
@@ -195,28 +294,36 @@ impl Workspace {
         if let Some(conversation) = resume {
             command.extend(["--resume".into(), conversation.into()]);
         }
-        // No model and no permission mode, so that the owner's own defaults apply (session-workspace::US-001/AC-04).
-        command.extend(self.plugin.arguments());
+        // No model and no permission mode, so that the owner's own defaults apply (session-workspace-creation::US-001/AC-04).
         let key = key.to_string_lossy();
         let folder_text = folder.to_string_lossy();
+        let mut environment: Vec<(&str, &OsStr)> = Vec::new();
+        let name_option = match kind {
+            Kind::Dispatcher => {
+                command.extend(self.plugin.arguments());
+                environment.extend([
+                    (SESSION_NAME, OsStr::new(&session_name)),
+                    (TMUX_PROGRAM, self.tmux.bin().as_os_str()),
+                    (TMUX_SOCKET, OsStr::new(self.tmux.socket())),
+                    (crate::board_socket::VARIABLE, self.board_socket.as_os_str()),
+                ]);
+                DISPATCHER
+            }
+            Kind::Standalone => STANDALONE,
+        };
         let id = self.tmux.new_session(
             folder,
-            &[
-                (SESSION_NAME, OsStr::new(&session_name)),
-                (TMUX_PROGRAM, self.tmux.bin().as_os_str()),
-                (TMUX_SOCKET, OsStr::new(self.tmux.socket())),
-                (crate::board_socket::VARIABLE, self.board_socket.as_os_str()),
-            ],
+            &environment,
             &[
                 (PROJECT, project),
                 (PROJECT_KEY, &key),
-                (DISPATCHER, name),
+                (name_option, name),
                 (FOLDER, &folder_text),
             ],
             &command,
         )?;
-        // The dispatcher is recorded at once, so that it is in the sidebar even if it ends before the next refresh.
-        if let Ok(running) = dispatchers(&self.tmux) {
+        // The session is recorded at once, so that it is in the sidebar even if it ends before the next refresh.
+        if let Ok(running) = started(&self.tmux) {
             self.saved.record(&running, |_| None, SystemTime::now());
         }
         Ok(id)
@@ -256,13 +363,14 @@ pub fn worker_panes(tmux: &Tmux) -> Result<Vec<WorkerPane>, String> {
         .collect())
 }
 
-/// Every dispatcher the app's server `tmux` is running; listing them needs no other tool.
-pub fn dispatchers(tmux: &Tmux) -> Result<Vec<Dispatcher>, String> {
+/// Every dispatcher and standalone session the app's server `tmux` is running; listing them needs no other tool.
+pub fn started(tmux: &Tmux) -> Result<Vec<Dispatcher>, String> {
     let fields = [
         "#{session_id}",
         "#{@sw-project}",
         "#{@sw-project-key}",
         "#{@sw-dispatcher}",
+        "#{@sw-session}",
         "#{@sw-folder}",
         "#{pane_pid}",
         "#{session_created}",
@@ -271,8 +379,23 @@ pub fn dispatchers(tmux: &Tmux) -> Result<Vec<Dispatcher>, String> {
     Ok(rows
         .into_iter()
         .filter_map(|row| match row.as_slice() {
-            [id, project, key, name, folder, pid, created] if !name.is_empty() => {
+            [
+                id,
+                project,
+                key,
+                dispatcher,
+                standalone,
+                folder,
+                pid,
+                created,
+            ] if !dispatcher.is_empty() || !standalone.is_empty() => {
+                let (kind, name) = if dispatcher.is_empty() {
+                    (Kind::Standalone, standalone)
+                } else {
+                    (Kind::Dispatcher, dispatcher)
+                };
                 Some(Dispatcher {
+                    kind,
                     id: id.clone(),
                     project: project.clone(),
                     project_key: PathBuf::from(key),

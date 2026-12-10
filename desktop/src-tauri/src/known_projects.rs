@@ -1,5 +1,5 @@
 //! The projects that Claude Code's and Codex's own configuration list, for the creation card to offer beside the folder
-//! picker (session-workspace::US-001/AC-09 to AC-12, docs/specs/session-workspace.md "Known projects").
+//! picker (session-workspace-creation::US-001/AC-09 to AC-12, docs/specs/session-workspace-creation.md "Known projects").
 //!
 //! Only the paths and the last input times are taken from those files: Claude Code's holds the owner's account and
 //! credentials besides its projects, and nothing of any of them is kept or logged.
@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::project::folder_name;
 
-/// Folders in which nothing the owner keeps lives: a project there is not offered (session-workspace::US-001/AC-10).
+/// Folders in which nothing the owner keeps lives: a project there is not offered (session-workspace-creation::US-001/AC-10).
 const TEMPORARY: [&str; 3] = ["/private/tmp", "/tmp", "/var/folders"];
 
 /// The tool whose configuration lists a project.
@@ -62,8 +62,8 @@ impl Locations {
     }
 }
 
-/// The known projects in the order of session-workspace::US-001/AC-11. A file that is missing, cannot be read or is not
-/// in the form expected adds nothing (session-workspace::US-001/AC-10); the rest is listed all the same.
+/// The known projects in the order of session-workspace-creation::US-001/AC-11. A file that is missing, cannot be read or is not
+/// in the form expected adds nothing (session-workspace-creation::US-001/AC-10); the rest is listed all the same.
 pub fn list(locations: &Locations) -> Vec<KnownProject> {
     let temporary = temporary_folders(&locations.temporary);
     let listed = [
@@ -181,7 +181,7 @@ struct Input {
 }
 
 /// For each of `rows`' folders, the greatest time of the history's lines whose folder is the same one, with links
-/// resolved on both sides (session-workspace::US-001/AC-11). A line that is not understood is skipped, and a history that
+/// resolved on both sides (session-workspace-creation::US-001/AC-11). A line that is not understood is skipped, and a history that
 /// cannot be read gives no times.
 fn last_inputs(history: &Path, rows: &BTreeMap<PathBuf, KnownProject>) -> HashMap<PathBuf, u64> {
     let Ok(bytes) = fs::read(history) else {

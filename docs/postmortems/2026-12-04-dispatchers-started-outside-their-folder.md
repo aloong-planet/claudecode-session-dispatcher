@@ -1,6 +1,6 @@
 # Dispatchers started outside their folder
 
-Spec: [session-workspace](../specs/session-workspace.md), session-workspace::US-001/AC-01 and session-workspace::REQ-001/AC-01.
+Spec: [session-workspace-creation](../specs/session-workspace-creation.md), session-workspace-creation::US-001/AC-01, and [session-workspace](../specs/session-workspace.md), session-workspace::REQ-001/AC-01.
 
 ## What happened
 

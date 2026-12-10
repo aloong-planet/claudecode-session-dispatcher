@@ -7,7 +7,7 @@ A Claude Code plugin whose MCP server lets one Claude Code session open, reset, 
 - Sessions and pools: Dispatcher session, Attached session, Worker session, Slot, Pool, Roster, Typed command, Clear order, Wake request, Hook record, Activity record, Mod, Look, Look record
 - Tasks: Task name, Task, Task board, Dispatch, Task report, Decision gate
 - Settings: Worker settings, Model gateway
-- Desktop app: Workspace, Sidebar, Project, Known project
+- Desktop app: Workspace, Sidebar, Project, Known project, Standalone session
 
 ## Language
 
@@ -100,11 +100,11 @@ The file in which the plugin's mod in a dispatcher session states, for each slot
 _Avoid_: pool state (a slot's state is what `status` finds now), snapshot
 
 **Workspace**:
-The projects, with the dispatcher sessions and slots under them, that the desktop app hosts in its tmux server or has saved in order to restore them, and the window that shows them. It is not a pool: the Terminal-window sessions of the plugin's server are never part of it.
+The projects, with the dispatcher sessions, slots and standalone sessions under them, that the desktop app hosts in its tmux server or has saved in order to restore them, and the window that shows them. It is not a pool: the Terminal-window sessions of the plugin's server are never part of it.
 _Avoid_: pool (the plugin's sessions of one directory), session list
 
 **Sidebar**:
-The column of the desktop window that lists the workspace's projects with their dispatcher sessions and slots, between the rail and the terminal area. It is not the rail, the leftmost column of the window, whose buttons choose the destination.
+The column of the desktop window that lists the workspace's projects with their dispatcher sessions, slots and standalone sessions, between the rail and the terminal area. It is not the rail, the leftmost column of the window, whose buttons choose the destination.
 _Avoid_: roster (the persisted list of a pool's slots), session list (too close to Claude Code's session listing)
 
 **Project**:
@@ -114,3 +114,7 @@ _Avoid_: repository, repo (a plain folder is a project too), folder
 **Known project**:
 A local folder that Claude Code's or Codex's own configuration lists as a project. It is not a project of the workspace: a dispatcher started in it joins one, as in any other folder.
 _Avoid_: recent folder (the list is not ordered by recency alone), configured project
+
+**Standalone session**:
+An interactive Claude Code session that the desktop app started in a project without a pool. It is neither a dispatcher session nor a worker session, and no slot holds it.
+_Avoid_: ordinary session, plain session, normal session

@@ -41,8 +41,12 @@
 /* The band reaches the sidebar's edges, so its focus ring is drawn inside it */
 .swdesk-app .swdesk-project summary:focus-visible{outline-offset:-2px}
 .swdesk-project summary::-webkit-details-marker{display:none}
-.swdesk-projectname{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.swdesk-project summary::after{content:"";flex:none;width:5px;height:5px;margin:0 3px 0 auto;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform .15s}
+.swdesk-projectname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* The band's create button stands after the name, before the collapse mark */
+.swdesk-projectadd{flex:none;width:20px;height:20px;margin:-1px 0;display:grid;place-items:center;padding:0;border:0;border-radius:var(--radius-sm);background:transparent;color:inherit;cursor:pointer}
+.swdesk-projectadd:hover{background:var(--card);color:var(--purple)}
+.swdesk-projectadd[aria-expanded=true]{background:var(--card);color:var(--purple);box-shadow:inset 0 0 0 1px var(--line)}
+.swdesk-project summary::after{content:"";flex:none;width:5px;height:5px;margin:0 3px 0 0;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform .15s}
 .swdesk-project[open] summary::after{transform:rotate(45deg) translate(-1px,-1px)}
 .swdesk-project summary:hover{background:var(--band-hover)}
 .swdesk-branch{margin:4px 8px 0}
@@ -52,7 +56,7 @@
 .swdesk-children{margin-top:1px;padding-left:22px}
 .swdesk-row{width:100%;min-width:0;display:flex;align-items:center;gap:8px;padding:7px 8px;border:0;border-radius:7px;background:transparent;color:var(--ink);text-align:left;cursor:pointer}
 .swdesk-row>:first-child{flex:none;width:8px}
-/* A dispatcher's row has an icon where a worker's has its dot, coloured by the state */
+/* A dispatcher's row and a standalone session's have an icon where a worker's has its dot, coloured by the state */
 .swdesk-row>.swdesk-rowicon{display:grid;place-items:center;width:14px;height:14px;color:var(--muted)}
 .swdesk-rowicon[data-s=busy]{color:var(--green)}
 .swdesk-rowicon[data-s=waiting]{color:var(--amber)}

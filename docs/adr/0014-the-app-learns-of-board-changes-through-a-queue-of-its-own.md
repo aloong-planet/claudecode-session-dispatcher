@@ -23,7 +23,7 @@ We adopt option 1. A message carries no task data: the board is the only source 
 - Positive: a listening app can learn of a commit without polling or watching files.
 - Positive: a lost message loses no data, since the app reads the board itself.
 - Negative: a message lost while the app shows the board, as one sent while the app's socket is not yet listening, leaves the board on screen stale until the next message for it or until the owner shows it again.
-- Negative: the servers learn the socket's path from an environment variable that the app sets for the sessions it starts; a session started otherwise sends nothing, which suits a board the app does not show.
+- Negative: the servers learn the socket's path from an environment variable that the app sets for the dispatchers it starts and the plugin's server for their workers; any other session sends nothing, which suits a board the app does not show.
 - Negative: any process of the owner's user can connect and send a line; a line only makes the app read a board, so the worst it does is cause extra reads.
 - Neutral: the sessions of dispatchers started by the start-up command neither have nor use the socket.
 

@@ -1,6 +1,6 @@
-//! The workspace file, `~/.claude-session-pool/workspace.json`, in which the app keeps the projects and dispatchers it
-//! started or found, so that it can list and restore them once its tmux server has gone (docs/specs/session-workspace.md,
-//! "The workspace file").
+//! The workspace file, `~/.claude-session-pool/workspace.json`, in which the app keeps the projects, dispatchers and
+//! standalone sessions it started or found, so that it can list and restore them once its tmux server has gone
+//! (docs/specs/session-workspace.md, "The workspace file").
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -9,15 +9,18 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::dispatcher::Dispatcher;
+use crate::dispatcher::{Dispatcher, Kind};
 
 const VERSION: u32 = 1;
 
-/// What the workspace file holds: projects and dispatchers in the order the app first started or found them.
+/// What the workspace file holds: projects, dispatchers and standalone sessions, each in the order the app first
+/// started or found them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Saved {
     pub projects: Vec<SavedProject>,
     pub dispatchers: Vec<SavedDispatcher>,
+    /// The standalone sessions, each with a dispatcher's fields.
+    pub sessions: Vec<SavedDispatcher>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,11 +50,18 @@ impl Saved {
         self.projects.iter().find(|project| project.key == key)
     }
 
-    /// The dispatcher named `name` in the project with the key `key`.
-    pub fn dispatcher(&self, key: &Path, name: &str) -> Option<&SavedDispatcher> {
-        self.dispatchers
-            .iter()
-            .find(|dispatcher| dispatcher.project == key && dispatcher.name == name)
+    /// The kind of the session that has the name `name` in the project with the key `key`, whose dispatchers and
+    /// standalone sessions share its names (session-workspace-creation::US-006/AC-04).
+    pub fn holder(&self, key: &Path, name: &str) -> Option<Kind> {
+        let has = |held: &[SavedDispatcher]| {
+            held.iter()
+                .any(|session| session.project == key && session.name == name)
+        };
+        if has(&self.dispatchers) {
+            Some(Kind::Dispatcher)
+        } else {
+            has(&self.sessions).then_some(Kind::Standalone)
+        }
     }
 }
 
@@ -60,6 +70,9 @@ struct Form {
     version: u32,
     projects: Vec<SavedProject>,
     dispatchers: Vec<SavedDispatcher>,
+    /// Absent from a file written before the app had standalone sessions, which holds none.
+    #[serde(default)]
+    sessions: Vec<SavedDispatcher>,
 }
 
 pub struct WorkspaceFile {
@@ -77,8 +90,8 @@ impl WorkspaceFile {
         }
     }
 
-    /// What the file holds once the dispatchers of `running` are recorded in it: each one it does not hold yet, with its
-    /// project when it does not hold that either, in the order they started, and for each one the conversation
+    /// What the file holds once the dispatchers and standalone sessions of `running` are recorded in it: each one it does
+    /// not hold yet, with its project when it does not hold that either, in the order they started, and for each one the conversation
     /// `listed_conversation` gives, the one Claude Code lists for its process now, if it gives one. The file is
     /// written only when that changes it. A file that cannot be read or used is renamed
     /// `workspace.json.unreadable-<now>` and a new one started; one that cannot be renamed is left as it is and not
@@ -121,7 +134,11 @@ impl WorkspaceFile {
                 });
             }
             let listed = listed_conversation(dispatcher);
-            match saved.dispatchers.iter_mut().find(|saved| {
+            let of_its_kind = match dispatcher.kind {
+                Kind::Dispatcher => &mut saved.dispatchers,
+                Kind::Standalone => &mut saved.sessions,
+            };
+            match of_its_kind.iter_mut().find(|saved| {
                 saved.project == dispatcher.project_key && saved.name == dispatcher.name
             }) {
                 Some(held) => {
@@ -129,7 +146,7 @@ impl WorkspaceFile {
                         held.session_id = listed;
                     }
                 }
-                None => saved.dispatchers.push(SavedDispatcher {
+                None => of_its_kind.push(SavedDispatcher {
                     project: dispatcher.project_key.clone(),
                     name: dispatcher.name.clone(),
                     folder: dispatcher.folder.clone(),
@@ -156,6 +173,7 @@ impl WorkspaceFile {
             version: VERSION,
             projects: saved.projects.clone(),
             dispatchers: saved.dispatchers.clone(),
+            sessions: saved.sessions.clone(),
         };
         let text = serde_json::to_string_pretty(&form).map_err(std::io::Error::other)? + "\n";
         // Written beside it and renamed over it, so that a reader never finds half a file.
@@ -167,7 +185,8 @@ impl WorkspaceFile {
     }
 }
 
-/// The file's content, when it is in the file's form: version 1, and every dispatcher's project among its projects.
+/// The file's content, when it is in the file's form: version 1, and the project of every dispatcher and standalone
+/// session among its projects.
 fn parse(text: &str) -> Option<Saved> {
     let form: Form = serde_json::from_str(text).ok()?;
     if form.version != VERSION {
@@ -176,10 +195,12 @@ fn parse(text: &str) -> Option<Saved> {
     let saved = Saved {
         projects: form.projects,
         dispatchers: form.dispatchers,
+        sessions: form.sessions,
     };
     saved
         .dispatchers
         .iter()
+        .chain(&saved.sessions)
         .all(|dispatcher| saved.project(&dispatcher.project).is_some())
         .then_some(saved)
 }
