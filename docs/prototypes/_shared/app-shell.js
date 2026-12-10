@@ -1,4 +1,4 @@
-// The app window's shell as the app draws it: the navigation rail, the roster and the area beside them, for every
+// The app window's shell as the app draws it: the navigation rail, the sidebar and the area beside them, for every
 // prototype page that embeds the window. Needs tokens.css, ui-kit.css and app-shell.css; the page then draws inside the
 // area (#detail) and adds no rules for the shell's classes.
 //
@@ -6,11 +6,11 @@
 //   <script src="../_shared/app-shell.js"></script>
 //   <script>AppShell.mount(document.querySelector('.swdesk-app'), { links: { settings: { goto, href } } })</script>
 //
-// mount() builds the rail (#rail-workspace, #rail-settings), the roster header (#create, #summary), the
-// roster's list (#projects) and the area (#detail). A rail entry or the new-dispatcher button given a link in `links`
+// mount() builds the rail (#rail-workspace, #rail-settings), the sidebar header (#create, #summary), the
+// sidebar's list (#projects) and the area (#detail). A rail entry or the new-dispatcher button given a link in `links`
 // carries data-goto and data-goto-href, so the page must also carry the cross-prototype navigation helper; one without
 // a link is left to the page's own click handler. The page marks the current destination with setCurrent() and fills
-// the roster with renderSummary() and renderRoster(). After a change of the shell, run
+// the sidebar with renderSummary() and renderSidebar(). After a change of the shell, run
 // `node docs/prototypes/_shared/check-app-shell.mjs`.
 window.AppShell = (() => {
   const svg = (box, size, width, body) => `<svg viewBox="${box}" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`
@@ -39,7 +39,7 @@ window.AppShell = (() => {
   // The shell's interface text
   const text = {
     rail: '主导航', workspace: '会话工作区', board: '任务板', projects: '项目', projectsTip: '项目（占位）', search: '搜索', searchTip: '搜索（占位）', settings: '设置',
-    roster: '会话', title: '会话工作区', create: '新建主会话', fold: '折叠所有项目', unfold: '展开所有项目', online: ' 在线', waiting: ' 等待处理',
+    sidebar: '会话', title: '会话工作区', create: '新建主会话', fold: '折叠所有项目', unfold: '展开所有项目', online: ' 在线', waiting: ' 等待处理',
     noTmux: '找不到 tmux', noTmuxHint: '无法列出会话。', noProjects: '还没有项目', noProjectsHint: '新建的主会话会按项目列在这里。',
   }
   const stateLabels = { idle: '空闲', busy: '工作中', waiting: '等你处理' }
@@ -66,11 +66,11 @@ window.AppShell = (() => {
     for (const b of scope.querySelectorAll('.swdesk-railbtn')) if (b.dataset.dest === dest) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current')
   }
 
-  // The roster column: its header and its list. `ids: false` leaves the ids out, for a page that draws more than one
-  // roster (a candidates page's cells); the page then takes the summary and the list from what this returns.
-  function roster({ links = {}, ids = true } = {}) {
+  // The sidebar column: its header and its list. `ids: false` leaves the ids out, for a page that draws more than one
+  // sidebar (a candidates page's cells); the page then takes the summary and the list from what this returns.
+  function sidebar({ links = {}, ids = true } = {}) {
     const nav = el('nav', 'swdesk-nav'), top = el('header', 'swdesk-top'), brand = el('div', 'swdesk-brandrow'), add = el('button', 'kit-btn swdesk-add')
-    nav.setAttribute('aria-label', text.roster)
+    nav.setAttribute('aria-label', text.sidebar)
     add.type = 'button'; add.dataset.v = 'ghost'; add.dataset.s = 'icon-sm'; add.setAttribute('aria-label', text.create); add.title = text.create; add.setAttribute('aria-expanded', 'false'); add.innerHTML = icons.plus; link(add, links.create)
     const fold = el('button', 'kit-btn swdesk-foldall'); fold.type = 'button'; fold.dataset.v = 'ghost'; fold.dataset.s = 'icon-sm'; fold.hidden = true
     fold.onclick = () => { const all = [...projects.querySelectorAll('details')], open = !all.some(d => d.open); for (const d of all) d.open = open; syncFold(projects) }
@@ -83,7 +83,7 @@ window.AppShell = (() => {
   }
   function mount(app, { links = {} } = {}) {
     const main = el('main', 'swdesk-content'); main.id = 'detail'
-    app.prepend(rail({ links }), roster({ links }).nav, main)
+    app.prepend(rail({ links }), sidebar({ links }).nav, main)
   }
 
   // The header's button collapses every project while one is open and expands them all while none is; without a
@@ -93,21 +93,21 @@ window.AppShell = (() => {
     b.hidden = !all.length; b.innerHTML = icons[open ? 'fold' : 'unfold']; b.title = text[open ? 'fold' : 'unfold']; b.setAttribute('aria-label', b.title)
   }
 
-  // The roster header's counts; a count left out is not shown
+  // The sidebar header's counts; a count left out is not shown
   function renderSummary(box, { online, waiting } = {}) {
     box.replaceChildren()
     if (online != null) { const s = el('span'); s.dataset.alert = 'false'; s.append(el('b', '', online), text.online); box.append(s) }
     if (waiting != null) { const s = el('span'); s.dataset.alert = String(waiting > 0); s.append(el('b', '', waiting), text.waiting); box.append(s) }
   }
 
-  // The roster's list. `listable` false: tmux is missing and nothing is listed. Otherwise `projects` is
+  // The sidebar's list. `listable` false: tmux is missing and nothing is listed. Otherwise `projects` is
   // [{ name, open, onToggle(open), dispatchers: [[dispatcher row, ...worker rows]] }], a row being
   // { path: [project, dispatcher, worker?], name, task, shown: state or 'offline' or null, label, pressed, onSelect }.
   // A dispatcher's row given `board: { pressed, onOpen, link }` has the task-board button: pressed while the drawer shows
   // that dispatcher's board; `link` makes it a cross-prototype link instead of calling onOpen.
-  function renderRoster(tree, { listable = true, projects }) {
+  function renderSidebar(tree, { listable = true, projects }) {
     tree.replaceChildren(); syncFold(tree)
-    const empty = (title, hint) => { const e = el('div', 'swdesk-emptyroster'); e.append(el('strong', '', title), el('span', '', hint)); tree.append(e) }
+    const empty = (title, hint) => { const e = el('div', 'swdesk-emptysidebar'); e.append(el('strong', '', title), el('span', '', hint)); tree.append(e) }
     if (!listable) return empty(text.noTmux, text.noTmuxHint)
     if (!projects.length) return empty(text.noProjects, text.noProjectsHint)
     for (const p of projects) {
@@ -147,5 +147,5 @@ window.AppShell = (() => {
     return box
   }
 
-  return { mount, rail, roster, setCurrent, renderSummary, renderRoster, stateLabels, offlineLabels, icons, lucide }
+  return { mount, rail, sidebar, setCurrent, renderSummary, renderSidebar, stateLabels, offlineLabels, icons, lucide }
 })()

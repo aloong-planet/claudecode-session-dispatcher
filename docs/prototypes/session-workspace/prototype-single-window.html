@@ -180,7 +180,7 @@ function render(){closePopup();
  $('create').setAttribute('aria-expanded',String(showCard));
  AppShell.renderSummary($('summary'),{online:listable()?listed.filter(s=>!s.offline).length:null,waiting:listable()&&statesKnown()?listed.filter(s=>!s.offline&&s.state==='waiting').length:null});
  const tree=$('projects');
- AppShell.renderRoster(tree,{listable:listable(),projects:listed.length?[...new Set(groups.map(g=>g.project))].map(project=>({name:project,open:!folded.has(project),onToggle:open=>open?folded.delete(project):folded.add(project),
+ AppShell.renderSidebar(tree,{listable:listable(),projects:listed.length?[...new Set(groups.map(g=>g.project))].map(project=>({name:project,open:!folded.has(project),onToggle:open=>open?folded.delete(project):folded.add(project),
   dispatchers:groups.filter(g=>g.project===project).map(group=>sessions.filter(s=>s.group===group).map(s=>({path:s.main?[project,group.title]:[project,group.title,s.name],name:s.name,task:s.task,shown:shownOf(s),label:labelOf(s),pressed:!showCard&&s===active,board:s.main?{pressed:false,link:{goto:'task-board/board',href:'../task-board/prototype-board.html'}}:null,
    onSelect:()=>{selected=sessions.indexOf(s);view='session';settings=null;render();tree.querySelector('.swdesk-rowmain[aria-pressed=true],button.swdesk-row[aria-pressed=true]')?.focus({preventScroll:true})}})))})):[]});
  $('demo-pick').hidden=$('demo-known').hidden=!(showCard&&ready());$('demo-file').hidden=$('demo-write').hidden=view!=='settings';
