@@ -201,7 +201,7 @@ impl Workspace {
     /// Starts the offline dispatcher `name` of the project `project`, whose key is `key`, in its folder `folder`,
     /// resuming its conversation `conversation`, as a dispatcher is started (docs/specs/session-workspace.md, "Judging
     /// and restoring workers"), and returns its id. As at a start, a session name that a session of `listed` answers to
-    /// is refused before anything starts (session-workspace::REQ-002/AC-05): Restore all judged the dispatcher when it
+    /// is refused before anything starts (session-workspace::REQ-002/AC-05): the restore judged the dispatcher when it
     /// began, and the groups before it may have taken minutes since.
     pub fn restore_dispatcher(
         &self,

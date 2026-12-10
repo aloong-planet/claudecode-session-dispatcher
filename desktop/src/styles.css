@@ -50,13 +50,6 @@
   --dim: #928e9c;
   --offline-ring: #aaa5b1;
   --offline-mark: #6a6674;
-  --wash: #ece5f4;
-  --notice-line: #d9cde8;
-  --notice-ink: #4a3962;
-  --notice-x: #7a6a90;
-  --notice-x-hover: #dccfeb;
-  --notice-float: #f6f1fb;
-  --notice-shadow: rgba(0, 0, 0, 0.55);
   --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
 
@@ -117,6 +110,11 @@
    the card colour; while its menu is open it also has a ring inside its box, which hovering does not give it. */
 .swdesk-projectadd { flex: none; width: 20px; height: 20px; margin: -1px 0; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
 .swdesk-projectadd:hover { background: var(--card); color: var(--purple); }
+/* The band's restore button (session-workspace::US-003/AC-10) is a create button's box before it. While its restore
+   waits it has the ring of an open menu; while it runs it cannot be chosen, and keeps its colours under the pointer. */
+.swdesk-projectrestore[data-restore="waiting"] { background: var(--card); color: var(--purple); box-shadow: inset 0 0 0 1px var(--line); }
+.swdesk-projectrestore[data-restore="running"] { cursor: default; color: var(--purple); }
+.swdesk-projectrestore[data-restore="running"]:hover { background: transparent; }
 .swdesk-projectadd[aria-expanded="true"] { background: var(--card); color: var(--purple); box-shadow: inset 0 0 0 1px var(--line); }
 /* The create button's menu, placed by the button's measured box. Its items have a hover ground and no selected one. */
 .swdesk-menu { position: fixed; z-index: 50; width: max-content; display: grid; gap: 1px; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); box-shadow: 0 8px 24px var(--lift), 0 1px 2px var(--lift-soft); }
@@ -153,24 +151,38 @@
 /* Grey text is a step darker on the selected ground. */
 .swdesk-row[aria-pressed="true"] small, .swdesk-row[aria-pressed="true"] .swdesk-pill[data-s="idle"] { color: var(--pill-ink); }
 
-/* A dispatcher's row shares its line with its task-board button (session-workspace-task-board::US-005/AC-01), which is the row's
-   sibling: a button cannot hold another. The line is a grid of icon, name, button and label; the row spans it and lays
-   its own parts on the same columns, so the button stands between the name and the label whatever their widths. The
-   row's padding is part of the first and last column, and the spaces between are margins, so that a row without a
-   label ends 8 px after the button. */
-.swdesk-rowline { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; border-radius: 7px; }
+/* A dispatcher's row shares its line with its restore button (session-workspace::US-003/AC-10) and its task-board button
+   (session-workspace-task-board::US-005/AC-01), and a standalone session's with its restore button; the buttons are the
+   row's siblings: a button cannot hold another. The line is a grid of icon, name, restore button, task-board button and
+   label; the row spans it and lays its own parts on the same columns, so the buttons stand between the name and the
+   label whatever their widths. The row's padding is part of the first and last column, and the spaces between are
+   margins, so that a row without a label ends 8 px after its last button. */
+.swdesk-rowline { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto; align-items: center; border-radius: 7px; }
 .swdesk-rowline > .swdesk-row { grid-area: 1 / 1 / 2 / -1; display: grid; grid-template-columns: subgrid; gap: 0; }
 .swdesk-rowline > .swdesk-row > .swdesk-rowicon { margin-right: 8px; }
-.swdesk-rowline > .swdesk-row > .swdesk-pill { grid-column: 4; margin-left: 8px; }
+.swdesk-rowline > .swdesk-row > .swdesk-pill { grid-column: 5; margin-left: 8px; }
 .swdesk-rowline > .swdesk-row > strong { justify-self: start; max-width: 100%; }
 /* The row keeps its hover ground while the pointer is on its button, and the selected row its own, as above. */
 .swdesk-rowline:hover > .swdesk-row { background: var(--accent); }
 .swdesk-rowline > .swdesk-row[aria-pressed="true"] { background: var(--accent-strong); }
 /* The kit's 22 px ghost icon button. On the row's grounds it is marked by the card colour; while the drawer shows its
    dispatcher's board it also has a ring inside its box, which hovering does not give it. */
-.swdesk-boardbtn { grid-area: 1 / 3; z-index: 1; margin-left: 8px; color: var(--muted); }
+.swdesk-boardbtn { grid-area: 1 / 4; z-index: 1; margin-left: 8px; color: var(--muted); }
 .swdesk-boardbtn:hover { background: var(--card); color: var(--purple); }
 .swdesk-boardbtn[aria-pressed="true"] { background: var(--card); color: var(--purple); box-shadow: inset 0 0 0 1px var(--line); }
+/* The restore button is the task-board button's twin. On a standalone session's row, which has no task-board button,
+   it keeps the place it has on a dispatcher's row: the task-board button's 22 px box and its 8 px margin are kept
+   clear. While its restore waits it has the ring of a shown board; while it runs it cannot be chosen, and keeps its
+   colours under the pointer. */
+.swdesk-restorebtn { grid-area: 1 / 3; z-index: 1; margin-left: 8px; color: var(--muted); }
+.swdesk-rowline:not(:has(> .swdesk-boardbtn)) > .swdesk-restorebtn { margin-right: 30px; }
+.swdesk-restorebtn:hover { background: var(--card); color: var(--purple); }
+.swdesk-restorebtn[data-restore="waiting"] { background: var(--card); color: var(--purple); box-shadow: inset 0 0 0 1px var(--line); }
+.swdesk-restorebtn[data-restore="running"], .swdesk-restorebtn[data-restore="running"]:hover { background: transparent; color: var(--purple); }
+/* A running restore's icon turns, unless the system asks for reduced motion (session-workspace::US-003/AC-11). */
+[data-restore="running"] > svg { animation: swdesk-spin 1s linear infinite; }
+@keyframes swdesk-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { [data-restore="running"] > svg { animation: none; } }
 
 /* A worker's dot: idle is hollow, busy a pulsing green one, waiting an amber one (session-workspace::US-002/AC-02). */
 .swdesk-dot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--idle-ring); background: transparent; }
@@ -201,9 +213,8 @@
 .swdesk-drawerclose { position: absolute; z-index: 1; top: 16px; right: clamp(12px, 2vw, 26px); }
 .swdesk-drawer .swboard-view > header > .swdesk-kicker { min-height: 22px; padding-right: 30px; }
 .swdesk-head { position: relative; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 14px; }
-.swdesk-head > div:first-child { min-width: 0; flex: 0 0 auto; max-width: 60%; }
-/* Without the workspace notice, the name's line runs up to the session's state (session-workspace::US-002/AC-07). */
-.swdesk-head:not(:has(> .swdesk-banner)) > div:first-child { flex-shrink: 1; max-width: none; }
+/* The name's line runs up to the session's state (session-workspace::US-002/AC-07). */
+.swdesk-head > div:first-child { min-width: 0; flex: 0 1 auto; }
 .swdesk-kicker { font: 11.5px/1.5 var(--mono); color: var(--faint); overflow-wrap: anywhere; }
 /* The subtitle stays on the name's line, cut with … (session-workspace::US-002/AC-07): a subtitle on lines of its own
    would take its height from the terminal. */
@@ -211,14 +222,6 @@
 .swdesk-head h2 { flex: none; max-width: 100%; font: 650 21px/1.3 var(--mono); letter-spacing: -0.02em; overflow-wrap: anywhere; }
 .swdesk-task { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; color: var(--muted); }
 .swdesk-head .swdesk-pill { flex: none; font-size: 12px; padding: 3px 11px 3px 9px; }
-/* The workspace notice shares the detail header at desktop width (session-workspace::US-003/AC-07). Its dismiss button
-   is the kit's 22 px ghost icon button, in the notice's colours. */
-.swdesk-banner { flex: 0 1 auto; min-width: 0; margin-left: auto; display: flex; align-items: center; gap: 10px; padding: 4px 5px 4px 12px; border: 1px solid var(--notice-line); border-radius: 9px; background: var(--wash); color: var(--notice-ink); font-size: 13px; animation: swdesk-drop 0.2s ease-out; }
-.swdesk-message { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.swdesk-x { flex: none; color: var(--notice-x); }
-.swdesk-x:hover { background: var(--notice-x-hover); color: var(--notice-ink); }
-@keyframes swdesk-drop { from { opacity: 0; transform: translateY(-4px); } }
-@media (prefers-reduced-motion: reduce) { .swdesk-banner { animation: none; } }
 
 .swdesk-terminal { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--term); border-radius: 12px; overflow: hidden; box-shadow: 0 0 0 1px var(--edge), 0 10px 28px -14px var(--term-shadow); }
 .swdesk-screen { flex: 1; min-height: 0; padding: 14px 16px 10px; }
@@ -304,17 +307,15 @@
   .swdesk-branch { margin: 4px 4px 0; }
   .swdesk-row { gap: 7px; padding: 7px 6px; }
   .swdesk-rowline > .swdesk-row > .swdesk-rowicon { margin-right: 7px; }
-  .swdesk-rowline > .swdesk-row > .swdesk-pill, .swdesk-boardbtn { margin-left: 7px; }
+  .swdesk-rowline > .swdesk-row > .swdesk-pill, .swdesk-boardbtn, .swdesk-restorebtn { margin-left: 7px; }
+  .swdesk-rowline:not(:has(> .swdesk-boardbtn)) > .swdesk-restorebtn { margin-right: 29px; }
   .swdesk-row .swdesk-pill[data-s="busy"], .swdesk-row .swdesk-pill[data-s="idle"] { display: none; }
   .swdesk-children { padding-left: 10px; }
   .swdesk-content { padding: 12px 10px; gap: 10px; }
   .swdesk-drawer { padding: 12px 10px; gap: 10px; }
   .swdesk-drawerclose { top: 12px; right: 10px; }
   .swdesk-head h2 { font-size: 17px; }
-  .swdesk-head > div:first-child { flex: 1 1 auto; max-width: none; }
-  /* The notice overlays the top of the terminal (session-workspace::US-003/AC-07). */
-  .swdesk-banner { position: absolute; z-index: 2; top: calc(100% + 18px); left: 8px; right: 8px; background: var(--notice-float); box-shadow: 0 8px 24px -6px var(--notice-shadow); }
-  .swdesk-message { white-space: normal; }
+  .swdesk-head > div:first-child { flex: 1 1 auto; }
   .swdesk-screen { padding: 10px 10px 6px; }
   .swdesk-create { padding: 12px 8px; }
   .swdesk-card { padding: 16px; }

@@ -1,4 +1,4 @@
-//! Why an offline session is offline, and so whether Restore all would bring it back (session-workspace::US-003/AC-09).
+//! Why an offline session is offline, and so whether a restore would bring it back (session-workspace::US-003/AC-09).
 
 mod common;
 

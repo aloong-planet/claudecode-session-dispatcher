@@ -269,7 +269,7 @@ fn a_dispatcher_is_not_restored_under_a_session_name_a_live_session_answers_to_a
     let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
     let folder = test.folder("atlas-fix");
     let key = test.dir.path().join("work").join("atlas");
-    // Shaped like the output of `claude agents --json`: a session started in Terminal.app after Restore all began.
+    // Shaped like the output of `claude agents --json`: a session started in Terminal.app after a restore began.
     let listed = Agents::parse(
         r#"[
           {"pid":37993,"cwd":"/Users/owner/elsewhere","kind":"interactive","startedAt":1796263449647,"sessionId":"0c46968e-f033-4a32-bcc4-dcbcfe4040c6","name":"atlas-2.dispatcher","status":"idle"}

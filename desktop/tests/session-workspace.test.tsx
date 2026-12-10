@@ -45,13 +45,12 @@ function toolsWithout(missing: Tool[]) {
 /**
  * A Rust side holding `sessions`, listing the projects `known`, whose folder picker returns `chosen`, resolved to
  * `project`, and whose checks of the tools find all but `missing[0]`, then all but `missing[1]` and so on, the last
- * one again once each was given; its tmux server was not running when the app opened while `serverAbsentAtOpen`. Its
- * snapshot names the projects in `projectOrder`, or without it in the order of their first sessions. Its
+ * one again once each was given. Its snapshot names the projects in `projectOrder`, or without it in the order of their first sessions. Its
  * worker settings file holds
  * `settingsFile`, and a save of it fails with the text `saveFailure` while that is given; a save over an unusable one
  * renames it to `worker-settings.json.unreadable-20261205T081530Z`. A test can end a session, list others in place of
- * them, change the known projects, change what the folder resolves to, which a failure makes the resolution fail with, answer Restore all, which
- * waits until it does, change the worker settings file as from outside the app, make saves fail or succeed, and hold
+ * them, change the known projects, change what the folder resolves to, which a failure makes the resolution fail with, answer the restore that
+ * runs, which waits until it does, change the worker settings file as from outside the app, make saves fail or succeed, and hold
  * saves until it answers them. Its model settings are `modelSource`, and its model gateway, which `modelSource` says is
  * set or not, answers a request for the models with `gatewayAnswer` at once, or when the test answers it after
  * `holdGateway`.
@@ -64,7 +63,6 @@ function backend({
   chosen = null,
   project,
   missing = [[]],
-  serverAbsentAtOpen = false,
   settingsFile = { state: "missing" },
   saveFailure,
   modelSource = noModelSource,
@@ -77,7 +75,6 @@ function backend({
   chosen?: string | null;
   project?: Project;
   missing?: Tool[][];
-  serverAbsentAtOpen?: boolean;
   settingsFile?: SettingsFile;
   saveFailure?: string;
   modelSource?: ModelSettings;
@@ -109,14 +106,13 @@ function backend({
           return Promise.resolve(waitForSnapshot).then(() => ({
             sessions: [...listed],
             projects: projectOrder ?? [...new Set(listed.filter((each) => each.kind !== "worker").map((each) => each.projectKey))],
-            serverAbsentAtOpen,
           }));
         case "read_task_board":
           return [];
         case "known_projects":
           // A new list each time, as from the Rust side.
           return [...projects];
-        case "restore_all":
+        case "restore":
           return new Promise<RestoreResult>((resolve) => (answerRestore = resolve));
         case "worker_settings":
           return file;
@@ -554,7 +550,7 @@ describe("the dispatcher name", () => {
     mockIPC(
       (command, payload) => {
         if (command === "check_tools") return toolsWithout([]);
-        if (command === "workspace_snapshot") return { sessions: [], projects: [], serverAbsentAtOpen: false };
+        if (command === "workspace_snapshot") return { sessions: [], projects: [] };
         if (command === "known_projects") return [];
         if (command === "plugin:dialog|open") return "/notes";
         if (command === "resolve_folder") return { name: "notes", key: "/notes", kind: "plain", joins: false, renamedFrom: null } satisfies Project;
@@ -604,7 +600,7 @@ describe("a failed start", () => {
     mockIPC(
       (command) => {
         if (command === "check_tools") return toolsWithout([]);
-        if (command === "workspace_snapshot") return { sessions: [], projects: [], serverAbsentAtOpen: false };
+        if (command === "workspace_snapshot") return { sessions: [], projects: [] };
         if (command === "known_projects") return [];
         if (command === "plugin:dialog|open") return "/notes";
         if (command === "resolve_folder") return { name: "notes", key: "/notes", kind: "plain", joins: false, renamedFrom: null } satisfies Project;
@@ -1280,7 +1276,7 @@ describe("the terminal", () => {
       expect(cut.height).toBe(short.height);
       expect(cut.subtitle.scrollWidth).toBeGreaterThan(cut.subtitle.clientWidth);
       expect(getComputedStyle(cut.subtitle).textOverflow).toBe("ellipsis");
-      // Without the workspace notice, only the header's spacing parts the cut subtitle from the session's state.
+      // Only the header's spacing parts the cut subtitle from the session's state.
       const state = main.getByText("工作中", { exact: true }).element().closest(".swdesk-pill")!.getBoundingClientRect();
       const room = state.left - cut.subtitle.getBoundingClientRect().right;
       expect(room).toBeGreaterThanOrEqual(0);
@@ -1324,23 +1320,39 @@ describe("a workspace with offline sessions", () => {
     code: "restorable",
   });
   const restarted = [...atlasEnded, harborDispatcher, harborWorker];
-  const notice = (screen: Awaited<ReturnType<typeof showApp>>) => screen.getByRole("status");
-  const restoreButton = (screen: Awaited<ReturnType<typeof showApp>>) => screen.getByRole("button", { name: "恢复所有项目" });
+  type Screen = Awaited<ReturnType<typeof showApp>>;
+  /** The restore button named `name` of the project or session at `path`, in the sidebar. */
+  const restoreButton = (screen: Screen, name: string, path: string) =>
+    screen.getByRole("navigation", { name: "会话" }).getByRole("button", { name: `${name} · ${path}`, exact: true });
+  const restoreButtons = (screen: Screen) =>
+    screen
+      .getByRole("navigation", { name: "会话" })
+      .getByRole("button", { name: /^(恢复项目|恢复会话池|恢复会话|取消等待|正在恢复) · / })
+      .elements()
+      .map((each) => each.getAttribute("aria-label"));
+  const rowOf = (screen: Screen, path: string, label: string) =>
+    screen.getByRole("button", { name: new RegExp(`^${path} · .* · ${label}$`) });
+  const atlasPool = { kind: "pool", key: "/work/atlas", name: "dispatcher" };
+  const harborPool = { kind: "pool", key: "/work/harbor", name: "dispatcher" };
 
-  // session-workspace::US-003/AC-10, session-workspace::REQ-004
-  test.each([
-    { serverAbsentAtOpen: true, explanation: "会话进程已全部结束（如电脑重启）。可恢复主会话、普通会话和有记录的 worker。" },
-    { serverAbsentAtOpen: false, explanation: "有 3 个会话已结束。可恢复主会话、普通会话和有记录的 worker。" },
-  ])("offers Restore all, explained for a server absent at open: $serverAbsentAtOpen", async ({ serverAbsentAtOpen, explanation }) => {
-    backend({ sessions: restarted, serverAbsentAtOpen });
+  // session-workspace::US-003/AC-03, session-workspace::US-003/AC-10, session-workspace::REQ-004
+  test("offers each project's restore on its band and each pool's on its dispatcher's row, also a running one's, and none on a worker's row; nothing restores every project, and no notice is shown", async () => {
+    backend({ sessions: restarted });
     const screen = await showApp();
+    await expect.element(restoreButton(screen, "恢复项目", "atlas")).toBeVisible();
 
-    await expect.element(notice(screen).getByText(explanation, { exact: true })).toBeVisible();
-    await expect.element(restoreButton(screen)).toBeEnabled();
+    expect(restoreButtons(screen)).toEqual([
+      "恢复项目 · atlas",
+      "恢复会话池 · atlas / dispatcher",
+      "恢复项目 · harbor",
+      "恢复会话池 · harbor / dispatcher",
+    ]);
+    expect(screen.getByRole("button", { name: "恢复所有项目" }).query()).toBeNull();
+    expect(screen.getByRole("status").query()).toBeNull();
   });
 
-  // session-workspace::US-003/AC-10
-  test("offers nothing while no offline session is one Restore all would bring back", async () => {
+  // session-workspace::US-003/AC-10, session-workspace::US-003/AC-09
+  test("offers no restore while no offline session is one a restore would bring back", async () => {
     backend({
       sessions: [
         { ...atlasOffline, offline: { code: "noConversation" } },
@@ -1351,22 +1363,212 @@ describe("a workspace with offline sessions", () => {
     const screen = await showApp();
     await expect.element(screen.getByRole("button", { name: /^atlas \/ dispatcher \/ worker-02 · / })).toBeVisible();
 
-    expect(notice(screen).query()).toBeNull();
-    expect(restoreButton(screen).query()).toBeNull();
+    expect(restoreButtons(screen)).toEqual([]);
+    expect(screen.getByRole("region", { name: "离线会话" }).getByRole("button").query()).toBeNull();
   });
 
   // session-workspace-creation::US-001/AC-08, session-workspace::US-003/AC-09, session-workspace::US-003/AC-10
   test.each([
     { missing: ["claude"] as Tool[], reason: "找不到 Claude Code，暂时无法恢复。" },
     { missing: ["node"] as Tool[], reason: "找不到 Node，暂时无法恢复。" },
-  ])("lists offline sessions with the missing tool as their reason and offers no Restore all: $missing", async ({ missing, reason }) => {
-    backend({ sessions: restarted, missing: [missing], serverAbsentAtOpen: true });
+  ])("lists offline sessions with the missing tool as their reason and offers no restore of a pool: $missing", async ({ missing, reason }) => {
+    backend({ sessions: restarted, missing: [missing] });
     const screen = await showApp();
 
     await expect.element(screen.getByRole("button", { name: /^atlas \/ dispatcher · .* · 已离线$/ })).toBeVisible();
     await expect.element(screen.getByRole("region", { name: "离线会话" }).getByText(reason, { exact: true })).toBeVisible();
-    expect(restoreButton(screen).query()).toBeNull();
+    expect(restoreButtons(screen)).toEqual([]);
+    expect(screen.getByRole("region", { name: "离线会话" }).getByRole("button").query()).toBeNull();
   });
+
+  // session-workspace::US-003/AC-10
+  test("shows and hides the restore buttons as the sessions they cover end and run again", async () => {
+    const rust = backend({ sessions: restarted });
+    const screen = await showApp();
+    await expect.element(restoreButton(screen, "恢复会话池", "harbor / dispatcher")).toBeVisible();
+
+    // harbor's worker is running again: harbor has nothing left to bring back.
+    rust.list([...atlasEnded, harborDispatcher, { ...harborWorker, id: "$4", state: "idle", offline: null }]);
+
+    await expect.element(restoreButton(screen, "恢复会话池", "harbor / dispatcher")).not.toBeInTheDocument();
+    expect(restoreButtons(screen)).toEqual(["恢复项目 · atlas", "恢复会话池 · atlas / dispatcher"]);
+
+    rust.list(restarted);
+
+    await expect.element(restoreButton(screen, "恢复项目", "harbor")).toBeVisible();
+    await expect.element(restoreButton(screen, "恢复会话池", "harbor / dispatcher")).toBeVisible();
+  });
+
+  // session-workspace::US-003/AC-07, session-workspace::US-003/AC-11
+  test("runs a pool's restore: its button turns, the sessions it brings back are labelled 恢复中 until it has finished with them, and those it left offline are labelled until a later restore covers them", async () => {
+    const rust = backend({ sessions: restarted });
+    const screen = await showApp();
+
+    await restoreButton(screen, "恢复会话池", "atlas / dispatcher").click();
+
+    expect(rust.calls("restore")).toEqual([{ scope: atlasPool }]);
+    await expect.element(restoreButton(screen, "正在恢复", "atlas / dispatcher")).toBeDisabled();
+    await expect.element(rowOf(screen, "atlas / dispatcher", "恢复中")).toBeVisible();
+    await expect.element(rowOf(screen, "atlas / dispatcher / worker-01", "恢复中")).toBeVisible();
+    // Neither one it would not bring back, nor one it does not cover.
+    await expect.element(rowOf(screen, "atlas / dispatcher / worker-02", "已离线")).toBeVisible();
+    await expect.element(rowOf(screen, "harbor / dispatcher / worker-01", "已离线")).toBeVisible();
+
+    // The dispatcher is back, and the restore says it has finished with it.
+    const underRestored = (session: Session) => ({ ...session, dispatcherId: "$8" });
+    const atlasBack = { ...atlasDispatcher, id: "$8" };
+    rust.list([
+      atlasBack,
+      underRestored(atlasWorker("worker-01", "修复登录", { code: "restorable" })),
+      underRestored(atlasWorker("worker-02", "atlas", { code: "emptySlot" })),
+      underRestored(atlasWorker("worker-03", "整理发布说明", { code: "noTranscript" })),
+      harborDispatcher,
+      harborWorker,
+    ]);
+    await act(() => emit("restore-progress", { pending: [`${atlasOffline.id}\u001fworker-01`] }));
+
+    await expect.element(rowOf(screen, "atlas / dispatcher", "空闲")).toBeVisible();
+    await expect.element(rowOf(screen, "atlas / dispatcher / worker-01", "恢复中")).toBeVisible();
+    await expect.element(restoreButton(screen, "正在恢复", "atlas / dispatcher")).toBeDisabled();
+
+    // worker-01 was not ready in time.
+    act(() =>
+      rust.answerRestore({
+        left: [
+          { id: `${atlasOffline.id}\u001fworker-01`, label: "failed", failure: { code: "notReady" } },
+          { id: `${atlasOffline.id}\u001fworker-02`, label: "skipped", failure: null },
+          { id: `${atlasOffline.id}\u001fworker-03`, label: "failed", failure: null },
+        ],
+      }),
+    );
+
+    await expect.element(rowOf(screen, "atlas / dispatcher / worker-01", "恢复失败")).toBeVisible();
+    await expect.element(rowOf(screen, "atlas / dispatcher / worker-02", "已跳过")).toBeVisible();
+    await expect.element(rowOf(screen, "atlas / dispatcher / worker-03", "恢复失败")).toBeVisible();
+    await expect.element(rowOf(screen, "harbor / dispatcher / worker-01", "已离线")).toBeVisible();
+    await expect.element(restoreButton(screen, "恢复会话池", "atlas / dispatcher")).toBeVisible();
+    await rowOf(screen, "atlas / dispatcher / worker-01", "恢复失败").click();
+    await expect.element(screen.getByRole("region", { name: "离线会话" }).getByText("恢复失败：60 秒内没有就绪。")).toBeVisible();
+
+    // A later restore of the project covers them: the labels go, and the one it brings back is 恢复中.
+    await restoreButton(screen, "恢复项目", "atlas").click();
+
+    expect(rust.calls("restore").at(-1)).toEqual({ scope: { kind: "project", key: "/work/atlas" } });
+    await expect.element(rowOf(screen, "atlas / dispatcher / worker-01", "恢复中")).toBeVisible();
+    await expect.element(rowOf(screen, "atlas / dispatcher / worker-02", "已离线")).toBeVisible();
+    await expect.element(rowOf(screen, "atlas / dispatcher / worker-03", "已离线")).toBeVisible();
+  });
+
+  // session-workspace::US-003/AC-11, session-workspace::US-003/AC-07, session-workspace::US-003/AC-10
+  test("a restore chosen while another runs waits, its button takes it off the queue, and the waiting ones start one at a time in the order chosen", async () => {
+    const scratch = offline({ ...atlasDispatcher, kind: "standalone", name: "scratch" }, "offline\u001f/work/atlas\u001fscratch", { code: "restorable" });
+    const rust = backend({ sessions: [...restarted, scratch] });
+    const screen = await showApp();
+    await restoreButton(screen, "恢复会话池", "harbor / dispatcher").click();
+    await expect.element(restoreButton(screen, "正在恢复", "harbor / dispatcher")).toBeDisabled();
+
+    await restoreButton(screen, "恢复会话池", "atlas / dispatcher").click();
+    await restoreButton(screen, "恢复会话", "atlas / scratch").click();
+
+    expect(rust.calls("restore")).toEqual([{ scope: harborPool }]);
+    await expect.element(restoreButton(screen, "取消等待", "atlas / dispatcher")).toBeEnabled();
+    await expect.element(restoreButton(screen, "取消等待", "atlas / scratch")).toBeEnabled();
+    await expect.element(rowOf(screen, "atlas / dispatcher", "等待恢复")).toBeVisible();
+    await expect.element(rowOf(screen, "atlas / dispatcher / worker-01", "等待恢复")).toBeVisible();
+    await expect.element(rowOf(screen, "atlas / scratch", "等待恢复")).toBeVisible();
+    await expect.element(rowOf(screen, "atlas / dispatcher / worker-02", "已离线")).toBeVisible();
+    // Every session of either project that a restore would bring back is covered by one that runs or waits.
+    expect(restoreButtons(screen)).toEqual(["取消等待 · atlas / dispatcher", "取消等待 · atlas / scratch", "正在恢复 · harbor / dispatcher"]);
+
+    await restoreButton(screen, "取消等待", "atlas / dispatcher").click();
+
+    await expect.element(rowOf(screen, "atlas / dispatcher", "已离线")).toBeVisible();
+    await expect.element(rowOf(screen, "atlas / dispatcher / worker-01", "已离线")).toBeVisible();
+    expect(restoreButtons(screen)).toEqual([
+      "恢复项目 · atlas",
+      "恢复会话池 · atlas / dispatcher",
+      "取消等待 · atlas / scratch",
+      "正在恢复 · harbor / dispatcher",
+    ]);
+
+    // Chosen again, it waits after the standalone session's.
+    await restoreButton(screen, "恢复会话池", "atlas / dispatcher").click();
+    rust.list([...atlasEnded, harborDispatcher, { ...harborWorker, id: "$4", state: "idle", offline: null }, scratch]);
+    act(() => rust.answerRestore({ left: [] }));
+
+    await expect.poll(() => rust.calls("restore")).toEqual([{ scope: harborPool }, { scope: { kind: "standalone", key: "/work/atlas", name: "scratch" } }]);
+    await expect.element(restoreButton(screen, "正在恢复", "atlas / scratch")).toBeDisabled();
+    await expect.element(restoreButton(screen, "取消等待", "atlas / dispatcher")).toBeEnabled();
+
+    act(() => rust.answerRestore({ left: [] }));
+
+    await expect.poll(() => rust.calls("restore").length).toBe(3);
+    expect(rust.calls("restore")[2]).toEqual({ scope: atlasPool });
+    await expect.element(restoreButton(screen, "正在恢复", "atlas / dispatcher")).toBeDisabled();
+  });
+
+  // session-workspace::US-003/AC-10, session-workspace::US-003/AC-11
+  test("an offline worker's view restores its pool, and shows whether that restore waits or runs", async () => {
+    const rust = backend({ sessions: restarted });
+    const screen = await showApp();
+    const shown = screen.getByRole("region", { name: "离线会话" });
+    await screen.getByRole("button", { name: /^atlas \/ dispatcher \/ worker-01 · / }).click();
+
+    await shown.getByRole("button", { name: "恢复会话池", exact: true }).click();
+
+    expect(rust.calls("restore")).toEqual([{ scope: atlasPool }]);
+    await expect.element(shown.getByText("恢复中", { exact: true })).toBeVisible();
+    await expect.element(shown.getByRole("button", { name: "正在恢复…", exact: true })).toBeDisabled();
+
+    await screen.getByRole("button", { name: /^harbor \/ dispatcher \/ worker-01 · / }).click();
+    await shown.getByRole("button", { name: "恢复会话池", exact: true }).click();
+
+    await expect.element(shown.getByText("等待恢复", { exact: true })).toBeVisible();
+    await expect.element(restoreButton(screen, "取消等待", "harbor / dispatcher")).toBeVisible();
+
+    await shown.getByRole("button", { name: "取消等待", exact: true }).click();
+
+    await expect.element(shown.getByText("已离线", { exact: true })).toBeVisible();
+    await expect.element(shown.getByRole("button", { name: "恢复会话池", exact: true })).toBeEnabled();
+    expect(rust.calls("restore")).toEqual([{ scope: atlasPool }]);
+  });
+
+  // session-workspace::US-003/AC-10
+  test.each([1200, 720])(
+    "at %i px a row's restore button stands before its task-board button, a standalone session's where a dispatcher's does, and the band's before its create button, each in a box of its own that takes the pointer",
+    async (width) => {
+      await page.viewport(width, 780);
+      const scratch = offline({ ...atlasDispatcher, kind: "standalone", name: "scratch" }, "offline\u001f/work/atlas\u001fscratch", { code: "restorable" });
+      backend({ sessions: [...restarted, scratch] });
+      const screen = await showApp();
+      const pool = restoreButton(screen, "恢复会话池", "atlas / dispatcher");
+      const own = restoreButton(screen, "恢复会话", "atlas / scratch");
+      const band = restoreButton(screen, "恢复项目", "atlas");
+      await expect.element(own).toBeVisible();
+      const box = (locator: Locator) => locator.element().getBoundingClientRect();
+      const takesPointer = (locator: Locator) => {
+        const at = box(locator);
+        const middle = document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2);
+        return middle !== null && locator.element().contains(middle);
+      };
+      const board = screen.getByRole("button", { name: "任务板 · atlas / dispatcher", exact: true });
+      const create = screen.getByRole("button", { name: "在 atlas 新建会话", exact: true });
+      const line = box(rowOf(screen, "atlas / dispatcher", "已离线"));
+      const name = box(rowOf(screen, "atlas / dispatcher", "已离线").getByText("dispatcher", { exact: true }));
+
+      expect([box(pool).width, box(pool).height]).toEqual([22, 22]);
+      expect(box(pool).left).toBeGreaterThanOrEqual(name.right);
+      expect(box(pool).right).toBeLessThanOrEqual(box(board).left);
+      expect(box(pool).top).toBeGreaterThanOrEqual(line.top);
+      expect(box(pool).bottom).toBeLessThanOrEqual(line.bottom);
+      // Both rows end with 已离线, so the column lines up.
+      expect(box(own).right).toBe(box(pool).right);
+      expect([box(band).width, box(band).height]).toEqual([20, 20]);
+      expect(box(band).right).toBeLessThanOrEqual(box(create).left);
+      expect(box(band).top).toBe(box(create).top);
+      for (const button of [pool, own, band]) expect(takesPointer(button)).toBe(true);
+    },
+  );
 
   // session-workspace::US-002/AC-02, session-workspace::US-002/AC-01
   test("shows an offline row with a dotted dot, its title and 已离线, and counts only online sessions", async () => {
@@ -1400,98 +1602,8 @@ describe("a workspace with offline sessions", () => {
     expect(rust.calls("terminal_input")).toEqual([]);
   });
 
-  // session-workspace::US-003/AC-07, session-workspace::US-003/AC-10
-  test("hides a dismissed explanation and keeps Restore all, until no offline session is left to bring back", async () => {
-    const rust = backend({ sessions: restarted });
-    const screen = await showApp();
-    await expect.element(notice(screen).getByText(/^有 3 个会话已结束。/)).toBeVisible();
-
-    await screen.getByRole("button", { name: "关闭提示" }).click();
-
-    expect(notice(screen).getByText(/会话已结束/).query()).toBeNull();
-    await expect.element(restoreButton(screen)).toBeEnabled();
-
-    // harbor's worker is running again: one fewer to bring back, and the explanation stays hidden.
-    rust.list([...atlasEnded, harborDispatcher, { ...harborWorker, id: "$4", state: "idle", offline: null }]);
-    await expect.element(screen.getByRole("button", { name: /^harbor \/ dispatcher \/ worker-01 · .* · 空闲$/ })).toBeVisible();
-    expect(notice(screen).getByText(/会话已结束/).query()).toBeNull();
-    await expect.element(restoreButton(screen)).toBeEnabled();
-
-    // None is left, which ends the notice; the next one is explained again.
-    rust.list([atlasDispatcher, harborDispatcher]);
-    await expect.element(restoreButton(screen)).not.toBeInTheDocument();
-    rust.list([atlasDispatcher, harborDispatcher, harborWorker]);
-    await expect.element(notice(screen).getByText("有 1 个会话已结束。可恢复主会话、普通会话和有记录的 worker。")).toBeVisible();
-  });
-
-  // session-workspace::US-003/AC-07
-  test("counts Restore all on, then holds its result and labels the sessions it left offline until it is chosen again", async () => {
-    const rust = backend({ sessions: restarted });
-    const screen = await showApp();
-
-    await restoreButton(screen).click();
-
-    await expect.element(notice(screen).getByText("正在恢复 1 / 3…")).toBeVisible();
-    await expect.element(restoreButton(screen)).toBeDisabled();
-    await act(() => emit("restore-progress", { done: 1, total: 3 }));
-    await expect.element(notice(screen).getByText("正在恢复 2 / 3…")).toBeVisible();
-
-    // atlas and its worker-01 are back; harbor's worker-01 could not be resumed.
-    const underRestored = (session: Session) => ({ ...session, dispatcherId: "$8" });
-    rust.list([
-      { ...atlasDispatcher, id: "$8" },
-      { ...atlasWorkers[0]!, id: "$9", dispatcherId: "$8", state: "idle" },
-      underRestored(atlasWorker("worker-02", "atlas", { code: "emptySlot" })),
-      underRestored(atlasWorker("worker-03", "整理发布说明", { code: "noTranscript" })),
-      harborDispatcher,
-      // Judged anew: a live session holds its conversation.
-      { ...harborWorker, offline: { code: "conversationHeld" } },
-    ]);
-    act(() =>
-      rust.answerRestore({
-        dispatchersRestored: 1,
-        standaloneRestored: 0,
-        workersRestored: 1,
-        skipped: 1,
-        missing: 1,
-        failed: 1,
-        left: [
-          { id: `${atlasOffline.id}\u001fworker-02`, label: "skipped", failure: null },
-          { id: `${atlasOffline.id}\u001fworker-03`, label: "failed", failure: null },
-          { id: harborWorker.id, label: "failed", failure: { code: "refused", reason: { code: "conversationHeld" } } },
-        ],
-      }),
-    );
-
-    await expect
-      .element(notice(screen).getByText("已恢复 1 个主会话和 1 个 worker · 1 个空工位跳过 · 1 个缺少记录 · 1 个恢复失败。", { exact: true }))
-      .toBeVisible();
-    expect(restoreButton(screen).query()).toBeNull();
-    await expect.element(screen.getByRole("button", { name: /^atlas \/ dispatcher \/ worker-02 · .* · 已跳过$/ })).toBeVisible();
-    await expect.element(screen.getByRole("button", { name: /^atlas \/ dispatcher \/ worker-03 · .* · 恢复失败$/ })).toBeVisible();
-
-    await screen.getByRole("button", { name: /^harbor \/ dispatcher \/ worker-01 · .* · 恢复失败$/ }).click();
-    await expect.element(screen.getByRole("region", { name: "离线会话" }).getByText("恢复失败：原对话已在另一个会话中打开。")).toBeVisible();
-
-    await screen.getByRole("button", { name: "关闭提示" }).click();
-
-    expect(notice(screen).query()).toBeNull();
-    await expect.element(screen.getByRole("button", { name: /^atlas \/ dispatcher \/ worker-02 · .* · 已跳过$/ })).toBeVisible();
-
-    // A session to bring back appears, and choosing Restore all again takes the labels away.
-    rust.list([
-      { ...atlasDispatcher, id: "$8" },
-      underRestored(atlasWorker("worker-02", "atlas", { code: "emptySlot" })),
-      harborDispatcher,
-      { ...harborWorker, id: "offline\u001f/work/harbor\u001fdispatcher\u001fworker-04", name: "worker-04" },
-    ]);
-    await restoreButton(screen).click();
-
-    await expect.element(screen.getByRole("button", { name: /^atlas \/ dispatcher \/ worker-02 · .* · 已离线$/ })).toBeVisible();
-  });
-
   // session-workspace::US-002/AC-05
-  test("keeps a selected session selected while its id changes: brought back by Restore all, and ended again", async () => {
+  test("keeps a selected session selected while its id changes: brought back by a restore, and ended again", async () => {
     const rust = backend({ sessions: restarted });
     const screen = await showApp();
     const place = screen.getByLabelText("当前会话位置");
@@ -1513,34 +1625,6 @@ describe("a workspace with offline sessions", () => {
     await expect.element(screen.getByRole("region", { name: "离线会话" }).getByText("已离线", { exact: true })).toBeVisible();
     await expect.element(place).toHaveTextContent("harbor / dispatcher /");
     await expect.element(heading).toBeVisible();
-  });
-
-  // session-workspace::US-003/AC-07
-  test.each([
-    { width: 1200, overlays: false },
-    { width: 720, overlays: true },
-  ])("puts the notice in the detail header at $width px, overlaying the terminal: $overlays", async ({ width, overlays }) => {
-    await page.viewport(width, 780);
-    backend({ sessions: restarted });
-    const screen = await showApp();
-    await screen.getByRole("button", { name: /^harbor \/ dispatcher · / }).click();
-    const banner = notice(screen);
-    await expect.element(banner.getByText(/会话已结束/)).toBeVisible();
-
-    const box = banner.element().getBoundingClientRect();
-    const header = screen.getByRole("main").element().querySelector(".swdesk-head")!.getBoundingClientRect();
-    const terminal = screen.getByRole("region", { name: "终端" }).element().getBoundingClientRect();
-    if (overlays) {
-      expect(box.top).toBeGreaterThan(terminal.top);
-      expect(box.bottom).toBeLessThan(terminal.bottom);
-      expect([box.left, box.right]).toEqual([header.left + 8, header.right - 8]);
-    } else {
-      expect(box.top).toBeGreaterThanOrEqual(header.top);
-      expect(box.bottom).toBeLessThanOrEqual(header.bottom);
-    }
-    // Neither covered nor cut off: its middle is its own.
-    const middle = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
-    expect(middle && banner.element().contains(middle)).toBe(true);
   });
 
   // session-workspace-creation::US-001/AC-01, session-workspace-creation::US-001/AC-03
@@ -1904,7 +1988,7 @@ describe("standalone sessions", () => {
     mockIPC(
       (command, payload) => {
         if (command === "check_tools") return toolsWithout(["node"]);
-        if (command === "workspace_snapshot") return { sessions: [], projects: [], serverAbsentAtOpen: false };
+        if (command === "workspace_snapshot") return { sessions: [], projects: [] };
         if (command === "known_projects") return [];
         if (command === "plugin:dialog|open") return "/notes";
         if (command === "resolve_folder") return { name: "notes", key: "/notes", kind: "plain", joins: false, renamedFrom: null } satisfies Project;
@@ -1934,17 +2018,28 @@ describe("standalone sessions", () => {
   });
 
   // session-workspace-creation::US-006/AC-05, session-workspace::US-006/AC-07, session-workspace::US-003/AC-10
-  test("without Node an offline standalone session has its own reason and counts for the notice, and an offline dispatcher neither", async () => {
+  test("without Node an offline standalone session has its own reason and its restore, and an offline dispatcher neither", async () => {
     const ended = (session: Session): Session => ({ ...session, id: `offline\u001f${session.projectKey}\u001f${session.name}`, created: 0, state: null, offline: { code: "restorable" } });
-    backend({ sessions: [ended(atlasDispatcher), ended(atlasSession)], missing: [["node"]] });
+    const rust = backend({ sessions: [ended(atlasDispatcher), ended(atlasSession)], missing: [["node"]] });
     const screen = await showApp();
+    const sidebar = screen.getByRole("navigation", { name: "会话" });
+    const shown = screen.getByRole("region", { name: "离线会话" });
 
-    await expect.element(screen.getByRole("status").getByText("有 1 个会话已结束。可恢复主会话、普通会话和有记录的 worker。", { exact: true })).toBeVisible();
-    await expect.element(screen.getByRole("region", { name: "离线会话" }).getByText("找不到 Node，暂时无法恢复。")).toBeVisible();
+    await expect.element(shown.getByText("找不到 Node，暂时无法恢复。")).toBeVisible();
+    expect(shown.getByRole("button").query()).toBeNull();
+    expect(
+      sidebar
+        .getByRole("button", { name: /^恢复/ })
+        .elements()
+        .map((each) => each.getAttribute("aria-label")),
+    ).toEqual(["恢复项目 · atlas", "恢复会话 · atlas / session"]);
 
     await row(screen, /^atlas \/ session · .* · 已离线$/).click();
 
-    await expect.element(screen.getByRole("region", { name: "离线会话" }).getByText("进程已结束，可恢复上次对话。")).toBeVisible();
+    await expect.element(shown.getByText("进程已结束，可恢复上次对话。")).toBeVisible();
+    await shown.getByRole("button", { name: "恢复会话", exact: true }).click();
+    expect(rust.calls("restore")).toEqual([{ scope: { kind: "standalone", key: "/work/atlas", name: "session" } }]);
+    await expect.element(sidebar.getByRole("button", { name: "正在恢复 · atlas / session", exact: true })).toBeDisabled();
   });
 });
 

@@ -10,7 +10,7 @@ use crate::group::{Slot, roster};
 use crate::group_command::SlotJudgement;
 use crate::offline::{Reason, dispatcher_reason, worker_reason};
 use crate::project::folder_name;
-use crate::restore::{GroupPlan, OfflineDispatcher, OfflineWorker, Plan};
+use crate::restore::{GroupPlan, OfflineDispatcher, OfflineWorker, Plan, Scope};
 use crate::status::{Agents, SessionState};
 use crate::transcript::Transcripts;
 use crate::workspace_file::{Saved, SavedDispatcher, SavedProject};
@@ -223,7 +223,7 @@ fn offline_view(
 
 /// The id of the offline dispatcher or standalone session `name` of the project with the key `key`, whose names the
 /// two kinds share, or of the offline worker of its slot `slot`. It names the session whether or not its dispatcher
-/// runs, so that the window knows it again once Restore all has brought its dispatcher back.
+/// runs, so that the window knows it again once a restore has brought its dispatcher back.
 fn offline_id(key: &Path, name: &str, slot: Option<&str>) -> String {
     let id = format!("offline\u{1f}{}\u{1f}{name}", key.display());
     match slot {
@@ -371,9 +371,10 @@ fn workers(dispatcher: &Listed, sources: &Sources, judged: &Judged) -> Vec<Sessi
     views
 }
 
-/// What Restore all sets out from: each group with an offline session, in the listing's order of `views`, with its
-/// offline dispatcher and workers and their reasons, and the offline standalone sessions with theirs.
-pub fn plan(views: &[SessionView]) -> Plan {
+/// What a restore of `scope` sets out from (session-workspace::US-003/AC-11): each group it covers with an offline
+/// session, in the listing's order of `views`, with its offline dispatcher and workers and their reasons, and the
+/// offline standalone sessions it covers with theirs.
+pub fn plan(views: &[SessionView], scope: &Scope) -> Plan {
     let offline = |view: &SessionView, reason: &Reason| OfflineDispatcher {
         id: view.id.clone(),
         project: view.project.clone(),
@@ -388,6 +389,10 @@ pub fn plan(views: &[SessionView]) -> Plan {
     for view in views {
         match view.kind {
             SessionKind::Dispatcher => {
+                // A worker whose dispatcher's group is not taken is left out with it.
+                if !scope.covers_pool(&view.project_key, &view.name) {
+                    continue;
+                }
                 let dispatcher = view.offline.as_ref().map(|reason| offline(view, reason));
                 let (folder, session_name) = view.group.clone();
                 groups.push((
@@ -413,6 +418,9 @@ pub fn plan(views: &[SessionView]) -> Plan {
                 }
             }
             SessionKind::Standalone => {
+                if !scope.covers_standalone(&view.project_key, &view.name) {
+                    continue;
+                }
                 standalone.extend(view.offline.as_ref().map(|reason| offline(view, reason)));
             }
         }

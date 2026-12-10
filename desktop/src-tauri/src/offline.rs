@@ -1,4 +1,4 @@
-//! Why a session of the workspace is offline, and so whether Restore all would bring it back
+//! Why a session of the workspace is offline, and so whether a restore would bring it back
 //! (session-workspace::US-003/AC-09). The window words each reason.
 
 use serde::Serialize;
@@ -23,7 +23,7 @@ pub enum Reason {
     NoTranscript,
     /// A worker that would be restored under an offline dispatcher that would not: 主会话未能恢复，这个 worker 暂不恢复。
     DispatcherNotRestorable,
-    /// One that Restore all would bring back: 进程已结束，可恢复上次对话。
+    /// One that a restore would bring back: 进程已结束，可恢复上次对话。
     Restorable,
 }
 

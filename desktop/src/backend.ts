@@ -7,7 +7,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 
 export type SessionState = "idle" | "busy" | "waiting";
 
-/** Why an offline session is offline, and so whether Restore all would bring it back (session-workspace::US-003/AC-09). */
+/** Why an offline session is offline, and so whether a restore would bring it back (session-workspace::US-003/AC-09). */
 export type OfflineReason =
   | { code: "emptySlot" }
   | { code: "noConversation" }
@@ -71,33 +71,40 @@ export interface Snapshot {
   sessions: Session[];
   /** The keys of the workspace's projects, in the order the app first started or found a session of each. */
   projects: string[];
-  /** Whether the app's tmux server was not running when the app first listed the workspace. */
-  serverAbsentAtOpen: boolean;
 }
 
-/** Why Restore all did not bring back a session it set out to. */
+/**
+ * What a restore covers (session-workspace::US-003/AC-11), by project key and name, which stay while a session's id
+ * changes: a project, a dispatcher's pool or a standalone session.
+ */
+export type RestoreScope =
+  | { kind: "project"; key: string }
+  | { kind: "pool"; key: string; name: string }
+  | { kind: "standalone"; key: string; name: string };
+
+/** Why a restore did not bring back a session it set out to. */
 export type RestoreFailure =
   | { code: "deferred" }
   | { code: "refused"; reason: OfflineReason }
   | { code: "notReady" }
   | { code: "error"; text: string };
 
-/** The result of Restore all, over the sessions that were offline when it was chosen (session-workspace::US-003/AC-07). */
-export interface RestoreResult {
-  dispatchersRestored: number;
-  standaloneRestored: number;
-  workersRestored: number;
-  skipped: number;
-  missing: number;
-  failed: number;
-  /** Each of those sessions still offline, with its label and, where Restore all set out to bring it back, why it did not. */
-  left: { id: string; label: "skipped" | "failed"; failure: RestoreFailure | null }[];
+/** A session a restore covers that was offline when it started and still is, as session-workspace::US-003/AC-07 labels it. */
+export interface RestoreLeft {
+  id: string;
+  label: "skipped" | "failed";
+  /** Why the restore did not bring it back, where it set out to. */
+  failure: RestoreFailure | null;
 }
 
-/** How far Restore all has got: the sessions it has finished with, of those it set out to bring back. */
+/** The result of a restore. */
+export interface RestoreResult {
+  left: RestoreLeft[];
+}
+
+/** How far the running restore has got: the ids of the sessions it set out to bring back and has not finished with. */
 export interface RestoreProgress {
-  done: number;
-  total: number;
+  pending: string[];
 }
 
 /** The project a chosen folder belongs to, as the sidebar would place a dispatcher started there. */
@@ -192,12 +199,12 @@ export function workspaceSnapshot(): Promise<Snapshot> {
   return invoke<Snapshot>("workspace_snapshot");
 }
 
-/** Brings back the offline sessions Restore all would, and resolves to its result. */
-export function restoreAll(): Promise<RestoreResult> {
-  return invoke<RestoreResult>("restore_all");
+/** Brings back the offline sessions `scope` covers that a restore would, and resolves to its result. */
+export function restore(scope: RestoreScope): Promise<RestoreResult> {
+  return invoke<RestoreResult>("restore", { scope });
 }
 
-/** Calls `handler` each time Restore all has got further, until the returned function is called. */
+/** Calls `handler` each time the running restore has got further, until the returned function is called. */
 export function onRestoreProgress(handler: (progress: RestoreProgress) => void): Promise<UnlistenFn> {
   return listen<RestoreProgress>("restore-progress", (event) => handler(event.payload));
 }

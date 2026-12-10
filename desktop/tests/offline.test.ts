@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
-import type { OfflineReason, RestoreFailure, RestoreResult } from "../src/backend.ts";
-import { failureText, missingToolsReason, noticeText, offlineReason, progressText, resultText } from "../src/offline.ts";
+import type { OfflineReason, RestoreFailure } from "../src/backend.ts";
+import { failureText, missingToolsReason, offlineReason } from "../src/offline.ts";
 
 describe("what the window says of an offline session", () => {
   // session-workspace::US-003/AC-09
@@ -33,38 +33,7 @@ describe("what the window says of an offline session", () => {
     [{ code: "refused", reason: { code: "emptySlot" } }, "恢复失败：没有需要恢复的对话。"],
     [{ code: "notReady" }, "恢复失败：60 秒内没有就绪。"],
     [{ code: "error", text: "tmux could not run: No such file or directory (os error 2)" }, "恢复失败：tmux could not run: No such file or directory (os error 2)"],
-  ])("says why Restore all did not bring one back: %j", (failure, text) => {
+  ])("says why a restore did not bring one back: %j", (failure, text) => {
     expect(failureText(failure)).toBe(text);
-  });
-});
-
-describe("what the workspace notice says", () => {
-  // session-workspace::US-003/AC-10
-  test.each([
-    [true, 3, "会话进程已全部结束（如电脑重启）。可恢复主会话、普通会话和有记录的 worker。"],
-    [false, 3, "有 3 个会话已结束。可恢复主会话、普通会话和有记录的 worker。"],
-  ])("explains the notice that arose without the server: %s, for %i sessions", (aroseWithoutServer, count, text) => {
-    expect(noticeText(aroseWithoutServer, count)).toBe(text);
-  });
-
-  // session-workspace::US-003/AC-07
-  test.each([
-    [{ done: 0, total: 4 }, "正在恢复 1 / 4…"],
-    [{ done: 3, total: 4 }, "正在恢复 4 / 4…"],
-    [{ done: 4, total: 4 }, "正在恢复 4 / 4…"],
-  ])("counts the session Restore all works on, %j", (progress, text) => {
-    expect(progressText(progress)).toBe(text);
-  });
-
-  // session-workspace::US-003/AC-07
-  test.each([
-    [0, 0, "已恢复 1 个主会话和 2 个 worker · 3 个空工位跳过 · 4 个缺少记录。"],
-    [5, 0, "已恢复 1 个主会话和 2 个 worker · 3 个空工位跳过 · 4 个缺少记录 · 5 个恢复失败。"],
-    [0, 6, "已恢复 1 个主会话、6 个普通会话和 2 个 worker · 3 个空工位跳过 · 4 个缺少记录。"],
-    [5, 6, "已恢复 1 个主会话、6 个普通会话和 2 个 worker · 3 个空工位跳过 · 4 个缺少记录 · 5 个恢复失败。"],
-  ])("gives the result with %i failures and %i standalone sessions brought back", (failed, standaloneRestored, text) => {
-    const result: RestoreResult = { dispatchersRestored: 1, standaloneRestored, workersRestored: 2, skipped: 3, missing: 4, failed, left: [] };
-
-    expect(resultText(result)).toBe(text);
   });
 });

@@ -19,7 +19,7 @@ use session_workspace::dispatcher::{Dispatcher, Kind, WorkerPane};
 use session_workspace::group::group_key;
 use session_workspace::group_command::SlotJudgement;
 use session_workspace::offline::Reason;
-use session_workspace::restore::{GroupPlan, OfflineDispatcher, OfflineWorker};
+use session_workspace::restore::{GroupPlan, OfflineDispatcher, OfflineWorker, Scope};
 use session_workspace::snapshot::{Group, Judged, SessionView, Sources, plan, session_views};
 use session_workspace::status::Agents;
 use session_workspace::transcript::Transcripts;
@@ -745,18 +745,26 @@ fn the_sessions_of_the_workspace_file_are_listed_in_its_order_running_or_offline
     );
 }
 
-// docs/specs/session-workspace.md, "A dispatcher's roster"
-// session-workspace::US-003/AC-03, session-workspace::US-003/AC-05, session-workspace::REQ-001/AC-03,
-// session-workspace::US-006/AC-07
-#[test]
-fn restore_all_sets_out_from_every_group_with_an_offline_session_and_from_the_offline_standalone_sessions_each_under_its_project_name()
- {
-    let (views, _) = listed_from_a_workspace_file();
+/// What a restore sets out from in the workspace `listed_from_a_workspace_file` lists, each part under its name: the
+/// groups with an offline session and the offline standalone sessions, each under its project's name.
+struct Planned {
+    qa: GroupPlan,
+    /// A running dispatcher's group, for its ended worker.
+    dispatcher: GroupPlan,
+    lead: GroupPlan,
+    scribe: GroupPlan,
+    review: GroupPlan,
+    scratch: OfflineDispatcher,
+    memo: OfflineDispatcher,
+    lost: OfflineDispatcher,
+    taken: OfflineDispatcher,
+}
 
+fn planned_parts() -> Planned {
     let atlas = PathBuf::from("/work/atlas_app.v2");
     let offline =
         |project: &str, key: &str, name: &str, folder: &str, conversation: Option<&str>, reason| {
-            Some(OfflineDispatcher {
+            OfflineDispatcher {
                 id: format!("offline\u{1f}{key}\u{1f}{name}"),
                 project: project.to_string(),
                 key: key.into(),
@@ -764,17 +772,56 @@ fn restore_all_sets_out_from_every_group_with_an_offline_session_and_from_the_of
                 folder: folder.into(),
                 conversation: conversation.map(str::to_string),
                 reason,
-            })
+            }
         };
     let worker = |id: &str, slot: &str| OfflineWorker {
         id: id.to_string(),
         slot: slot.to_string(),
         reason: Reason::Restorable,
     };
-    let planned = plan(&views);
-
-    let standalone: Vec<OfflineDispatcher> = [
-        offline(
+    let notes_group = |name: &str, conversation: Option<&str>, reason| GroupPlan {
+        folder: "/work/notes".into(),
+        session_name: format!("notes.{name}"),
+        dispatcher: Some(offline(
+            "notes",
+            "/work/notes",
+            name,
+            "/work/notes",
+            conversation,
+            reason,
+        )),
+        workers: vec![],
+    };
+    Planned {
+        qa: GroupPlan {
+            folder: atlas.clone(),
+            session_name: "atlas.qa".into(),
+            dispatcher: Some(offline(
+                "atlas",
+                "/work/atlas",
+                "qa",
+                "/work/atlas_app.v2",
+                Some(NAMED),
+                Reason::Restorable,
+            )),
+            workers: vec![worker(
+                "offline\u{1f}/work/atlas\u{1f}qa\u{1f}worker-02",
+                "worker-02",
+            )],
+        },
+        dispatcher: GroupPlan {
+            folder: atlas,
+            session_name: "atlas.dispatcher".into(),
+            dispatcher: None,
+            workers: vec![worker(
+                "offline\u{1f}/work/atlas\u{1f}dispatcher\u{1f}worker-01",
+                "worker-01",
+            )],
+        },
+        lead: notes_group("lead", None, Reason::NoConversation),
+        scribe: notes_group("scribe", Some(GONE), Reason::NoTranscript),
+        review: notes_group("review", Some(REVIEWED), Reason::Restorable),
+        scratch: offline(
             "atlas",
             "/work/atlas",
             "scratch",
@@ -782,7 +829,7 @@ fn restore_all_sets_out_from_every_group_with_an_offline_session_and_from_the_of
             None,
             Reason::NoConversation,
         ),
-        offline(
+        memo: offline(
             "notes",
             "/work/notes",
             "memo",
@@ -790,7 +837,7 @@ fn restore_all_sets_out_from_every_group_with_an_offline_session_and_from_the_of
             Some(MEMO),
             Reason::Restorable,
         ),
-        offline(
+        lost: offline(
             "notes",
             "/work/notes",
             "lost",
@@ -798,7 +845,7 @@ fn restore_all_sets_out_from_every_group_with_an_offline_session_and_from_the_of
             Some(LOST),
             Reason::NoTranscript,
         ),
-        offline(
+        taken: offline(
             "atlas",
             "/work/atlas",
             "taken",
@@ -808,81 +855,105 @@ fn restore_all_sets_out_from_every_group_with_an_offline_session_and_from_the_of
                 session_name: "atlas.taken".into(),
             },
         ),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    assert_eq!(planned.standalone, standalone);
-    assert_eq!(
-        planned.groups,
-        [
-            GroupPlan {
-                folder: atlas.clone(),
-                session_name: "atlas.qa".into(),
-                dispatcher: offline(
-                    "atlas",
-                    "/work/atlas",
-                    "qa",
-                    "/work/atlas_app.v2",
-                    Some(NAMED),
-                    Reason::Restorable
-                ),
-                workers: vec![worker(
-                    "offline\u{1f}/work/atlas\u{1f}qa\u{1f}worker-02",
-                    "worker-02"
-                )],
-            },
-            // A running dispatcher's group, for its ended worker.
-            GroupPlan {
-                folder: atlas.clone(),
-                session_name: "atlas.dispatcher".into(),
-                dispatcher: None,
-                workers: vec![worker(
-                    "offline\u{1f}/work/atlas\u{1f}dispatcher\u{1f}worker-01",
-                    "worker-01"
-                )],
-            },
-            GroupPlan {
-                folder: "/work/notes".into(),
-                session_name: "notes.lead".into(),
-                dispatcher: offline(
-                    "notes",
-                    "/work/notes",
-                    "lead",
-                    "/work/notes",
-                    None,
-                    Reason::NoConversation
-                ),
-                workers: vec![],
-            },
-            GroupPlan {
-                folder: "/work/notes".into(),
-                session_name: "notes.scribe".into(),
-                dispatcher: offline(
-                    "notes",
-                    "/work/notes",
-                    "scribe",
-                    "/work/notes",
-                    Some(GONE),
-                    Reason::NoTranscript
-                ),
-                workers: vec![],
-            },
-            GroupPlan {
-                folder: "/work/notes".into(),
-                session_name: "notes.review".into(),
-                dispatcher: offline(
-                    "notes",
-                    "/work/notes",
-                    "review",
-                    "/work/notes",
-                    Some(REVIEWED),
-                    Reason::Restorable
-                ),
-                workers: vec![],
-            },
-        ]
-    );
+    }
+}
+
+// docs/specs/session-workspace.md, "A dispatcher's roster"
+// session-workspace::US-003/AC-03, session-workspace::US-003/AC-11, session-workspace::REQ-001/AC-03,
+// session-workspace::US-006/AC-07
+#[test]
+fn a_projects_restore_sets_out_from_each_of_its_groups_with_an_offline_session_and_its_offline_standalone_sessions_and_from_nothing_of_another_project()
+ {
+    let (views, _) = listed_from_a_workspace_file();
+    let parts = planned_parts();
+
+    for (key, groups, standalone) in [
+        (
+            "/work/atlas",
+            vec![parts.qa.clone(), parts.dispatcher.clone()],
+            vec![parts.scratch.clone(), parts.taken.clone()],
+        ),
+        (
+            "/work/notes",
+            vec![
+                parts.lead.clone(),
+                parts.scribe.clone(),
+                parts.review.clone(),
+            ],
+            vec![parts.memo.clone(), parts.lost.clone()],
+        ),
+    ] {
+        let planned = plan(&views, &Scope::Project { key: key.into() });
+
+        assert_eq!(planned.groups, groups, "{key}");
+        assert_eq!(planned.standalone, standalone, "{key}");
+    }
+}
+
+// session-workspace::US-003/AC-03, session-workspace::US-003/AC-11
+#[test]
+fn a_pools_or_a_standalone_sessions_restore_sets_out_from_that_pool_or_session_alone_by_its_project_and_name()
+ {
+    let (views, _) = listed_from_a_workspace_file();
+    let parts = planned_parts();
+    let pool = |key: &str, name: &str| Scope::Pool {
+        key: key.into(),
+        name: name.into(),
+    };
+    let standalone = |key: &str, name: &str| Scope::Standalone {
+        key: key.into(),
+        name: name.into(),
+    };
+
+    for (what, scope, groups, sessions) in [
+        (
+            "an offline dispatcher's pool",
+            pool("/work/atlas", "qa"),
+            vec![parts.qa.clone()],
+            vec![],
+        ),
+        (
+            "a running dispatcher's pool, for its ended worker",
+            pool("/work/atlas", "dispatcher"),
+            vec![parts.dispatcher.clone()],
+            vec![],
+        ),
+        (
+            "a standalone session",
+            standalone("/work/notes", "memo"),
+            vec![],
+            vec![parts.memo.clone()],
+        ),
+        (
+            "a pool named as one of another project",
+            pool("/work/notes", "qa"),
+            vec![],
+            vec![],
+        ),
+        (
+            "a standalone session named as one of another project",
+            standalone("/work/atlas", "memo"),
+            vec![],
+            vec![],
+        ),
+        (
+            "a pool named as a standalone session",
+            pool("/work/notes", "memo"),
+            vec![],
+            vec![],
+        ),
+        (
+            "a standalone session named as a pool",
+            standalone("/work/atlas", "qa"),
+            vec![],
+            vec![],
+        ),
+    ] {
+        let planned = plan(&views, &scope);
+
+        assert_eq!(planned.groups, groups, "{what}");
+        assert_eq!(planned.standalone, sessions, "{what}");
+    }
 }
 
 #[test]
