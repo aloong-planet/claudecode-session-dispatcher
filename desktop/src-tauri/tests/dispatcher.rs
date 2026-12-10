@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use common::{TestWorkspace, no_sessions, wait_for};
-use session_workspace::dispatcher::{Kind, dispatchers, started, worker_panes};
+use session_workspace::dispatcher::{Dispatcher, Kind, started, worker_panes};
 use session_workspace::offline::Reason;
 use session_workspace::restore::Failure;
 use session_workspace::status::Agents;
@@ -30,6 +30,13 @@ const WAIT: Duration = Duration::from_secs(10);
 
 fn read(path: &Path) -> Option<String> {
     fs::read_to_string(path).ok()
+}
+
+/// The dispatchers among the sessions the app's server runs.
+fn dispatchers(tmux: &Tmux) -> Result<Vec<Dispatcher>, String> {
+    let mut all = started(tmux)?;
+    all.retain(|session| session.kind == Kind::Dispatcher);
+    Ok(all)
 }
 
 /// Each listed dispatcher as its project's name and key, its own name and its folder.

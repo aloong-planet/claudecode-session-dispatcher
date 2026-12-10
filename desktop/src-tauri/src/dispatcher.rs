@@ -363,14 +363,7 @@ pub fn worker_panes(tmux: &Tmux) -> Result<Vec<WorkerPane>, String> {
         .collect())
 }
 
-/// Every dispatcher the app's server `tmux` is running; listing them needs no other tool.
-pub fn dispatchers(tmux: &Tmux) -> Result<Vec<Dispatcher>, String> {
-    let mut all = started(tmux)?;
-    all.retain(|session| session.kind == Kind::Dispatcher);
-    Ok(all)
-}
-
-/// Every dispatcher and standalone session the app's server `tmux` is running.
+/// Every dispatcher and standalone session the app's server `tmux` is running; listing them needs no other tool.
 pub fn started(tmux: &Tmux) -> Result<Vec<Dispatcher>, String> {
     let fields = [
         "#{session_id}",

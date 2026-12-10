@@ -1245,6 +1245,86 @@ describe("the session workspace's standalone sessions", () => {
   });
 });
 
+// session-workspace::US-006/AC-05 in the app's own backend: once Node is gone, a dispatcher is neither started nor
+// restored, and a standalone session is both. Only this case goes red when the backend asks for Node before it starts or
+// restores a standalone session, or restores a group without it.
+describe("the session workspace on a Mac without Node", () => {
+  const SCREENS: Record<string, SessionScript> = {
+    "atlas.dispatcher": { status: "idle", screen: "atlas.dispatcher is waiting for the next task" },
+    "atlas.session": { status: "idle", screen: "atlas.session is a plain conversation" },
+    "atlas.notes": { status: "idle", screen: "atlas.notes is another plain conversation" },
+  };
+  const start = (command: string, name: string) =>
+    run.driver.execute<{ started?: string; refused?: string }>(
+      "return window.__TAURI_INTERNALS__.invoke(arguments[0], { path: arguments[1], name: arguments[2], cols: 100, rows: 30 }).then((id) => ({ started: id }), (reason) => ({ refused: String(reason) }))",
+      command,
+      atlas,
+      name,
+    );
+  const workspaceFile = () =>
+    JSON.parse(readFileSync(join(run.home, ".claude-session-pool", "workspace.json"), "utf8")) as Record<"dispatchers" | "sessions", { name: string; sessionId?: string }[]>;
+  const sessionNamed = (name: string) =>
+    run
+      .tmuxCommand("list-sessions", "-F", "#{session_id}\t#{@sw-dispatcher}#{@sw-session}")
+      .trim()
+      .split("\n")
+      .map((line) => line.split("\t"))
+      .find(([, named]) => named === name)![0]!;
+  let run: Run;
+  let atlas: string;
+
+  beforeAll(async () => {
+    run = await Run.start(SCREENS);
+    atlas = run.folder("atlas");
+    await startDispatcher(run, atlas, "dispatcher");
+    expect(await start("start_standalone", "session")).toHaveProperty("started");
+    expect(await waitUntil(() => workspaceFile().dispatchers[0]?.sessionId !== undefined && workspaceFile().sessions[0]?.sessionId !== undefined)).toBe(true);
+  });
+
+  afterAll(async () => {
+    await run?.finish();
+  });
+
+  it("starts and restores a standalone session, and neither starts nor restores a dispatcher", async () => {
+    const file = workspaceFile();
+    const [ofDispatcher, ofSession] = [file.dispatchers[0]!.sessionId!, file.sessions[0]!.sessionId!];
+    run.hideNode();
+    await run.restartApp();
+    await run.driver.resize(1200, 780);
+    await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => labels.length === 2);
+
+    expect(await start("start_dispatcher", "second")).toEqual({ refused: "找不到 node" });
+    expect(await start("start_standalone", "notes")).toHaveProperty("started");
+    const running = ["atlas / dispatcher · atlas · 空闲", "atlas / session · atlas · 空闲", "atlas / notes · atlas · 空闲"];
+    expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(running))).toEqual(running);
+
+    writeTranscript(run, atlas, ofDispatcher, "atlas.dispatcher", "排任务");
+    writeTranscript(run, atlas, ofSession, "atlas.session", "记要点");
+    run.tmuxCommand("kill-session", "-t", sessionNamed("dispatcher"));
+    run.tmuxCommand("kill-session", "-t", sessionNamed("session"));
+    const offline = ["atlas / dispatcher · 排任务 · 已离线", "atlas / session · 记要点 · 已离线", "atlas / notes · atlas · 空闲"];
+    expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(offline))).toEqual(offline);
+    // The notice counts the standalone session alone.
+    const notice = await run.driver.waitFor<{ message: string | null; buttons: [string, boolean][] }>(NOTICE, (shown) => shown.message !== null);
+    expect(notice.message).toBe("有 1 个会话已结束。可恢复主会话、普通会话和有记录的 worker。");
+
+    await run.driver.click(".swdesk-banner button:not(.swdesk-x)");
+
+    const result = await run.driver.waitFor<{ message: string | null; buttons: [string, boolean][] }>(
+      NOTICE,
+      (shown) => (shown.message ?? "").startsWith("已恢复"),
+      90_000,
+    );
+    // The dispatcher, offline when Restore all was chosen, counts as not brought back (session-workspace::US-003/AC-07).
+    expect(result.message).toBe("已恢复 0 个主会话、1 个普通会话和 0 个 worker · 0 个空工位跳过 · 0 个缺少记录 · 1 个恢复失败。");
+    expect(run.sessionsResumed()).toEqual([`atlas.session ${ofSession}`]);
+    const restored = ["atlas / dispatcher · 排任务 · 恢复失败", "atlas / session · 记要点 · 空闲", "atlas / notes · atlas · 空闲"];
+    expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(restored))).toEqual(restored);
+    await run.driver.click('button.swdesk-row[aria-label^="atlas / dispatcher · "]');
+    expect(await run.driver.waitFor<string | null>(REASON, (shown) => shown !== null)).toContain("找不到 Node，暂时无法恢复。");
+  });
+});
+
 // session-workspace::US-003/AC-05: a restored dispatcher that Claude Code does not list as idle within 60 seconds.
 describe("the session workspace when a restored dispatcher is not ready in time", () => {
   const DISPATCHER = "6a1f3c2e-5b7d-4e08-a6c4-1d2e3f405163";
@@ -1303,7 +1383,8 @@ describe("the session workspace when a restored dispatcher is not ready in time"
 });
 
 // The failure-mode row "Claude Code's sessions cannot be listed when the owner starts a dispatcher" of
-// docs/specs/session-workspace.md, whose failed start is session-workspace::US-001/AC-07.
+// docs/specs/session-workspace.md, whose failed start is session-workspace::US-001/AC-07; a standalone session is
+// started as a dispatcher is (session-workspace::US-006/AC-01).
 describe("the session workspace when Claude Code's sessions cannot be listed", () => {
   let run: Run;
 
@@ -1315,10 +1396,11 @@ describe("the session workspace when Claude Code's sessions cannot be listed", (
     await run?.finish();
   });
 
-  it("starts no dispatcher, and says that the sessions could not be listed and why", async () => {
+  it.each(["start_dispatcher", "start_standalone"])("%s starts nothing, and says that the sessions could not be listed and why", async (command) => {
     const outcome = await run.driver.execute<{ started?: string; refused?: string }>(
-      "return window.__TAURI_INTERNALS__.invoke('start_dispatcher', { path: arguments[0], name: 'dispatcher', cols: 100, rows: 30 }).then((id) => ({ started: id }), (reason) => ({ refused: String(reason) }))",
+      "return window.__TAURI_INTERNALS__.invoke(arguments[1], { path: arguments[0], name: 'dispatcher', cols: 100, rows: 30 }).then((id) => ({ started: id }), (reason) => ({ refused: String(reason) }))",
       run.folder("atlas"),
+      command,
     );
     expect(outcome).toEqual({ refused: "无法列出 Claude Code 的会话：agents: no session list in this scenario" });
     // The private server was never started: its socket does not exist.

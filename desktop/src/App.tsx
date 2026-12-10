@@ -7,9 +7,11 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type Dispatch,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
+  type SetStateAction,
 } from "react";
 import {
   checkTools,
@@ -531,8 +533,11 @@ export function App() {
           // The card can be left for the selected session, while there is one.
           const cancel = selection.get().active ? () => setCreating(false) : undefined;
           // While a tool is missing the card shows the tools in place of folder and name (session-workspace::US-001/AC-02).
-          return ready ? (
-            <CreateCard
+          return (
+            <Draft
+              ready={ready}
+              tools={tools}
+              onRecheck={recheck}
               kind={kind}
               onKind={setKind}
               seed={seed}
@@ -546,8 +551,6 @@ export function App() {
                 setCreating(false);
               }}
             />
-          ) : (
-            <ToolsCard kind={kind} onKind={setKind} tools={tools} onRecheck={recheck} onCancel={cancel} />
           );
         }}
       </Part>
@@ -1065,6 +1068,45 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
+/** What the owner chose and typed on the creation card, which the card keeps while it shows missing tools. */
+type DraftFields = {
+  /** The chosen folder, its project and the sidebar's projects it was placed among. */
+  folder: { path: string; project: Project; listedProjects: string } | null;
+  setFolder: Dispatch<SetStateAction<DraftFields["folder"]>>;
+  /** What the owner typed in the name field; null until they type, while the field holds the prefilled name. */
+  typedName: string | null;
+  setTypedName: (name: string | null) => void;
+  /** What the owner typed in the search box (session-workspace::US-001/AC-12). */
+  typed: string;
+  setTyped: (text: string) => void;
+};
+
+/**
+ * The creation card in either form: the tools while one the chosen kind needs is missing, else folder and name. It
+ * holds the folder, the typed name and the search text, so that changing the kind to one that lacks a tool and back
+ * keeps them (session-workspace::US-006/AC-03).
+ */
+function Draft({
+  ready,
+  tools,
+  onRecheck,
+  ...card
+}: {
+  /** Whether every tool the chosen kind needs is found. */
+  ready: boolean;
+  tools: readonly ToolState[];
+  onRecheck: () => Promise<void>;
+} & Omit<Parameters<typeof CreateCard>[0], "fields">) {
+  const [folder, setFolder] = useState<DraftFields["folder"]>(null);
+  const [typedName, setTypedName] = useState<string | null>(null);
+  const [typed, setTyped] = useState("");
+  return ready ? (
+    <CreateCard {...card} fields={{ folder, setFolder, typedName, setTypedName, typed, setTyped }} />
+  ) : (
+    <ToolsCard kind={card.kind} onKind={card.onKind} tools={tools} onRecheck={onRecheck} onCancel={card.onCancel} />
+  );
+}
+
 /**
  * The creation card (session-workspace::US-001/AC-05, AC-06): the owner chooses a folder, in the list of the known
  * projects or in the macOS folder picker, sees the project it belongs to, confirms or types the session's name, and
@@ -1080,9 +1122,11 @@ function CreateCard({
   sizeRef,
   onCancel,
   onStarted,
+  fields: { folder, setFolder, typedName, setTypedName, typed, setTyped },
 }: {
   kind: StartKind;
   onKind: (kind: StartKind) => void;
+  fields: DraftFields;
   /** The folder a project's menu opened the card for, which the card chooses and then takes (session-workspace::US-006/AC-02). */
   seed: { path: string | null; serial: number };
   onSeedTaken: () => void;
@@ -1091,19 +1135,14 @@ function CreateCard({
   onCancel: (() => void) | undefined;
   onStarted: (id: string) => Promise<void>;
 }) {
-  // The chosen folder, its project and the sidebar's projects it was placed among.
-  const [folder, setFolder] = useState<{ path: string; project: Project; listedProjects: string } | null>(null);
   // How many times a folder was chosen, so that each choice offers its name selected.
   const [chosen, setChosen] = useState(0);
-  // What the owner typed in the name field; null until they type, while the field holds the prefilled name.
-  const [typedName, setTypedName] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const nameField = useRef<HTMLInputElement>(null);
   // The known projects, read each time the card opens (session-workspace::US-001/AC-10); none until they are read.
   const [known, setKnown] = useState<KnownProject[]>([]);
-  // What the owner typed in the search box, and the row Return chooses (session-workspace::US-001/AC-12).
-  const [typed, setTyped] = useState("");
+  // The row Return chooses in the list (session-workspace::US-001/AC-12).
   const [highlight, setHighlight] = useState(0);
   const searchField = useRef<HTMLInputElement>(null);
   const rowsElement = useRef<HTMLDivElement>(null);
@@ -1170,7 +1209,7 @@ function CreateCard({
     return () => {
       current = false;
     };
-  }, [folder, listedProjects]);
+  }, [folder, listedProjects, setFolder]);
 
   async function chooseInPicker() {
     const path = await chooseFolder();

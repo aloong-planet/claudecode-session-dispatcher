@@ -27,7 +27,7 @@ import {
 } from "node:fs";
 import { type Server, createServer } from "node:net";
 import { userInfo } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   assertClaudeFound,
@@ -216,6 +216,18 @@ export class Run {
   hideClaude(): void {
     rmSync(this.claude);
     assertClaudeFound(this.shell, this.env, null);
+  }
+
+  /**
+   * Takes Node off the app's PATH, as on a Mac without Node; the sessions running go on. The run's profiles then set the
+   * whole PATH, as a login shell otherwise adds the system's directories, where another node may be. Refuses to go on
+   * when the app would still find a `node`.
+   */
+  hideNode(): void {
+    const bin = dirname(this.tmux);
+    rmSync(join(bin, "node"));
+    for (const profile of [".zprofile", ".bash_profile"]) writeFileSync(join(this.home, profile), `export PATH=${quoted(bin)}:/usr/bin:/bin:/usr/sbin:/sbin\n`);
+    assertNodeFound(this.shell, this.env, null);
   }
 
   /**

@@ -117,7 +117,6 @@ export function ExpandAllIcon({ size }: IconProps) {
   );
 }
 
-/** Lucide `plus`. */
 /** Lucide `message-square`: a standalone session. */
 export function MessageSquareIcon({ size }: IconProps) {
   return (
@@ -127,6 +126,7 @@ export function MessageSquareIcon({ size }: IconProps) {
   );
 }
 
+/** Lucide `plus`. */
 export function PlusIcon({ size }: IconProps) {
   return (
     <Icon size={size}>

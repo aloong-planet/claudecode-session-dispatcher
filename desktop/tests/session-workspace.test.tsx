@@ -1673,6 +1673,29 @@ describe("standalone sessions", () => {
     await expect.poll(() => menu(screen).query()).toBeNull();
   });
 
+  test("the create menu stays open and follows its button when resizing the window scrolls the sidebar", async () => {
+    const harborWorkers = [1, 2, 3, 4, 5, 6].map((n) => workerOf(harborDispatcher, { id: `$3${n}`, name: `worker-0${n}`, state: "idle", title: "发版检查" }));
+    backend({ sessions: [...workspaceWithWorkers, ...harborWorkers, atlasSession], project: atlasJoined });
+    const screen = await showApp();
+    // Too low for the list, which is scrolled to its end before the menu is opened.
+    await page.viewport(700, 420);
+    const list = screen.container.querySelector(".swdesk-projects")!;
+    await expect.poll(() => list.scrollHeight - list.clientHeight).toBeGreaterThan(0);
+    list.scrollTop = list.scrollHeight;
+    const scrolled = list.scrollTop;
+    expect(scrolled).toBeGreaterThan(0);
+    await createIn(screen, "harbor").click();
+    await expect.element(menu(screen)).toBeVisible();
+
+    // Higher: the list has less to scroll, so the resize itself scrolls it.
+    await page.viewport(700, 520);
+
+    await expect.poll(() => list.scrollTop).toBeLessThan(scrolled);
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    await expect.element(menu(screen)).toBeVisible();
+    await expect.poll(() => box(menu(screen)).top - box(createIn(screen, "harbor")).bottom).toBe(4);
+  });
+
   // session-workspace::US-006/AC-03, session-workspace::US-006/AC-01
   test("the kind control changes the card's title, hint and prefilled name, keeps a typed name, and Start starts a session of the chosen kind and selects it", async () => {
     const rust = backend({ sessions: withStandalone, chosen: "/wt/atlas/release", project: atlasJoined });
@@ -1765,6 +1788,29 @@ describe("standalone sessions", () => {
       }
     },
   );
+
+  // session-workspace::US-006/AC-03
+  test("without Node the card keeps the chosen folder and the typed name while the kind is changed to 会话池 and back", async () => {
+    backend({ sessions: withStandalone, missing: [["node"]], chosen: "/wt/atlas/release", project: atlasJoined });
+    const screen = await showApp();
+    await createIn(screen, "harbor").click();
+    await menu(screen).getByRole("menuitem", { name: "普通会话" }).click();
+    await screen.getByRole("button", { name: "更换…" }).click();
+    await expect.element(nameField(screen)).toHaveValue("session-2");
+    await nameField(screen).fill("notes");
+
+    await kind(screen, "会话池").click();
+
+    await expect.element(screen.getByRole("heading", { name: "启动前需要安装" })).toBeVisible();
+    expect(nameField(screen).query()).toBeNull();
+
+    await kind(screen, "普通会话").click();
+
+    await expect.element(screen.getByRole("heading", { name: "新建普通会话" })).toBeVisible();
+    await expect.element(nameField(screen)).toHaveValue("notes");
+    await expect.element(screen.getByText("/wt/atlas/release", { exact: true })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "启动" })).toBeEnabled();
+  });
 
   // session-workspace::US-006/AC-05, session-workspace::US-006/AC-07, session-workspace::US-003/AC-10
   test("without Node an offline standalone session has its own reason and counts for the notice, and an offline dispatcher neither", async () => {

@@ -193,6 +193,15 @@ describe("the node a run's app finds", () => {
     for (const profile of [".zprofile", ".bash_profile"]) writeFileSync(join(home, profile), `export PATH='${ownDir}':"$PATH"\n`);
     expect(() => assertNodeFound(userInfo().shell!, env, own)).not.toThrow();
   });
+
+  it("refuses a run that hid Node while the app would still find one, and lets it go on once the app finds none", () => {
+    const { home, other, otherDir, env } = directories();
+    const hidden = { ...env, PATH: "/usr/bin:/bin" };
+    for (const profile of [".zprofile", ".bash_profile"]) writeFileSync(join(home, profile), `export PATH='${otherDir}':/usr/bin:/bin\n`);
+    expect(() => assertNodeFound(userInfo().shell!, hidden, null)).toThrow(`The app would run ${other} though the run hid Node.`);
+    for (const profile of [".zprofile", ".bash_profile"]) writeFileSync(join(home, profile), "export PATH=/usr/bin:/bin\n");
+    expect(() => assertNodeFound(userInfo().shell!, hidden, null)).not.toThrow();
+  });
 });
 
 describe("the frontmost pid from lsappinfo", () => {

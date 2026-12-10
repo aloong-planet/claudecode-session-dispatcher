@@ -50,13 +50,6 @@ impl Saved {
         self.projects.iter().find(|project| project.key == key)
     }
 
-    /// The dispatcher named `name` in the project with the key `key`.
-    pub fn dispatcher(&self, key: &Path, name: &str) -> Option<&SavedDispatcher> {
-        self.dispatchers
-            .iter()
-            .find(|dispatcher| dispatcher.project == key && dispatcher.name == name)
-    }
-
     /// The kind of the session that has the name `name` in the project with the key `key`, whose dispatchers and
     /// standalone sessions share its names (session-workspace::US-006/AC-04).
     pub fn holder(&self, key: &Path, name: &str) -> Option<Kind> {
@@ -68,14 +61,6 @@ impl Saved {
             Some(Kind::Dispatcher)
         } else {
             has(&self.sessions).then_some(Kind::Standalone)
-        }
-    }
-
-    /// The sessions of `kind`.
-    pub fn of(&self, kind: Kind) -> &[SavedDispatcher] {
-        match kind {
-            Kind::Dispatcher => &self.dispatchers,
-            Kind::Standalone => &self.sessions,
         }
     }
 }
