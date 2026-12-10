@@ -8,26 +8,33 @@ export interface SidebarDispatcher {
   workers: Session[];
 }
 
-/** A project of the sidebar with its dispatchers. */
+/** A project of the sidebar with its dispatchers and, listed after them, its standalone sessions. */
 export interface SidebarProject {
   key: string;
   name: string;
   dispatchers: SidebarDispatcher[];
+  sessions: Session[];
 }
 
 /**
  * The sessions grouped by project and then dispatcher (session-workspace::US-002/AC-01): dispatchers in the snapshot's
- * order, the order in which the app first started or found them, projects in the order of their first dispatcher, and
- * each dispatcher's workers in the order of its roster, as the snapshot lists them. Sessions of one project share its
- * key, the main checkout or the plain folder, whichever folder each started in.
+ * order, the order in which the app first started or found them, projects in the order of their first session in the
+ * snapshot, which lists the dispatchers before the standalone sessions, and each dispatcher's workers in the order of
+ * its roster, as the snapshot lists them. A project's standalone sessions follow its dispatchers, in the snapshot's
+ * order (session-workspace::US-006/AC-06). Sessions of one project share its key, the main checkout or the plain
+ * folder, whichever folder each started in.
  */
 export function sidebarProjects(sessions: readonly Session[]): SidebarProject[] {
   const projects = new Map<string, SidebarProject>();
-  for (const session of sessions.filter((each) => each.kind === "dispatcher")) {
+  for (const session of sessions.filter((each) => each.kind !== "worker")) {
     let project = projects.get(session.projectKey);
     if (!project) {
-      project = { key: session.projectKey, name: session.project, dispatchers: [] };
+      project = { key: session.projectKey, name: session.project, dispatchers: [], sessions: [] };
       projects.set(session.projectKey, project);
+    }
+    if (session.kind === "standalone") {
+      project.sessions.push(session);
+      continue;
     }
     const workers = sessions.filter((worker) => worker.kind === "worker" && worker.dispatcherId === session.id);
     project.dispatchers.push({ session, workers });
@@ -40,15 +47,15 @@ export function sidebarProjects(sessions: readonly Session[]): SidebarProject[] 
  * dispatcher that owns it (session-workspace::US-002/AC-03).
  */
 export function ancestorsOf(session: Session, sessions: readonly Session[]): string[] {
-  if (session.kind === "dispatcher") return [session.project];
+  if (session.kind !== "worker") return [session.project];
   const owner = sessions.find((candidate) => candidate.id === session.dispatcherId);
   return owner ? [session.project, owner.name] : [session.project];
 }
 
 /**
  * What a session is known by whatever its id, which is its tmux session's while it runs and names its project,
- * dispatcher and slot while it is offline: a dispatcher by its project and name, a worker by its dispatcher and its
- * slot's name (session-workspace::US-002/AC-05).
+ * dispatcher and slot while it is offline: a dispatcher or a standalone session by its project and name, a worker by
+ * its dispatcher and its slot's name (session-workspace::US-002/AC-05, session-workspace::US-006/AC-06).
  */
 export function sessionKey(session: Session, sessions: readonly Session[]): string {
   const owner = session.kind === "worker" ? sessions.find((candidate) => candidate.id === session.dispatcherId) : undefined;
@@ -64,14 +71,15 @@ export interface Selection {
 
 /**
  * The selected session, the one `selected` names; the one shown before, known by `shownKey`, when its id has changed as
- * it went offline or came back (session-workspace::US-002/AC-05); or the sidebar's first dispatcher when none is
- * selected or the selected one has gone.
+ * it went offline or came back (session-workspace::US-002/AC-05); or, when none is selected or the selected one has
+ * gone, the sidebar's first dispatcher, or its first standalone session while it has no dispatcher.
  */
 export function selectionOf(sessions: readonly Session[], selected: string | null, shownKey: string | undefined): Selection {
   const byId = sessions.find((session) => session.id === selected);
   const followed = byId ? undefined : sessions.find((session) => sessionKey(session, sessions) === shownKey);
-  // The sidebar's first dispatcher is the snapshot's first (`sidebarProjects`).
-  const active = byId ?? followed ?? sessions.find((session) => session.kind === "dispatcher") ?? null;
+  // The sidebar's first dispatcher is the snapshot's first, and so is its first standalone session (`sidebarProjects`).
+  const first = sessions.find((session) => session.kind === "dispatcher") ?? sessions.find((session) => session.kind === "standalone");
+  const active = byId ?? followed ?? first ?? null;
   return { active, activeKey: active ? sessionKey(active, sessions) : undefined, followed };
 }
 

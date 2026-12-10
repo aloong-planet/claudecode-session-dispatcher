@@ -2,7 +2,9 @@ import { Alert, Button, Card, SearchBox, SegmentedControl, Select, TextField } f
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -20,6 +22,7 @@ import {
   restoreAll,
   saveWorkerSettings,
   startDispatcher,
+  startStandalone,
   workerSettings,
   workspaceSnapshot,
   type GatewayFailure,
@@ -38,7 +41,7 @@ import {
   type ToolState,
   type WorkerSettings,
 } from "./backend.ts";
-import { checkName, prefilledName } from "./dispatcherName.ts";
+import { checkName, prefilledName, type StartKind, type TakenName } from "./dispatcherName.ts";
 import { Part, shared, testThrow, useTestThrow } from "./fault.tsx";
 import { TaskBoard } from "./TaskBoard.tsx";
 import {
@@ -48,6 +51,7 @@ import {
   CollapseAllIcon,
   ExpandAllIcon,
   FolderIcon,
+  MessageSquareIcon,
   NetworkIcon,
   PlusIcon,
   SearchIcon,
@@ -79,15 +83,26 @@ import {
 /** How often the window asks for the workspace's sessions and their states. */
 const REFRESH_MS = 2000;
 
-/** The tools Restore all needs that are missing (session-workspace::US-001/AC-08), as the creation card names them. */
-function missingForRestore(tools: readonly ToolState[]): string[] {
-  return tools.filter((tool) => (tool.tool === "claude" || tool.tool === "node") && !tool.found).map((tool) => toolNames[tool.tool]);
+/** Whether a session of `kind` needs `tool`: a standalone session needs no Node (session-workspace::US-006/AC-05). */
+function needs(kind: StartKind, tool: Tool): boolean {
+  return kind === "dispatcher" || tool !== "node";
 }
 
-/** How many offline sessions Restore all would bring back once the tools it needs are found (session-workspace::US-003/AC-10). */
+/**
+ * The tools that restoring a session of `kind` needs and that are missing (session-workspace::US-001/AC-08), as the
+ * creation card names them: Claude Code, and for a dispatcher or a worker Node.
+ */
+function missingForRestore(tools: readonly ToolState[], kind: Session["kind"]): string[] {
+  const needed = (tool: Tool) => tool === "claude" || (tool === "node" && kind !== "standalone");
+  return tools.filter((tool) => needed(tool.tool) && !tool.found).map((tool) => toolNames[tool.tool]);
+}
+
+/** How many offline sessions Restore all would bring back with the tools that are found (session-workspace::US-003/AC-10). */
 function restorableCount(snapshot: Snapshot | undefined, tools: readonly ToolState[] | undefined): number {
-  if (!snapshot || !tools || missingForRestore(tools).length > 0) return 0;
-  return snapshot.sessions.filter((session) => session.offline?.code === "restorable").length;
+  if (!snapshot || !tools) return 0;
+  return snapshot.sessions.filter(
+    (session) => session.offline?.code === "restorable" && missingForRestore(tools, session.kind).length === 0,
+  ).length;
 }
 
 // What the window draws, and what it computes for one part, is drawn and computed within that part; the rest is
@@ -113,6 +128,12 @@ export function App() {
   const [shownKey, setShownKey] = useState<string | undefined>(undefined);
   // Whether the owner opened the creation card over the selected session.
   const [creating, setCreating] = useState(false);
+  // The kind the creation card starts (session-workspace::US-006/AC-03), and the folder a project's menu opened the
+  // card for, until the card has taken it; the count tells one opening from the next.
+  const [kind, setKind] = useState<StartKind>("dispatcher");
+  const [seed, setSeed] = useState<{ path: string | null; serial: number }>({ path: null, serial: 0 });
+  // The project whose band's menu is open, and the button it opened from (session-workspace::US-006/AC-02).
+  const [menu, setMenu] = useState<{ key: string; name: string; anchor: HTMLElement } | null>(null);
   // The rail destination is independent of the workspace selection and its creation draft.
   const [destination, setDestination] = useState<"workspace" | "settings">("workspace");
   const settingsOpen = destination === "settings";
@@ -122,8 +143,9 @@ export function App() {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const sizeRef = useRef<TerminalSize>({ cols: 80, rows: 24 });
 
-  // A dispatcher can be started once every tool is found (session-workspace::US-001/AC-08).
-  const ready = tools?.every((tool) => tool.found) ?? false;
+  // A session can be started once every tool its kind needs is found (session-workspace::US-001/AC-08,
+  // session-workspace::US-006/AC-05).
+  const ready = tools?.every((tool) => tool.found || !needs(kind, tool.tool)) ?? false;
   // The sessions running are listed and shown while tmux is found, whatever else is missing; without Claude Code they
   // have no state (session-workspace::US-001/AC-08).
   const listable = tools?.some((tool) => tool.tool === "tmux" && tool.found) ?? false;
@@ -242,7 +264,7 @@ export function App() {
   const offlineOf = (session: Session) => {
     if (!session.offline) return null;
     const left = outcome?.left.find((each) => each.id === session.id);
-    const missing = missingForRestore(tools);
+    const missing = missingForRestore(tools, session.kind);
     const reason =
       missing.length > 0
         ? missingToolsReason(missing)
@@ -278,6 +300,15 @@ export function App() {
     setCreating(false);
     if (settingsOpen) setDestination("workspace");
   };
+  // Opens the creation card with `kind` chosen, in place of settings and the task-board drawer, for the folder `path`
+  // when a project's menu opens it (session-workspace::US-006/AC-02).
+  const openCard = (kind: StartKind, path: string | null) => {
+    setBoard(null);
+    setKind(kind);
+    setSeed((was) => ({ path, serial: was.serial + 1 }));
+    setCreating(true);
+    setDestination("workspace");
+  };
   const sidebar = () => {
     const { active } = selection.get();
     testThrow?.("sidebar projects");
@@ -306,14 +337,10 @@ export function App() {
               variant="ghost"
               size="icon-sm"
               className="swdesk-add"
-              aria-label="新建主会话"
-              title="新建主会话"
+              aria-label="新建会话池"
+              title="新建会话池"
               aria-expanded={showCard}
-              onClick={() => {
-                setBoard(null);
-                setCreating(true);
-                setDestination("workspace");
-              }}
+              onClick={() => openCard("dispatcher", null)}
             >
               <PlusIcon size={14} />
             </Button>
@@ -341,7 +368,7 @@ export function App() {
           ) : projects.length === 0 ? (
             <div className="swdesk-emptysidebar">
               <strong>还没有项目</strong>
-              <span>新建的主会话会按项目列在这里。</span>
+              <span>新建的会话会按项目列在这里。</span>
             </div>
           ) : (
             projects.map((project) => (
@@ -365,6 +392,24 @@ export function App() {
                     <FolderIcon size={14} />
                   </span>
                   <span className="swdesk-projectname">{project.name}</span>
+                  {/* The band's create button opens its menu and does not collapse the project
+                      (session-workspace::US-006/AC-02). */}
+                  <button
+                    type="button"
+                    className="swdesk-projectadd"
+                    aria-label={`在 ${project.name} 新建会话`}
+                    title="新建会话"
+                    aria-haspopup="menu"
+                    aria-expanded={menu?.key === project.key}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      const anchor = event.currentTarget;
+                      setMenu((was) => (was?.key === project.key ? null : { key: project.key, name: project.name, anchor }));
+                    }}
+                  >
+                    <PlusIcon size={14} />
+                  </button>
                 </summary>
                 {project.dispatchers.map(({ session, workers }) => (
                   <div key={session.id} className="swdesk-branch">
@@ -397,10 +442,37 @@ export function App() {
                     )}
                   </div>
                 ))}
+                {/* The project's standalone sessions, each at a dispatcher's level (session-workspace::US-006/AC-06). */}
+                {project.sessions.map((session) => (
+                  <div key={session.id} className="swdesk-branch">
+                    <SessionRow
+                      ancestors={ancestorsOf(session, sessions)}
+                      session={session}
+                      state={stateOf(session)}
+                      offline={offlineOf(session)}
+                      selected={sessionShown && session.id === active?.id}
+                      onSelect={() => choose(session)}
+                    />
+                  </div>
+                ))}
               </details>
             ))
           )}
         </div>
+        {menu && projects.some((project) => project.key === menu.key) && (
+          <CreateMenu
+            anchor={menu.anchor}
+            label={`在 ${menu.name} 新建会话`}
+            onChoose={(kind) => {
+              setMenu(null);
+              openCard(kind, menu.key);
+            }}
+            onClose={(refocus) => {
+              if (refocus) menu.anchor.focus();
+              setMenu(null);
+            }}
+          />
+        )}
       </>
     );
   };
@@ -461,6 +533,10 @@ export function App() {
           // While a tool is missing the card shows the tools in place of folder and name (session-workspace::US-001/AC-02).
           return ready ? (
             <CreateCard
+              kind={kind}
+              onKind={setKind}
+              seed={seed}
+              onSeedTaken={() => setSeed((was) => ({ ...was, path: null }))}
               sessions={sessions}
               sizeRef={sizeRef}
               onCancel={cancel}
@@ -471,7 +547,7 @@ export function App() {
               }}
             />
           ) : (
-            <ToolsCard tools={tools} onRecheck={recheck} onCancel={cancel} />
+            <ToolsCard kind={kind} onKind={setKind} tools={tools} onRecheck={recheck} onCancel={cancel} />
           );
         }}
       </Part>
@@ -610,11 +686,11 @@ function SessionRow({
       aria-label={[path, session.title, ...(label ? [label] : [])].join(" · ")}
       onClick={onSelect}
     >
-      {/* A dispatcher has its icon, grey without a state. A worker has its state's dot; without a state the dot's
-          column stays, so that the names line up with those of rows that have one. */}
-      {session.kind === "dispatcher" ? (
+      {/* A dispatcher and a standalone session have their icons, grey without a state. A worker has its state's dot;
+          without a state the dot's column stays, so that the names line up with those of rows that have one. */}
+      {session.kind !== "worker" ? (
         <span className="swdesk-rowicon" data-s={shown ?? undefined} aria-hidden="true">
-          <NetworkIcon size={14} />
+          {session.kind === "dispatcher" ? <NetworkIcon size={14} /> : <MessageSquareIcon size={14} />}
         </span>
       ) : shown ? (
         <StateDot state={shown} />
@@ -631,7 +707,8 @@ function SessionRow({
       )}
     </button>
   );
-  if (!board) return row;
+  // A standalone session's row is laid out on a dispatcher's line, without the button (session-workspace::US-006/AC-06).
+  if (!board) return session.kind === "standalone" ? <div className="swdesk-rowline">{row}</div> : row;
   // The button is the row's sibling on the row's own line, between the name and the state's label: a button cannot
   // hold another.
   return (
@@ -759,16 +836,142 @@ const installs: Record<Tool, { command: string } | { help: string }> = {
   git: { command: "xcode-select --install" },
 };
 
+/** What the creation card says of each kind it starts (session-workspace::US-006/AC-03). */
+const kinds: Record<StartKind, { create: string; hint: string }> = {
+  dispatcher: { create: "会话池", hint: "在所选文件夹启动一个会话池：一个主会话，它会为任务开启自己的 worker。" },
+  standalone: { create: "普通会话", hint: "在所选文件夹启动一个 Claude Code 会话，没有 worker，也不加载 App 的插件。" },
+};
+const kindOptions: readonly { value: StartKind; label: string }[] = [
+  { value: "dispatcher", label: kinds.dispatcher.create },
+  { value: "standalone", label: kinds.standalone.create },
+];
+
+/** The creation card's control 类型, also while the card shows missing tools (session-workspace::US-006/AC-03). */
+function KindControl({ kind, onKind }: { kind: StartKind; onKind: (kind: StartKind) => void }) {
+  const label = useId();
+  return (
+    <div className="swdesk-setting">
+      <span className="swdesk-label" id={label}>
+        类型
+      </span>
+      <SegmentedControl aria-labelledby={label} options={kindOptions} value={kind} onValueChange={onKind} />
+    </div>
+  );
+}
+
+/** How long after the window was resized a scroll is taken as the resize's own, which moves the menu and does not close it. */
+const RESIZE_SCROLL_MS = 200;
+
+/**
+ * The menu of a project band's create button (session-workspace::US-006/AC-02): 会话池 and 普通会话, each after its row's
+ * icon. It is placed under the button by the button's measured box and outside the band, whose glass would otherwise
+ * hold it; it follows the button when the window is resized and closes when the sidebar scrolls, on a press elsewhere,
+ * on Tab and on Escape, which returns the focus to the button.
+ */
+function CreateMenu({
+  anchor,
+  label,
+  onChoose,
+  onClose,
+}: {
+  anchor: HTMLElement;
+  label: string;
+  onChoose: (kind: StartKind) => void;
+  /** Closes the menu; `refocus` when the focus goes back to the button. */
+  onClose: (refocus: boolean) => void;
+}) {
+  const list = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState<{ left: number; top: number } | null>(null);
+  const close = useEffectEvent(onClose);
+
+  useLayoutEffect(() => {
+    const place = () => {
+      const box = anchor.getBoundingClientRect();
+      const width = list.current?.offsetWidth ?? 0;
+      setAt({ left: Math.max(8, Math.min(box.left, window.innerWidth - width - 8)), top: box.bottom + 4 });
+    };
+    place();
+    let resized = -Infinity;
+    const onResize = () => {
+      resized = performance.now();
+      place();
+    };
+    const onScroll = (event: Event) => {
+      if (event.target instanceof Node && list.current?.contains(event.target)) return;
+      if (performance.now() - resized < RESIZE_SCROLL_MS) place();
+      else close(false);
+    };
+    const onPress = (event: PointerEvent) => {
+      if (event.target instanceof Node && (list.current?.contains(event.target) || anchor.contains(event.target))) return;
+      close(false);
+    };
+    window.addEventListener("resize", onResize);
+    document.addEventListener("scroll", onScroll, true);
+    document.addEventListener("pointerdown", onPress, true);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      document.removeEventListener("scroll", onScroll, true);
+      document.removeEventListener("pointerdown", onPress, true);
+    };
+  }, [anchor]);
+
+  // Once the menu is placed, which makes it visible, its first item has the focus.
+  const placed = at !== null;
+  useEffect(() => {
+    if (placed) list.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
+  }, [placed]);
+
+  function onKey(event: KeyboardEvent<HTMLDivElement>) {
+    const items = [...(list.current?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? [])];
+    const focused = items.indexOf(document.activeElement as HTMLElement);
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      items[(focused + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+    } else if (event.key === "Escape") {
+      // The menu's own Escape: the task-board drawer under it stays (session-workspace::US-005/AC-01).
+      event.stopPropagation();
+      event.nativeEvent.stopImmediatePropagation();
+      onClose(true);
+    } else if (event.key === "Tab") {
+      onClose(false);
+    }
+  }
+
+  return (
+    <div
+      ref={list}
+      className="swdesk-menu"
+      role="menu"
+      aria-label={label}
+      style={at ? { left: at.left, top: at.top } : { visibility: "hidden" }}
+      onKeyDown={onKey}
+    >
+      {kindOptions.map(({ value, label }) => (
+        <button key={value} type="button" role="menuitem" tabIndex={-1} className="swdesk-menuitem" onClick={() => onChoose(value)}>
+          <span className="swdesk-menuicon" aria-hidden="true">
+            {value === "dispatcher" ? <NetworkIcon size={14} /> : <MessageSquareIcon size={14} />}
+          </span>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /**
  * The creation card while a tool the workspace needs is missing (session-workspace::US-001/AC-02): in place of folder
- * and name, each tool with its state and how to install a missing one, and Recheck in place of Start. The app installs
- * nothing.
+ * and name, each tool the chosen kind needs (session-workspace::US-006/AC-05) with its state and how to install a
+ * missing one, and Recheck in place of Start. The app installs nothing.
  */
 function ToolsCard({
+  kind,
+  onKind,
   tools,
   onRecheck,
   onCancel,
 }: {
+  kind: StartKind;
+  onKind: (kind: StartKind) => void;
   tools: readonly ToolState[];
   onRecheck: () => Promise<void>;
   /** Returns to the selected session; absent when no session is listed (session-workspace::US-001/AC-05). */
@@ -788,14 +991,15 @@ function ToolsCard({
   }
 
   return (
-    <section className="swdesk-create" aria-label="新建主会话">
+    <section className="swdesk-create" aria-label={`新建${kinds[kind].create}`}>
       <Card className="swdesk-card">
         <div>
           <h2 className="swdesk-cardtitle">启动前需要安装</h2>
-          <p className="swdesk-cardhint">新建主会话需要本机装有下列工具。App 不会替你安装。</p>
+          <p className="swdesk-cardhint">新建{kinds[kind].create}需要本机装有下列工具。App 不会替你安装。</p>
         </div>
+        <KindControl kind={kind} onKind={onKind} />
         <ul className="swdesk-tools" aria-label="所需工具">
-          {tools.map(({ tool, found }) => {
+          {tools.filter(({ tool }) => needs(kind, tool)).map(({ tool, found }) => {
             const install = installs[tool];
             return (
               <li key={tool} className="swdesk-tool" data-ok={String(found)}>
@@ -863,15 +1067,25 @@ function CopyButton({ text }: { text: string }) {
 
 /**
  * The creation card (session-workspace::US-001/AC-05, AC-06): the owner chooses a folder, in the list of the known
- * projects or in the macOS folder picker, sees the project it belongs to, confirms or types the dispatcher's name, and
- * starts it there. In an empty workspace it is the only way on, so it has no Cancel.
+ * projects or in the macOS folder picker, sees the project it belongs to, confirms or types the session's name, and
+ * starts a session of the chosen kind there (session-workspace::US-006/AC-03). In an empty workspace it is the only way
+ * on, so it has no Cancel.
  */
 function CreateCard({
+  kind,
+  onKind,
+  seed,
+  onSeedTaken,
   sessions,
   sizeRef,
   onCancel,
   onStarted,
 }: {
+  kind: StartKind;
+  onKind: (kind: StartKind) => void;
+  /** The folder a project's menu opened the card for, which the card chooses and then takes (session-workspace::US-006/AC-02). */
+  seed: { path: string | null; serial: number };
+  onSeedTaken: () => void;
   sessions: readonly Session[];
   sizeRef: RefObject<TerminalSize>;
   onCancel: (() => void) | undefined;
@@ -881,7 +1095,8 @@ function CreateCard({
   const [folder, setFolder] = useState<{ path: string; project: Project; listedProjects: string } | null>(null);
   // How many times a folder was chosen, so that each choice offers its name selected.
   const [chosen, setChosen] = useState(0);
-  const [name, setName] = useState("");
+  // What the owner typed in the name field; null until they type, while the field holds the prefilled name.
+  const [typedName, setTypedName] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const nameField = useRef<HTMLInputElement>(null);
@@ -894,12 +1109,16 @@ function CreateCard({
   const rowsElement = useRef<HTMLDivElement>(null);
   const labelId = useId();
   const listId = useId();
-  // The names of the project's dispatchers, running or offline; a worker's slot name is not a dispatcher name
-  // (session-workspace::US-001/AC-03).
+  // The names of the project's dispatchers and standalone sessions, running or offline, which share its names; a
+  // worker's slot name is not one of them (session-workspace::US-001/AC-03, session-workspace::US-006/AC-04).
   const taken = (project: Project) =>
-    sessions
-      .filter((session) => session.kind === "dispatcher" && session.projectKey === project.key)
-      .map((session) => session.name);
+    sessions.flatMap((session): TakenName[] =>
+      session.kind !== "worker" && session.projectKey === project.key ? [{ name: session.name, kind: session.kind }] : [],
+    );
+  // The name field holds the prefilled name of the chosen kind until the owner types in it
+  // (session-workspace::US-006/AC-03).
+  const name =
+    typedName ?? (folder ? prefilledName(taken(folder.project).map((each) => each.name), kind) : "");
   const checked = folder ? checkName(name, folder.project.name, taken(folder.project)) : checkName(name, "", []);
   // The sidebar's projects, which decide the project a folder is placed in (session-workspace::REQ-001/AC-03).
   const listedProjects = [...new Set(sessions.map((session) => `${session.projectKey}\t${session.project}`))].sort().join("\n");
@@ -961,10 +1180,19 @@ function CreateCard({
   async function choose(path: string) {
     setFailure(null);
     const project = await resolveFolder(path);
-    setName(prefilledName(taken(project)));
+    setTypedName(null);
     setFolder({ path, project, listedProjects });
     setChosen((count) => count + 1);
   }
+
+  // A project's menu opens the card for the project's folder (session-workspace::US-006/AC-02).
+  const chooseSeed = useEffectEvent(() => {
+    if (seed.path === null) return;
+    const path = seed.path;
+    onSeedTaken();
+    choose(path).catch((error: unknown) => setFailure(String(error)));
+  });
+  useEffect(() => chooseSeed(), [seed.serial]);
 
   function changeSearch(text: string) {
     setTyped(text);
@@ -987,7 +1215,8 @@ function CreateCard({
     setStarting(true);
     setFailure(null);
     try {
-      const id = await startDispatcher(folder.path, checked.name, sizeRef.current);
+      const startSession = kind === "dispatcher" ? startDispatcher : startStandalone;
+      const id = await startSession(folder.path, checked.name, sizeRef.current);
       await onStarted(id);
     } catch (error) {
       setFailure(String(error));
@@ -1000,12 +1229,13 @@ function CreateCard({
   }
 
   return (
-    <section className="swdesk-create" aria-label="新建主会话">
+    <section className="swdesk-create" aria-label={`新建${kinds[kind].create}`}>
       <Card className="swdesk-card">
         <div>
-          <h2 className="swdesk-cardtitle">新建主会话</h2>
-          <p className="swdesk-cardhint">在所选文件夹启动一个 dispatcher，它会为任务开启自己的 worker。</p>
+          <h2 className="swdesk-cardtitle">新建{kinds[kind].create}</h2>
+          <p className="swdesk-cardhint">{kinds[kind].hint}</p>
         </div>
+        <KindControl kind={kind} onKind={onKind} />
         <div className="swdesk-field">
           {listed ? (
             <>
@@ -1076,7 +1306,7 @@ function CreateCard({
             ref={nameField}
             label="名称"
             value={name}
-            onValueChange={setName}
+            onValueChange={setTypedName}
             onKeyDown={startOnReturn}
             error={checked.refusal}
             autoComplete="off"

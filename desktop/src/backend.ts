@@ -20,14 +20,14 @@ export type OfflineReason =
 /** A session of the workspace, running in the app's tmux server or offline, as `workspace_snapshot` lists it. */
 export interface Session {
   id: string;
-  /** A dispatcher, or a worker that a dispatcher's pool opened. */
-  kind: "dispatcher" | "worker";
+  /** A dispatcher, a worker that a dispatcher's pool opened, or a standalone session (session-workspace::US-006). */
+  kind: "dispatcher" | "worker" | "standalone";
   /** For a worker, the id of the dispatcher whose roster has its slot. */
   dispatcherId: string | null;
   project: string;
   /** The main checkout of the project's Git repository, or the plain folder itself. */
   projectKey: string;
-  /** The dispatcher's name, or the worker's slot name. */
+  /** The name of the dispatcher or standalone session, or the worker's slot name. */
   name: string;
   folder: string;
   /** When tmux created the session, in seconds; 0 for an offline one. */
@@ -64,7 +64,10 @@ export function onBoardMessage(handler: (board: string) => void): Promise<Unlist
 
 /** The workspace as `workspace_snapshot` gives it. */
 export interface Snapshot {
-  /** The dispatchers in the order the app first started or found them, each followed by its workers. */
+  /**
+   * The dispatchers in the order the app first started or found them, each followed by its workers, and after them the
+   * standalone sessions in that order.
+   */
   sessions: Session[];
   /** Whether the app's tmux server was not running when the app first listed the workspace. */
   serverAbsentAtOpen: boolean;
@@ -80,6 +83,7 @@ export type RestoreFailure =
 /** The result of Restore all, over the sessions that were offline when it was chosen (session-workspace::US-003/AC-07). */
 export interface RestoreResult {
   dispatchersRestored: number;
+  standaloneRestored: number;
   workersRestored: number;
   skipped: number;
   missing: number;
@@ -228,6 +232,11 @@ export function resolveFolder(path: string): Promise<Project> {
 /** Starts a dispatcher in `path` and shows it in the terminal; resolves to its session id. */
 export function startDispatcher(path: string, name: string, size: TerminalSize): Promise<string> {
   return invoke<string>("start_dispatcher", { path, name, cols: size.cols, rows: size.rows });
+}
+
+/** Starts a standalone session in `path` and shows it in the terminal; resolves to its session id. */
+export function startStandalone(path: string, name: string, size: TerminalSize): Promise<string> {
+  return invoke<string>("start_standalone", { path, name, cols: size.cols, rows: size.rows });
 }
 
 export function selectSession(id: string, size: TerminalSize): Promise<void> {

@@ -31,6 +31,48 @@ describe("the sidebar", () => {
     ]);
   });
 
+  // session-workspace::US-006/AC-06
+  test("lists a project's standalone sessions after its dispatchers, and a project that has only standalone sessions", () => {
+    const atlas = { project: "atlas", projectKey: "/work/atlas" };
+    const notes = { project: "notes", projectKey: "/work/notes" };
+    // As the snapshot lists them: the dispatchers with their workers, then the standalone sessions.
+    const sessions = [
+      session({ id: "$1", ...atlas, name: "dispatcher", created: 100 }),
+      worker({ id: "$5", ...atlas, name: "worker-01", dispatcherId: "$1" }),
+      session({ id: "$3", ...atlas, name: "dispatcher-qa", created: 300 }),
+      session({ id: "$4", ...notes, name: "session", created: 50, kind: "standalone" }),
+      session({ id: "$2", ...atlas, name: "session", created: 200, kind: "standalone" }),
+      session({ id: "offline:atlas-scratch", ...atlas, name: "scratch", created: 0, kind: "standalone", offline: { code: "restorable" } }),
+    ];
+
+    const projects = sidebarProjects(sessions).map((project) => [
+      project.name,
+      project.dispatchers.map((d) => [d.session.id, d.workers.map((w) => w.id)]),
+      project.sessions.map((each) => each.id),
+    ]);
+
+    expect(projects).toEqual([
+      ["atlas", [["$1", ["$5"]], ["$3", []]], ["$2", "offline:atlas-scratch"]],
+      ["notes", [], ["$4"]],
+    ]);
+  });
+
+  // session-workspace::US-002/AC-05 through session-workspace::US-006/AC-06
+  test("knows a standalone session by its project and name whatever its id, and apart from a worker of that name", () => {
+    const atlas = { project: "atlas", projectKey: "/work/atlas" };
+    const running = [
+      session({ id: "$1", ...atlas, name: "dispatcher", created: 100 }),
+      worker({ id: "$5", ...atlas, name: "session", dispatcherId: "$1" }),
+      session({ id: "$2", ...atlas, name: "session", created: 200, kind: "standalone" }),
+    ];
+    const ended = [running[0]!, running[1]!, session({ id: "offline\u001f/work/atlas\u001fsession", ...atlas, name: "session", created: 0, kind: "standalone", state: null, offline: { code: "restorable" } })];
+    const keys = (sessions: Session[]) => sessions.map((each) => sessionKey(each, sessions));
+
+    expect(keys(ended)).toEqual(keys(running));
+    expect(keys(running)[2]).toBe("standalone\u001f/work/atlas\u001f\u001fsession");
+    expect(new Set(keys(running)).size).toBe(3);
+  });
+
   // session-workspace::US-002/AC-01, session-workspace::REQ-002/AC-01
   test("puts each worker under the dispatcher that owns it, same-named workers of two dispatchers apart, in roster order", () => {
     const sessions = [
@@ -116,6 +158,18 @@ describe("the selected session", () => {
     expect(selection.active?.id).toBe(id);
     expect(selection.followed !== undefined).toBe(followed);
     expect(selection.activeKey).toBe(key);
+  });
+
+  // session-workspace::US-006/AC-06
+  test("is the first standalone session when none is selected and the workspace has no dispatcher, and the first dispatcher when it has one", () => {
+    const standalone = [
+      session({ id: "$2", project: "notes", projectKey: "/work/notes", name: "session", created: 200, kind: "standalone" }),
+      session({ id: "$3", project: "atlas", projectKey: "/work/atlas", name: "session", created: 300, kind: "standalone" }),
+    ];
+
+    expect(selectionOf(standalone, null, undefined).active?.id).toBe("$2");
+    // The snapshot lists the dispatchers first; here one follows, to tell the fallback from the first session.
+    expect(selectionOf([...standalone, sessions[1]!], null, undefined).active?.id).toBe("$4");
   });
 
   test("is none in an empty workspace", () => {
