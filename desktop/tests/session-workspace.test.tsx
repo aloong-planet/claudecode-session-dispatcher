@@ -1259,6 +1259,11 @@ describe("the terminal", () => {
       expect(cut.height).toBe(short.height);
       expect(cut.subtitle.scrollWidth).toBeGreaterThan(cut.subtitle.clientWidth);
       expect(getComputedStyle(cut.subtitle).textOverflow).toBe("ellipsis");
+      // Without the workspace notice, only the header's spacing parts the cut subtitle from the session's state.
+      const state = main.getByText("工作中", { exact: true }).element().closest(".swdesk-pill")!.getBoundingClientRect();
+      const room = state.left - cut.subtitle.getBoundingClientRect().right;
+      expect(room).toBeGreaterThanOrEqual(0);
+      expect(room).toBeLessThan(20);
     },
   );
 

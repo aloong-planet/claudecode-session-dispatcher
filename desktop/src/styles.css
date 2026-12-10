@@ -191,6 +191,8 @@
 .swdesk-drawer .swboard-view > header > .swdesk-kicker { min-height: 22px; padding-right: 30px; }
 .swdesk-head { position: relative; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 .swdesk-head > div:first-child { min-width: 0; flex: 0 0 auto; max-width: 60%; }
+/* Without the workspace notice, the name's line runs up to the session's state (session-workspace::US-002/AC-07). */
+.swdesk-head:not(:has(> .swdesk-banner)) > div:first-child { flex-shrink: 1; max-width: none; }
 .swdesk-kicker { font: 11.5px/1.5 var(--mono); color: var(--faint); overflow-wrap: anywhere; }
 /* The subtitle stays on the name's line, cut with … (session-workspace::US-002/AC-07): a subtitle on lines of its own
    would take its height from the terminal. */
