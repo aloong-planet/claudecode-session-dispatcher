@@ -52,7 +52,7 @@ const DETAIL =
   "return { kicker: document.querySelector('.swdesk-kicker')?.textContent ?? null, name: document.querySelector('.swdesk-head h2')?.textContent ?? null, terminal: document.querySelector('.xterm-rows')?.innerText ?? null }";
 const TERMINAL_LINES = "return [...document.querySelectorAll('.xterm-rows > div')].map((row) => row.textContent)";
 const SUMMARY = "return document.querySelector('.swdesk-summary')?.textContent ?? null";
-const EMPTY_ROSTER = "return document.querySelector('.swdesk-emptyroster')?.textContent ?? null";
+const EMPTY_SIDEBAR = "return document.querySelector('.swdesk-emptysidebar')?.textContent ?? null";
 const TOOL_ROWS = "return [...document.querySelectorAll('.swdesk-tool')].map((row) => row.textContent)";
 const KNOWN_ROWS = "return [...document.querySelectorAll('[role=option]')].map((row) => row.textContent)";
 
@@ -719,10 +719,10 @@ describe("the session workspace", () => {
     );
     expect(selected).toMatchObject({ kicker: "atlas /", name: "dispatcher-qa" });
     expect(selected.terminal).toContain("atlas.dispatcher-qa is waiting for the next task");
-    await run.driver.screenshot(join(OUTPUT, "us-002-roster-1200.png"));
+    await run.driver.screenshot(join(OUTPUT, "us-002-sidebar-1200.png"));
     for (const width of [720, 410]) {
       await showAt(width);
-      await run.driver.screenshot(join(OUTPUT, `us-002-roster-${width}.png`));
+      await run.driver.screenshot(join(OUTPUT, `us-002-sidebar-${width}.png`));
     }
 
     await showAt(1200);
@@ -735,7 +735,7 @@ describe("the session workspace", () => {
     );
     expect(collapsed).toMatchObject({ open: [true, false], selected: "beacon / dispatcher · beacon · 空闲", kicker: "beacon /" });
     expect(collapsed.terminal).toContain("beacon.dispatcher is waiting for the next task");
-    await run.driver.screenshot(join(OUTPUT, "us-002-roster-collapsed.png"));
+    await run.driver.screenshot(join(OUTPUT, "us-002-sidebar-collapsed.png"));
   });
 
   // session-workspace::US-002/AC-03 and session-workspace::US-002/AC-04.
@@ -1357,7 +1357,7 @@ boardScenario("keeps an empty workspace's creation draft through the board, sett
   }
 });
 
-boardScenario("selecting a roster row in settings discards the creation draft", async run => {
+boardScenario("selecting a sidebar row in settings discards the creation draft", async run => {
   await fillDraft(run);
   await openDraftSettings(run);
   await selectBoardRow(run, "beacon / dispatcher");
@@ -1417,7 +1417,7 @@ describe("the session workspace on a Mac without tmux", () => {
     await run.driver.resize(1200, 780);
     const rows = await run.driver.waitFor<string[]>(TOOL_ROWS, (shown) => shown.length === 4);
     expect(rows).toEqual(["tmux未找到brew install tmux复制", "Claude Code已安装", "Node已安装", "Git已安装"]);
-    expect(await run.driver.execute<string | null>(EMPTY_ROSTER)).toBe("找不到 tmux无法列出会话。");
+    expect(await run.driver.execute<string | null>(EMPTY_SIDEBAR)).toBe("找不到 tmux无法列出会话。");
     expect(await run.driver.execute<string | null>(SUMMARY)).toBe("");
     // The copy buttons can write to the clipboard: the page is a secure context, which has the clipboard's API.
     expect(await run.driver.execute<unknown[]>("return [window.isSecureContext, typeof navigator.clipboard?.writeText]")).toEqual([
@@ -1443,7 +1443,7 @@ describe("the session workspace on a Mac without tmux", () => {
       (shown) => shown.title === "新建主会话",
     );
     expect(card).toEqual({ title: "新建主会话", buttons: ["选择…", "启动"] });
-    expect(await run.driver.execute<string | null>(EMPTY_ROSTER)).toBe("还没有项目新建的主会话会按项目列在这里。");
+    expect(await run.driver.execute<string | null>(EMPTY_SIDEBAR)).toBe("还没有项目新建的主会话会按项目列在这里。");
     expect(await run.driver.execute<string | null>(SUMMARY)).toBe("0 在线0 等待处理");
     await run.driver.screenshot(join(OUTPUT, "us-001-tools-rechecked.png"));
   });
@@ -1482,7 +1482,7 @@ describe("the session workspace on a Mac without Claude Code", () => {
       (shown) => (shown.terminal ?? "").includes("atlas.dispatcher is waiting for the next task"),
     );
     expect(first).toMatchObject({ kicker: "atlas /", name: "dispatcher" });
-    await run.driver.screenshot(join(OUTPUT, "us-001-without-claude-roster.png"));
+    await run.driver.screenshot(join(OUTPUT, "us-001-without-claude-sidebar.png"));
 
     await run.driver.click('button.swdesk-row[aria-label^="beacon / dispatcher · "]');
     const second = await run.driver.waitFor<{ kicker: string | null; name: string | null; terminal: string | null }>(
@@ -1570,7 +1570,7 @@ describe("the session workspace's worker settings", () => {
       JSON.stringify({ env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}/`, ANTHROPIC_AUTH_TOKEN: "e2e-token", NO_PROXY: "*" } }),
     );
     // The workspace the card is opened over has loaded.
-    expect(await run.driver.waitFor<string | null>(EMPTY_ROSTER, (shown) => shown !== null)).toBe("还没有项目新建的主会话会按项目列在这里。");
+    expect(await run.driver.waitFor<string | null>(EMPTY_SIDEBAR, (shown) => shown !== null)).toBe("还没有项目新建的主会话会按项目列在这里。");
     const state = join(run.home, ".claude-session-pool");
     const refused = JSON.stringify({ version: 1, model: "opus", effort: "huge", permissionMode: "auto" });
     writeFileSync(workerSettingsPath(state), refused);
@@ -1733,7 +1733,7 @@ describe("a part of the window that fails", () => {
   let log: string;
 
   const BOXES =
-    "return [...document.querySelectorAll('.swdesk-fault')].map((box) => ({ where: box.closest('nav.swdesk-rail') ? 'rail' : box.closest('nav.swdesk-nav') ? 'roster' : box.closest('main') ? 'main' : 'elsewhere', title: box.querySelector('strong')?.textContent ?? null, line: box.querySelector('code')?.textContent ?? null, select: box.querySelector('code') && getComputedStyle(box.querySelector('code')).webkitUserSelect, buttons: [...box.querySelectorAll('button')].map((button) => button.textContent) }))";
+    "return [...document.querySelectorAll('.swdesk-fault')].map((box) => ({ where: box.closest('nav.swdesk-rail') ? 'rail' : box.closest('nav.swdesk-nav') ? 'sidebar' : box.closest('main') ? 'main' : 'elsewhere', title: box.querySelector('strong')?.textContent ?? null, line: box.querySelector('code')?.textContent ?? null, select: box.querySelector('code') && getComputedStyle(box.querySelector('code')).webkitUserSelect, buttons: [...box.querySelectorAll('button')].map((button) => button.textContent) }))";
   /** What each part shows besides failure boxes. */
   const DRAWN =
     "return { rail: document.querySelectorAll('nav.swdesk-rail button.swdesk-railbtn').length, rows: document.querySelectorAll('nav.swdesk-nav button.swdesk-row').length, session: document.querySelector('main .swdesk-head h2')?.textContent ?? null, card: !!document.querySelector('main section[aria-label=\"新建主会话\"]:not([hidden] *)'), board: !!document.querySelector('main [class^=\"swboard\"]'), settings: document.querySelector('main section[aria-label=\"工作者设置\"] .swdesk-cardtitle')?.textContent ?? null, selected: document.querySelector('button.swdesk-row[aria-pressed=\"true\"]')?.getAttribute('aria-label') ?? null }";
@@ -1774,7 +1774,7 @@ describe("a part of the window that fails", () => {
   /** Where each part's box is, and what shows that the part is drawn. */
   const parts = {
     rail: { where: "rail", isDrawn: (shown: Drawn) => shown.rail === 5 },
-    roster: { where: "roster", isDrawn: (shown: Drawn) => shown.rows === 3 },
+    sidebar: { where: "sidebar", isDrawn: (shown: Drawn) => shown.rows === 3 },
     session: { where: "main", isDrawn: (shown: Drawn) => shown.session === "dispatcher" },
     "creation card": { where: "main", isDrawn: (shown: Drawn) => shown.card },
     "task board": { where: "main", isDrawn: (shown: Drawn) => shown.board },
@@ -1782,7 +1782,7 @@ describe("a part of the window that fails", () => {
   } as const;
   type PartName = keyof typeof parts;
 
-  /** Chooses the destination of `part`, with the dispatcher selected; the rail and the roster go with its session. */
+  /** Chooses the destination of `part`, with the dispatcher selected; the rail and the sidebar go with its session. */
   async function goTo(part: PartName): Promise<void> {
     await run.driver.click(WORKSPACE_BUTTON);
     await run.driver.click(DISPATCHER_ROW);
@@ -1846,7 +1846,7 @@ describe("a part of the window that fails", () => {
     // The other parts are drawn and work: a row can be selected, and the rail changes the destination.
     const others = await run.driver.execute<Drawn>(DRAWN);
     if (part !== "rail") expect(others.rail).toBe(5);
-    if (part !== "roster") {
+    if (part !== "sidebar") {
       expect(others.rows).toBe(3);
       await run.driver.click(WORKER_ROW);
       expect((await drawn((shown) => shown.selected?.startsWith("atlas / dispatcher / worker-01 · ") ?? false)).selected).toMatch(/^atlas \/ dispatcher \/ worker-01 · /);
@@ -1861,7 +1861,7 @@ describe("a part of the window that fails", () => {
 
     // Back at the part, still made to throw: its box again. 重试 while it still throws shows the box with the new error;
     // once it no longer throws, 重试 draws the part.
-    if (part !== "rail" && part !== "roster") await goTo(part);
+    if (part !== "rail" && part !== "sidebar") await goTo(part);
     const again = await boxOf(part);
     await run.driver.click(".swdesk-fault button");
     await boxOf(part, again.line!);
@@ -1890,37 +1890,37 @@ describe("a part of the window that fails", () => {
     expect(await drawn((shown) => shown.rail === 5 && shown.rows === 3)).toMatchObject({ rail: 5, rows: 3 });
   });
 
-  // session-workspace::REQ-005 (preamble): the selection, which the roster and the session need, throws within each.
+  // session-workspace::REQ-005 (preamble): the selection, which the sidebar and the session need, throws within each.
   it("shows the box of each part that needs a computation they share when it throws, and draws the rail and settings", async () => {
     await show("session");
     await toggle("throwIn('selection')");
     const shown = await run.driver.waitFor<Box[]>(BOXES, (all) => all.length === 2);
-    expect(shown.map((box) => box.where).sort()).toEqual(["main", "roster"]);
+    expect(shown.map((box) => box.where).sort()).toEqual(["main", "sidebar"]);
     const line = shown[0]!.line!;
     expect(line).toMatch(/^Error: The test build made selection throw \(\d+\)$/);
     expect(shown[1]!.line).toBe(line);
-    await entryFor("roster", line);
+    await entryFor("sidebar", line);
     await entryFor("session", line);
 
     expect((await run.driver.execute<Drawn>(DRAWN)).rail).toBe(5);
     await run.driver.click(SETTINGS_BUTTON);
     expect((await drawn(parts.settings.isDrawn)).settings).toBe("工作者设置");
-    expect(await run.driver.execute<Box[]>(BOXES)).toMatchObject([{ where: "roster" }]);
+    expect(await run.driver.execute<Box[]>(BOXES)).toMatchObject([{ where: "sidebar" }]);
 
     await toggle("stopThrowing()");
     await run.driver.click(WORKSPACE_BUTTON);
     expect((await drawn(parts.session.isDrawn)).session).toBe("dispatcher");
     await run.driver.click(".swdesk-fault button");
     await boxes(0);
-    expect((await drawn(parts.roster.isDrawn)).rows).toBe(3);
+    expect((await drawn(parts.sidebar.isDrawn)).rows).toBe(3);
   });
 
-  // session-workspace::REQ-005 (preamble) and AC-01: the roster's grouping of the sessions is computed within it.
-  it("replaces the roster alone when what it computes for itself throws", async () => {
+  // session-workspace::REQ-005 (preamble) and AC-01: the sidebar's grouping of the sessions is computed within it.
+  it("replaces the sidebar alone when what it computes for itself throws", async () => {
     await show("session");
-    await toggle("throwIn('roster projects')");
-    const box = await boxIn("roster", "roster projects");
-    await entryFor("roster", box.line!);
+    await toggle("throwIn('sidebar projects')");
+    const box = await boxIn("sidebar", "sidebar projects");
+    await entryFor("sidebar", box.line!);
     expect(await run.driver.execute<Drawn>(DRAWN)).toMatchObject({ rail: 5, session: "dispatcher" });
     await run.driver.click(SETTINGS_BUTTON);
     expect((await drawn(parts.settings.isDrawn)).settings).toBe("工作者设置");
@@ -1928,7 +1928,7 @@ describe("a part of the window that fails", () => {
     await toggle("stopThrowing()");
     await run.driver.click(".swdesk-fault button");
     await boxes(0);
-    expect((await drawn(parts.roster.isDrawn)).rows).toBe(3);
+    expect((await drawn(parts.sidebar.isDrawn)).rows).toBe(3);
   });
 
   /**
@@ -1951,9 +1951,9 @@ describe("a part of the window that fails", () => {
     }
   }
 
-  // session-workspace::REQ-005 (preamble): the window's state while the startup check runs and the roster is not yet
+  // session-workspace::REQ-005 (preamble): the window's state while the startup check runs and the sidebar is not yet
   // listed. A part made to throw before the page loads throws at its first draw, which is always during the check.
-  it.each(["roster", "rail"] as const)("contains the %s when it throws while the startup check runs", async (part) => {
+  it.each(["sidebar", "rail"] as const)("contains the %s when it throws while the startup check runs", async (part) => {
     await toggle("throwIn(arguments[0])", part);
     await boxOf(part);
     // The page before the reload is marked, so that what follows is read from the reloaded page.

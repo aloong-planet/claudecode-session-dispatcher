@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Session } from "../src/backend.ts";
-import { dispatcherKeyOf, rosterProjects, selectionOf, sessionKey, workspaceCounts } from "../src/roster.ts";
+import { dispatcherKeyOf, sidebarProjects, selectionOf, sessionKey, workspaceCounts } from "../src/sidebar.ts";
 
 function session(fields: Pick<Session, "id" | "project" | "projectKey" | "name" | "created"> & Partial<Session>): Session {
   return { kind: "dispatcher", dispatcherId: null, folder: fields.projectKey, state: "idle", title: "notes", offline: null, ...fields };
@@ -11,7 +11,7 @@ function worker(fields: Pick<Session, "id" | "project" | "projectKey" | "name" |
   return session({ kind: "worker", created: 900, ...fields });
 }
 
-describe("the roster", () => {
+describe("the sidebar", () => {
   // session-workspace::US-002/AC-01, session-workspace::REQ-001/AC-01
   test("groups dispatchers under their project in the snapshot's order, projects in the order of their first dispatcher", () => {
     // The order the app first started or found them, which neither their start times nor their tmux ids give: an
@@ -23,7 +23,7 @@ describe("the roster", () => {
       session({ id: "$1", project: "atlas", projectKey: "/work/atlas", name: "dispatcher", created: 100 }),
     ];
 
-    const projects = rosterProjects(sessions).map((project) => [project.name, project.dispatchers.map((d) => d.session.name)]);
+    const projects = sidebarProjects(sessions).map((project) => [project.name, project.dispatchers.map((d) => d.session.name)]);
 
     expect(projects).toEqual([
       ["harbor", ["dispatcher", "lead"]],
@@ -41,7 +41,7 @@ describe("the roster", () => {
       worker({ id: "$7", project: "atlas", projectKey: "/work/atlas", name: "worker-01", dispatcherId: "$3" }),
     ];
 
-    const dispatchers = rosterProjects(sessions)[0]?.dispatchers.map((d) => [d.session.id, d.workers.map((w) => w.id)]);
+    const dispatchers = sidebarProjects(sessions)[0]?.dispatchers.map((d) => [d.session.id, d.workers.map((w) => w.id)]);
 
     expect(dispatchers).toEqual([
       ["$1", ["$6", "$5"]],
@@ -109,8 +109,8 @@ describe("the selected session", () => {
   test.each([
     ["the selected one, by its id", "$5", workerKey, "$5", false, "dispatcher\u001f/work/harbor\u001f\u001flead"],
     ["the one shown before, by what it is known by, when the selected id is gone", "offline:atlas-worker-01", workerKey, "$7", true, workerKey],
-    ["the roster's first dispatcher when none is selected", null, undefined, "$4", false, "dispatcher\u001f/work/atlas\u001f\u001fdispatcher"],
-    ["the roster's first dispatcher when neither id nor key is found", "$9", "dispatcher\u001f/gone\u001f\u001fx", "$4", false, "dispatcher\u001f/work/atlas\u001f\u001fdispatcher"],
+    ["the sidebar's first dispatcher when none is selected", null, undefined, "$4", false, "dispatcher\u001f/work/atlas\u001f\u001fdispatcher"],
+    ["the sidebar's first dispatcher when neither id nor key is found", "$9", "dispatcher\u001f/gone\u001f\u001fx", "$4", false, "dispatcher\u001f/work/atlas\u001f\u001fdispatcher"],
   ])("is %s", (_, selected, shownKey, id, followed, key) => {
     const selection = selectionOf(sessions, selected, shownKey);
     expect(selection.active?.id).toBe(id);
