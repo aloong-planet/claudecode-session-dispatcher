@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::json;
-use session_workspace::dispatcher::Dispatcher;
+use session_workspace::dispatcher::{Dispatcher, Kind};
 use session_workspace::workspace_file::{Saved, SavedDispatcher, SavedProject, WorkspaceFile};
 
 /// 2026-12-05 08:15:30 UTC.
@@ -22,6 +22,7 @@ fn now() -> SystemTime {
 
 fn running(id: &str, (project, key): (&str, &str), name: &str, created: u64) -> Dispatcher {
     Dispatcher {
+        kind: Kind::Dispatcher,
         id: id.into(),
         project: project.into(),
         project_key: PathBuf::from(key),
@@ -29,6 +30,14 @@ fn running(id: &str, (project, key): (&str, &str), name: &str, created: u64) -> 
         folder: PathBuf::from(format!("{key}/{name}-folder")),
         pid: Some(created as u32),
         created,
+    }
+}
+
+/// A running standalone session, with a dispatcher's fields.
+fn running_standalone(id: &str, project: (&str, &str), name: &str, created: u64) -> Dispatcher {
+    Dispatcher {
+        kind: Kind::Standalone,
+        ..running(id, project, name, created)
     }
 }
 
@@ -46,8 +55,8 @@ fn saved_dispatcher(
     }
 }
 
-/// A workspace file in its form, written as compact JSON: two projects, the second of them numbered, and three
-/// dispatchers, one without a conversation.
+/// A workspace file in its form as the app wrote it before it had standalone sessions, so without `sessions`, written
+/// as compact JSON: two projects, the second of them numbered, and three dispatchers, one without a conversation.
 const IN_FORM: &str = r#"{"version":1,"projects":[{"name":"atlas","key":"/work/atlas"},{"name":"atlas-2","key":"/play/atlas"}],"dispatchers":[{"project":"/play/atlas","name":"dispatcher","folder":"/play/atlas","sessionId":"5848f792-6091-4f71-b52f-898b2cf6064e"},{"project":"/work/atlas","name":"qa","folder":"/wt/atlas-fix"},{"project":"/work/atlas","name":"dispatcher","folder":"/work/atlas","sessionId":"9a1f3c2e-5b7d-4e08-a6c4-1d2e3f405162"}]}"#;
 
 fn write(state: &Path, text: impl AsRef<[u8]>) {
@@ -55,9 +64,12 @@ fn write(state: &Path, text: impl AsRef<[u8]>) {
     fs::write(state.join("workspace.json"), text).unwrap();
 }
 
-// docs/specs/session-workspace.md, "The workspace file"; session-workspace::US-002/AC-01
+// docs/specs/session-workspace.md, "The workspace file" and the failure-mode row "The workspace file cannot be read, is
+// not JSON, not in its form or of another version": a file without `sessions` is in its form.
+// session-workspace::US-002/AC-01
 #[test]
-fn a_file_in_its_form_gives_its_projects_and_dispatchers_in_its_order_and_is_not_rewritten() {
+fn a_file_without_sessions_gives_its_projects_and_dispatchers_in_its_order_and_is_neither_rewritten_nor_set_aside()
+ {
     let state = tempfile::tempdir().unwrap();
     write(state.path(), IN_FORM);
 
@@ -91,12 +103,87 @@ fn a_file_in_its_form_gives_its_projects_and_dispatchers_in_its_order_and_is_not
                     Some("9a1f3c2e-5b7d-4e08-a6c4-1d2e3f405162")
                 ),
             ],
+            sessions: vec![],
         }
     );
     assert_eq!(
         fs::read_to_string(state.path().join("workspace.json")).unwrap(),
         IN_FORM
     );
+    let files: Vec<_> = fs::read_dir(state.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(files, ["workspace.json"]);
+}
+
+// docs/specs/session-workspace.md, "The workspace file"; session-workspace::US-006/AC-07
+#[test]
+fn running_standalone_sessions_are_kept_in_sessions_beside_the_dispatchers_and_read_back() {
+    let state = tempfile::tempdir().unwrap();
+    write(state.path(), IN_FORM);
+    let file = WorkspaceFile::new(state.path());
+
+    let recorded = file.record(
+        &[
+            // In a project the file holds, started after the next one.
+            running_standalone("$6", ("atlas", "/work/atlas"), "session", 1_796_458_300),
+            // In a new project, which no dispatcher has.
+            running_standalone("$5", ("notes", "/work/notes"), "session", 1_796_458_200),
+            running("$4", ("atlas", "/work/atlas"), "review", 1_796_458_100),
+        ],
+        |session| (session.id == "$5").then(|| "0c46968e-f033-4a32-bcc4-dcbcfe4040c6".to_string()),
+        now(),
+    );
+
+    let file_text: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(state.path().join("workspace.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        file_text,
+        json!({
+            "version": 1,
+            "projects": [
+                {"name": "atlas", "key": "/work/atlas"},
+                {"name": "atlas-2", "key": "/play/atlas"},
+                {"name": "notes", "key": "/work/notes"},
+            ],
+            "dispatchers": [
+                {"project": "/play/atlas", "name": "dispatcher", "folder": "/play/atlas", "sessionId": "5848f792-6091-4f71-b52f-898b2cf6064e"},
+                {"project": "/work/atlas", "name": "qa", "folder": "/wt/atlas-fix"},
+                {"project": "/work/atlas", "name": "dispatcher", "folder": "/work/atlas", "sessionId": "9a1f3c2e-5b7d-4e08-a6c4-1d2e3f405162"},
+                {"project": "/work/atlas", "name": "review", "folder": "/work/atlas/review-folder"},
+            ],
+            "sessions": [
+                {"project": "/work/notes", "name": "session", "folder": "/work/notes/session-folder", "sessionId": "0c46968e-f033-4a32-bcc4-dcbcfe4040c6"},
+                {"project": "/work/atlas", "name": "session", "folder": "/work/atlas/session-folder"},
+            ],
+        })
+    );
+    assert_eq!(
+        recorded.sessions,
+        [
+            saved_dispatcher(
+                "/work/notes",
+                "session",
+                "/work/notes/session-folder",
+                Some("0c46968e-f033-4a32-bcc4-dcbcfe4040c6")
+            ),
+            saved_dispatcher("/work/atlas", "session", "/work/atlas/session-folder", None),
+        ]
+    );
+    // Once they have ended, the file still holds them.
+    let reopened = WorkspaceFile::new(state.path()).record(&[], |_| None, now());
+    assert_eq!(reopened, recorded);
+    assert_eq!(
+        reopened.holder(Path::new("/work/atlas"), "session"),
+        Some(Kind::Standalone)
+    );
+    assert_eq!(
+        reopened.holder(Path::new("/work/atlas"), "qa"),
+        Some(Kind::Dispatcher)
+    );
+    assert_eq!(reopened.holder(Path::new("/play/atlas"), "session"), None);
 }
 
 // docs/specs/session-workspace.md, "The workspace file"
@@ -120,6 +207,10 @@ fn a_file_not_in_its_form_is_set_aside_and_a_new_one_started_from_the_dispatcher
             "with a dispatcher of no project it lists",
             br#"{"version":1,"projects":[],"dispatchers":[{"project":"/work/atlas","name":"qa","folder":"/work/atlas"}]}"#.to_vec(),
         ),
+        (
+            "with a standalone session of no project it lists",
+            br#"{"version":1,"projects":[],"dispatchers":[],"sessions":[{"project":"/work/atlas","name":"session","folder":"/work/atlas"}]}"#.to_vec(),
+        ),
         ("without its dispatchers", br#"{"version":1,"projects":[]}"#.to_vec()),
     ] {
         let state = tempfile::tempdir().unwrap();
@@ -140,6 +231,7 @@ fn a_file_not_in_its_form_is_set_aside_and_a_new_one_started_from_the_dispatcher
             "version": 1,
             "projects": [{"name": "notes", "key": "/work/notes"}],
             "dispatchers": [{"project": "/work/notes", "name": "dispatcher", "folder": "/work/notes/dispatcher-folder", "sessionId": "0c46968e-f033-4a32-bcc4-dcbcfe4040c6"}],
+            "sessions": [],
         });
         let file: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(state.path().join("workspace.json")).unwrap())
@@ -186,6 +278,7 @@ fn a_file_the_app_cannot_read_is_set_aside_and_a_new_one_started_from_the_dispat
             "version": 1,
             "projects": [{"name": "notes", "key": "/work/notes"}],
             "dispatchers": [{"project": "/work/notes", "name": "dispatcher", "folder": "/work/notes/dispatcher-folder"}],
+            "sessions": [],
         })
     );
     assert_eq!(saved.dispatchers.len(), 1);
@@ -251,6 +344,7 @@ fn running_dispatchers_are_added_in_the_order_they_started_and_keep_the_conversa
                 {"project": "/work/atlas", "name": "review", "folder": "/work/atlas/review-folder"},
                 {"project": "/work/notes", "name": "lead", "folder": "/work/notes/lead-folder", "sessionId": "7b0f2c1e-0000-4000-8000-000000000002"},
             ],
+            "sessions": [],
         })
     );
     assert_eq!(saved.dispatchers.len(), 5);

@@ -1,4 +1,4 @@
-//! Restore all: the order in which it brings sessions back, how far it tells the window it has got, and the result it
+//! Restore all: the order in which it brings sessions back, the standalone sessions after the groups, how far it tells the window it has got, and the result it
 //! counts (session-workspace::US-003/AC-03 to AC-07), with its steps on tmux, Claude Code and the plugin stood in for;
 //! and how long it waits for a restored dispatcher (session-workspace::US-003/AC-05); and that stopping it, as the app
 //! does when it ends, ends the plugin's command before it brings back further slots.
@@ -26,7 +26,7 @@ use serde_json::json;
 use session_workspace::group_command::{GroupCommand, Restoring, SlotRestore, stop};
 use session_workspace::offline::Reason;
 use session_workspace::restore::{
-    Failure, GroupPlan, OfflineDispatcher, OfflineWorker, Progress, Steps, restore_all,
+    Failure, GroupPlan, OfflineDispatcher, OfflineWorker, Plan, Progress, Steps, restore_all,
     wait_until_ready,
 };
 use session_workspace::status::SessionState;
@@ -73,9 +73,23 @@ struct StoodIn {
     workers: Vec<((&'static str, &'static str), Failure)>,
     /// The group whose plugin command fails before it acts on any slot.
     broken: Option<&'static str>,
+    /// Whether Node is there to run the plugin.
+    node: bool,
 }
 
 impl Steps for StoodIn {
+    fn restores_groups(&self) -> bool {
+        self.node
+    }
+
+    fn restore_standalone(&mut self, session: &OfflineDispatcher) -> Result<(), Failure> {
+        self.asked.push(format!("standalone {}", session.id));
+        match self.dispatchers.iter().find(|(id, _)| *id == session.id) {
+            Some((_, failure)) => Err(failure.clone()),
+            None => Ok(()),
+        }
+    }
+
     fn restore_dispatcher(&mut self, dispatcher: &OfflineDispatcher) -> Result<(), Failure> {
         self.asked.push(format!("dispatcher {}", dispatcher.id));
         match self.dispatchers.iter().find(|(id, _)| *id == dispatcher.id) {
@@ -119,7 +133,7 @@ fn restore_all_brings_back_each_group_dispatcher_first_defers_the_workers_of_one
     let name_taken = Reason::NameTaken {
         session_name: "atlas.lead.w1".into(),
     };
-    let plan = [
+    let groups = vec![
         // An offline dispatcher brought back, then its worker with work; the others it only counts.
         group(
             "atlas.one",
@@ -164,6 +178,10 @@ fn restore_all_brings_back_each_group_dispatcher_first_defers_the_workers_of_one
             vec![],
         ),
     ];
+    let plan = Plan {
+        groups,
+        standalone: vec![],
+    };
     let mut steps = StoodIn {
         asked: Vec::new(),
         dispatchers: vec![("two", Failure::NotReady)],
@@ -174,6 +192,7 @@ fn restore_all_brings_back_each_group_dispatcher_first_defers_the_workers_of_one
             },
         )],
         broken: Some("atlas.four"),
+        node: true,
     };
     let mut progress = Vec::new();
 
@@ -208,6 +227,7 @@ fn restore_all_brings_back_each_group_dispatcher_first_defers_the_workers_of_one
         serde_json::to_value(&result).unwrap(),
         json!({
             "dispatchersRestored": 1,
+            "standaloneRestored": 0,
             "workersRestored": 2,
             "skipped": 2,
             "missing": 1,
@@ -222,6 +242,149 @@ fn restore_all_brings_back_each_group_dispatcher_first_defers_the_workers_of_one
                 {"id": "three/w1", "label": "failed", "failure": null},
                 {"id": "four/w1", "label": "failed", "failure": {"code": "error", "text": "Node could not run the plugin's command"}},
                 {"id": "five", "label": "failed", "failure": null},
+            ],
+        })
+    );
+}
+
+// session-workspace::US-006/AC-07, session-workspace::US-003/AC-07
+#[test]
+fn restore_all_brings_back_the_standalone_sessions_after_every_group_and_counts_them_as_it_counts_dispatchers()
+ {
+    let name_taken = Reason::NameTaken {
+        session_name: "atlas.s4".into(),
+    };
+    let plan = Plan {
+        groups: vec![
+            // An offline dispatcher that is not ready in time, which keeps back its worker and no standalone session.
+            group(
+                "atlas.one",
+                Some(offline_dispatcher("one", Reason::Restorable)),
+                vec![worker("one/w1", Reason::Restorable)],
+            ),
+            group(
+                "atlas.lead",
+                None,
+                vec![worker("lead/w1", Reason::Restorable)],
+            ),
+        ],
+        standalone: vec![
+            offline_dispatcher("s1", Reason::Restorable),
+            offline_dispatcher("s2", Reason::NoConversation),
+            offline_dispatcher("s3", Reason::NoTranscript),
+            // Refused as it is started: a live session answers to its name by then.
+            offline_dispatcher("s4", Reason::Restorable),
+            offline_dispatcher("s5", Reason::Restorable),
+            offline_dispatcher("s6", Reason::ConversationHeld),
+        ],
+    };
+    let mut steps = StoodIn {
+        asked: Vec::new(),
+        dispatchers: vec![
+            ("one", Failure::NotReady),
+            (
+                "s4",
+                Failure::Refused {
+                    reason: name_taken.clone(),
+                },
+            ),
+        ],
+        workers: vec![],
+        broken: None,
+        node: true,
+    };
+    let mut progress = Vec::new();
+
+    let result = restore_all(&plan, &mut steps, &mut |seen: Progress| {
+        progress.push((seen.done, seen.total))
+    });
+
+    assert_eq!(
+        steps.asked,
+        [
+            "dispatcher one",
+            "workers of atlas.lead: w1",
+            "standalone s1",
+            "standalone s4",
+            "standalone s5",
+        ]
+    );
+    assert_eq!(
+        progress,
+        [(0, 6), (1, 6), (2, 6), (3, 6), (4, 6), (5, 6), (6, 6)]
+    );
+    assert_eq!(
+        serde_json::to_value(&result).unwrap(),
+        json!({
+            "dispatchersRestored": 0,
+            "standaloneRestored": 2,
+            "workersRestored": 1,
+            "skipped": 1,
+            "missing": 1,
+            "failed": 4,
+            "left": [
+                {"id": "one", "label": "failed", "failure": {"code": "notReady"}},
+                {"id": "one/w1", "label": "failed", "failure": {"code": "deferred"}},
+                {"id": "s2", "label": "skipped", "failure": null},
+                {"id": "s3", "label": "failed", "failure": null},
+                {"id": "s4", "label": "failed", "failure": {"code": "refused", "reason": {"code": "nameTaken", "sessionName": "atlas.s4"}}},
+                {"id": "s6", "label": "failed", "failure": null},
+            ],
+        })
+    );
+}
+
+// session-workspace::US-006/AC-05
+#[test]
+fn without_node_restore_all_brings_back_the_standalone_sessions_only_and_counts_the_groups_sessions_as_not_brought_back()
+ {
+    let plan = Plan {
+        groups: vec![
+            group(
+                "atlas.one",
+                Some(offline_dispatcher("one", Reason::Restorable)),
+                vec![
+                    worker("one/w1", Reason::Restorable),
+                    worker("one/w2", Reason::EmptySlot),
+                ],
+            ),
+            group(
+                "atlas.lead",
+                None,
+                vec![worker("lead/w1", Reason::Restorable)],
+            ),
+        ],
+        standalone: vec![offline_dispatcher("s1", Reason::Restorable)],
+    };
+    let mut steps = StoodIn {
+        asked: Vec::new(),
+        dispatchers: vec![],
+        workers: vec![],
+        broken: None,
+        node: false,
+    };
+    let mut progress = Vec::new();
+
+    let result = restore_all(&plan, &mut steps, &mut |seen: Progress| {
+        progress.push((seen.done, seen.total))
+    });
+
+    assert_eq!(steps.asked, ["standalone s1"]);
+    assert_eq!(progress, [(0, 1), (1, 1)]);
+    assert_eq!(
+        serde_json::to_value(&result).unwrap(),
+        json!({
+            "dispatchersRestored": 0,
+            "standaloneRestored": 1,
+            "workersRestored": 0,
+            "skipped": 1,
+            "missing": 0,
+            "failed": 3,
+            "left": [
+                {"id": "one", "label": "failed", "failure": null},
+                {"id": "one/w1", "label": "failed", "failure": null},
+                {"id": "one/w2", "label": "skipped", "failure": null},
+                {"id": "lead/w1", "label": "failed", "failure": null},
             ],
         })
     );

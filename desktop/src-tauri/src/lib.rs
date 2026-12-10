@@ -67,6 +67,7 @@ pub fn run() {
             app::known_projects,
             app::resolve_folder,
             app::start_dispatcher,
+            app::start_standalone,
             app::select_session,
             app::terminal_input,
             app::terminal_resize,

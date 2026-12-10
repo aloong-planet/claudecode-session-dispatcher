@@ -11,7 +11,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, ResourceId, State, Webview};
 
-use crate::dispatcher::{Workspace, dispatchers, worker_panes};
+use crate::dispatcher::{Kind, Workspace, started, worker_panes};
 use crate::frontend_log::{self, FrontendError, FrontendLog};
 use crate::group::group_key;
 use crate::group_command::{self, GroupCommand, Restoring};
@@ -38,8 +38,9 @@ struct Tools {
     tmux: Tmux,
     /// Absent while Claude Code is not found: the sessions are then listed without their states.
     claude: Option<PathBuf>,
-    /// Present while every tool is found, as placing and starting a dispatcher need them all
-    /// (session-workspace::US-001/AC-08).
+    /// Present while Claude Code and Git are found, which placing and starting a session need. A dispatcher needs Node
+    /// as well, which `group_command` stands for (session-workspace::US-001/AC-08); a standalone session does not
+    /// (session-workspace::US-006/AC-05).
     workspace: Option<Arc<Workspace>>,
     transcripts: Transcripts,
     /// `~/.claude-session-pool`, where the plugin's server keeps the dispatchers' rosters.
@@ -192,8 +193,8 @@ fn find_tools(
         GroupCommand::new(node.clone(), plugin_dir, path.as_os_str().to_os_string())
             .with_board_socket(board_socket.clone())
     });
-    let workspace = match (&claude, node, git) {
-        (Some(claude), Some(_), Some(git)) => Some(Arc::new(Workspace::new(
+    let workspace = match (&claude, git) {
+        (Some(claude), Some(git)) => Some(Arc::new(Workspace::new(
             tmux.clone(),
             login_shell(),
             claude.clone(),
@@ -287,9 +288,9 @@ pub fn workspace_snapshot(state: State<'_, AppState>) -> Result<Snapshot, String
     })
 }
 
-/// The workspace's sessions, once the running dispatchers are recorded in the workspace file.
+/// The workspace's sessions, once the running dispatchers and standalone sessions are recorded in the workspace file.
 fn listing(state: &AppState, tools: &Tools) -> Result<Vec<SessionView>, String> {
-    let running = dispatchers(&tools.tmux)?;
+    let running = started(&tools.tmux)?;
     let panes = worker_panes(&tools.tmux)?;
     // Without Claude Code no session has a state (session-workspace::US-001/AC-08).
     let agents = match &tools.claude {
@@ -326,16 +327,15 @@ pub fn restore_all(app: AppHandle, state: State<'_, AppState>) -> Result<Restore
 
 fn restore_all_once(app: &AppHandle, state: &AppState) -> Result<RestoreResult, String> {
     let tools = state.tools(|tools| Some(Arc::clone(tools)))?;
-    let (Some(workspace), Some(claude), Some(command)) =
-        (&tools.workspace, &tools.claude, &tools.group_command)
-    else {
-        return Err("Restore all needs every tool the workspace needs".to_string());
+    // Without Node only the standalone sessions are brought back (session-workspace::US-006/AC-05).
+    let (Some(workspace), Some(claude)) = (&tools.workspace, &tools.claude) else {
+        return Err("Restore all needs Claude Code and Git".to_string());
     };
     let plan = plan(&listing(state, &tools)?);
     let mut steps = AppSteps {
         workspace,
         claude,
-        command,
+        command: tools.group_command.as_ref(),
         tmux: &tools.tmux,
         restoring: &state.restore_command,
     };
@@ -352,29 +352,42 @@ fn restore_all_once(app: &AppHandle, state: &AppState) -> Result<RestoreResult, 
 struct AppSteps<'a> {
     workspace: &'a Workspace,
     claude: &'a Path,
-    command: &'a GroupCommand,
+    /// The plugin's command, present while Node is found.
+    command: Option<&'a GroupCommand>,
     tmux: &'a Tmux,
     restoring: &'a Restoring,
 }
 
-impl Steps for AppSteps<'_> {
-    fn restore_dispatcher(&mut self, dispatcher: &OfflineDispatcher) -> Result<(), Failure> {
-        let Some(conversation) = dispatcher.conversation.as_deref() else {
+impl AppSteps<'_> {
+    /// Starts the offline dispatcher or standalone session `session`, resuming its conversation, and waits until
+    /// Claude Code lists it as idle.
+    fn restore(&mut self, kind: Kind, session: &OfflineDispatcher) -> Result<(), Failure> {
+        let Some(conversation) = session.conversation.as_deref() else {
             return Err(Failure::Refused {
                 reason: crate::offline::Reason::NoConversation,
             });
         };
         let listed = Agents::read(self.claude).map_err(|text| Failure::Error { text })?;
-        let id = self.workspace.restore_dispatcher(
-            (&dispatcher.project, &dispatcher.key),
-            &dispatcher.name,
-            &dispatcher.folder,
-            conversation,
-            &listed,
-        )?;
-        let started = Instant::now();
+        let project = (session.project.as_str(), session.key.as_path());
+        let id = match kind {
+            Kind::Dispatcher => self.workspace.restore_dispatcher(
+                project,
+                &session.name,
+                &session.folder,
+                conversation,
+                &listed,
+            ),
+            Kind::Standalone => self.workspace.restore_standalone(
+                project,
+                &session.name,
+                &session.folder,
+                conversation,
+                &listed,
+            ),
+        }?;
+        let started_at = Instant::now();
         let listed = || {
-            let pid = dispatchers(self.tmux)
+            let pid = started(self.tmux)
                 .ok()?
                 .into_iter()
                 .find(|running| running.id == id)?
@@ -382,13 +395,27 @@ impl Steps for AppSteps<'_> {
             let listed = Agents::read(self.claude).ok()?.by_pid(pid)?;
             Some((listed.state, listed.session_id))
         };
-        // A dispatcher not ready in time is left running (session-workspace::US-003/AC-05).
+        // A session not ready in time is left running (session-workspace::US-003/AC-05).
         wait_until_ready(
             conversation,
             listed,
-            || started.elapsed(),
+            || started_at.elapsed(),
             std::thread::sleep,
         )
+    }
+}
+
+impl Steps for AppSteps<'_> {
+    fn restores_groups(&self) -> bool {
+        self.command.is_some()
+    }
+
+    fn restore_dispatcher(&mut self, dispatcher: &OfflineDispatcher) -> Result<(), Failure> {
+        self.restore(Kind::Dispatcher, dispatcher)
+    }
+
+    fn restore_standalone(&mut self, session: &OfflineDispatcher) -> Result<(), Failure> {
+        self.restore(Kind::Standalone, session)
     }
 
     fn restore_workers(
@@ -398,7 +425,10 @@ impl Steps for AppSteps<'_> {
         slots: &[String],
         each: &mut dyn FnMut(&str, Result<(), Failure>),
     ) -> Result<(), String> {
-        self.command.restore(
+        let Some(command) = self.command else {
+            return Err("找不到 node".to_string());
+        };
+        command.restore(
             (folder, session_name),
             (self.tmux.bin(), self.tmux.socket()),
             slots,
@@ -503,11 +533,33 @@ pub fn start_dispatcher(
     cols: u16,
     rows: u16,
 ) -> Result<String, String> {
+    // A dispatcher runs the plugin, which needs Node (session-workspace::US-001/AC-08).
+    let (workspace, claude) = state.tools(|tools| {
+        tools.group_command.as_ref()?;
+        tools.workspace.clone().zip(tools.claude.clone())
+    })?;
+    let listed =
+        Agents::read(&claude).map_err(|error| format!("无法列出 Claude Code 的会话：{error}"))?;
+    let id = workspace.start_dispatcher(&path, &name, &listed)?;
+    show(&app, &state, &id, cols, rows)?;
+    Ok(id)
+}
+
+/// Starts a standalone session, which needs no Node (session-workspace::US-006/AC-05).
+#[tauri::command(async)]
+pub fn start_standalone(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: PathBuf,
+    name: String,
+    cols: u16,
+    rows: u16,
+) -> Result<String, String> {
     let (workspace, claude) =
         state.tools(|tools| tools.workspace.clone().zip(tools.claude.clone()))?;
     let listed =
         Agents::read(&claude).map_err(|error| format!("无法列出 Claude Code 的会话：{error}"))?;
-    let id = workspace.start_dispatcher(&path, &name, &listed)?;
+    let id = workspace.start_standalone(&path, &name, &listed)?;
     show(&app, &state, &id, cols, rows)?;
     Ok(id)
 }

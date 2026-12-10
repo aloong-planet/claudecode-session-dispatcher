@@ -1,7 +1,8 @@
 //! The workspace's sessions as the window is told about them: in the shape the window reads, the dispatchers of the
 //! workspace file in its order, running or offline, each followed by its workers, with the state Claude Code lists for
 //! each running one's process and the reason of each offline one, a dispatcher titled by its latest prompt or its folder,
-//! and a worker by its task name or else as a dispatcher is.
+//! and a worker by its task name or else as a dispatcher is; and after them the standalone sessions, listed as
+//! dispatchers are.
 //!
 //! Gap: a dispatcher or worker whose process tmux does not name is shown as unlisted; tmux names one for every pane, and
 //! no case covers it.
@@ -14,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use common::transcripts_with;
 use serde_json::json;
-use session_workspace::dispatcher::{Dispatcher, WorkerPane};
+use session_workspace::dispatcher::{Dispatcher, Kind, WorkerPane};
 use session_workspace::group::group_key;
 use session_workspace::group_command::SlotJudgement;
 use session_workspace::offline::Reason;
@@ -36,6 +37,7 @@ const AGENTS: &str = r#"[
 
 fn dispatcher(id: &str, project: &str, name: &str, folder: &str, pid: u32) -> Dispatcher {
     Dispatcher {
+        kind: Kind::Dispatcher,
         id: id.into(),
         project: project.into(),
         project_key: PathBuf::from(format!("/work/{project}")),
@@ -43,6 +45,15 @@ fn dispatcher(id: &str, project: &str, name: &str, folder: &str, pid: u32) -> Di
         folder: folder.into(),
         pid: Some(pid),
         created: 1796263449,
+    }
+}
+
+/// A running standalone session, with a dispatcher's fields, started at `created`.
+fn standalone(id: &str, project: &str, name: &str, pid: u32, created: u64) -> Dispatcher {
+    Dispatcher {
+        kind: Kind::Standalone,
+        created,
+        ..dispatcher(id, project, name, &format!("/work/{project}"), pid)
     }
 }
 
@@ -458,11 +469,17 @@ const NAMED: &str = "11111111-1111-4111-8111-111111111111";
 const GONE: &str = "44444444-4444-4444-8444-444444444444";
 /// The conversation the workspace file recorded for the offline dispatcher review.
 const REVIEWED: &str = "55555555-5555-4555-8555-555555555555";
+/// The conversation the workspace file recorded for the offline standalone session memo.
+const MEMO: &str = "66666666-6666-4666-8666-666666666666";
+/// The conversation the workspace file recorded for the offline standalone session lost, which has no transcript.
+const LOST: &str = "77777777-7777-4777-8777-777777777777";
 
 /// The sessions listed from a workspace file of the projects atlas, whose dispatchers ran in /work/atlas_app.v2, and
 /// notes: atlas's offline qa, whose worker-01 still runs, with its ended worker-02; atlas's running dispatcher with its
-/// ended worker-01; notes's offline lead, scribe and review, and its running draft, which the file does not hold. With
-/// the groups the plugin was asked to judge.
+/// ended worker-01; notes's offline lead, scribe and review, and its running draft, which the file does not hold. And
+/// the standalone sessions: atlas's offline scratch, without a conversation, and its offline taken, whose session name a
+/// live session answers to; notes's running chat, its offline memo and lost, and its running extra and early, which the
+/// file does not hold. With the groups the plugin was asked to judge.
 fn listed_from_a_workspace_file() -> (Vec<SessionView>, Vec<Group>) {
     const RECORDED: &str = "22222222-2222-4222-8222-222222222222";
     const WORKER: &str = "33333333-3333-4333-8333-333333333333";
@@ -506,6 +523,11 @@ fn listed_from_a_workspace_file() -> (Vec<SessionView>, Vec<Group>) {
         "-elsewhere",
         REVIEWED,
         json!([{"type": "last-prompt", "lastPrompt": "复查发布", "leafUuid": "u3", "sessionId": REVIEWED}]),
+    );
+    write(
+        "-elsewhere",
+        MEMO,
+        json!([{"type": "last-prompt", "lastPrompt": "记要点", "leafUuid": "u4", "sessionId": MEMO}]),
     );
     // The conversation of the dispatcher's ended worker-01, newest in the folder but named for the worker.
     write(
@@ -560,6 +582,38 @@ fn listed_from_a_workspace_file() -> (Vec<SessionView>, Vec<Group>) {
                 session_id: Some(REVIEWED.into()),
             },
         ],
+        sessions: vec![
+            SavedDispatcher {
+                project: "/work/atlas".into(),
+                name: "scratch".into(),
+                folder: atlas.into(),
+                session_id: None,
+            },
+            SavedDispatcher {
+                project: "/work/notes".into(),
+                name: "chat".into(),
+                folder: notes.into(),
+                session_id: None,
+            },
+            SavedDispatcher {
+                project: "/work/notes".into(),
+                name: "memo".into(),
+                folder: notes.into(),
+                session_id: Some(MEMO.into()),
+            },
+            SavedDispatcher {
+                project: "/work/notes".into(),
+                name: "lost".into(),
+                folder: notes.into(),
+                session_id: Some(LOST.into()),
+            },
+            SavedDispatcher {
+                project: "/work/atlas".into(),
+                name: "taken".into(),
+                folder: atlas.into(),
+                session_id: Some(MEMO.into()),
+            },
+        ],
     };
     write_roster(
         state.path(),
@@ -578,7 +632,9 @@ fn listed_from_a_workspace_file() -> (Vec<SessionView>, Vec<Group>) {
     );
     let agents = Agents::parse(
         r#"[{"pid":37993,"cwd":"/work/atlas_app.v2","kind":"interactive","sessionId":"0c46968e-f033-4a32-bcc4-dcbcfe4040c6","name":"atlas.dispatcher","status":"idle"},
-            {"pid":50003,"cwd":"/work/atlas_app.v2","kind":"interactive","sessionId":"5b6f4c1e-3d2a-4f5b-9c8d-7e6f5a4b3c21","name":"atlas.qa.worker-01","status":"busy"}]"#,
+            {"pid":50003,"cwd":"/work/atlas_app.v2","kind":"interactive","sessionId":"5b6f4c1e-3d2a-4f5b-9c8d-7e6f5a4b3c21","name":"atlas.qa.worker-01","status":"busy"},
+            {"pid":61000,"cwd":"/Users/owner/elsewhere","kind":"interactive","sessionId":"8c7d6e5f-4a3b-4c2d-9e1f-0a9b8c7d6e5f","name":"atlas.taken","status":"idle"},
+            {"pid":60000,"cwd":"/work/notes","kind":"interactive","sessionId":"1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9","name":"notes.chat","status":"busy"}]"#,
     )
     .unwrap();
     // qa has ended, but its worker-01 still runs.
@@ -595,8 +651,13 @@ fn listed_from_a_workspace_file() -> (Vec<SessionView>, Vec<Group>) {
     // Running, though the workspace file does not hold it.
     let unsaved = dispatcher("$9", "notes", "draft", "/work/notes", 52001);
 
+    // Standalone sessions: one the file holds, and two it does not, the later one listed first by tmux.
+    let chat = standalone("$10", "notes", "chat", 60000, 1796263600);
+    let extra = standalone("$12", "notes", "extra", 60002, 1796263800);
+    let early = standalone("$11", "notes", "early", 60001, 1796263700);
+
     let views = views_of(
-        vec![unsaved, lead],
+        vec![extra, unsaved, chat, lead, early],
         &saved,
         (&panes, &agents, &transcripts, state.path()),
         |groups| {
@@ -629,9 +690,10 @@ fn listed_from_a_workspace_file() -> (Vec<SessionView>, Vec<Group>) {
 }
 
 // session-workspace::US-002/AC-01, session-workspace::US-002/AC-02, session-workspace::US-003/AC-08,
-// session-workspace::US-003/AC-09; docs/specs/session-workspace.md, "A dispatcher's conversation"
+// session-workspace::US-003/AC-09; docs/specs/session-workspace.md, "A dispatcher's conversation";
+// session-workspace::US-006/AC-06, session-workspace::US-006/AC-07
 #[test]
-fn the_dispatchers_of_the_workspace_file_are_listed_in_its_order_running_or_offline_with_every_slot_of_their_rosters()
+fn the_sessions_of_the_workspace_file_are_listed_in_its_order_running_or_offline_the_dispatchers_with_their_slots_before_the_standalone_sessions()
  {
     let (views, asked) = listed_from_a_workspace_file();
 
@@ -672,14 +734,22 @@ fn the_dispatchers_of_the_workspace_file_are_listed_in_its_order_running_or_offl
             json!(["offline\u{1f}/work/notes\u{1f}scribe", "dispatcher", null, "scribe", null, "notes", {"code": "noTranscript"}]),
             json!(["offline\u{1f}/work/notes\u{1f}review", "dispatcher", null, "review", null, "复查发布", {"code": "restorable"}]),
             json!(["$9", "dispatcher", null, "draft", null, "notes", null]),
+            json!(["offline\u{1f}/work/atlas\u{1f}scratch", "standalone", null, "scratch", null, "atlas_app.v2", {"code": "noConversation"}]),
+            json!(["$10", "standalone", null, "chat", "busy", "notes", null]),
+            json!(["offline\u{1f}/work/notes\u{1f}memo", "standalone", null, "memo", null, "记要点", {"code": "restorable"}]),
+            json!(["offline\u{1f}/work/notes\u{1f}lost", "standalone", null, "lost", null, "notes", {"code": "noTranscript"}]),
+            json!(["offline\u{1f}/work/atlas\u{1f}taken", "standalone", null, "taken", null, "记要点", {"code": "nameTaken", "sessionName": "atlas.taken"}]),
+            json!(["$11", "standalone", null, "early", null, "notes", null]),
+            json!(["$12", "standalone", null, "extra", null, "notes", null]),
         ]
     );
 }
 
 // docs/specs/session-workspace.md, "A dispatcher's roster"
-// session-workspace::US-003/AC-03, session-workspace::US-003/AC-05, session-workspace::REQ-001/AC-03
+// session-workspace::US-003/AC-03, session-workspace::US-003/AC-05, session-workspace::REQ-001/AC-03,
+// session-workspace::US-006/AC-07
 #[test]
-fn restore_all_sets_out_from_every_group_with_an_offline_session_with_each_dispatcher_under_its_project_name()
+fn restore_all_sets_out_from_every_group_with_an_offline_session_and_from_the_offline_standalone_sessions_each_under_its_project_name()
  {
     let (views, _) = listed_from_a_workspace_file();
 
@@ -701,8 +771,50 @@ fn restore_all_sets_out_from_every_group_with_an_offline_session_with_each_dispa
         slot: slot.to_string(),
         reason: Reason::Restorable,
     };
+    let planned = plan(&views);
+
+    let standalone: Vec<OfflineDispatcher> = [
+        offline(
+            "atlas",
+            "/work/atlas",
+            "scratch",
+            "/work/atlas_app.v2",
+            None,
+            Reason::NoConversation,
+        ),
+        offline(
+            "notes",
+            "/work/notes",
+            "memo",
+            "/work/notes",
+            Some(MEMO),
+            Reason::Restorable,
+        ),
+        offline(
+            "notes",
+            "/work/notes",
+            "lost",
+            "/work/notes",
+            Some(LOST),
+            Reason::NoTranscript,
+        ),
+        offline(
+            "atlas",
+            "/work/atlas",
+            "taken",
+            "/work/atlas_app.v2",
+            Some(MEMO),
+            Reason::NameTaken {
+                session_name: "atlas.taken".into(),
+            },
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    assert_eq!(planned.standalone, standalone);
     assert_eq!(
-        plan(&views),
+        planned.groups,
         [
             GroupPlan {
                 folder: atlas.clone(),

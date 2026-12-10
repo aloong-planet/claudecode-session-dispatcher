@@ -1,5 +1,6 @@
 //! Restore all (session-workspace::US-003/AC-03 to AC-07): each group in turn, its offline dispatcher resumed before its
-//! offline workers are brought back, and the result counted over the sessions that were offline when it was chosen.
+//! offline workers are brought back, then the offline standalone sessions (session-workspace::US-006/AC-07), and the
+//! result counted over the sessions that were offline when it was chosen.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -10,7 +11,7 @@ use serde::Serialize;
 use crate::offline::Reason;
 use crate::status::SessionState;
 
-/// An offline dispatcher as Restore all finds it.
+/// An offline dispatcher, or an offline standalone session, as Restore all finds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OfflineDispatcher {
     pub id: String,
@@ -43,6 +44,15 @@ pub struct GroupPlan {
     pub workers: Vec<OfflineWorker>,
 }
 
+/// What Restore all sets out from.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Plan {
+    /// Each group with an offline session, in the listing's order.
+    pub groups: Vec<GroupPlan>,
+    /// The offline standalone sessions, in the listing's order.
+    pub standalone: Vec<OfflineDispatcher>,
+}
+
 /// Why Restore all did not bring back a session it set out to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "code", rename_all = "camelCase")]
@@ -59,6 +69,14 @@ pub enum Failure {
 
 /// The steps of Restore all that reach tmux, Claude Code and the plugin.
 pub trait Steps {
+    /// Whether the groups' sessions can be brought back: they need Node, which runs the plugin, and a standalone
+    /// session does not (session-workspace::US-006/AC-05).
+    fn restores_groups(&self) -> bool;
+
+    /// Starts the standalone session `session`, resuming its conversation, and waits until Claude Code lists it as
+    /// idle.
+    fn restore_standalone(&mut self, session: &OfflineDispatcher) -> Result<(), Failure>;
+
     /// Starts `dispatcher`, resuming its conversation, and waits until Claude Code lists it as idle.
     fn restore_dispatcher(&mut self, dispatcher: &OfflineDispatcher) -> Result<(), Failure>;
 
@@ -103,6 +121,7 @@ pub struct Left {
 #[serde(rename_all = "camelCase")]
 pub struct RestoreResult {
     pub dispatchers_restored: usize,
+    pub standalone_restored: usize,
     pub workers_restored: usize,
     /// Those whose reason was that there is no conversation to bring back.
     pub skipped: usize,
@@ -114,32 +133,45 @@ pub struct RestoreResult {
 }
 
 /// Brings back each session of `plan` that Restore all would bring back, group by group: an offline dispatcher before its
-/// workers, which wait when it is not brought back, while other groups go on (session-workspace::US-003/AC-05).
+/// workers, which wait when it is not brought back, while other groups go on (session-workspace::US-003/AC-05); then
+/// the standalone sessions (session-workspace::US-006/AC-07). While the steps cannot restore the groups, it sets out
+/// to bring back the standalone sessions only, and the groups' sessions count as not brought back.
 /// `progress` is told how far it has got before it starts and after each session it finishes with.
 pub fn restore_all(
-    plan: &[GroupPlan],
+    plan: &Plan,
     steps: &mut impl Steps,
     progress: &mut impl FnMut(Progress),
 ) -> RestoreResult {
-    let total = plan
-        .iter()
-        .map(|group| {
-            let dispatcher = group
-                .dispatcher
-                .as_ref()
-                .is_some_and(|dispatcher| dispatcher.reason == Reason::Restorable);
-            usize::from(dispatcher)
-                + group
-                    .workers
-                    .iter()
-                    .filter(|worker| worker.reason == Reason::Restorable)
-                    .count()
-        })
-        .sum();
+    let groups: &[GroupPlan] = if steps.restores_groups() {
+        &plan.groups
+    } else {
+        &[]
+    };
+    let restorable_standalone = || {
+        plan.standalone
+            .iter()
+            .filter(|session| session.reason == Reason::Restorable)
+    };
+    let total = restorable_standalone().count()
+        + groups
+            .iter()
+            .map(|group| {
+                let dispatcher = group
+                    .dispatcher
+                    .as_ref()
+                    .is_some_and(|dispatcher| dispatcher.reason == Reason::Restorable);
+                usize::from(dispatcher)
+                    + group
+                        .workers
+                        .iter()
+                        .filter(|worker| worker.reason == Reason::Restorable)
+                        .count()
+            })
+            .sum::<usize>();
     let mut done = 0;
     progress(Progress { done, total });
     let mut outcomes: HashMap<&str, Result<(), Failure>> = HashMap::new();
-    for group in plan {
+    for group in groups {
         let restorable: Vec<&OfflineWorker> = group
             .workers
             .iter()
@@ -194,37 +226,58 @@ pub fn restore_all(
             }
         }
     }
+    for session in restorable_standalone() {
+        outcomes.insert(&session.id, steps.restore_standalone(session));
+        done += 1;
+        progress(Progress { done, total });
+    }
     count(plan, &outcomes)
 }
 
+/// What a session of the plan is.
+#[derive(Clone, Copy)]
+enum Counted {
+    Dispatcher,
+    Worker,
+    Standalone,
+}
+
 /// The result over every session of `plan`, from the `outcomes` of those Restore all set out to bring back.
-fn count(plan: &[GroupPlan], outcomes: &HashMap<&str, Result<(), Failure>>) -> RestoreResult {
+fn count(plan: &Plan, outcomes: &HashMap<&str, Result<(), Failure>>) -> RestoreResult {
     let mut result = RestoreResult {
         dispatchers_restored: 0,
+        standalone_restored: 0,
         workers_restored: 0,
         skipped: 0,
         missing: 0,
         failed: 0,
         left: Vec::new(),
     };
-    let sessions = plan.iter().flat_map(|group| {
-        let dispatcher = group
-            .dispatcher
-            .iter()
-            .map(|dispatcher| (true, dispatcher.id.as_str(), &dispatcher.reason));
+    let of_groups = plan.groups.iter().flat_map(|group| {
+        let dispatcher = group.dispatcher.iter().map(|dispatcher| {
+            (
+                Counted::Dispatcher,
+                dispatcher.id.as_str(),
+                &dispatcher.reason,
+            )
+        });
         let workers = group
             .workers
             .iter()
-            .map(|worker| (false, worker.id.as_str(), &worker.reason));
+            .map(|worker| (Counted::Worker, worker.id.as_str(), &worker.reason));
         dispatcher.chain(workers)
     });
-    for (is_dispatcher, id, reason) in sessions {
+    let standalone = plan
+        .standalone
+        .iter()
+        .map(|session| (Counted::Standalone, session.id.as_str(), &session.reason));
+    for (what, id, reason) in of_groups.chain(standalone) {
         let (label, failure) = match outcomes.get(id) {
             Some(Ok(())) => {
-                if is_dispatcher {
-                    result.dispatchers_restored += 1;
-                } else {
-                    result.workers_restored += 1;
+                match what {
+                    Counted::Dispatcher => result.dispatchers_restored += 1,
+                    Counted::Worker => result.workers_restored += 1,
+                    Counted::Standalone => result.standalone_restored += 1,
                 }
                 continue;
             }
