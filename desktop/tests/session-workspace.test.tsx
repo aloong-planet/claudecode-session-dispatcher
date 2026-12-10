@@ -1625,7 +1625,12 @@ describe("standalone sessions", () => {
     await createIn(screen, "atlas").click();
     await expect.element(menu(screen)).toBeVisible();
 
+    await expect.element(createIn(screen, "atlas")).toHaveAttribute("title", "新建会话");
     await userEvent.keyboard("{ArrowDown}");
+    await expect.element(menu(screen).getByRole("menuitem", { name: "普通会话" })).toHaveFocus();
+    await userEvent.keyboard("{ArrowUp}");
+    await expect.element(menu(screen).getByRole("menuitem", { name: "会话池" })).toHaveFocus();
+    await userEvent.keyboard("{ArrowUp}");
     await expect.element(menu(screen).getByRole("menuitem", { name: "普通会话" })).toHaveFocus();
     await userEvent.keyboard("{Escape}");
 
@@ -1637,6 +1642,11 @@ describe("standalone sessions", () => {
     await createIn(screen, "harbor").click();
     await expect.element(menu(screen)).toHaveAttribute("aria-label", "在 harbor 新建会话");
     await screen.getByRole("heading", { name: "会话工作区" }).click();
+    await expect.poll(() => menu(screen).query()).toBeNull();
+
+    await createIn(screen, "harbor").click();
+    await expect.element(menu(screen).getByRole("menuitem", { name: "会话池" })).toHaveFocus();
+    await userEvent.keyboard("{Tab}");
     await expect.poll(() => menu(screen).query()).toBeNull();
 
     // The header's button after a standalone card was opened: it opens the card with 会话池 chosen.
@@ -1673,6 +1683,7 @@ describe("standalone sessions", () => {
     await expect.poll(() => menu(screen).query()).toBeNull();
   });
 
+  // session-workspace::US-006/AC-02
   test("the create menu stays open and follows its button when resizing the window scrolls the sidebar", async () => {
     const harborWorkers = [1, 2, 3, 4, 5, 6].map((n) => workerOf(harborDispatcher, { id: `$3${n}`, name: `worker-0${n}`, state: "idle", title: "发版检查" }));
     backend({ sessions: [...workspaceWithWorkers, ...harborWorkers, atlasSession], project: atlasJoined });
@@ -1810,6 +1821,63 @@ describe("standalone sessions", () => {
     await expect.element(nameField(screen)).toHaveValue("notes");
     await expect.element(screen.getByText("/wt/atlas/release", { exact: true })).toBeVisible();
     await expect.element(screen.getByRole("button", { name: "启动" })).toBeEnabled();
+  });
+
+  // session-workspace::US-001/AC-05
+  test("without Node the card keeps the search text while the kind is changed to 会话池 and back", async () => {
+    const known: KnownProject[] = [
+      { name: "atlas", path: "/Users/owner/work/atlas", display: "~/work/atlas", sources: ["claude"] },
+      { name: "harbor", path: "/Users/owner/work/harbor", display: "~/work/harbor", sources: ["claude"] },
+    ];
+    backend({ sessions: withStandalone, missing: [["node"]], known, project: atlasJoined });
+    const screen = await showApp();
+    const search = () => screen.getByRole("searchbox", { name: "项目" });
+    await createIn(screen, "atlas").click();
+    await menu(screen).getByRole("menuitem", { name: "普通会话" }).click();
+    await search().fill("harbor");
+    await expect.poll(() => screen.getByRole("option").all().length).toBe(1);
+
+    await kind(screen, "会话池").click();
+    await expect.element(screen.getByRole("heading", { name: "启动前需要安装" })).toBeVisible();
+    await kind(screen, "普通会话").click();
+
+    await expect.element(search()).toHaveValue("harbor");
+    expect(screen.getByRole("option").all().length).toBe(1);
+  });
+
+  // session-workspace::US-001/AC-05, session-workspace::US-006/AC-04
+  test("without Node a start that is pending leaves no second Start after the kind is changed to 会话池 and back", async () => {
+    const starts: unknown[] = [];
+    mockIPC(
+      (command, payload) => {
+        if (command === "check_tools") return toolsWithout(["node"]);
+        if (command === "workspace_snapshot") return { sessions: [], serverAbsentAtOpen: false };
+        if (command === "known_projects") return [];
+        if (command === "plugin:dialog|open") return "/notes";
+        if (command === "resolve_folder") return { name: "notes", key: "/notes", kind: "plain", joins: false, renamedFrom: null } satisfies Project;
+        if (command === "start_standalone") {
+          starts.push(payload);
+          // The session is still starting.
+          return new Promise(() => undefined);
+        }
+        return null;
+      },
+      { shouldMockEvents: true },
+    );
+    const screen = await showApp();
+    await kind(screen, "普通会话").click();
+    await screen.getByRole("button", { name: "选择…" }).click();
+    await expect.element(nameField(screen)).toHaveValue("session");
+    await screen.getByRole("button", { name: "启动" }).click();
+    await expect.poll(() => starts.length).toBe(1);
+
+    await kind(screen, "会话池").click();
+    await expect.element(screen.getByRole("heading", { name: "启动前需要安装" })).toBeVisible();
+    await kind(screen, "普通会话").click();
+
+    await expect.element(nameField(screen)).toHaveValue("session");
+    await expect.element(screen.getByRole("button", { name: "启动" })).toBeDisabled();
+    expect(starts).toMatchObject([{ path: "/notes", name: "session" }]);
   });
 
   // session-workspace::US-006/AC-05, session-workspace::US-006/AC-07, session-workspace::US-003/AC-10

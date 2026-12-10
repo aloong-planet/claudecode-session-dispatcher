@@ -1079,12 +1079,17 @@ type DraftFields = {
   /** What the owner typed in the search box (session-workspace::US-001/AC-12). */
   typed: string;
   setTyped: (text: string) => void;
+  /** Whether a start is pending, which leaves no second one to choose, and why the last one failed. */
+  starting: boolean;
+  setStarting: (starting: boolean) => void;
+  failure: string | null;
+  setFailure: (failure: string | null) => void;
 };
 
 /**
  * The creation card in either form: the tools while one the chosen kind needs is missing, else folder and name. It
- * holds the folder, the typed name and the search text, so that changing the kind to one that lacks a tool and back
- * keeps them (session-workspace::US-006/AC-03).
+ * holds the folder, the typed name, the search text and the pending start, so that changing the kind to one that lacks
+ * a tool and back keeps them (session-workspace::US-001/AC-05).
  */
 function Draft({
   ready,
@@ -1100,8 +1105,11 @@ function Draft({
   const [folder, setFolder] = useState<DraftFields["folder"]>(null);
   const [typedName, setTypedName] = useState<string | null>(null);
   const [typed, setTyped] = useState("");
+  const [starting, setStarting] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const fields = { folder, setFolder, typedName, setTypedName, typed, setTyped, starting, setStarting, failure, setFailure };
   return ready ? (
-    <CreateCard {...card} fields={{ folder, setFolder, typedName, setTypedName, typed, setTyped }} />
+    <CreateCard {...card} fields={fields} />
   ) : (
     <ToolsCard kind={card.kind} onKind={card.onKind} tools={tools} onRecheck={onRecheck} onCancel={card.onCancel} />
   );
@@ -1122,7 +1130,7 @@ function CreateCard({
   sizeRef,
   onCancel,
   onStarted,
-  fields: { folder, setFolder, typedName, setTypedName, typed, setTyped },
+  fields: { folder, setFolder, typedName, setTypedName, typed, setTyped, starting, setStarting, failure, setFailure },
 }: {
   kind: StartKind;
   onKind: (kind: StartKind) => void;
@@ -1137,8 +1145,6 @@ function CreateCard({
 }) {
   // How many times a folder was chosen, so that each choice offers its name selected.
   const [chosen, setChosen] = useState(0);
-  const [starting, setStarting] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
   const nameField = useRef<HTMLInputElement>(null);
   // The known projects, read each time the card opens (session-workspace::US-001/AC-10); none until they are read.
   const [known, setKnown] = useState<KnownProject[]>([]);
