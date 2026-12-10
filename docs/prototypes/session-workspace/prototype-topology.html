@@ -89,6 +89,7 @@ body{margin:0}
 .tp-a-rest{align-items:flex-start!important;flex-direction:column;gap:3px!important;padding:5px 0 0}
 .tp-a-rest ul{width:100%;margin:0;padding:0;list-style:none;display:grid;grid-template-columns:minmax(0,1fr);gap:3px}
 .tp-a-rest li{min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:2px 7px;padding:4px 9px;background:var(--card);border:1px solid var(--line);border-radius:7px;font-size:12px}
+.tp-a-rest li[data-k=done]{color:var(--muted)}
 .tp-a-title{flex:1 1 6em;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tp-a-plain{padding:6px 12px;display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
 .tp-a-plain>.tp-session{margin-left:-8px}
@@ -105,6 +106,7 @@ body{margin:0}
 .tp-edges{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
 .tp-edges path{fill:none;stroke:var(--green);stroke-width:1.5}
 /* A dependency not yet completed is what its dependent waits on */
+.tp-via{flex:none;height:2px}
 .tp-edges path[data-open=true]{stroke:var(--amber-dot);stroke-dasharray:5 4}
 .tp-node{min-width:0;display:grid;gap:5px;padding:7px 10px 8px;background:var(--card);border:1px solid var(--line);border-radius:8px;box-shadow:0 1px 2px var(--lift-soft);font-size:12.5px;line-height:1.45}
 .tp-nodetop{display:flex;align-items:baseline;gap:6px;min-width:0}
@@ -112,8 +114,8 @@ body{margin:0}
 .tp-nodename{min-width:0;font-weight:600;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .tp-nodemeta{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;min-width:0}
 .tp-node .tp-session{margin:-2px -8px -3px;padding-top:2px;padding-bottom:2px}
-/* A completed task keeps one line */
-.tp-node[data-k=done]{padding:4px 10px;box-shadow:none;background:transparent}
+/* A completed task keeps one line, on the lane's ground, which hides a line passing behind it */
+.tp-node[data-k=done]{padding:4px 10px;box-shadow:none;background:var(--side)}
 .tp-node[data-k=done] .tp-nodename{font-weight:500;color:var(--muted);-webkit-line-clamp:1}
 .tp-node[data-k=gate]{border-color:var(--amber-dot)}
 .tp-node[data-k=failed]{border-color:var(--tb-fail-mark)}
@@ -157,32 +159,34 @@ body{margin:0}
 <script>
 const $=id=>document.getElementById(id);
 const {stateLabels,offlineLabels,icons,lucide}=AppShell;
-// Each project: its dispatchers with their workers [slot, state] and tasks [number, title, status, depends on, slot],
-// and its standalone sessions [name, latest prompt, state]. A dispatcher's board holds more completed tasks than are
-// drawn: `earlier` counts those that nothing still open depends on
+// Each project: its dispatchers with their workers [slot, state] and every task of their boards [number, title, status,
+// depends on, slot], and its standalone sessions [name, latest prompt, state]
 const projects=[
  {name:'atlas',dispatchers:[
-  {name:'dispatcher',task:'任务板接入桌面端',state:'idle',earlier:9,
+  {name:'dispatcher',task:'任务板接入桌面端',state:'idle',
    workers:[['worker-01','busy'],['worker-02','idle'],['worker-03','idle'],['worker-search-regression-archive-2','waiting']],
    tasks:[
-    [8,'插件服务器在事务里写入任务板','done'],[10,'每个主会话的任务板各存一个数据库','done'],[12,'为任务板的状态迁移补齐单元测试','done'],
+    [1,'建立任务板的数据库表结构','done',[]],[2,'派工前检查任务的依赖是否都已完成','done',[1]],[3,'只接受当前派工所在工位的任务报告','done',[1]],
+    [4,'主会话清空工位时结束派工，任务回到可开工','done',[3]],[5,'决策闸门的提问与记录回答','done',[1]],[6,'任务报告的摘要按原文保存','done',[3]],
+    [7,'验收后解除依赖它的任务','done',[2]],[8,'插件服务器在事务里写入任务板','done',[1]],[9,'锁等待超时后拒绝并报告失败','done',[8]],
+    [10,'每个主会话的任务板各存一个数据库','done',[]],[11,'status 工具列出每个工位的派工','done',[4]],[12,'为任务板的状态迁移补齐单元测试','done',[2,3,4,5,7]],
     [13,'桌面端只读打开任务板数据库','dispatched',[8,10],'worker-01'],
     [14,'归档搜索回归的历史记录','dispatched',[],'worker-search-regression-archive-2'],
     [15,'任务板数据库与并发写入的端到端用例','review',[12],'worker-02'],
-    [17,'任务报告摘要的长度上限','gate',[]],
+    [16,'闸门问题的长度校验','review',[5],'worker-01'],
+    [17,'任务报告摘要的长度上限','gate',[6]],
     [18,'在 worktree 里安装桌面端依赖','failed',[],'worker-03'],
     [19,'在任务板每一列的标题旁显示任务数','pending',[13,15,17]],
     [20,'把会话工作区离线原因的全部文案迁到共享的 offline 模块，补齐电脑重启后恢复失败时每一种原因的文案，并为每一种原因各写一条端到端用例','pending',[19]],
-    [21,'在发布说明里介绍任务板','pending',[15]],
-    [22,'核对安装说明里的命令','ready',[]]]},
-  {name:'dispatcher-qa',task:'验收调度',state:'busy',earlier:0,
+    [21,'在发布说明里介绍任务板','pending',[16]]]},
+  {name:'dispatcher-qa',task:'验收调度',state:'busy',
    workers:[['worker-01','busy'],['worker-02','idle']],
    tasks:[[1,'验收会话列表的筛选','dispatched',[],'worker-01'],[2,'验收任务板在窄窗口下的横向滚动','ready',[]],[3,'验收闸门问题的展示','ready',[]],[4,'汇总验收结论','pending',[1,2,3]]]},
-  {name:'dispatcher-release',task:'发布调度',state:'offline',earlier:0,workers:[['worker-01','offline']],tasks:[]}],
+  {name:'dispatcher-release',task:'发布调度',state:'offline',workers:[['worker-01','offline']],tasks:[]}],
   sessions:[['session','记要点','idle'],['notes','整理发布说明的草稿','busy']]},
  {name:'harbor',dispatchers:[
-  {name:'dispatcher',task:'离线安装包',state:'offline',earlier:0,workers:[['worker-01','offline'],['worker-02','offline']],
-   tasks:[[1,'准备离线安装包的字体','done'],[2,'核对离线安装包的语言资源','done'],[3,'打离线安装包','dispatched',[1,2],'worker-01'],[4,'离线安装包要不要带 Node','gate',[]]]}],
+  {name:'dispatcher',task:'离线安装包',state:'offline',workers:[['worker-01','offline'],['worker-02','offline']],
+   tasks:[[1,'准备离线安装包的字体','done',[]],[2,'核对离线安装包的语言资源','done',[]],[3,'打离线安装包','dispatched',[1,2],'worker-01'],[4,'离线安装包要不要带 Node','gate',[]]]}],
   sessions:[]}
 ];
 const STATUS_NAMES={pending:'等待依赖',ready:'可开工',dispatched:'进行中',review:'待验收',gate:'闸门',failed:'失败',done:'已完成'};
@@ -235,7 +239,7 @@ function header(){const p=projects[open],head=el('header','tp-head'),kicker=el('
  const states=[...p.dispatchers.flatMap(d=>[d.state,...d.workers.map(w=>w[1])]),...p.sessions.map(s=>s[2])],count=(n,text,alert)=>{const s=el('span');s.dataset.alert=String(!!alert);s.append(el('b','',n),text);counts.append(s)};
  count(states.filter(s=>s!=='offline').length,' 在线');count(states.filter(s=>s==='waiting').length,' 等待处理',states.includes('waiting'));
  const boards=p.dispatchers.map((d,di)=>[d,boardOf(open,di)]).filter(([,t])=>Array.isArray(t)&&t.length);
- if(boards.length){const done=boards.reduce((a,[d,t])=>a+d.earlier+t.filter(x=>x[2]==='done').length,0),total=boards.reduce((a,[d,t])=>a+d.earlier+t.length,0);count(`${done}/${total}`,' 任务已完成')}
+ if(boards.length){const done=boards.reduce((a,[,t])=>a+t.filter(x=>x[2]==='done').length,0),total=boards.reduce((a,[,t])=>a+t.length,0);count(`${done}/${total}`,' 任务已完成')}
  const close=el('button','kit-btn tp-close');close.type='button';close.dataset.v='ghost';close.dataset.s='icon-sm';close.title='关闭拓扑';close.setAttribute('aria-label','关闭拓扑');close.innerHTML=lucide('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',14);close.onclick=closeTopology;
  row.append(el('h2','tp-title','拓扑'),counts);head.append(kicker,close,row);return head}
 
@@ -252,7 +256,7 @@ const mark=k=>{const m=el('span',k==='done'?'tp-check':'tp-mark');if(k==='done')
 const statusName=k=>{const s=el('span','tp-statusname',STATUS_NAMES[k]);s.dataset.k=k;return s};
 // The dependencies a task still waits on, as chips
 function waits(t,byNum){const open=(t[3]||[]).filter(n=>byNum.get(n)[2]!=='done');return open.map(n=>{const d=byNum.get(n),chip=el('span','tp-dep','#'+n);chip.title=`${taskLine(d)} · ${STATUS_NAMES[d[2]]}`;return chip})}
-function progress(d,tasks){const done=d.earlier+tasks.filter(t=>t[2]==='done').length,total=d.earlier+tasks.length,p=el('span','tp-progress'),bar=el('span','tp-bar'),fill=el('span');
+function progress(d,tasks){const done=tasks.filter(t=>t[2]==='done').length,total=tasks.length,p=el('span','tp-progress'),bar=el('span','tp-bar'),fill=el('span');
  fill.style.width=done*100/total+'%';bar.append(fill);p.append(bar,el('strong','',`${done}/${total}`),' 已完成');return p}
 const boardError=()=>{const a=el('div','kit-alert','无法读取任务板（database is locked）。');a.setAttribute('role','alert');return a};
 const depthOf=(t,byNum,seen=new Map())=>{if(seen.has(t[0]))return seen.get(t[0]);const d=(t[3]||[]).length?1+Math.max(...t[3].map(n=>depthOf(byNum.get(n),byNum,seen))):0;seen.set(t[0],d);return d};
@@ -265,10 +269,10 @@ function variantA(pi){const p=projects[pi],out=[];
   else if(!tasks.length)head.append(el('span','tp-note','还没有任务'));
   else{const tally=el('div','tp-a-tally');for(const k of TALLY){const n=tasks.filter(t=>t[2]===k).length;if(n){const s=el('span');s.append(mark(k),`${STATUS_NAMES[k]} ${n}`);tally.append(s)}}head.append(progress(d,tasks),tally)}
   d.workers.forEach(([slot,state],wi)=>{const li=el('li'),t=heldBy(tasks,slot),task=el('span','tp-a-task',t?taskLine(t):'未派工');if(!t)task.dataset.none='true';else task.title=taskLine(t);li.append(sessionNode('worker',[pi,di,wi],slot,state),task);list.append(li)});
-  if(Array.isArray(tasks)){const rest=tasks.filter(t=>t[2]!=='done'&&t[2]!=='dispatched'),byNum=new Map(tasks.map(t=>[t[0],t]));
+  if(Array.isArray(tasks)){const rest=tasks.filter(t=>t[2]!=='dispatched'),byNum=new Map(tasks.map(t=>[t[0],t]));
    if(rest.length){const li=el('li','tp-a-rest'),ul=el('ul');li.append(el('span','tp-label',`不在工位上的任务 ${rest.length}`),ul);
     for(const t of rest){const row=el('li'),title=el('span','tp-a-title',t[1]);title.title=t[1];row.append(mark(t[2]),el('span','tp-num','#'+t[0]),title);
-     if(t[2]==='pending')row.append(el('span','tp-statusname','等待'),...waits(t,byNum));else row.append(statusName(t[2]));ul.append(row)}
+     row.dataset.k=t[2];if(t[2]==='pending')row.append(el('span','tp-statusname','等待'),...waits(t,byNum));else if(t[2]!=='done')row.append(statusName(t[2]));ul.append(row)}
     list.append(li)}}
   box.append(head,list);out.push(box)});
  p.sessions.forEach(([name,title,state],si)=>{const box=el('section','tp-box tp-a-plain');box.append(sessionNode('standalone',[pi,-1,si],name,state),el('small','',title));out.push(box)});
@@ -286,13 +290,28 @@ function variantB(pi){const p=projects[pi],out=[];
   if(tasks==='error'){const e=el('div','tp-laneempty');e.append(boardError());lane.append(e)}
   else if(!tasks.length)lane.append(el('div','tp-laneempty','还没有任务'));
   else{const byNum=new Map(tasks.map(t=>[t[0],t])),graph=el('div','tp-graph'),cols=el('div','tp-cols'),svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('class','tp-edges');svg.setAttribute('aria-hidden','true');cols.append(svg);
-   const depth=new Map(),hasDependent=new Set(tasks.flatMap(t=>t[3]||[]));for(const t of tasks)depthOf(t,byNum,depth);
+   const depth=new Map();for(const t of tasks)depthOf(t,byNum,depth);
    // A task stands in the column before the earliest task that depends on it, so that most lines join neighbouring
    // columns; one nothing depends on stands at its depth of dependency
    const column=new Map(),columnOf=t=>{if(!column.has(t[0])){const after=tasks.filter(x=>(x[3]||[]).includes(t[0]));column.set(t[0],after.length?Math.min(...after.map(columnOf))-1:depth.get(t[0]))}return column.get(t[0])};for(const t of tasks)columnOf(t);
-   for(let c=0;c<=Math.max(...column.values());c++){const col=el('div','tp-col');
-    // In a column, the tasks another task depends on come first, then by number
-    for(const t of tasks.filter(t=>column.get(t[0])===c).sort((a,b)=>hasDependent.has(b[0])-hasDependent.has(a[0])||a[0]-b[0])){
+   // A line that passes over columns runs through a waypoint of its own in each of them, placed among that column's
+   // tasks, so that it goes between their nodes rather than behind them. `left` and `right` hold each item's neighbours
+   // along the lines
+   const items=new Map(),left=new Map(),right=new Map(),add=it=>{items.set(it.key,it);left.set(it.key,[]);right.set(it.key,[])},link=(a,b)=>{right.get(a).push(b);left.get(b).push(a)};
+   for(const t of tasks)add({key:t[0],task:t,col:column.get(t[0]),first:t[0]});
+   for(const t of tasks)for(const n of t[3]||[]){let prev=n;for(let c=column.get(n)+1;c<column.get(t[0]);c++){const key=`${n}>${t[0]}@${c}`;add({key,via:`${n}>${t[0]}`,col:c,first:n+.5});link(prev,key);prev=key}link(prev,t[0])}
+   // The order within each column: by number, then twice over the columns, left to right by the mean place of an
+   // item's neighbours on the left and right to left by the mean place of those on the right, so that fewer lines cross;
+   // an item without such neighbours keeps its place. A place is an item's index in its column scaled to 0..1
+   const last=Math.max(...column.values()),lists=[...Array(last+1)].map(()=>[]),place=new Map();
+   for(const it of items.values())lists[it.col].push(it);for(const list of lists)list.sort((a,b)=>a.first-b.first);
+   const rank=()=>lists.forEach(list=>list.forEach((it,i)=>place.set(it.key,list.length>1?i/(list.length-1):.5)));
+   const mean=keys=>keys.length?keys.reduce((a,k)=>a+place.get(k),0)/keys.length:null;
+   const sortBy=(list,side)=>{const k=new Map(list.map(it=>[it.key,mean(side.get(it.key))??place.get(it.key)]));list.sort((a,b)=>k.get(a.key)-k.get(b.key));rank()};
+   rank();for(let pass=0;pass<2;pass++){for(let c=1;c<=last;c++)sortBy(lists[c],left);for(let c=last-1;c>=0;c--)sortBy(lists[c],right)}
+   for(const list of lists){const col=el('div','tp-col');
+    for(const it of list){if(it.via){const v=el('div','tp-via');v.dataset.via=it.via;v.dataset.col=it.col;col.append(v);continue}
+     const t=it.task;
      const node=el('article','tp-node'),top=el('div','tp-nodetop'),name=el('span','tp-nodename',t[1]);node.dataset.k=t[2];node.dataset.num=t[0];node.dataset.deps=(t[3]||[]).join(' ');name.title=t[1];
      top.append(mark(t[2]),el('span','tp-num','#'+t[0]),name);node.append(top);
      if(t[2]!=='done'){const meta=el('div','tp-nodemeta');
@@ -306,11 +325,16 @@ function variantB(pi){const p=projects[pi],out=[];
   out.push(lane)});
  if(p.sessions.length){const lane=el('section','tp-box tp-lane tp-plainlane');lane.setAttribute('aria-label','普通会话');lane.append(el('span','tp-label','普通会话'),...p.sessions.map(([name,title,state],si)=>sessionNode('standalone',[pi,-1,si],name,state,{title:`${name} · ${title}`})));out.push(lane)}
  return out}
-// A line from each task's node to the node of each task that depends on it, from right edge to left edge
+// A line from each task's node to the node of each task that depends on it, from right edge to left edge, curving
+// across the gaps between columns and running straight through the waypoints of the columns it passes over
 function drawEdges(){for(const cols of document.querySelectorAll('.tp-cols')){const svg=cols.querySelector('.tp-edges'),base=cols.getBoundingClientRect();svg.replaceChildren();
- for(const node of cols.querySelectorAll('.tp-node')){if(!node.dataset.deps)continue;const to=node.getBoundingClientRect();
-  for(const n of node.dataset.deps.split(' ')){const dep=cols.querySelector(`.tp-node[data-num="${n}"]`),from=dep.getBoundingClientRect(),x1=from.right-base.left,y1=(from.top+from.bottom)/2-base.top,x2=to.left-base.left,y2=(to.top+to.bottom)/2-base.top,k=Math.max(18,(x2-x1)/2);
-   const path=document.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d',`M${x1} ${y1}C${x1+k} ${y1},${x2-k} ${y2},${x2} ${y2}`);path.dataset.open=String(dep.dataset.k!=='done');svg.append(path)}}}}
+ const box=n=>{const r=n.getBoundingClientRect();return {l:r.left-base.left,r:r.right-base.left,y:(r.top+r.bottom)/2-base.top}};
+ const curve=(x1,y1,x2,y2)=>{const k=Math.max(18,(x2-x1)/2);return `C${x1+k} ${y1},${x2-k} ${y2},${x2} ${y2}`};
+ for(const node of cols.querySelectorAll('.tp-node')){if(!node.dataset.deps)continue;const to=box(node);
+  for(const n of node.dataset.deps.split(' ')){const dep=cols.querySelector(`.tp-node[data-num="${n}"]`),from=box(dep);
+   const via=[...cols.querySelectorAll(`.tp-via[data-via="${n}>${node.dataset.num}"]`)].sort((a,b)=>a.dataset.col-b.dataset.col).map(box);
+   let x=from.r,y=from.y,d=`M${x} ${y}`;for(const v of via){d+=curve(x,y,v.l,v.y)+`L${v.r} ${v.y}`;x=v.r;y=v.y}d+=curve(x,y,to.l,to.y);
+   const path=document.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d',d);path.dataset.open=String(dep.dataset.k!=='done');svg.append(path)}}}}
 addEventListener('resize',drawEdges);
 
 // ---------- C: sessions at the left, tasks at the right, row by row per dispatcher ----------
