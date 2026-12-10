@@ -14,10 +14,46 @@ body{margin:0;padding:24px;background:var(--side);color:var(--ink);font:14px/1.5
 .cd-name{font:600 12.5px/1.5 var(--mono)}
 .cd-pick{margin-left:6px;padding:0 7px;border-radius:999px;background:var(--accent-strong);color:var(--purple-deep);font:600 11px/1.6 var(--sans)}
 .cd-say{margin:0;color:var(--muted);font-size:12px}
+.cd-title:not(:first-child){margin-top:34px}
+.cd-grid[data-wide]{grid-template-columns:repeat(auto-fill,480px)}
+.proto-cell.cd-graph{width:480px;padding:12px;background:var(--side)}
+
+/* ---------- Copied from prototype-topology.html: a lane's graph, its nodes and the parts they hold ---------- */
+.tp-cols{position:relative;display:flex;align-items:flex-start;gap:44px;width:max-content;min-width:100%}
+.tp-col{position:relative;z-index:1;flex:none;width:204px;display:flex;flex-direction:column;gap:8px}
+.tp-edges{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.tp-edges path{fill:none;stroke:var(--tb-done-mark);stroke-width:1.5}
+.tp-edges path[data-open=true]{stroke:var(--amber-dot);stroke-dasharray:5 4}
+.tp-node{min-width:0;display:grid;gap:5px;padding:7px 10px 8px;background:var(--card);border:1px solid var(--line);border-radius:8px;box-shadow:0 1px 2px var(--lift-soft);font-size:12.5px;line-height:1.45}
+.tp-nodetop{display:flex;align-items:baseline;gap:6px;min-width:0}
+.tp-nodetop>.tp-mark{align-self:center}
+.tp-nodename{min-width:0;font-weight:600;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.tp-nodemeta{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;min-width:0}
+.tp-node[data-k=done]{padding:4px 10px;box-shadow:none;background:transparent}
+.tp-node[data-k=done] .tp-nodename{font-weight:500;color:var(--muted);-webkit-line-clamp:1}
+.tp-mark{flex:none;width:8px;height:8px;border-radius:50%;border:1.5px solid var(--idle-ring)}
+.tp-mark[data-k=dispatched]{border-color:var(--green);background:var(--green)}
+.tp-mark[data-k=pending]{border-style:dotted}
+.tp-num{flex:none;font:600 11.5px/1.5 var(--mono);color:var(--faint)}
+.tp-dep{flex:none;padding:0 6px;border-radius:5px;background:var(--pill);color:var(--pill-ink);font:600 11px/1.6 var(--mono)}
+.tp-statusname{flex:none;font-size:11.5px;color:var(--muted);white-space:nowrap}
+.tp-worker{display:inline-flex;align-items:center;gap:7px;font:500 12.5px/1.45 var(--mono)}
+.tp-state{flex:none;font-size:11.5px;line-height:1.4;color:var(--green-ink);white-space:nowrap;font-family:var(--sans)}
+
+/* ---------- The candidates for a completed task: each replaces the grey dot, and the line from a completed task ---------- */
+.cd-check{flex:none;align-self:center;display:grid;color:var(--green)}
+[data-done=check] .tp-edges path:not([data-open=true]),[data-done=wash] .tp-edges path:not([data-open=true]),[data-done=strike] .tp-edges path:not([data-open=true]),[data-done=label] .tp-edges path:not([data-open=true]){stroke:var(--green)}
+[data-done=wash] .tp-node[data-k=done]{background:var(--green-wash);border-color:var(--green-wash)}
+[data-done=wash] .tp-node[data-k=done] .tp-nodename,[data-done=wash] .tp-node[data-k=done] .tp-num{color:var(--green-ink)}
+[data-done=strike] .tp-node[data-k=done] .tp-nodename{text-decoration:line-through}
+.cd-donelabel{flex:none;margin-left:auto;padding:0 6px;border-radius:999px;background:var(--green-wash);color:var(--green-ink);font:600 10.5px/1.6 var(--sans);white-space:nowrap}
 </style></head><body>
 <h1 class="cd-title">项目条上的拓扑按钮：图标候选</h1>
 <p class="cd-lead">每格是侧栏的一段：项目条上名字之后依次是拓扑按钮、新建按钮和折叠标记；下面是主会话行（它的图标是 Lucide network）、worker 行和普通会话行。第二个项目的拓扑按钮是按下的样子。</p>
 <div class="cd-grid" id="grid"></div>
+<h1 class="cd-title">依赖图里已完成的任务：呈现方式候选</h1>
+<p class="cd-lead">每格是方向 B 一条泳道里的一段：两个已完成的任务、依赖它们的进行中任务（绿点是「进行中」）和等它的任务。原型页上暂放的是第一种。任务板抽屉里「已完成」一列的标记也是灰色，这里选定的做法不会自动改到任务板上。</p>
+<div class="cd-grid" data-wide id="done"></div>
 <script src="../_shared/app-shell.js"></script>
 <script>
 const {lucide,stateLabels}=AppShell;
@@ -40,5 +76,32 @@ for(const [name,say,pick,body] of CANDIDATES){
  const label=document.createElement('div');label.className='cd-name';label.textContent=name;if(pick){const p=document.createElement('span');p.className='cd-pick';p.textContent='推荐';label.append(p)}
  const text=document.createElement('p');text.className='cd-say';text.textContent=say;
  item.append(cell,label,text);document.getElementById('grid').append(item)}
+
+// ---------- A completed task in the dependency graph ----------
+// Lucide 0.446.0 circle-check and check, inner elements as published
+const CIRCLE_CHECK=lucide('<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',14),CHECK=lucide('<path d="M20 6 9 17l-5-5"/>',14);
+const DONE=[
+ ['check','绿色对勾圆圈',true,'灰点换成绿色的对勾圆圈，标题仍是次要色，已满足的依赖线变成绿色实线。靠形状（对勾）与「进行中」的绿色实心点区分。',CIRCLE_CHECK,false],
+ ['wash','绿色浅底整行',false,'整个节点铺绿色浅底，对勾和文字都是深绿。最醒目，但已完成的任务会比进行中的更抢眼。',CHECK,false],
+ ['strike','对勾加删除线',false,'绿色对勾，标题划掉，像待办清单里勾掉的一项。标题被划掉后不如其他几种好读。',CHECK,false],
+ ['label','对勾加「已完成」字样',false,'绿色对勾圆圈，行尾再写出「已完成」，不靠颜色也读得出；每行多占一个标签的宽度，标题更早被截断。',CIRCLE_CHECK,true],
+];
+const E=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n};
+for(const [key,name,pick,say,icon,labelled] of DONE){
+ const item=E('div','cd-item'),cell=E('div','proto-cell cd-graph'),cols=E('div','tp-cols'),svg=document.createElementNS('http://www.w3.org/2000/svg','svg');cell.dataset.done=key;svg.setAttribute('class','tp-edges');cols.append(svg);
+ const node=(num,title,k,deps)=>{const n=E('article','tp-node'),top=E('div','tp-nodetop');n.dataset.k=k;n.dataset.num=num;n.dataset.deps=deps.join(' ');
+  if(k==='done'){const c=E('span','cd-check');c.innerHTML=icon;top.append(c)}else{const m=E('span','tp-mark');m.dataset.k=k;top.append(m)}
+  top.append(E('span','tp-num','#'+num),E('span','tp-nodename',title));if(k==='done'&&labelled)top.append(E('span','cd-donelabel','已完成'));n.append(top);return n};
+ const a=E('div','tp-col'),b=E('div','tp-col');
+ const doing=node(13,'桌面端只读打开任务板数据库','dispatched',[8,10]),meta=E('div','tp-nodemeta'),w=E('span','tp-worker'),dot=E('span','swdesk-dot');dot.dataset.s='busy';w.append(dot,'worker-01',E('span','tp-state','工作中'));meta.append(w);doing.append(meta);
+ const waiting=node(19,'在任务板每一列的标题旁显示任务数','pending',[13]),wm=E('div','tp-nodemeta');wm.append(E('span','tp-statusname','等待'),E('span','tp-dep','#13'));waiting.append(wm);
+ a.append(node(8,'插件服务器在事务里写入任务板','done',[]),node(10,'每个主会话的任务板各存一个数据库','done',[]));b.append(doing,waiting);cols.append(a,b);cell.append(cols);
+ const label=E('div','cd-name',name);if(pick)label.append(E('span','cd-pick','推荐'));
+ item.append(cell,label,E('p','cd-say',say));document.getElementById('done').append(item)}
+// The lines, as the prototype page draws them; #19 waits on #13 in the column it stands in, so its line is left out
+for(const cols of document.querySelectorAll('.tp-cols')){const svg=cols.querySelector('.tp-edges'),base=cols.getBoundingClientRect();
+ for(const n of cols.querySelectorAll('.tp-node')){for(const d of n.dataset.deps.split(' ').filter(Boolean)){const dep=cols.querySelector(`.tp-node[data-num="${d}"]`);if(!dep||dep.parentElement===n.parentElement)continue;
+  const from=dep.getBoundingClientRect(),to=n.getBoundingClientRect(),x1=from.right-base.left,y1=(from.top+from.bottom)/2-base.top,x2=to.left-base.left,y2=(to.top+to.bottom)/2-base.top,k=Math.max(18,(x2-x1)/2),path=document.createElementNS('http://www.w3.org/2000/svg','path');
+  path.setAttribute('d',`M${x1} ${y1}C${x1+k} ${y1},${x2-k} ${y2},${x2} ${y2}`);path.dataset.open=String(dep.dataset.k!=='done');svg.append(path)}}}
 </script>
 </body></html>

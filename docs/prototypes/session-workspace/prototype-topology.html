@@ -55,7 +55,8 @@ body{margin:0}
 .tp-mark[data-k=review]{border-color:var(--tb-review-mark);background:var(--tb-review-mark)}
 .tp-mark[data-k=gate]{border-color:var(--amber-dot);background:var(--amber-dot)}
 .tp-mark[data-k=failed]{border-color:var(--tb-fail-mark);background:var(--tb-fail-mark)}
-.tp-mark[data-k=done]{border-color:var(--tb-done-mark);background:var(--tb-done-mark)}
+/* A completed task has a green check in a circle in place of a dot */
+.tp-check{flex:none;align-self:center;display:grid;color:var(--green)}
 .tp-mark[data-k=pending]{border-style:dotted}
 .tp-num{flex:none;font:600 11.5px/1.5 var(--mono);color:var(--faint)}
 .tp-dep{flex:none;padding:0 6px;border-radius:5px;background:var(--pill);color:var(--pill-ink);font:600 11px/1.6 var(--mono)}
@@ -102,7 +103,7 @@ body{margin:0}
 .tp-cols{position:relative;display:flex;align-items:flex-start;gap:44px;width:max-content;min-width:100%}
 .tp-col{position:relative;z-index:1;flex:none;width:204px;display:flex;flex-direction:column;gap:8px}
 .tp-edges{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
-.tp-edges path{fill:none;stroke:var(--tb-done-mark);stroke-width:1.5}
+.tp-edges path{fill:none;stroke:var(--green);stroke-width:1.5}
 /* A dependency not yet completed is what its dependent waits on */
 .tp-edges path[data-open=true]{stroke:var(--amber-dot);stroke-dasharray:5 4}
 .tp-node{min-width:0;display:grid;gap:5px;padding:7px 10px 8px;background:var(--card);border:1px solid var(--line);border-radius:8px;box-shadow:0 1px 2px var(--lift-soft);font-size:12.5px;line-height:1.45}
@@ -245,7 +246,9 @@ function sessionNode(kind,id,name,state,{label=true,title}={}){const b=el('butto
  if(kind==='worker'){const dot=el('span','swdesk-dot');dot.dataset.s=state;b.append(dot)}else{const i=el('span','tp-icon');i.dataset.s=state;i.innerHTML=kind==='dispatcher'?icons.dispatcher:icons.session;b.append(i)}
  b.append(el('strong','',name));if(label){const s=el('span','tp-state',labelOf(state));s.dataset.s=state;b.append(s)}
  b.title=title||`${name} · ${labelOf(state)}`;b.setAttribute('aria-label',`${name} · ${labelOf(state)}`);b.onclick=()=>choose(id);return b}
-const mark=k=>{const m=el('span','tp-mark');m.dataset.k=k;m.title=STATUS_NAMES[k];return m};
+// Lucide circle-check for a completed task; a dot in the status's colour otherwise
+const CHECK=lucide('<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',14);
+const mark=k=>{const m=el('span',k==='done'?'tp-check':'tp-mark');if(k==='done')m.innerHTML=CHECK;else m.dataset.k=k;m.title=STATUS_NAMES[k];return m};
 const statusName=k=>{const s=el('span','tp-statusname',STATUS_NAMES[k]);s.dataset.k=k;return s};
 // The dependencies a task still waits on, as chips
 function waits(t,byNum){const open=(t[3]||[]).filter(n=>byNum.get(n)[2]!=='done');return open.map(n=>{const d=byNum.get(n),chip=el('span','tp-dep','#'+n);chip.title=`${taskLine(d)} · ${STATUS_NAMES[d[2]]}`;return chip})}
