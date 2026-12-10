@@ -1420,7 +1420,7 @@ async function fillDraft(run: Run, empty = false): Promise<string> {
   expect(await run.driver.waitFor<string[]>(KNOWN_ROWS, rows => rows.length === 12)).toHaveLength(12);
   await run.driver.click('[role=option]:first-child');
   expect(await run.driver.waitFor("return document.querySelector('.swdesk-wherepath')?.textContent", path => path === folder)).toBe(folder);
-  await run.driver.type(`${CREATE} input:not([placeholder="搜索项目名或路径…"])`, "release");
+  await run.driver.type(`${CREATE} input:not([placeholder]):not([type=radio]):not([type=hidden]):not([aria-hidden=true])`, "release");
   await run.driver.type(SEARCH, "draft-");
   await run.driver.execute(`const search = document.querySelector(arguments[0]);
     search.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true}));`, SEARCH);
@@ -1433,7 +1433,7 @@ async function expectDraft(run: Run, folder: string): Promise<void> {
     return [search.value, document.querySelector('.swdesk-wherepath')?.textContent,
       document.querySelector('[role=option][aria-selected=true] .swdesk-knownname')?.textContent,
       document.getElementById(search.getAttribute('aria-activedescendant'))?.querySelector('.swdesk-knownname')?.textContent,
-      document.querySelector('${CREATE} input:not([placeholder="搜索项目名或路径…"])')?.value];`, value => value !== null);
+      document.querySelector('${CREATE} input:not([placeholder]):not([type=radio]):not([type=hidden]):not([aria-hidden=true])')?.value];`, value => value !== null);
   expect(shown).toEqual(["draft-", folder, "draft-01", "draft-02", "release"]);
 }
 
