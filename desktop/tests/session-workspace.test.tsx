@@ -1235,6 +1235,39 @@ describe("the terminal", () => {
     expect(grid?.right).toBeLessThanOrEqual(outer.right);
   });
 
+  // session-workspace::US-002/AC-07: a subtitle on lines of its own would push the terminal down.
+  test.each([{ width: 1200 }, { width: 720 }])(
+    "keeps a long subtitle on one line, cut with …, and the terminal where a short one leaves it at $width px",
+    async ({ width }) => {
+      await page.viewport(width, 780);
+      const long =
+        "The cc-session-pool plugin sent a message: Report of the pool monitor, written by the cc-session-pool plugin. It is not a message from the user. What it found: - w3: idle for 5 minutes since its last report";
+      backend({ sessions: [atlasDispatcher, { ...harborDispatcher, title: long }] });
+      const screen = await showApp();
+      const main = screen.getByRole("main");
+      const terminal = screen.getByRole("region", { name: "终端" });
+      const measure = async (row: RegExp, title: string) => {
+        await screen.getByRole("button", { name: row }).click();
+        await expect.element(main.getByText(title, { exact: true })).toBeVisible();
+        const subtitle = main.getByText(title, { exact: true }).element() as HTMLElement;
+        return { subtitle, height: subtitle.getBoundingClientRect().height, top: terminal.element().getBoundingClientRect().top };
+      };
+
+      const short = await measure(/^atlas \/ dispatcher · /, atlasDispatcher.title);
+      const cut = await measure(/^harbor \/ dispatcher · /, long);
+
+      expect(cut.top).toBe(short.top);
+      expect(cut.height).toBe(short.height);
+      expect(cut.subtitle.scrollWidth).toBeGreaterThan(cut.subtitle.clientWidth);
+      expect(getComputedStyle(cut.subtitle).textOverflow).toBe("ellipsis");
+      // Without the workspace notice, only the header's spacing parts the cut subtitle from the session's state.
+      const state = main.getByText("工作中", { exact: true }).element().closest(".swdesk-pill")!.getBoundingClientRect();
+      const room = state.left - cut.subtitle.getBoundingClientRect().right;
+      expect(room).toBeGreaterThanOrEqual(0);
+      expect(room).toBeLessThan(20);
+    },
+  );
+
   // session-workspace::US-002/AC-03
   test("shows what the session prints and sends what is typed", async () => {
     const rust = backend({ sessions: [atlasDispatcher] });

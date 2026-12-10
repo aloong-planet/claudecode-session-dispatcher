@@ -202,10 +202,14 @@
 .swdesk-drawer .swboard-view > header > .swdesk-kicker { min-height: 22px; padding-right: 30px; }
 .swdesk-head { position: relative; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 .swdesk-head > div:first-child { min-width: 0; flex: 0 0 auto; max-width: 60%; }
+/* Without the workspace notice, the name's line runs up to the session's state (session-workspace::US-002/AC-07). */
+.swdesk-head:not(:has(> .swdesk-banner)) > div:first-child { flex-shrink: 1; max-width: none; }
 .swdesk-kicker { font: 11.5px/1.5 var(--mono); color: var(--faint); overflow-wrap: anywhere; }
-.swdesk-titleline { display: flex; align-items: baseline; gap: 4px 12px; flex-wrap: wrap; margin-top: 1px; }
-.swdesk-head h2 { font: 650 21px/1.3 var(--mono); letter-spacing: -0.02em; overflow-wrap: anywhere; }
-.swdesk-task { font-size: 14px; color: var(--muted); }
+/* The subtitle stays on the name's line, cut with … (session-workspace::US-002/AC-07): a subtitle on lines of its own
+   would take its height from the terminal. */
+.swdesk-titleline { display: flex; align-items: baseline; gap: 12px; margin-top: 1px; }
+.swdesk-head h2 { flex: none; max-width: 100%; font: 650 21px/1.3 var(--mono); letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.swdesk-task { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; color: var(--muted); }
 .swdesk-head .swdesk-pill { flex: none; font-size: 12px; padding: 3px 11px 3px 9px; }
 /* The workspace notice shares the detail header at desktop width (session-workspace::US-003/AC-07). Its dismiss button
    is the kit's 22 px ghost icon button, in the notice's colours. */

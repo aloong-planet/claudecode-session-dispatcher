@@ -41,6 +41,7 @@ As the owner, I can see the workers of multiple dispatchers and interact with on
 - session-workspace::US-002/AC-04: A pending prompt is visible in its terminal. An offline selection shows its label and its reason (session-workspace::US-003/AC-09) in place of the terminal and accepts no input.
 - session-workspace::US-002/AC-05: A selected session stays selected when it ends and is listed offline (session-workspace::US-003/AC-08) and when it runs again: a dispatcher stays the same session while its project and name do, a worker while its dispatcher and slot do.
 - session-workspace::US-002/AC-06: While the sidebar lists at least one project, its header has, before the new-dispatcher button, a button that collapses every project while at least one is open, named 折叠所有项目 with the Lucide `chevrons-down-up` icon, and expands every project while none is open, named 展开所有项目 with the Lucide `chevrons-up-down` icon. Neither changes the selected session.
+- session-workspace::US-002/AC-07: The subtitle in the detail header (session-workspace::US-002/AC-03) stands on the session name's line and, when it is longer than the room left there, is cut with …; however long it is, the detail header is as tall as with a subtitle that fits. Without the workspace notice (session-workspace::US-003/AC-07), that room runs up to the session's state in the header.
 
 ### session-workspace::US-003 Reattach or recover the workspace
 
