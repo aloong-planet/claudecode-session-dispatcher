@@ -179,10 +179,11 @@
 .swdesk-restorebtn:hover { background: var(--card); color: var(--purple); }
 .swdesk-restorebtn[data-restore="waiting"] { background: var(--card); color: var(--purple); box-shadow: inset 0 0 0 1px var(--line); }
 .swdesk-restorebtn[data-restore="running"], .swdesk-restorebtn[data-restore="running"]:hover { background: transparent; color: var(--purple); }
-/* A running restore's icon turns, unless the system asks for reduced motion (session-workspace::US-003/AC-11). */
-[data-restore="running"] > svg { animation: swdesk-spin 1s linear infinite; }
+/* A running restore's icon turns, unless the system asks for reduced motion (session-workspace::US-003/AC-11). A row's
+   kit button wraps its icon in a span, so the svg is a descendant there, not a child. */
+[data-restore="running"] svg { animation: swdesk-spin 1s linear infinite; }
 @keyframes swdesk-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { [data-restore="running"] > svg { animation: none; } }
+@media (prefers-reduced-motion: reduce) { [data-restore="running"] svg { animation: none; } }
 
 /* A worker's dot: idle is hollow, busy a pulsing green one, waiting an amber one (session-workspace::US-002/AC-02). */
 .swdesk-dot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--idle-ring); background: transparent; }
