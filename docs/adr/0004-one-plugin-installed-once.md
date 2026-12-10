@@ -1,6 +1,6 @@
 # ADR-0004: The server, the hooks and the mod are one plugin, installed once at user scope
 
-- Status: Accepted (2026-12-03)
+- Status: Accepted (2026-12-10)
 
 ## Context
 
@@ -8,7 +8,7 @@ Claude Code reads a tool server, a hook and a mod from different places, and the
 
 ## Options
 
-1. **One Claude Code plugin, `cc-session-pool`, carries the server `pool`, the hooks and the mod, in the directory `plugin/`. The owner installs it once at user scope from a marketplace in the repository, and `--plugin-dir` loads it where that installation does not reach: the start-up command for the dispatcher session, and the desktop app for the sessions it starts ([ADR-0007](0007-the-app-ships-the-plugin.md)).**
+1. **One Claude Code plugin, `cc-session-pool`, carries the server `pool`, the hooks and the mod, in the directory `plugin/`. The owner installs it once at user scope from a marketplace in the repository, and `--plugin-dir` loads it where that installation does not reach: the start-up command for the dispatcher session, and the desktop app for its dispatchers and their workers ([ADR-0007](0007-the-app-ships-the-plugin.md)).**
 2. The hook in the user-level `settings.json` and a user-level MCP registration of the server. Rejected: installed separately, a session can have the server without the hook and is not woken, and the owner's settings must be edited.
 3. Option 1 with the start-up command still passing the server by `--mcp-config`. Rejected: the same tool then has one name in a dispatcher session and another elsewhere.
 4. Option 1 with the start-up command relying on the installed plugin alone. Rejected: without the installation a dispatcher session has no tools, so the command would have to refuse to start.

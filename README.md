@@ -50,7 +50,7 @@ claude --resume <session-id>   # a session by ID or name; without a value, a pic
 claude --continue              # the most recent session in the current directory
 ```
 
-- **An ordinary session.** A resumed session, or one started by plain `claude`, gets from the plugin's server `compact_self` and `task_report`, and `context_usage` from the plugin's mod where the mod runs and Claude Code accepts its tool (see [Tools](#tools)). The session compacts itself with `compact_self` at the points its instructions name: see [When a session compacts](#when-a-session-compacts), which also tells this apart from Claude Code's own automatic compaction.
+- **A session that is not a dispatcher session.** A resumed session, or one started by plain `claude`, gets from the plugin's server `compact_self` and `task_report`, and `context_usage` from the plugin's mod where the mod runs and Claude Code accepts its tool (see [Tools](#tools)). The session compacts itself with `compact_self` at the points its instructions name: see [When a session compacts](#when-a-session-compacts), which also tells this apart from Claude Code's own automatic compaction.
 - **A dispatcher session.** A session started through the start-up command is a dispatcher session and gets the tools in [Tools](#tools) that the table offers to it, `context_usage` with the same exception. Use them as needed; see [Start a dispatcher session](#start-a-dispatcher-session).
 
 ## Start a dispatcher session
@@ -130,7 +130,7 @@ Three things still come from the instructions you give it:
 - what it decides for you;
 - where it stops.
 
-**Where to put the instructions.** Worker sessions start in the same directory as the dispatcher session, so they read the same `CLAUDE.md`. Keep the dispatcher's instructions in a file of their own, for example `docs/dispatcher.md`. Then add one line to `CLAUDE.md`, such as: `If you have the tool mcp__plugin_cc-session-pool_pool__status, you are the dispatcher session: follow docs/dispatcher.md.` Only a dispatcher session has that tool. With the plugin's mod loaded, `claude-dispatcher --resume <session-id>` makes the ten pool tools and seven task board tools directly callable alongside `compact_self`, including when the conversation began as an ordinary session.
+**Where to put the instructions.** Worker sessions start in the same directory as the dispatcher session, so they read the same `CLAUDE.md`. Keep the dispatcher's instructions in a file of their own, for example `docs/dispatcher.md`. Then add one line to `CLAUDE.md`, such as: `If you have the tool mcp__plugin_cc-session-pool_pool__status, you are the dispatcher session: follow docs/dispatcher.md.` Only a dispatcher session has that tool. With the plugin's mod loaded, `claude-dispatcher --resume <session-id>` makes the ten pool tools and seven task board tools directly callable alongside `compact_self`, including when the conversation began in a session that is not a dispatcher session.
 
 **How the work moves.**
 

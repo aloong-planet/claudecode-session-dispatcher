@@ -14,7 +14,7 @@ Each record states one decision that is in force in this project, with the optio
 |---|---|---|
 | [0001](0001-interactive-terminal-worker-sessions.md) | Worker sessions of the start-up command's dispatcher sessions are interactive sessions in Terminal windows, and worker sessions are cleared through the plugin's mod where its hooks run | Accepted (2026-12-03) |
 | [0002](0002-wake-a-self-compacting-session.md) | A self-compacting session is woken by the plugin's mod, or by a hook where the mod does not run | Accepted (2026-11-26) |
-| [0004](0004-one-plugin-installed-once.md) | The server, the hooks and the mod are one plugin, installed once at user scope | Accepted (2026-12-03) |
+| [0004](0004-one-plugin-installed-once.md) | The server, the hooks and the mod are one plugin, installed once at user scope | Accepted (2026-12-10) |
 | [0005](0005-app-managed-sessions-in-the-apps-own-tmux-server.md) | App-managed sessions run in a tmux server of the desktop app's own | Accepted (2026-12-03) |
 | [0006](0006-a-pool-per-app-dispatcher.md) | A dispatcher the app started has a pool of its own, and its worker sessions answer to qualified session names | Accepted (2026-12-04) |
 | [0007](0007-the-app-ships-the-plugin.md) | The desktop app ships the plugin, and its dispatchers and their workers start with that copy and the owner's option values | Accepted (2026-12-10) |
