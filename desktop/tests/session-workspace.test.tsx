@@ -341,18 +341,18 @@ describe("a Mac missing a tool the workspace needs", () => {
     {
       missing: ["tmux", "node"],
       rows: ["tmux未找到brew install tmux复制", "Claude Code已安装", "Node未找到按 Node 官方安装说明安装，确认终端里能运行 node。", "Git已安装"],
-      roster: ["找不到 tmux", "无法列出会话。"],
+      sidebar: ["找不到 tmux", "无法列出会话。"],
       summary: "",
     },
     {
       missing: ["claude", "git"],
       rows: ["tmux已安装", "Claude Code未找到按 Claude Code 官方安装说明安装，确认终端里能运行 claude。", "Node已安装", "Git未找到xcode-select --install复制"],
-      roster: ["还没有项目", "新建的主会话会按项目列在这里。"],
+      sidebar: ["还没有项目", "新建的主会话会按项目列在这里。"],
       summary: "0 在线",
     },
-  ] satisfies { missing: Tool[]; rows: string[]; roster: string[]; summary: string }[])(
+  ] satisfies { missing: Tool[]; rows: string[]; sidebar: string[]; summary: string }[])(
     "with $missing missing, the card lists each tool's state and how to install the missing ones, and offers only Recheck",
-    async ({ missing, rows, roster, summary }) => {
+    async ({ missing, rows, sidebar, summary }) => {
       backend({ missing: [missing] });
       const screen = await showApp();
 
@@ -361,8 +361,8 @@ describe("a Mac missing a tool the workspace needs", () => {
       await expect.element(screen.getByRole("button", { name: "重新检测" })).toBeEnabled();
       expect(screen.getByRole("button", { name: "启动" }).query()).toBeNull();
       expect(screen.getByRole("button", { name: "选择…" }).query()).toBeNull();
-      for (const line of roster) await expect.element(screen.getByText(line, { exact: true })).toBeVisible();
-      // Without tmux nothing is listed, so the roster header counts nothing either.
+      for (const line of sidebar) await expect.element(screen.getByText(line, { exact: true })).toBeVisible();
+      // Without tmux nothing is listed, so the sidebar header counts nothing either.
       expect(screen.container.querySelector(".swdesk-summary")?.textContent).toBe(summary);
     },
   );
@@ -385,7 +385,7 @@ describe("a Mac missing a tool the workspace needs", () => {
       header: "harbor /dispatcherharbor",
     },
   ] satisfies { missing: Tool[]; sessions: Session[]; rows: string[]; summary: string; header: string }[])(
-    "with $missing missing, the roster lists the sessions running, and a new dispatcher waits for the tools until Cancel",
+    "with $missing missing, the sidebar lists the sessions running, and a new dispatcher waits for the tools until Cancel",
     async ({ missing, sessions, rows, summary, header }) => {
       backend({ sessions, missing: [missing] });
       const screen = await showApp();
@@ -906,7 +906,7 @@ describe("a dispatcher created beside others", () => {
   const plus = (screen: Awaited<ReturnType<typeof showApp>>) => screen.getByRole("button", { name: "新建主会话" });
 
   // session-workspace::US-001/AC-05, session-workspace::REQ-004
-  test("opens from the roster's button with no row selected, and Cancel returns to the selected session", async () => {
+  test("opens from the sidebar's button with no row selected, and Cancel returns to the selected session", async () => {
     const rust = backend({ sessions: workspace });
     const screen = await showApp();
     await screen.getByRole("button", { name: /^harbor \/ dispatcher · / }).click();
@@ -1013,14 +1013,14 @@ describe("a dispatcher created beside others", () => {
   });
 
   // session-workspace::US-001/AC-06, session-workspace::REQ-001/AC-03
-  test("shows the project the chosen folder belongs to once the roster's projects change", async () => {
+  test("shows the project the chosen folder belongs to once the sidebar's projects change", async () => {
     const rust = backend({ sessions: workspace, chosen: "/play/atlas", project: atlasNumbered });
     const screen = await showApp();
     await plus(screen).click();
     await screen.getByRole("button", { name: "选择…" }).click();
     await expect.element(screen.getByText("项目：atlas-2 · 已有另一个 atlas，自动编号")).toBeVisible();
 
-    // The other atlas leaves the roster, so the folder's project would now take its own name.
+    // The other atlas leaves the sidebar, so the folder's project would now take its own name.
     rust.end(atlasDispatcher.id);
     rust.end(atlasQa.id);
     rust.resolveTo({ ...atlasNumbered, name: "atlas", renamedFrom: null });
@@ -1050,7 +1050,7 @@ function projectBand(screen: Awaited<ReturnType<typeof showApp>>, name: string) 
   return screen.getByRole("navigation", { name: "会话" }).getByText(name, { exact: true });
 }
 
-describe("the roster", () => {
+describe("the sidebar", () => {
   // session-workspace::US-002/AC-06
   test("the header's button collapses every project, and expands them all once none is open", async () => {
     backend({ sessions: workspace });
@@ -1566,10 +1566,10 @@ describe("the task-board drawer", () => {
     const harborOffline: Session = { ...harborDispatcher, id: "offline\u001f/work/harbor\u001fdispatcher", created: 0, state: null, offline: { code: "restorable" } };
     backend({ sessions: [atlasDispatcher, ...atlasWorkers.slice(0, 2), atlasQa, atlasWorkers[2]!, harborOffline] });
     const screen = await showApp();
-    const roster = screen.getByRole("navigation", { name: "会话" });
+    const sidebar = screen.getByRole("navigation", { name: "会话" });
     await expect.element(row(screen, /^harbor \/ dispatcher · .* · 已离线$/)).toBeVisible();
 
-    const buttons = roster.getByRole("button", { name: /^任务板 · / }).all();
+    const buttons = sidebar.getByRole("button", { name: /^任务板 · / }).all();
     expect(buttons.map((button) => button.element().getAttribute("aria-label"))).toEqual([
       "任务板 · atlas / dispatcher",
       "任务板 · atlas / dispatcher-qa",

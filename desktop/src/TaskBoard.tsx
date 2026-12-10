@@ -3,7 +3,7 @@ import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useSt
 import { onBoardMessage, readTaskBoard, taskBoardKey, type BoardTask, type Session, type SessionState } from "./backend.ts";
 import { BAR, DOT, FLIGHT, along, countsOf, dotStart, easeInOut, heldCounts, motionReduced, movesBetween, tween, type Counts, type Move, type Point, type Status } from "./boardMotion.ts";
 import { BoardReads } from "./boardReads.ts";
-import { shownState } from "./roster.ts";
+import { shownState } from "./sidebar.ts";
 import "./TaskBoard.css";
 
 type Props = {

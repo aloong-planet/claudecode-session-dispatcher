@@ -20,7 +20,7 @@ const PREVIOUS: &str = "frontend.log.1";
 /// An error the window's code threw, as the window sends it.
 #[derive(Debug, Clone, Deserialize)]
 pub struct FrontendError {
-    /// The part it was thrown in (`rail`, `roster`, `session`, `creation card`, `task board`, `settings`), or `window`
+    /// The part it was thrown in (`rail`, `sidebar`, `session`, `creation card`, `task board`, `settings`), or `window`
     /// for an error the window's own box caught or no part caught.
     pub place: String,
     pub name: String,

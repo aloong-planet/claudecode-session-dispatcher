@@ -131,19 +131,19 @@ fn a_repository_whose_git_directory_is_kept_elsewhere_is_named_after_its_own_che
 
 // session-workspace::REQ-001/AC-01, session-workspace::REQ-001/AC-03
 #[test]
-fn a_project_keeps_its_roster_name_and_a_new_one_is_numbered_past_the_names_taken() {
+fn a_project_keeps_its_sidebar_name_and_a_new_one_is_numbered_past_the_names_taken() {
     let atlas = || Project {
         name: "atlas".into(),
         key: PathBuf::from("/work/atlas"),
         kind: ProjectKind::Git,
     };
-    let on_roster = |entries: &[(&str, &str)]| -> Vec<(PathBuf, String)> {
+    let in_sidebar = |entries: &[(&str, &str)]| -> Vec<(PathBuf, String)> {
         entries
             .iter()
             .map(|(key, name)| (PathBuf::from(key), name.to_string()))
             .collect()
     };
-    /// The roster by key and name, then the name, whether it joins and the name it is numbered for.
+    /// The sidebar by key and name, then the name, whether it joins and the name it is numbered for.
     type Case = (
         &'static [(&'static str, &'static str)],
         &'static str,
@@ -173,9 +173,9 @@ fn a_project_keeps_its_roster_name_and_a_new_one_is_numbered_past_the_names_take
         ),
     ];
 
-    for (roster, name, joins, renamed_from) in cases {
+    for (sidebar, name, joins, renamed_from) in cases {
         assert_eq!(
-            place(atlas(), &on_roster(roster)),
+            place(atlas(), &in_sidebar(sidebar)),
             Placement {
                 project: Project {
                     name: name.into(),
@@ -184,7 +184,7 @@ fn a_project_keeps_its_roster_name_and_a_new_one_is_numbered_past_the_names_take
                 joins,
                 renamed_from: renamed_from.map(String::from),
             },
-            "on a roster of {roster:?}"
+            "in a sidebar of {sidebar:?}"
         );
     }
 }

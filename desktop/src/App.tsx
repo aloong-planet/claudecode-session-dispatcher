@@ -65,7 +65,7 @@ import {
   progressText,
   resultText,
 } from "./offline.ts";
-import { ancestorsOf, rosterProjects, selectionOf, sessionKey, shownState, stateLabels, workspaceCounts } from "./roster.ts";
+import { ancestorsOf, sidebarProjects, selectionOf, sessionKey, shownState, stateLabels, workspaceCounts } from "./sidebar.ts";
 import { TerminalView } from "./TerminalView.tsx";
 import {
   defaultWorkerSettings,
@@ -234,7 +234,7 @@ export function App() {
     },
   };
 
-  if (!tools || (listable && !snapshot)) return <Shell {...rail} roster={() => null} detail={settingsOpen ? settings : null} />;
+  if (!tools || (listable && !snapshot)) return <Shell {...rail} sidebar={() => null} detail={settingsOpen ? settings : null} />;
   const sessions = (listable && snapshot?.sessions) || [];
   const stateOf = (session: Session) => (statesKnown ? shownState(session.state) : null);
   // An offline session's label and reason (session-workspace::US-002/AC-02, session-workspace::US-003/AC-09); after a
@@ -252,7 +252,7 @@ export function App() {
     return { label: left ? offlineLabels[left.label] : offlineLabels.offline, reason };
   };
 
-  // The selection, which the roster, the session and the creation card need: an error in it is thrown within each of
+  // The selection, which the sidebar, the session and the creation card need: an error in it is thrown within each of
   // them, and the rail, settings and the task board are drawn (session-workspace::REQ-005).
   const selection = shared(() => {
     testThrow?.("selection");
@@ -278,12 +278,12 @@ export function App() {
     setCreating(false);
     if (settingsOpen) setDestination("workspace");
   };
-  const roster = () => {
+  const sidebar = () => {
     const { active } = selection.get();
-    testThrow?.("roster projects");
-    const projects = rosterProjects(sessions);
+    testThrow?.("sidebar projects");
+    const projects = sidebarProjects(sessions);
     const counts = workspaceCounts(sessions);
-    // The roster header's button collapses every project while one is open, and expands them all while none is.
+    // The sidebar header's button collapses every project while one is open, and expands them all while none is.
     const anyOpen = projects.some((project) => !collapsed.has(project.key));
     return (
       <>
@@ -334,12 +334,12 @@ export function App() {
         </header>
         <div className="swdesk-projects">
           {!listable ? (
-            <div className="swdesk-emptyroster">
+            <div className="swdesk-emptysidebar">
               <strong>找不到 tmux</strong>
               <span>无法列出会话。</span>
             </div>
           ) : projects.length === 0 ? (
-            <div className="swdesk-emptyroster">
+            <div className="swdesk-emptysidebar">
               <strong>还没有项目</strong>
               <span>新建的主会话会按项目列在这里。</span>
             </div>
@@ -495,22 +495,22 @@ export function App() {
       </Part>
     </aside>
   ) : null;
-  return <Shell {...rail} roster={roster} detail={<>{detail}{draft}</>} drawer={drawer} />;
+  return <Shell {...rail} sidebar={sidebar} detail={<>{detail}{draft}</>} drawer={drawer} />;
 }
 
 function Shell({
   destination,
   onWorkspace,
   onSettings,
-  roster,
+  sidebar,
   detail,
   drawer = null,
 }: {
   destination: "workspace" | "settings";
   onWorkspace: () => void;
   onSettings: () => void;
-  /** Draws the roster's part. */
-  roster: () => ReactNode;
+  /** Draws the sidebar's part. */
+  sidebar: () => ReactNode;
   /** The terminal area: the part of each destination shown. */
   detail: ReactNode;
   /** The task-board drawer over the terminal area, while it is open. */
@@ -555,7 +555,7 @@ function Shell({
         </Part>
       </nav>
       <nav className="swdesk-nav" aria-label="会话">
-        <Part name="roster">{roster}</Part>
+        <Part name="sidebar">{sidebar}</Part>
       </nav>
       <main className="swdesk-content">
         {/* What the terminal area shows keeps its state under the drawer and takes no input while the drawer is open
@@ -877,8 +877,8 @@ function CreateCard({
   onCancel: (() => void) | undefined;
   onStarted: (id: string) => Promise<void>;
 }) {
-  // The chosen folder, its project and the roster's projects it was placed among.
-  const [folder, setFolder] = useState<{ path: string; project: Project; roster: string } | null>(null);
+  // The chosen folder, its project and the sidebar's projects it was placed among.
+  const [folder, setFolder] = useState<{ path: string; project: Project; listedProjects: string } | null>(null);
   // How many times a folder was chosen, so that each choice offers its name selected.
   const [chosen, setChosen] = useState(0);
   const [name, setName] = useState("");
@@ -901,8 +901,8 @@ function CreateCard({
       .filter((session) => session.kind === "dispatcher" && session.projectKey === project.key)
       .map((session) => session.name);
   const checked = folder ? checkName(name, folder.project.name, taken(folder.project)) : checkName(name, "", []);
-  // The roster's projects, which decide the project a folder is placed in (session-workspace::REQ-001/AC-03).
-  const roster = [...new Set(sessions.map((session) => `${session.projectKey}\t${session.project}`))].sort().join("\n");
+  // The sidebar's projects, which decide the project a folder is placed in (session-workspace::REQ-001/AC-03).
+  const listedProjects = [...new Set(sessions.map((session) => `${session.projectKey}\t${session.project}`))].sort().join("\n");
 
   // A chosen folder offers its prefilled name selected, to confirm with Return or type over.
   useEffect(() => {
@@ -936,22 +936,22 @@ function CreateCard({
     rowsElement.current?.children[active]?.scrollIntoView({ block: "nearest" });
   }, [active]);
 
-  // Once the roster's projects change, the chosen folder may go elsewhere at Start: a project it joined has left, or the
+  // Once the sidebar's projects change, the chosen folder may go elsewhere at Start: a project it joined has left, or the
   // one it was numbered for. The card shows where it would go now, and keeps what it shows when that cannot be found.
   useEffect(() => {
-    if (!folder || folder.roster === roster) return;
+    if (!folder || folder.listedProjects === listedProjects) return;
     const { path } = folder;
     let current = true;
     resolveFolder(path).then(
       (project) => {
-        if (current) setFolder((shown) => (shown?.path === path ? { path, project, roster } : shown));
+        if (current) setFolder((shown) => (shown?.path === path ? { path, project, listedProjects } : shown));
       },
       (error: unknown) => console.error("Placing the chosen folder again failed:", error),
     );
     return () => {
       current = false;
     };
-  }, [folder, roster]);
+  }, [folder, listedProjects]);
 
   async function chooseInPicker() {
     const path = await chooseFolder();
@@ -962,7 +962,7 @@ function CreateCard({
     setFailure(null);
     const project = await resolveFolder(path);
     setName(prefilledName(taken(project)));
-    setFolder({ path, project, roster });
+    setFolder({ path, project, listedProjects });
     setChosen((count) => count + 1);
   }
 
