@@ -18,7 +18,7 @@
 *{box-sizing:border-box}
 body{margin:0}
 
-/* ---------- The area beside the roster: the selected session, and over it the drawer with a dispatcher's task board ---------- */
+/* ---------- The area beside the sidebar: the selected session, and over it the drawer with a dispatcher's task board ---------- */
 .tb-stage{position:relative;flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;gap:12px}
 /* The selected session as the workspace shows it, simplified: its header and its terminal */
 .tb-sessionhead{flex:none;min-width:0;display:flex;align-items:flex-end;gap:14px}
@@ -28,7 +28,7 @@ body{margin:0}
 .tb-term{flex:1;min-height:0;padding:16px 18px;border:1px solid var(--edge);border-radius:12px;background:var(--term);color:var(--output);font:12.5px/1.6 var(--mono);box-shadow:0 10px 30px -18px var(--term-shadow)}
 .tb-term[data-offline=true]{border:1px dashed var(--dash);background:var(--side);color:var(--muted);box-shadow:none;display:grid;place-content:center;font-family:var(--sans)}
 /* The drawer covers the whole area, out to its edges across the area's padding (16px, sides clamp(12px,2vw,26px), 18px;
-   12px 10px in a narrow window), and repeats that padding inside; the roster and the rail stay beside it */
+   12px 10px in a narrow window), and repeats that padding inside; the sidebar and the rail stay beside it */
 .tb-drawer{position:absolute;z-index:3;inset:-16px calc(-1*clamp(12px,2vw,26px)) -18px;padding:16px clamp(12px,2vw,26px) 18px;display:flex;flex-direction:column;gap:12px;min-width:0;background:var(--paper);border-left:1px solid var(--line);box-shadow:-14px 0 30px -18px var(--lift-deep)}
 .tb-close{position:absolute;top:0;right:0}
 
@@ -193,7 +193,7 @@ function render(){
  const sessions=groups.flatMap(g=>[g.state,...g.workers.map(w=>w[2])]);
  AppShell.renderSummary($('summary'),{online:sessions.filter(s=>s!=='offline').length,waiting:sessions.filter(s=>s==='waiting').length});
  const tree=$('projects');
- AppShell.renderRoster(tree,{projects:[...new Set(groups.map(g=>g.project))].map(project=>({name:project,open:!folded.has(project),onToggle:open=>open?folded.delete(project):folded.add(project),
+ AppShell.renderSidebar(tree,{projects:[...new Set(groups.map(g=>g.project))].map(project=>({name:project,open:!folded.has(project),onToggle:open=>open?folded.delete(project):folded.add(project),
   dispatchers:groups.map((g,gi)=>[g,gi]).filter(([g])=>g.project===project).map(([g,gi])=>[
    {path:[project,g.name],name:g.name,task:g.task,shown:shownOf(g.state),label:labelOf(g.state),pressed:selected.group===gi&&selected.worker===null,onSelect:()=>choose(gi,null),board:{pressed:open===gi,onOpen:()=>toggleBoard(gi)}},
    ...g.workers.map(([slot,task,state],wi)=>({path:[project,g.name,slot],name:slot,task,shown:shownOf(state),label:labelOf(state),pressed:selected.group===gi&&selected.worker===wi,onSelect:()=>choose(gi,wi)}))])}))});

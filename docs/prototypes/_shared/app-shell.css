@@ -1,4 +1,4 @@
-/* The app window's shell as the app draws it: the window box, the navigation rail, the roster and the area beside them.
+/* The app window's shell as the app draws it: the window box, the navigation rail, the sidebar and the area beside them.
    Needs tokens.css and ui-kit.css; app-shell.js builds the markup. Pages draw what goes inside the area and add no rules
    for the shell's classes. */
 
@@ -18,7 +18,7 @@
 .swdesk-railbtn[aria-current=page]{background:var(--card);color:var(--purple);box-shadow:0 0 0 1px var(--line),0 1px 2px var(--lift)}
 .swdesk-railbtn[aria-current=page]::before{content:"";position:absolute;left:-8px;top:9px;bottom:9px;width:3px;border-radius:0 3px 3px 0;background:var(--purple)}
 
-/* ---------- Roster ---------- */
+/* ---------- Sidebar ---------- */
 .swdesk-nav{min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--card);border-right:1px solid var(--line)}
 .swdesk-top{flex:none;padding:16px 16px 14px;border-bottom:1px solid var(--line)}
 .swdesk-brandrow{display:flex;align-items:center;gap:9px;margin-bottom:5px}
@@ -30,15 +30,15 @@
 .swdesk-summary b{color:var(--ink);font-weight:650}
 .swdesk-summary [data-alert=true],.swdesk-summary [data-alert=true] b{color:var(--amber)}
 .swdesk-projects{flex:1;min-height:0;overflow-y:auto;padding:0 0 16px}
-.swdesk-emptyroster{margin:28px 12px;display:grid;gap:4px;text-align:center;color:var(--muted);font-size:12.5px}
-.swdesk-emptyroster strong{color:var(--ink);font-size:13px;font-weight:600}
-/* A project runs from edge to edge of the roster: its name on a purple glass band, which stays at the top of the list
+.swdesk-emptysidebar{margin:28px 12px;display:grid;gap:4px;text-align:center;color:var(--muted);font-size:12.5px}
+.swdesk-emptysidebar strong{color:var(--ink);font-size:13px;font-weight:600}
+/* A project runs from edge to edge of the sidebar: its name on a purple glass band, which stays at the top of the list
    while the project's rows pass under it, and its sessions as single-line items under the band. The band's text and a
-   dispatcher's dot start 16 px in, under the roster's title; a project's name and a dispatcher's name start 22 px further, after their icons, and a
+   dispatcher's dot start 16 px in, under the sidebar's title; a project's name and a dispatcher's name start 22 px further, after their icons, and a
    worker's dot stands under them */
 .swdesk-projecticon{flex:none;display:grid}
 .swdesk-project summary{position:sticky;top:0;z-index:1;list-style:none;display:flex;align-items:center;gap:8px;padding:6px 15px 6px 16px;background:var(--band);-webkit-backdrop-filter:blur(18px) saturate(1.7);backdrop-filter:blur(18px) saturate(1.7);box-shadow:inset 0 1px 0 var(--band-shine);border-bottom:1px solid var(--band-line);cursor:pointer;font-size:12px;font-weight:650;color:var(--band-ink);user-select:none}
-/* The band reaches the roster's edges, so its focus ring is drawn inside it */
+/* The band reaches the sidebar's edges, so its focus ring is drawn inside it */
 .swdesk-app .swdesk-project summary:focus-visible{outline-offset:-2px}
 .swdesk-project summary::-webkit-details-marker{display:none}
 .swdesk-projectname{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -84,7 +84,7 @@
 .swdesk-row small{flex:1 1 0;min-width:0;font-size:11.5px;line-height:1.4;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .swdesk-row strong:has(+small){max-width:70%}
 .swdesk-row .swdesk-pill{flex:none;margin-left:auto}
-/* A session's state: the dot and the labelled pill, in the roster's rows and wherever else a session's state is shown */
+/* A session's state: the dot and the labelled pill, in the sidebar's rows and wherever else a session's state is shown */
 .swdesk-dot{width:8px;height:8px;border-radius:50%;border:1.5px solid var(--idle-ring);background:transparent}
 .swdesk-dot[data-s=busy]{border-color:var(--green);background:var(--green);animation:swdesk-pulse 1.8s ease-out infinite}
 .swdesk-dot[data-s=waiting]{border-color:var(--amber-dot);background:var(--amber-dot)}
@@ -99,7 +99,7 @@
 .swdesk-row .swdesk-pill[data-s=idle]{background:transparent;padding:0;color:var(--muted);font-weight:500}
 .swdesk-row .swdesk-pill[data-s=busy]{background:transparent;padding:0;color:var(--green-ink);font-weight:500}
 
-/* ---------- The area beside the roster ---------- */
+/* ---------- The area beside the sidebar ---------- */
 .swdesk-content{min-width:0;min-height:0;display:flex;flex-direction:column;gap:12px;padding:16px clamp(12px,2vw,26px) 18px}
 
 /* ---------- Narrow windows ---------- */
