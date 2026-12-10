@@ -1513,36 +1513,45 @@ describe("a workspace with offline sessions", () => {
     const rotateCcw = "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8";
     const x = "M18 6 6 18";
     const loaderCircle = "M21 12a9 9 0 1 1-6.219-8.56";
+    // An icon's first path, and whether it turns: an animation of it runs and repeats without end.
     const icon = (button: Locator) => {
       const svg = button.element().querySelector("svg")!;
-      return [svg.querySelector("path")!.getAttribute("d"), getComputedStyle(svg).animationName];
+      const turns = svg
+        .getAnimations()
+        .some((each) => each.playState === "running" && each.effect?.getComputedTiming().iterations === Infinity);
+      return [svg.querySelector("path")!.getAttribute("d"), turns];
+    };
+    const underReducedMotion = async (check: () => void) => {
+      await cdp().send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+      try {
+        check();
+      } finally {
+        await cdp().send("Emulation.setEmulatedMedia", { features: [] });
+      }
     };
     const scratch = offline({ ...atlasDispatcher, kind: "standalone", name: "scratch" }, "offline\u001f/work/atlas\u001fscratch", { code: "restorable" });
     const rust = backend({ sessions: [...restarted, scratch] });
     const screen = await showApp();
     await expect.element(restoreButton(screen, "恢复会话", "atlas / scratch")).toBeVisible();
 
-    expect(icon(restoreButton(screen, "恢复项目", "atlas"))).toEqual([rotateCcw, "none"]);
-    expect(icon(restoreButton(screen, "恢复会话池", "atlas / dispatcher"))).toEqual([rotateCcw, "none"]);
-    expect(icon(restoreButton(screen, "恢复会话", "atlas / scratch"))).toEqual([rotateCcw, "none"]);
+    expect(icon(restoreButton(screen, "恢复项目", "atlas"))).toEqual([rotateCcw, false]);
+    expect(icon(restoreButton(screen, "恢复会话池", "atlas / dispatcher"))).toEqual([rotateCcw, false]);
+    expect(icon(restoreButton(screen, "恢复会话", "atlas / scratch"))).toEqual([rotateCcw, false]);
 
     await restoreButton(screen, "恢复项目", "atlas").click();
     await restoreButton(screen, "恢复会话池", "harbor / dispatcher").click();
 
-    expect(icon(restoreButton(screen, "正在恢复", "atlas"))).toEqual([loaderCircle, "swdesk-spin"]);
-    expect(icon(restoreButton(screen, "取消等待", "harbor / dispatcher"))).toEqual([x, "none"]);
+    expect(icon(restoreButton(screen, "正在恢复", "atlas"))).toEqual([loaderCircle, true]);
+    expect(icon(restoreButton(screen, "取消等待", "harbor / dispatcher"))).toEqual([x, false]);
+    await underReducedMotion(() => expect(icon(restoreButton(screen, "正在恢复", "atlas"))).toEqual([loaderCircle, false]));
 
     act(() => rust.answerRestore({ left: [] }));
 
     await expect.element(restoreButton(screen, "正在恢复", "harbor / dispatcher")).toBeDisabled();
-    expect(icon(restoreButton(screen, "正在恢复", "harbor / dispatcher"))).toEqual([loaderCircle, "swdesk-spin"]);
-
-    await cdp().send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
-    try {
-      expect(icon(restoreButton(screen, "正在恢复", "harbor / dispatcher"))).toEqual([loaderCircle, "none"]);
-    } finally {
-      await cdp().send("Emulation.setEmulatedMedia", { features: [] });
-    }
+    expect(icon(restoreButton(screen, "正在恢复", "harbor / dispatcher"))).toEqual([loaderCircle, true]);
+    await underReducedMotion(() =>
+      expect(icon(restoreButton(screen, "正在恢复", "harbor / dispatcher"))).toEqual([loaderCircle, false]),
+    );
   });
 
   // session-workspace::US-003/AC-10, session-workspace::US-003/AC-11
