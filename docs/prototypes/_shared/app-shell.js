@@ -35,13 +35,15 @@ window.AppShell = (() => {
     dispatcher: lucide('<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/>', 14),
     // Lucide message-square, for a standalone session's row
     session: lucide('<path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/>', 14),
+    // Lucide waypoints, for the topology button of a project's band
+    topology: lucide('<circle cx="12" cy="4.5" r="2.5"/><path d="m10.2 6.3-3.9 3.9"/><circle cx="4.5" cy="12" r="2.5"/><path d="M7 12h10"/><circle cx="19.5" cy="12" r="2.5"/><path d="m13.8 17.7 3.9-3.9"/><circle cx="12" cy="19.5" r="2.5"/>', 14),
     // Lucide plus
     plus: lucide('<path d="M5 12h14"/><path d="M12 5v14"/>', 14),
   }
   // The shell's interface text
   const text = {
     rail: '主导航', workspace: '会话工作区', board: '任务板', projects: '项目', projectsTip: '项目（占位）', search: '搜索', searchTip: '搜索（占位）', settings: '设置',
-    sidebar: '会话', title: '会话工作区', create: '新建会话池', createAny: '新建会话', createIn: name => `在 ${name} 新建会话`, fold: '折叠所有项目', unfold: '展开所有项目', online: ' 在线', waiting: ' 等待处理',
+    sidebar: '会话', title: '会话工作区', topology: '拓扑', create: '新建会话池', createAny: '新建会话', createIn: name => `在 ${name} 新建会话`, fold: '折叠所有项目', unfold: '展开所有项目', online: ' 在线', waiting: ' 等待处理',
     noTmux: '找不到 tmux', noTmuxHint: '无法列出会话。', noProjects: '还没有项目', noProjectsHint: '新建的会话会按项目列在这里。',
   }
   const stateLabels = { idle: '空闲', busy: '工作中', waiting: '等你处理' }
@@ -108,7 +110,9 @@ window.AppShell = (() => {
   // { path: [project, dispatcher, worker?], name, task, shown: state or 'offline' or null, label, pressed, onSelect }.
   // A dispatcher's row given `board: { pressed, onOpen, link }` has the task-board button: pressed while the drawer shows
   // that dispatcher's board; `link` makes it a cross-prototype link instead of calling onOpen. A project given onCreate
-  // has the create button on its band, which calls it with the button.
+  // has the create button on its band, which calls it with the button. A project given
+  // `topology: { pressed, onOpen, icon }` has the topology button on its band, before the create button: pressed while
+  // the drawer shows that project's topology; `icon` replaces its icon, for a candidates page's cells.
   function renderSidebar(tree, { listable = true, projects }) {
     tree.replaceChildren(); syncFold(tree)
     const empty = (title, hint) => { const e = el('div', 'swdesk-emptysidebar'); e.append(el('strong', '', title), el('span', '', hint)); tree.append(e) }
@@ -117,6 +121,12 @@ window.AppShell = (() => {
     for (const p of projects) {
       const section = el('details', 'swdesk-project'); section.open = p.open; section.ontoggle = () => { if (section.isConnected) { p.onToggle(section.open); syncFold(tree) } }
       const head = el('summary'), mark = el('span', 'swdesk-projecticon'); head.title = p.name; mark.setAttribute('aria-hidden', 'true'); mark.innerHTML = icons.project; head.append(mark, el('span', 'swdesk-projectname', p.name))
+      if (p.topology) {
+        const open = el('button', 'swdesk-projecttopo'); open.type = 'button'; open.innerHTML = p.topology.icon || icons.topology; open.title = text.topology; open.setAttribute('aria-label', `${p.name} · ${text.topology}`); open.setAttribute('aria-pressed', String(!!p.topology.pressed))
+        // As the create button: it does not collapse the project
+        open.onclick = e => { e.preventDefault(); e.stopPropagation(); p.topology.onOpen?.(open) }
+        head.append(open)
+      }
       if (p.onCreate) {
         const add = el('button', 'swdesk-projectadd'); add.type = 'button'; add.innerHTML = icons.plus; add.title = text.createAny; add.setAttribute('aria-label', text.createIn(p.name)); add.setAttribute('aria-haspopup', 'menu'); add.setAttribute('aria-expanded', 'false')
         // The band is the project's collapse control; its create button does not collapse it

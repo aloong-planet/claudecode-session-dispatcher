@@ -1,0 +1,358 @@
+<!doctype html>
+<!-- prototype-topology.md -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>项目拓扑</title><script src="../manifest.js"></script><script src="../app-identity.js"></script>
+<link rel="stylesheet" href="../_shared/tokens.css"><link rel="stylesheet" href="../_shared/ui-kit.css"><link rel="stylesheet" href="../_shared/app-shell.css">
+<style>
+*{box-sizing:border-box}
+body{margin:0}
+
+/* ---------- The area beside the sidebar: the selected session, and over it the drawer with a project's topology ---------- */
+.tp-stage{position:relative;flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;gap:12px}
+/* The selected session as the workspace shows it, simplified: its header and its terminal */
+.tp-sessionhead{flex:none;min-width:0;display:flex;align-items:flex-end;gap:14px}
+.tp-sessionhead>div{flex:1;min-width:0}
+.tp-sessionname{margin:1px 0 0;font:650 21px/1.3 var(--mono);letter-spacing:-.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tp-sessionhead .swdesk-pill{flex:none;margin-bottom:3px}
+.tp-term{flex:1;min-height:0;padding:16px 18px;border:1px solid var(--edge);border-radius:12px;background:var(--term);color:var(--output);font:12.5px/1.6 var(--mono);box-shadow:0 10px 30px -18px var(--term-shadow)}
+.tp-term[data-offline=true]{border:1px dashed var(--dash);background:var(--side);color:var(--muted);box-shadow:none;display:grid;place-content:center;font-family:var(--sans)}
+/* The drawer covers the whole area, out to its edges across the area's padding, and repeats that padding inside, as the
+   task board's drawer does; the sidebar and the rail stay beside it. Its width is what the variants' layouts answer to */
+.tp-drawer{position:absolute;z-index:3;inset:-16px calc(-1*clamp(12px,2vw,26px)) -18px;padding:16px clamp(12px,2vw,26px) 18px;display:flex;flex-direction:column;gap:12px;min-width:0;background:var(--paper);border-left:1px solid var(--line);box-shadow:-14px 0 30px -18px var(--lift-deep);container-type:inline-size}
+.tp-close{position:absolute;top:0;right:0}
+
+/* ---------- Drawer header ---------- */
+.tp-head{flex:none;min-width:0;position:relative}
+.tp-kicker{font:11.5px/1.5 var(--mono);color:var(--faint);overflow-wrap:anywhere}
+.tp-head>.tp-kicker{padding-right:30px;min-height:22px}
+.tp-headrow{margin-top:1px;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 14px;min-width:0}
+.tp-title{flex:none;margin:0;font:650 21px/1.3 var(--sans);letter-spacing:-.01em}
+.tp-counts{margin-left:auto;display:flex;flex-wrap:wrap;gap:2px 12px;color:var(--muted);font-size:12px;line-height:1.5;font-variant-numeric:tabular-nums}
+.tp-counts b{color:var(--ink);font-weight:650}
+.tp-counts [data-alert=true],.tp-counts [data-alert=true] b{color:var(--amber)}
+.tp-body{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:12px;padding-bottom:4px}
+
+/* ---------- Parts every variant draws ---------- */
+/* A session's node: a button that closes the topology and shows that session. The session the area shows under the
+   drawer keeps a deeper ground, also under the pointer: its rule comes after the hover rule */
+.tp-session{max-width:100%;min-width:0;display:inline-flex;align-items:center;gap:7px;padding:4px 8px;border:0;border-radius:7px;background:transparent;color:var(--ink);text-align:left;cursor:pointer}
+.tp-session:hover{background:var(--accent)}
+.tp-session[aria-current=true]{background:var(--accent-strong)}
+.tp-icon{flex:none;display:grid;place-items:center;width:14px;height:14px;color:var(--muted)}
+.tp-icon[data-s=busy]{color:var(--green)}
+.tp-icon[data-s=waiting]{color:var(--amber)}
+.tp-icon[data-s=offline]{color:var(--faint)}
+.tp-session>.swdesk-dot{flex:none}
+.tp-session strong{min-width:0;font:500 12.5px/1.45 var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tp-session[data-kind=dispatcher] strong,.tp-session[data-kind=standalone] strong{font-weight:650}
+.tp-session[data-s=offline] strong{color:var(--muted)}
+.tp-state{flex:none;font-size:11.5px;line-height:1.4;color:var(--muted);white-space:nowrap}
+.tp-state[data-s=busy]{color:var(--green-ink)}
+.tp-state[data-s=waiting]{padding:0 7px;border-radius:999px;background:var(--amber-wash);color:var(--amber-ink);font-weight:600}
+.tp-state[data-s=offline]{padding:0 7px;border-radius:999px;background:var(--pill);color:var(--pill-ink);font-weight:600}
+/* A task's status mark, in the task board's colours */
+.tp-mark{flex:none;width:8px;height:8px;border-radius:50%;border:1.5px solid var(--idle-ring)}
+.tp-mark[data-k=dispatched]{border-color:var(--green);background:var(--green)}
+.tp-mark[data-k=review]{border-color:var(--tb-review-mark);background:var(--tb-review-mark)}
+.tp-mark[data-k=gate]{border-color:var(--amber-dot);background:var(--amber-dot)}
+.tp-mark[data-k=failed]{border-color:var(--tb-fail-mark);background:var(--tb-fail-mark)}
+.tp-mark[data-k=done]{border-color:var(--tb-done-mark);background:var(--tb-done-mark)}
+.tp-mark[data-k=pending]{border-style:dotted}
+.tp-num{flex:none;font:600 11.5px/1.5 var(--mono);color:var(--faint)}
+.tp-dep{flex:none;padding:0 6px;border-radius:5px;background:var(--pill);color:var(--pill-ink);font:600 11px/1.6 var(--mono)}
+.tp-statusname{flex:none;font-size:11.5px;color:var(--muted);white-space:nowrap}
+.tp-statusname[data-k=gate]{color:var(--amber-ink);font-weight:600}
+.tp-statusname[data-k=failed]{color:var(--tb-fail-mark);font-weight:600}
+.tp-statusname[data-k=review]{color:var(--tb-review-mark);font-weight:600}
+/* A board's completion: completed of all tasks, as a short bar and its numbers */
+.tp-progress{flex:none;display:inline-flex;align-items:center;gap:8px;color:var(--muted);font-size:12px;line-height:1.5;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tp-progress strong{color:var(--ink);font-weight:600}
+.tp-bar{width:72px;height:6px;border-radius:999px;background:var(--pill);overflow:hidden}
+.tp-bar>span{display:block;height:100%;border-radius:inherit;background:var(--green)}
+.tp-note{color:var(--faint);font-size:12px}
+.tp-box{min-width:0;background:var(--side);border:1px solid var(--line);border-radius:10px}
+.tp-label{flex:none;font:600 11.5px/1.5 var(--sans);color:var(--muted)}
+
+/* ---------- A: the sessions as a tree, each dispatcher with its completion, its workers and the tasks no worker holds ---------- */
+.tp-a{padding:10px 12px 12px;display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
+.tp-a-head{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;min-width:0}
+.tp-a-head>.tp-session{margin-left:-8px}
+.tp-a-tally{display:flex;flex-wrap:wrap;gap:4px 10px;min-width:0}
+.tp-a-tally span{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+/* The tree's trunk runs under the dispatcher's icon; each child hangs on it by a short branch */
+.tp-a-children{margin:0 0 0 6px;padding:0 0 0 16px;list-style:none;border-left:1.5px solid var(--line);display:grid;grid-template-columns:minmax(0,1fr);gap:2px}
+.tp-a-children>li{position:relative;min-width:0;display:flex;align-items:center;gap:8px}
+.tp-a-children>li::before{content:"";position:absolute;left:-16px;top:13px;width:12px;border-top:1.5px solid var(--line)}
+.tp-a-children>li>.tp-session{flex:0 1 auto}
+.tp-a-task{flex:1 1 0;min-width:0;font-size:12px;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tp-a-task[data-none=true]{color:var(--faint)}
+.tp-a-rest{align-items:flex-start!important;flex-direction:column;gap:3px!important;padding:5px 0 0}
+.tp-a-rest ul{width:100%;margin:0;padding:0;list-style:none;display:grid;grid-template-columns:minmax(0,1fr);gap:3px}
+.tp-a-rest li{min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:2px 7px;padding:4px 9px;background:var(--card);border:1px solid var(--line);border-radius:7px;font-size:12px}
+.tp-a-title{flex:1 1 6em;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tp-a-plain{padding:6px 12px;display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
+.tp-a-plain>.tp-session{margin-left:-8px}
+.tp-a-plain small{min-width:0;font-size:11.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ---------- B: each dispatcher a lane with its tasks as a dependency graph, a worker on the task it holds ---------- */
+.tp-lane{flex:none;display:flex;flex-direction:column}
+.tp-lanehead{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding:7px 12px 7px 4px;border-bottom:1px solid var(--line);min-width:0}
+.tp-free{margin-left:auto;display:flex;flex-wrap:wrap;align-items:center;gap:2px 4px;min-width:0}
+.tp-graph{overflow-x:auto;padding:12px}
+/* The columns hold the nodes by depth of dependency; the lines are drawn in a layer under the nodes */
+.tp-cols{position:relative;display:flex;align-items:flex-start;gap:44px;width:max-content;min-width:100%}
+.tp-col{position:relative;z-index:1;flex:none;width:204px;display:flex;flex-direction:column;gap:8px}
+.tp-edges{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.tp-edges path{fill:none;stroke:var(--tb-done-mark);stroke-width:1.5}
+/* A dependency not yet completed is what its dependent waits on */
+.tp-edges path[data-open=true]{stroke:var(--amber-dot);stroke-dasharray:5 4}
+.tp-node{min-width:0;display:grid;gap:5px;padding:7px 10px 8px;background:var(--card);border:1px solid var(--line);border-radius:8px;box-shadow:0 1px 2px var(--lift-soft);font-size:12.5px;line-height:1.45}
+.tp-nodetop{display:flex;align-items:baseline;gap:6px;min-width:0}
+.tp-nodetop>.tp-mark{align-self:center}
+.tp-nodename{min-width:0;font-weight:600;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.tp-nodemeta{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;min-width:0}
+.tp-node .tp-session{margin:-2px -8px -3px;padding-top:2px;padding-bottom:2px}
+/* A completed task keeps one line */
+.tp-node[data-k=done]{padding:4px 10px;box-shadow:none;background:transparent}
+.tp-node[data-k=done] .tp-nodename{font-weight:500;color:var(--muted);-webkit-line-clamp:1}
+.tp-node[data-k=gate]{border-color:var(--amber-dot)}
+.tp-node[data-k=failed]{border-color:var(--tb-fail-mark)}
+.tp-laneempty{padding:14px 12px;color:var(--muted);font-size:12.5px}
+.tp-laneempty .kit-alert{max-width:420px}
+.tp-plainlane{flex-direction:row;flex-wrap:wrap;align-items:center;gap:2px 8px;padding:7px 12px}
+
+/* ---------- C: sessions at the left and tasks at the right, row by row per dispatcher; the pair of a worker and its task lights up under the pointer ---------- */
+.tp-pairs{display:grid;grid-template-columns:minmax(190px,32%) minmax(0,1fr)}
+.tp-pairs>*{min-width:0;padding:8px 10px;border-top:1px solid var(--line)}
+.tp-pairs>.tp-c-th{border-top:0;padding:8px 12px 6px;font:650 12.5px/1.5 var(--sans)}
+.tp-c-sessions{display:grid;grid-template-columns:minmax(0,1fr);align-content:start;justify-items:start;gap:1px;border-right:1px solid var(--line)}
+.tp-c-sessions .tp-session[data-kind=worker]{margin-left:14px;max-width:calc(100% - 14px)}
+.tp-c-tasks{display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:1px}
+.tp-c-top{display:flex;justify-content:flex-end;padding:2px 2px 4px}
+.tp-c-row{min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:2px 7px;padding:4px 8px;border-radius:7px;font-size:12px}
+.tp-c-row[data-k=done]{color:var(--muted)}
+.tp-c-title{flex:1 1 6em;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tp-c-slot{flex:none;max-width:38%;font:500 11.5px/1.5 var(--mono);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* The lit pair: a ground and an inner ring, on the worker and on the task it holds */
+.tp-pairs [data-lit=true]{background:var(--accent);box-shadow:inset 0 0 0 1.5px var(--purple)}
+.tp-pairs .tp-session[aria-current=true][data-lit=true]{background:var(--accent-strong)}
+@container (max-width:560px){
+  .tp-pairs{grid-template-columns:minmax(0,1fr)}
+  .tp-pairs>.tp-c-th{display:none}
+  .tp-c-sessions{border-right:0;display:flex;flex-wrap:wrap}
+  .tp-c-sessions .tp-session[data-kind=worker]{margin-left:0;max-width:100%}
+  .tp-c-tasks{border-top:0;padding-top:0}
+}
+
+@media(max-width:760px){
+  .tp-title,.tp-sessionname{font-size:17px}
+  .tp-drawer{inset:-12px -10px;padding:12px 10px}
+  .tp-col{width:168px}
+  .tp-cols{gap:32px}
+}
+</style></head><body><div class="swdesk-app" data-shared-block="app-shell"></div>
+<script src="../_shared/app-shell.js"></script>
+<script>AppShell.mount(document.querySelector('.swdesk-app'),{links:{settings:{goto:'session-workspace/single-window',href:'../session-workspace/prototype-single-window.html'},create:{goto:'session-workspace/single-window',href:'../session-workspace/prototype-single-window.html'}}})</script>
+<div data-demo-harness><span class="dh-tag">Demo ·</span><div class="dh-group"><span class="dh-title">结构方向</span><div class="dh-opts" data-demo="variant"><button type="button" class="dh-opt" data-v="A" aria-pressed="false">A 会话树</button><button type="button" class="dh-opt" data-v="B" aria-pressed="true">B 任务依赖图</button><button type="button" class="dh-opt" data-v="C" aria-pressed="false">C 双栏对照</button></div></div><div class="dh-group"><span class="dh-title">任务板</span><div class="dh-opts" data-demo="load"><button type="button" class="dh-opt" data-v="loaded" aria-pressed="true">已读出</button><button type="button" class="dh-opt" data-v="empty" aria-pressed="false">都还没有任务</button><button type="button" class="dh-opt" data-v="error" aria-pressed="false">一个读取失败</button></div></div><p class="dh-note">这些开关是演示用，App 内没有。「结构方向」是三种待选的排布，选定后只留一种，也可以用 ← → 键切换。各主会话的任务板读出什么，由它的任务板数据库决定——还没有建立任务时为空，数据库被锁住或已损坏时读取失败（这里是 dispatcher-qa 的）。拓扑显示哪个项目，由侧栏里按的是哪个项目条上的拓扑按钮决定。</p></div><script src="../demo-harness.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const {stateLabels,offlineLabels,icons,lucide}=AppShell;
+// Each project: its dispatchers with their workers [slot, state] and tasks [number, title, status, depends on, slot],
+// and its standalone sessions [name, latest prompt, state]. A dispatcher's board holds more completed tasks than are
+// drawn: `earlier` counts those that nothing still open depends on
+const projects=[
+ {name:'atlas',dispatchers:[
+  {name:'dispatcher',task:'任务板接入桌面端',state:'idle',earlier:9,
+   workers:[['worker-01','busy'],['worker-02','idle'],['worker-03','idle'],['worker-search-regression-archive-2','waiting']],
+   tasks:[
+    [8,'插件服务器在事务里写入任务板','done'],[10,'每个主会话的任务板各存一个数据库','done'],[12,'为任务板的状态迁移补齐单元测试','done'],
+    [13,'桌面端只读打开任务板数据库','dispatched',[8,10],'worker-01'],
+    [14,'归档搜索回归的历史记录','dispatched',[],'worker-search-regression-archive-2'],
+    [15,'任务板数据库与并发写入的端到端用例','review',[12],'worker-02'],
+    [17,'任务报告摘要的长度上限','gate',[]],
+    [18,'在 worktree 里安装桌面端依赖','failed',[],'worker-03'],
+    [19,'在任务板每一列的标题旁显示任务数','pending',[13,15,17]],
+    [20,'把会话工作区离线原因的全部文案迁到共享的 offline 模块，补齐电脑重启后恢复失败时每一种原因的文案，并为每一种原因各写一条端到端用例','pending',[19]],
+    [21,'在发布说明里介绍任务板','pending',[15]],
+    [22,'核对安装说明里的命令','ready',[]]]},
+  {name:'dispatcher-qa',task:'验收调度',state:'busy',earlier:0,
+   workers:[['worker-01','busy'],['worker-02','idle']],
+   tasks:[[1,'验收会话列表的筛选','dispatched',[],'worker-01'],[2,'验收任务板在窄窗口下的横向滚动','ready',[]],[3,'验收闸门问题的展示','ready',[]],[4,'汇总验收结论','pending',[1,2,3]]]},
+  {name:'dispatcher-release',task:'发布调度',state:'offline',earlier:0,workers:[['worker-01','offline']],tasks:[]}],
+  sessions:[['session','记要点','idle'],['notes','整理发布说明的草稿','busy']]},
+ {name:'harbor',dispatchers:[
+  {name:'dispatcher',task:'离线安装包',state:'offline',earlier:0,workers:[['worker-01','offline'],['worker-02','offline']],
+   tasks:[[1,'准备离线安装包的字体','done'],[2,'核对离线安装包的语言资源','done'],[3,'打离线安装包','dispatched',[1,2],'worker-01'],[4,'离线安装包要不要带 Node','gate',[]]]}],
+  sessions:[]}
+];
+const STATUS_NAMES={pending:'等待依赖',ready:'可开工',dispatched:'进行中',review:'待验收',gate:'闸门',failed:'失败',done:'已完成'};
+const TALLY=['dispatched','review','gate','failed','ready','pending'];
+const demo={variant:'B',load:'loaded'};
+// `selected` is the session the area shows, as [project, dispatcher or -1, worker or standalone index or -1];
+// `open` the project whose topology the drawer shows over it, or null
+let selected=[0,0,-1],open=0;const folded=new Set();
+
+function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n}
+const labelOf=state=>state==='offline'?offlineLabels.offline:stateLabels[state];
+const same=(a,b)=>a.every((v,i)=>v===b[i]);
+// What a dispatcher's board gives under the demo's switch: its tasks, or 'error'
+function boardOf(pi,di){const d=projects[pi].dispatchers[di];if(demo.load==='empty')return [];if(demo.load==='error'&&pi===0&&di===1)return 'error';return d.tasks}
+const heldBy=(tasks,slot)=>Array.isArray(tasks)?tasks.find(t=>t[2]==='dispatched'&&t[4]===slot):undefined;
+const taskLine=t=>`#${t[0]} ${t[1]}`;
+
+function render(){
+ AppShell.setCurrent('workspace');
+ const all=projects.flatMap(p=>[...p.dispatchers.flatMap(d=>[d.state,...d.workers.map(w=>w[1])]),...p.sessions.map(s=>s[2])]);
+ AppShell.renderSummary($('summary'),{online:all.filter(s=>s!=='offline').length,waiting:all.filter(s=>s==='waiting').length});
+ AppShell.renderSidebar($('projects'),{projects:projects.map((p,pi)=>({name:p.name,open:!folded.has(pi),onToggle:o=>o?folded.delete(pi):folded.add(pi),onCreate(){},
+  topology:{pressed:open===pi,onOpen:()=>toggle(pi)},
+  dispatchers:p.dispatchers.map((d,di)=>[
+   {path:[p.name,d.name],name:d.name,task:d.task,shown:d.state,label:labelOf(d.state),pressed:same(selected,[pi,di,-1]),onSelect:()=>choose([pi,di,-1]),board:{link:{goto:'task-board/board',href:'../task-board/prototype-board.html'}}},
+   ...d.workers.map(([slot,state],wi)=>{const t=heldBy(boardOf(pi,di),slot);return {path:[p.name,d.name,slot],name:slot,task:t?taskLine(t):'',shown:state,label:labelOf(state),pressed:same(selected,[pi,di,wi]),onSelect:()=>choose([pi,di,wi])}})]),
+  sessions:p.sessions.map(([name,title,state],si)=>({path:[p.name,name],name,task:title,shown:state,label:labelOf(state),pressed:same(selected,[pi,-1,si]),onSelect:()=>choose([pi,-1,si])}))}))});
+ const stage=el('div','tp-stage');stage.append(...session());
+ if(open!==null){const drawer=el('aside','tp-drawer');drawer.setAttribute('role','dialog');drawer.setAttribute('aria-label',`${projects[open].name} · 拓扑`);
+  const body=el('div','tp-body');body.append(...VARIANTS[demo.variant](open));drawer.append(header(),body);stage.append(drawer)}
+ $('detail').replaceChildren(stage);drawEdges()}
+// Choosing a session, in the sidebar or in the topology, closes the drawer and shows that session
+function choose(id){selected=id;open=null;render();$('projects').querySelector('.swdesk-rowmain[aria-pressed=true],button.swdesk-row[aria-pressed=true]')?.focus({preventScroll:true})}
+const topoButton=pi=>$('projects').querySelectorAll('.swdesk-projecttopo')[pi];
+// A project's topology button opens the drawer with its topology, or changes the open drawer to it; the button of the
+// topology shown closes the drawer. The drawer appears and goes at once, as the task board's
+function toggle(pi){if(open===pi)return closeTopology();open=pi;render();topoButton(pi)?.focus({preventScroll:true})}
+function closeTopology(){const was=open;if(was===null)return;open=null;render();topoButton(was)?.focus({preventScroll:true})}
+
+// The selected session, simplified: the workspace prototype draws it in full
+function session(){const [pi,di,i]=selected,p=projects[pi],d=di<0?null:p.dispatchers[di];
+ const name=d?(i<0?d.name:d.workers[i][0]):p.sessions[i][0],state=d?(i<0?d.state:d.workers[i][1]):p.sessions[i][2];
+ const head=el('header','tp-sessionhead'),names=el('div'),pill=el('span','swdesk-pill'),dot=el('span','swdesk-dot'),term=el('div','tp-term');
+ names.append(el('div','tp-kicker',d&&i>=0?`${p.name} / ${d.name}`:`${p.name} /`),el('h2','tp-sessionname',name));pill.dataset.s=dot.dataset.s=state;pill.append(dot,labelOf(state));head.append(names,pill);
+ if(state==='offline'){term.dataset.offline='true';term.textContent='会话已离线'}else term.textContent=`${[p.name,...(d?[d.name]:[]),...(d&&i<0?[]:[name])].join('.')} is waiting for the next task`;
+ return [head,term]}
+
+function header(){const p=projects[open],head=el('header','tp-head'),kicker=el('div','tp-kicker',p.name),row=el('div','tp-headrow'),counts=el('div','tp-counts');
+ kicker.setAttribute('aria-label','项目');
+ const states=[...p.dispatchers.flatMap(d=>[d.state,...d.workers.map(w=>w[1])]),...p.sessions.map(s=>s[2])],count=(n,text,alert)=>{const s=el('span');s.dataset.alert=String(!!alert);s.append(el('b','',n),text);counts.append(s)};
+ count(states.filter(s=>s!=='offline').length,' 在线');count(states.filter(s=>s==='waiting').length,' 等待处理',states.includes('waiting'));
+ const boards=p.dispatchers.map((d,di)=>[d,boardOf(open,di)]).filter(([,t])=>Array.isArray(t)&&t.length);
+ if(boards.length){const done=boards.reduce((a,[d,t])=>a+d.earlier+t.filter(x=>x[2]==='done').length,0),total=boards.reduce((a,[d,t])=>a+d.earlier+t.length,0);count(`${done}/${total}`,' 任务已完成')}
+ const close=el('button','kit-btn tp-close');close.type='button';close.dataset.v='ghost';close.dataset.s='icon-sm';close.title='关闭拓扑';close.setAttribute('aria-label','关闭拓扑');close.innerHTML=lucide('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',14);close.onclick=closeTopology;
+ row.append(el('h2','tp-title','拓扑'),counts);head.append(kicker,close,row);return head}
+
+// ---------- Parts every variant draws ----------
+// A session's node. `id` is the session as `selected` names it
+function sessionNode(kind,id,name,state,{label=true,title}={}){const b=el('button','tp-session');b.type='button';b.dataset.kind=kind;b.dataset.s=state;
+ if(same(selected,id))b.setAttribute('aria-current','true');
+ if(kind==='worker'){const dot=el('span','swdesk-dot');dot.dataset.s=state;b.append(dot)}else{const i=el('span','tp-icon');i.dataset.s=state;i.innerHTML=kind==='dispatcher'?icons.dispatcher:icons.session;b.append(i)}
+ b.append(el('strong','',name));if(label){const s=el('span','tp-state',labelOf(state));s.dataset.s=state;b.append(s)}
+ b.title=title||`${name} · ${labelOf(state)}`;b.setAttribute('aria-label',`${name} · ${labelOf(state)}`);b.onclick=()=>choose(id);return b}
+const mark=k=>{const m=el('span','tp-mark');m.dataset.k=k;m.title=STATUS_NAMES[k];return m};
+const statusName=k=>{const s=el('span','tp-statusname',STATUS_NAMES[k]);s.dataset.k=k;return s};
+// The dependencies a task still waits on, as chips
+function waits(t,byNum){const open=(t[3]||[]).filter(n=>byNum.get(n)[2]!=='done');return open.map(n=>{const d=byNum.get(n),chip=el('span','tp-dep','#'+n);chip.title=`${taskLine(d)} · ${STATUS_NAMES[d[2]]}`;return chip})}
+function progress(d,tasks){const done=d.earlier+tasks.filter(t=>t[2]==='done').length,total=d.earlier+tasks.length,p=el('span','tp-progress'),bar=el('span','tp-bar'),fill=el('span');
+ fill.style.width=done*100/total+'%';bar.append(fill);p.append(bar,el('strong','',`${done}/${total}`),' 已完成');return p}
+const boardError=()=>{const a=el('div','kit-alert','无法读取任务板（database is locked）。');a.setAttribute('role','alert');return a};
+const depthOf=(t,byNum,seen=new Map())=>{if(seen.has(t[0]))return seen.get(t[0]);const d=(t[3]||[]).length?1+Math.max(...t[3].map(n=>depthOf(byNum.get(n),byNum,seen))):0;seen.set(t[0],d);return d};
+
+// ---------- A: the sessions as a tree ----------
+function variantA(pi){const p=projects[pi],out=[];
+ p.dispatchers.forEach((d,di)=>{const tasks=boardOf(pi,di),box=el('section','tp-box tp-a'),head=el('div','tp-a-head'),list=el('ul','tp-a-children');box.setAttribute('aria-label',d.name);
+  head.append(sessionNode('dispatcher',[pi,di,-1],d.name,d.state));
+  if(tasks==='error')head.append(boardError());
+  else if(!tasks.length)head.append(el('span','tp-note','还没有任务'));
+  else{const tally=el('div','tp-a-tally');for(const k of TALLY){const n=tasks.filter(t=>t[2]===k).length;if(n){const s=el('span');s.append(mark(k),`${STATUS_NAMES[k]} ${n}`);tally.append(s)}}head.append(progress(d,tasks),tally)}
+  d.workers.forEach(([slot,state],wi)=>{const li=el('li'),t=heldBy(tasks,slot),task=el('span','tp-a-task',t?taskLine(t):'未派工');if(!t)task.dataset.none='true';else task.title=taskLine(t);li.append(sessionNode('worker',[pi,di,wi],slot,state),task);list.append(li)});
+  if(Array.isArray(tasks)){const rest=tasks.filter(t=>t[2]!=='done'&&t[2]!=='dispatched'),byNum=new Map(tasks.map(t=>[t[0],t]));
+   if(rest.length){const li=el('li','tp-a-rest'),ul=el('ul');li.append(el('span','tp-label',`不在工位上的任务 ${rest.length}`),ul);
+    for(const t of rest){const row=el('li'),title=el('span','tp-a-title',t[1]);title.title=t[1];row.append(mark(t[2]),el('span','tp-num','#'+t[0]),title);
+     if(t[2]==='pending')row.append(el('span','tp-statusname','等待'),...waits(t,byNum));else row.append(statusName(t[2]));ul.append(row)}
+    list.append(li)}}
+  box.append(head,list);out.push(box)});
+ p.sessions.forEach(([name,title,state],si)=>{const box=el('section','tp-box tp-a-plain');box.append(sessionNode('standalone',[pi,-1,si],name,state),el('small','',title));out.push(box)});
+ return out}
+
+// ---------- B: each dispatcher a lane with its tasks as a dependency graph ----------
+function variantB(pi){const p=projects[pi],out=[];
+ p.dispatchers.forEach((d,di)=>{const tasks=boardOf(pi,di),lane=el('section','tp-box tp-lane'),head=el('header','tp-lanehead');lane.setAttribute('aria-label',d.name);
+  head.append(sessionNode('dispatcher',[pi,di,-1],d.name,d.state));
+  if(Array.isArray(tasks)&&tasks.length)head.append(progress(d,tasks));
+  // The workers that hold no task stand in the lane's header; a worker that holds one stands on that task's node
+  const free=d.workers.map((w,wi)=>[w,wi]).filter(([w])=>!heldBy(tasks,w[0]));
+  if(free.length){const box=el('div','tp-free');box.append(el('span','tp-label','未派工'),...free.map(([[slot,state],wi])=>sessionNode('worker',[pi,di,wi],slot,state)));head.append(box)}
+  lane.append(head);
+  if(tasks==='error'){const e=el('div','tp-laneempty');e.append(boardError());lane.append(e)}
+  else if(!tasks.length)lane.append(el('div','tp-laneempty','还没有任务'));
+  else{const byNum=new Map(tasks.map(t=>[t[0],t])),graph=el('div','tp-graph'),cols=el('div','tp-cols'),svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('class','tp-edges');svg.setAttribute('aria-hidden','true');cols.append(svg);
+   const depth=new Map(),hasDependent=new Set(tasks.flatMap(t=>t[3]||[]));for(const t of tasks)depthOf(t,byNum,depth);
+   // A task stands in the column before the earliest task that depends on it, so that most lines join neighbouring
+   // columns; one nothing depends on stands at its depth of dependency
+   const column=new Map(),columnOf=t=>{if(!column.has(t[0])){const after=tasks.filter(x=>(x[3]||[]).includes(t[0]));column.set(t[0],after.length?Math.min(...after.map(columnOf))-1:depth.get(t[0]))}return column.get(t[0])};for(const t of tasks)columnOf(t);
+   for(let c=0;c<=Math.max(...column.values());c++){const col=el('div','tp-col');
+    // In a column, the tasks another task depends on come first, then by number
+    for(const t of tasks.filter(t=>column.get(t[0])===c).sort((a,b)=>hasDependent.has(b[0])-hasDependent.has(a[0])||a[0]-b[0])){
+     const node=el('article','tp-node'),top=el('div','tp-nodetop'),name=el('span','tp-nodename',t[1]);node.dataset.k=t[2];node.dataset.num=t[0];node.dataset.deps=(t[3]||[]).join(' ');name.title=t[1];
+     top.append(mark(t[2]),el('span','tp-num','#'+t[0]),name);node.append(top);
+     if(t[2]!=='done'){const meta=el('div','tp-nodemeta');
+      if(t[2]==='dispatched'){const wi=d.workers.findIndex(w=>w[0]===t[4]);meta.append(sessionNode('worker',[pi,di,wi],t[4],d.workers[wi][1]))}
+      else if(t[2]==='pending')meta.append(el('span','tp-statusname','等待'),...waits(t,byNum));
+      else{meta.append(statusName(t[2]));if(t[4])meta.append(el('span','tp-statusname',`报告来自 ${t[4]}`))}
+      node.append(meta)}
+     col.append(node)}
+    cols.append(col)}
+   graph.append(cols);lane.append(graph)}
+  out.push(lane)});
+ if(p.sessions.length){const lane=el('section','tp-box tp-lane tp-plainlane');lane.setAttribute('aria-label','普通会话');lane.append(el('span','tp-label','普通会话'),...p.sessions.map(([name,title,state],si)=>sessionNode('standalone',[pi,-1,si],name,state,{title:`${name} · ${title}`})));out.push(lane)}
+ return out}
+// A line from each task's node to the node of each task that depends on it, from right edge to left edge
+function drawEdges(){for(const cols of document.querySelectorAll('.tp-cols')){const svg=cols.querySelector('.tp-edges'),base=cols.getBoundingClientRect();svg.replaceChildren();
+ for(const node of cols.querySelectorAll('.tp-node')){if(!node.dataset.deps)continue;const to=node.getBoundingClientRect();
+  for(const n of node.dataset.deps.split(' ')){const dep=cols.querySelector(`.tp-node[data-num="${n}"]`),from=dep.getBoundingClientRect(),x1=from.right-base.left,y1=(from.top+from.bottom)/2-base.top,x2=to.left-base.left,y2=(to.top+to.bottom)/2-base.top,k=Math.max(18,(x2-x1)/2);
+   const path=document.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d',`M${x1} ${y1}C${x1+k} ${y1},${x2-k} ${y2},${x2} ${y2}`);path.dataset.open=String(dep.dataset.k!=='done');svg.append(path)}}}}
+addEventListener('resize',drawEdges);
+
+// ---------- C: sessions at the left, tasks at the right, row by row per dispatcher ----------
+function variantC(pi){const p=projects[pi],grid=el('section','tp-box tp-pairs');grid.setAttribute('aria-label','会话与任务');
+ grid.append(el('div','tp-c-th','会话'),el('div','tp-c-th','任务'));
+ p.dispatchers.forEach((d,di)=>{const tasks=boardOf(pi,di),left=el('div','tp-c-sessions'),right=el('div','tp-c-tasks');
+  left.append(sessionNode('dispatcher',[pi,di,-1],d.name,d.state));
+  d.workers.forEach(([slot,state],wi)=>{const b=sessionNode('worker',[pi,di,wi],slot,state);b.dataset.pair=`${di}:${slot}`;left.append(b)});
+  if(tasks==='error')right.append(boardError());
+  else if(!tasks.length)right.append(el('span','tp-note','还没有任务'));
+  else{const byNum=new Map(tasks.map(t=>[t[0],t])),depth=new Map();for(const t of tasks)depthOf(t,byNum,depth);
+   const top=el('div','tp-c-top');top.append(progress(d,tasks));right.append(top);
+   // A task is listed under the deepest of the tasks it depends on, indented one step further
+   const parent=t=>(t[3]||[]).slice().sort((a,b)=>depth.get(b)-depth.get(a)||b-a)[0],walk=(t)=>{const row=el('div','tp-c-row'),title=el('span','tp-c-title',t[1]);row.dataset.k=t[2];row.style.paddingLeft=8+depth.get(t[0])*16+'px';title.title=t[1];
+    row.append(mark(t[2]),el('span','tp-num','#'+t[0]),title);
+    if(t[2]==='pending')row.append(el('span','tp-statusname','等待'),...waits(t,byNum));
+    else if(t[2]==='dispatched'){row.dataset.pair=`${di}:${t[4]}`;row.append(el('span','tp-c-slot',t[4]))}
+    else if(t[2]!=='done')row.append(statusName(t[2]));
+    right.append(row);for(const c of tasks.filter(c=>parent(c)===t[0]))walk(c)};
+   for(const t of tasks.filter(t=>!(t[3]||[]).length))walk(t)}
+  grid.append(left,right)});
+ if(p.sessions.length){const left=el('div','tp-c-sessions');left.append(...p.sessions.map(([name,title,state],si)=>sessionNode('standalone',[pi,-1,si],name,state,{title:`${name} · ${title}`})));grid.append(left,el('div','tp-c-tasks'))}
+ // The pair of a worker and the task it holds lights up while the pointer or the focus is on either
+ const light=(target,on)=>{const key=target.closest?.('[data-pair]')?.dataset.pair;if(key)for(const n of grid.querySelectorAll(`[data-pair="${key}"]`))on?n.dataset.lit='true':delete n.dataset.lit};
+ grid.addEventListener('mouseover',e=>light(e.target,true));grid.addEventListener('mouseout',e=>light(e.target,false));grid.addEventListener('focusin',e=>light(e.target,true));grid.addEventListener('focusout',e=>light(e.target,false));
+ return [grid]}
+const VARIANTS={A:variantA,B:variantB,C:variantC};
+
+// ---------- The demo's switches; the variant is also kept in the address and cycled with the arrow keys ----------
+function setDemo(key,value){demo[key]=value;for(const o of document.querySelector(`[data-demo=${key}]`).children)o.setAttribute('aria-pressed',String(o.dataset.v===value));if(key==='variant')history.replaceState(null,'','#'+value);render()}
+for(const group of document.querySelectorAll('[data-demo]'))group.addEventListener('click',e=>{const b=e.target.closest('.dh-opt');if(b)setDemo(group.dataset.demo,b.dataset.v)});
+addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&open!==null)return closeTopology();
+ if((e.key==='ArrowLeft'||e.key==='ArrowRight')&&!e.target.closest?.('input,textarea,[contenteditable]')){const keys=Object.keys(VARIANTS);setDemo('variant',keys[(keys.indexOf(demo.variant)+(e.key==='ArrowRight'?1:keys.length-1))%keys.length])}});
+const fromHash=()=>{const v=location.hash.slice(1);if(VARIANTS[v]&&v!==demo.variant)setDemo('variant',v)};
+addEventListener('hashchange',fromHash);
+render();fromHash();
+</script>
+<script>
+  // Cross-prototype navigation: inside the gallery ask the parent page to switch; when opened alone, go to the file directly
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-goto]');
+    if (!el) return;
+    if (window.parent !== window) parent.postMessage({ type: 'proto-nav', target: el.dataset.goto }, '*');
+    else if (el.dataset.gotoHref) location.href = el.dataset.gotoHref;
+  });
+</script>
+</body></html>
