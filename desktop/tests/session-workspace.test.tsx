@@ -2151,27 +2151,36 @@ describe("the task-board drawer", () => {
   }
 
   // session-workspace::US-002/AC-02, session-workspace-task-board::US-005/AC-02, session-workspace-task-board::US-005/AC-04
-  test("a session created just now that Claude Code does not list shows a turning loader-circle and no state, in its row, the detail header, the drawer's header and a card", async () => {
+  test("a session created just now that Claude Code does not list shows a turning purple loader-circle and no state, in its row, the detail header, the drawer's header and a card", async () => {
     // tmux's creation time, in seconds: now, so that the sessions are well within their 15 starting seconds.
     const now = Math.floor(Date.now() / 1000);
     const dispatcher: Session = { ...atlasDispatcher, created: now, state: null };
     const worker: Session = { ...workerOf(dispatcher, { id: "$5", name: "worker-01", state: null, title: "修复登录" }), created: now };
     // Listed already, with its dot.
     const listed: Session = { ...workerOf(dispatcher, { id: "$6", name: "worker-02", state: "idle", title: "整理发布说明" }), created: now };
+    const standalone: Session = { ...atlasDispatcher, id: "$9", kind: "standalone", name: "scratch", title: "scratch", created: now, state: null };
     const task: BoardTask = { number: 4, title: "修复登录", tier: null, status: "dispatched", dependencies: [], slot: "worker-01", report: null, gate: null };
-    backend({ sessions: [dispatcher, worker, listed], board: [task] });
+    backend({ sessions: [dispatcher, worker, listed, standalone], board: [task] });
     const screen = await showApp();
     const dispatcherRow = row(screen, /^atlas \/ dispatcher · /);
     const workerRow = row(screen, /^atlas \/ dispatcher \/ worker-01 · /);
-    await expect.element(workerRow).toBeVisible();
+    const standaloneRow = row(screen, /^atlas \/ scratch · /);
+    await expect.element(standaloneRow).toBeVisible();
+    // The app's purple, `--purple` in its light theme.
+    const purple = "rgb(107, 79, 146)";
+    const colour = (element: Locator) => getComputedStyle(element.element().querySelector("svg")!).color;
 
-    // No state's label in either row.
+    // No state's label in any of the rows.
     await expect.element(dispatcherRow).toHaveAttribute("aria-label", "atlas / dispatcher · 调度与派工");
     await expect.element(workerRow).toHaveAttribute("aria-label", "atlas / dispatcher / worker-01 · 修复登录");
-    expect(icon(dispatcherRow)).toEqual([loaderCircle, true]);
-    expect(icon(workerRow)).toEqual([loaderCircle, true]);
+    await expect.element(standaloneRow).toHaveAttribute("aria-label", "atlas / scratch · scratch");
+    for (const each of [dispatcherRow, workerRow, standaloneRow]) {
+      expect(icon(each)).toEqual([loaderCircle, true]);
+      expect(colour(each)).toBe(purple);
+    }
     expect(dispatcherRow.element().textContent).toBe("dispatcher");
     expect(workerRow.element().textContent).toBe("worker-01修复登录");
+    expect(standaloneRow.element().textContent).toBe("scratch");
     // The loader takes the dot's place: the worker's name lines up with that of a worker with a dot.
     const nameLeft = (name: string) => row(screen, new RegExp(`/ ${name} · `)).getByText(name, { exact: true }).element().getBoundingClientRect().left;
     expect(nameLeft("worker-01")).toBe(nameLeft("worker-02"));
@@ -2196,12 +2205,33 @@ describe("the task-board drawer", () => {
     const slot = card.getByText(/^工位/);
     expect(slot.element().textContent).toBe("工位 worker-01");
     expect(icon(slot)).toEqual([loaderCircle, true]);
+    expect(colour(slot)).toBe(purple);
 
     await underReducedMotion(() => {
-      expect(icon(dispatcherRow)).toEqual([loaderCircle, false]);
-      expect(icon(workerRow)).toEqual([loaderCircle, false]);
-      expect(icon(slot)).toEqual([loaderCircle, false]);
+      for (const each of [dispatcherRow, workerRow, standaloneRow, slot]) expect(icon(each)).toEqual([loaderCircle, false]);
     });
+  });
+
+  // session-workspace::US-002/AC-01, session-workspace::US-002/AC-02
+  test("a starting session is shown as waiting for the owner, and counted so, from the first refresh after its 15 seconds", async () => {
+    // Only the clock is faked: the window's refresh keeps its real timer.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const created = 2_000_000_000;
+      vi.setSystemTime(new Date((created + 10) * 1000));
+      backend({ sessions: [{ ...atlasDispatcher, created, state: null }] });
+      const screen = await showApp();
+      const dispatcherRow = row(screen, /^atlas \/ dispatcher · /);
+      await expect.element(dispatcherRow).toHaveAttribute("aria-label", "atlas / dispatcher · 调度与派工");
+      await expect.element(screen.getByText(/^0 等待处理$/)).toBeVisible();
+
+      vi.setSystemTime(new Date((created + 15) * 1000));
+
+      await expect.element(dispatcherRow).toHaveAttribute("aria-label", "atlas / dispatcher · 调度与派工 · 等你处理");
+      await expect.element(screen.getByText(/^1 等待处理$/)).toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // session-workspace-task-board::US-005/AC-01

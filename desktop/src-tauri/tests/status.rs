@@ -43,3 +43,22 @@ fn each_listed_session_has_the_state_claude_code_reports_for_its_process() {
     }
     assert!(agents.by_pid(55555).is_none());
 }
+
+// session-workspace::US-002/AC-02
+#[test]
+fn a_session_listed_without_a_status_or_with_one_the_app_does_not_know_has_no_state() {
+    // Claude Code 2.1.327 lists a session that has just started without a status for about a second (seen 2026-12-11),
+    // as an absent or a null field; a status other than idle, busy and waiting is one the app does not know.
+    let agents = Agents::parse(
+        r#"[
+          {"pid":10325,"cwd":"/Users/owner/code/atlas","kind":"interactive","startedAt":1796263449647,"sessionId":"fad689fc-03d7-4c70-890d-0554c6073f72","name":"atlas.dispatcher"},
+          {"pid":10326,"cwd":"/Users/owner/code/atlas","kind":"interactive","startedAt":1796263449647,"sessionId":"0d7e2c1a-5b6f-4e08-a6c4-1d2e3f405162","name":"atlas.dispatcher-qa","status":null},
+          {"pid":10327,"cwd":"/Users/owner/code/atlas","kind":"interactive","startedAt":1796263449647,"sessionId":"1e8f3d2b-6c7a-4f19-b7d5-2e3f40516273","name":"atlas.scratch","status":"compacting"}
+        ]"#,
+    )
+    .unwrap();
+
+    for pid in [10325, 10326, 10327] {
+        assert!(agents.by_pid(pid).is_none(), "pid {pid}");
+    }
+}
