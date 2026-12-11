@@ -76,7 +76,7 @@ body{margin:0}
 /* ---------- Each dispatcher a lane with its tasks as a dependency graph, a worker on the task it holds ---------- */
 .tp-lane{flex:none;display:flex;flex-direction:column}
 .tp-lanehead{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding:7px 12px 7px 4px;border-bottom:1px solid var(--line);min-width:0}
-/* The workers that hold no task, in a row of their own under the graph, wrapping when they are many */
+/* Every worker of the dispatcher, in a row of its own under the graph, wrapping when they are many */
 .tp-pool{display:flex;flex-wrap:wrap;align-items:center;gap:2px 4px;padding:6px 12px;min-width:0;border-top:1px solid var(--line)}
 .tp-pool>.tp-label{margin-right:4px}
 /* A worker on its way from the row to the task it was given: a copy over everything, moved by transform alone */
@@ -86,7 +86,16 @@ body{margin:0}
 .tp-node.tp-landed{position:relative;z-index:2;animation:tp-landed 450ms cubic-bezier(.3,.7,.2,1)}
 @keyframes tp-popped{from{opacity:0;transform:scale(.68)}}
 .tp-session.tp-popped{animation:tp-popped 260ms cubic-bezier(.3,.7,.2,1) 120ms backwards}
-@media(prefers-reduced-motion:reduce){.tp-node.tp-landed,.tp-session.tp-popped{animation:none}}
+/* A worker in the row that a worker from a task's node flies back into swells for a moment */
+@keyframes tp-merged{40%{transform:scale(1.08)}}
+.tp-session.tp-merged{animation:tp-merged 260ms cubic-bezier(.3,.7,.2,1)}
+@media(prefers-reduced-motion:reduce){.tp-node.tp-landed,.tp-session.tp-popped,.tp-session.tp-merged{animation:none}}
+/* A worker in the row that holds a task names it; choosing the worker brings the task's node into view and rings it in
+   the selection colour for a moment */
+.tp-pool .tp-dep{margin-left:-2px}
+.tp-node{scroll-margin:24px}
+@keyframes tp-located{0%,55%{box-shadow:0 0 0 2px var(--purple),0 6px 18px -8px var(--purple)}}
+.tp-node.tp-located{position:relative;z-index:2;animation:tp-located 1600ms ease-out}
 .tp-graph{overflow-x:auto;padding:12px}
 /* The columns hold the nodes by depth of dependency; the lines are drawn in a layer under the nodes */
 .tp-cols{position:relative;display:flex;align-items:flex-start;gap:36px;width:max-content;min-width:100%}
@@ -242,10 +251,12 @@ function topology(pi){const p=projects[pi],out=[];
   head.append(sessionNode('dispatcher',[pi,di,-1],d.name,d.state));
   if(Array.isArray(tasks)&&tasks.length)head.append(progress(d,tasks));
   lane.append(head);
-  // The workers that hold no task stand in a row of their own under the graph; a worker that holds one stands on that
-  // task's node
-  const free=d.workers.map((w,wi)=>[w,wi]).filter(([w])=>!heldBy(tasks,w[0])),pool=el('div','tp-pool');
-  pool.append(el('span','tp-label','未派工'),...free.map(([[slot,state],wi])=>sessionNode('worker',[pi,di,wi],slot,state)));
+  // Every worker stands in a row of its own under the graph, with its state. A worker that holds a task names it there,
+  // and choosing it brings that task's node into view; it also stands on that task's node, where choosing it shows its
+  // session, as choosing a worker that holds no task in the row does
+  const pool=el('div','tp-pool');pool.append(el('span','tp-label','工位'),...d.workers.map(([slot,state],wi)=>{const b=sessionNode('worker',[pi,di,wi],slot,state),t=heldBy(tasks,slot);
+   if(t){b.append(el('span','tp-dep','#'+t[0]));b.title=`${slot} · ${labelOf(state)} · 定位到 ${taskLine(t)}`;b.setAttribute('aria-label',`${slot} · ${labelOf(state)} · 定位到 #${t[0]}`);b.onclick=()=>locate(b,t[0])}
+   return b}));
   if(tasks==='error'){const e=el('div','tp-laneempty');e.append(boardError());lane.append(e)}
   else if(!tasks.length)lane.append(el('div','tp-laneempty','还没有任务'));
   else{const byNum=new Map(tasks.map(t=>[t[0],t])),graph=el('div','tp-graph'),cols=el('div','tp-cols'),svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('class','tp-edges');svg.setAttribute('aria-hidden','true');cols.append(svg);
@@ -294,7 +305,7 @@ function topology(pi){const p=projects[pi],out=[];
     cols.append(part('done','已完成',0,doneCols));if(colEls.length>doneCols)cols.append(part('open','未完成',doneCols,colEls.length))}
    else cols.append(...colEls);
    graph.append(cols);lane.append(graph)}
-  if(free.length)lane.append(pool);
+  if(d.workers.length)lane.append(pool);
   out.push(lane)});
  if(p.sessions.length){const lane=el('section','tp-box tp-lane tp-plainlane');lane.setAttribute('aria-label','普通会话');lane.append(el('span','tp-label','普通会话'),...p.sessions.map(([name,title,state],si)=>sessionNode('standalone',[pi,-1,si],name,state,{title:`${name} · ${title}`})));out.push(lane)}
  return out}
@@ -311,33 +322,44 @@ function drawEdges(){for(const cols of document.querySelectorAll('.tp-cols')){co
 addEventListener('resize',drawEdges);
 
 // ---------- How the topology shows the workers' changes ----------
-// A change is drawn at once: laid out once and its lines drawn once. Then each worker's node moves from where it was to
-// where it is, by transform and opacity alone, so nothing is laid out while it moves:
-// · a worker that goes from the row to a task's node, or from a task's node back to the row, flies there in 400 ms
-//   along a curve that bows as the task board's card flights do; a task's node it lands on lifts with a green glow;
-// · a worker that stays in the row, or on its task, but stands elsewhere now slides there in 220 ms;
-// · a worker whose session ended fades out where it stood; one whose session was started again fades out where it stood,
-//   and its new session pops up in the row.
+// A change is drawn at once: laid out once and its lines drawn once. Then the workers' nodes move from where they were
+// to where they are, by transform and opacity alone, so nothing is laid out while they move:
+// · a worker given a task flies from its place in the row onto the task's node in 400 ms, along a curve that bows as
+//   the task board's card flights do, and the task's node lifts with a green glow; a worker whose task ends flies from
+//   the task's node back into its place in the row, which swells for a moment;
+// · a worker's node that stands elsewhere now slides there in 220 ms;
+// · a worker whose session ended fades out where it stood, in the row and on a task's node; one whose session was
+//   started again fades out where it stood, and its new session pops up in its place in the row.
 // With reduced motion the change is drawn at once
 const SLIDE={duration:220,easing:'cubic-bezier(0.3,0.7,0.2,1)'},FLIGHT={duration:400,easing:'cubic-bezier(0.2,0.7,0.3,1)'};
+const motionReduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
 function along(a,z,t){const dx=z.x-a.x,dy=z.y-a.y,len=Math.hypot(dx,dy)||1;let nx=dy/len,ny=-dx/len;if(Math.abs(ny)<.2?nx>0:ny>0){nx=-nx;ny=-ny}
  const bow=Math.min(Math.max(len*.22,24),110),cx=(a.x+z.x)/2+nx*bow,cy=(a.y+z.y)/2+ny*bow,u=1-t;return {x:u*u*a.x+2*u*t*cx+t*t*z.x,y:u*u*a.y+2*u*t*cy+t*t*z.y}}
-// The workers' nodes in the drawer, by lane and name, with where they stand
-const workerNodes=()=>new Map([...document.querySelectorAll('.tp-drawer .tp-lane .tp-session[data-kind=worker]')].map(b=>[`${b.closest('.tp-lane').getAttribute('aria-label')}/${b.dataset.name}`,{el:b,rect:b.getBoundingClientRect(),onTask:!!b.closest('.tp-node')}]));
+// The workers' nodes in the drawer, keyed by lane, name and place: `<lane>/<name>@row` or `<lane>/<name>@task`
+const workerNodes=()=>new Map([...document.querySelectorAll('.tp-drawer .tp-lane .tp-session[data-kind=worker]')].map(b=>[`${b.closest('.tp-lane').getAttribute('aria-label')}/${b.dataset.name}@${b.closest('.tp-node')?'task':'row'}`,{el:b,rect:b.getBoundingClientRect()}]));
 // A copy of a worker's node, over everything at the box `r`
 function ghost(b,r){const g=b.cloneNode(true);g.classList.add('tp-flight');g.removeAttribute('aria-current');g.setAttribute('aria-hidden','true');g.tabIndex=-1;g.style.width=r.width+'px';g.style.transform=`translate(${r.left}px,${r.top}px)`;document.body.append(g);return g}
-function fly(b,r,to){const g=ghost(b,r),e=to.getBoundingClientRect(),a={x:r.left,y:r.top},z={x:e.left,y:e.top+(e.height-r.height)/2};to.style.visibility='hidden';
+const once=(n,cls)=>{n.classList.remove(cls);void n.offsetWidth;n.classList.add(cls);n.addEventListener('animationend',()=>n.classList.remove(cls),{once:true})};
+// A flight onto a task's node hides the worker there until the copy lands; a flight back into the row leaves it shown
+function fly(b,r,to){const onTask=!!to.closest('.tp-node'),g=ghost(b,r),e=to.getBoundingClientRect(),a={x:r.left,y:r.top},z={x:e.left,y:e.top+(e.height-r.height)/2};if(onTask)to.style.visibility='hidden';
  g.animate([...Array(25)].map((_,i)=>{const p=along(a,z,i/24);return {transform:`translate(${p.x}px,${p.y}px)`}}),{...FLIGHT,fill:'both'}).finished.finally(()=>{g.remove();to.style.visibility='';
-  const node=to.closest('.tp-node');if(node){node.classList.add('tp-landed');node.addEventListener('animationend',()=>node.classList.remove('tp-landed'),{once:true})}})}
+  if(onTask)once(to.closest('.tp-node'),'tp-landed');else once(to,'tp-merged')})}
 function fadeOut(b,r){const g=ghost(b,r),at=`translate(${r.left}px,${r.top}px)`;g.animate([{opacity:1,transform:at},{opacity:0,transform:`${at} scale(.85)`}],{...SLIDE,fill:'forwards'}).finished.finally(()=>g.remove())}
-// Applies `apply` to the data, draws it, and moves the workers; `restarted` names the workers whose session started again
-function change(apply,restarted=[]){const before=workerNodes();apply();render();if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
- const after=workerNodes();
+function slide(el,r){const n=el.getBoundingClientRect(),dx=r.left-n.left,dy=r.top-n.top;if(Math.abs(dx)>.5||Math.abs(dy)>.5)el.animate([{transform:`translate(${dx}px,${dy}px)`},{transform:'none'}],SLIDE)}
+// Applies `apply` to the data, draws it, and moves the workers; `restarted` names the workers, as `<lane>/<name>`, whose
+// session started again
+function change(apply,restarted=[]){const before=workerNodes();apply();render();if(motionReduced())return;
+ const after=workerNodes(),who=key=>key.split('@')[0],again=key=>restarted.includes(who(key));
  for(const [key,b] of before){const a=after.get(key);
-  if(!a||restarted.includes(key)){fadeOut(b.el,b.rect);continue}
-  if(a.onTask!==b.onTask){fly(b.el,b.rect,a.el);continue}
-  const dx=b.rect.left-a.rect.left,dy=b.rect.top-a.rect.top;if(Math.abs(dx)>.5||Math.abs(dy)>.5)a.el.animate([{transform:`translate(${dx}px,${dy}px)`},{transform:'none'}],SLIDE)}
- for(const key of restarted)after.get(key)?.el.classList.add('tp-popped')}
+  if(key.endsWith('@task')&&!a){const row=after.get(who(key)+'@row');if(row&&!again(key))fly(b.el,b.rect,row.el);else fadeOut(b.el,b.rect);continue}
+  if(!a||again(key)){fadeOut(b.el,b.rect);continue}
+  slide(a.el,b.rect)}
+ for(const [key,a] of after){if(before.has(key)&&!again(key))continue;
+  if(key.endsWith('@task')){const from=before.get(who(key)+'@row');if(from)fly(from.el,from.rect,a.el)}
+  else a.el.classList.add('tp-popped')}}
+// Choosing a worker in the row that holds a task brings the task's node into view and rings it
+function locate(b,num){const node=b.closest('.tp-lane').querySelector(`.tp-node[data-num="${num}"]`);if(!node)return;
+ node.scrollIntoView({block:'nearest',inline:'nearest',behavior:motionReduced()?'auto':'smooth'});once(node,'tp-located')}
 
 // The demo's changes, all on atlas's dispatcher
 const initial=JSON.stringify(projects),board=()=>projects[0].dispatchers[0],worker=slot=>board().workers.find(w=>w[0]===slot),task=num=>board().tasks.find(t=>t[0]===num);
