@@ -37,6 +37,9 @@ body{margin:0}
 .tp-session{max-width:100%;min-width:0;display:inline-flex;align-items:center;gap:7px;padding:4px 8px;border:0;border-radius:7px;background:transparent;color:var(--ink);text-align:left;cursor:pointer}
 .tp-session:hover{background:var(--accent)}
 .tp-session[aria-current=true]{background:var(--accent-strong)}
+/* A worker in the row that holds no task cannot be chosen: no pointer, no ground under it */
+.tp-session[data-static]{cursor:default}
+.tp-session[data-static]:not([aria-current=true]):hover{background:transparent}
 .tp-icon{flex:none;display:grid;place-items:center;width:14px;height:14px;color:var(--muted)}
 .tp-icon[data-s=busy]{color:var(--green)}
 .tp-icon[data-s=waiting]{color:var(--amber)}
@@ -228,11 +231,12 @@ function header(){const p=projects[open],head=el('header','tp-head'),kicker=el('
 
 // ---------- Parts of the topology ----------
 // A session's node. `id` is the session as `selected` names it
-function sessionNode(kind,id,name,state,{label=true,title}={}){const b=el('button','tp-session');b.type='button';b.dataset.kind=kind;b.dataset.s=state;b.dataset.name=name;
+// A node that cannot be chosen (`inert`) is drawn the same, without a button's behaviour
+function sessionNode(kind,id,name,state,{label=true,title,inert=false}={}){const b=el(inert?'span':'button','tp-session');if(inert)b.dataset.static='true';else b.type='button';b.dataset.kind=kind;b.dataset.s=state;b.dataset.name=name;
  if(same(selected,id))b.setAttribute('aria-current','true');
  if(kind==='worker'){const dot=el('span','swdesk-dot');dot.dataset.s=state;b.append(dot)}else{const i=el('span','tp-icon');i.dataset.s=state;i.innerHTML=kind==='dispatcher'?icons.dispatcher:icons.session;b.append(i)}
  b.append(el('strong','',name));if(label){const s=el('span','tp-state',labelOf(state));s.dataset.s=state;b.append(s)}
- b.title=title||`${name} · ${labelOf(state)}`;b.setAttribute('aria-label',`${name} · ${labelOf(state)}`);b.onclick=()=>choose(id);return b}
+ b.title=title||`${name} · ${labelOf(state)}`;if(!inert){b.setAttribute('aria-label',`${name} · ${labelOf(state)}`);b.onclick=()=>choose(id)}return b}
 // Lucide circle-check for a completed task; a dot in the status's colour otherwise
 const CHECK=lucide('<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',14);
 const mark=k=>{const m=el('span',k==='done'?'tp-check':'tp-mark');if(k==='done')m.innerHTML=CHECK;else m.dataset.k=k;m.title=STATUS_NAMES[k];return m};
@@ -253,8 +257,8 @@ function topology(pi){const p=projects[pi],out=[];
   lane.append(head);
   // Every worker stands in a row of its own under the graph, with its state. A worker that holds a task names it there,
   // and choosing it brings that task's node into view; it also stands on that task's node, where choosing it shows its
-  // session, as choosing a worker that holds no task in the row does
-  const pool=el('div','tp-pool');pool.append(el('span','tp-label','工位'),...d.workers.map(([slot,state],wi)=>{const b=sessionNode('worker',[pi,di,wi],slot,state),t=heldBy(tasks,slot);
+  // session. A worker that holds no task cannot be chosen in the row
+  const pool=el('div','tp-pool');pool.append(el('span','tp-label','工位'),...d.workers.map(([slot,state],wi)=>{const t=heldBy(tasks,slot),b=sessionNode('worker',[pi,di,wi],slot,state,{inert:!t});
    if(t){b.append(el('span','tp-dep','#'+t[0]));b.title=`${slot} · ${labelOf(state)} · 定位到 ${taskLine(t)}`;b.setAttribute('aria-label',`${slot} · ${labelOf(state)} · 定位到 #${t[0]}`);b.onclick=()=>locate(b,t[0])}
    return b}));
   if(tasks==='error'){const e=el('div','tp-laneempty');e.append(boardError());lane.append(e)}
