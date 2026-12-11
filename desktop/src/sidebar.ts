@@ -95,25 +95,35 @@ export function selectionOf(
   return { active, activeKey: active ? sessionKey(active, sessions) : undefined, followed };
 }
 
+/** A running session's state as the window shows it: Claude Code's, or starting. */
+export type ShownState = SessionState | "starting";
+
+/** How long, in seconds from its tmux session's creation, a session Claude Code does not list is starting. */
+const STARTING_SECONDS = 15;
+
 /**
- * The state a row shows. A session Claude Code does not list yet is starting or asking whether to trust its folder,
- * and is shown as waiting for the owner.
+ * The state a running session shows at `now`, in seconds (session-workspace::US-002/AC-02). Claude Code lists a session
+ * only once its start-up questions are answered, and lists it at first without a status; such a session is starting
+ * for 15 seconds, and is then shown as waiting for the owner, who may have a start-up question to answer.
  */
-export function shownState(state: SessionState | null): SessionState {
-  return state ?? "waiting";
+export function shownState(session: Pick<Session, "state" | "created">, now: number): ShownState {
+  if (session.state) return session.state;
+  return now - session.created < STARTING_SECONDS ? "starting" : "waiting";
 }
 
-export const stateLabels: Record<SessionState, string> = {
+/** Each state's label; a starting session has none. */
+export const stateLabels: Record<ShownState, string | null> = {
   idle: "空闲",
   busy: "工作中",
   waiting: "等你处理",
+  starting: null,
 };
 
-/** The sidebar header's counts across the workspace's online sessions (session-workspace::US-002/AC-01). */
-export function workspaceCounts(sessions: readonly Session[]): { online: number; waiting: number } {
+/** The sidebar header's counts across the workspace's online sessions at `now`, in seconds (session-workspace::US-002/AC-01). */
+export function workspaceCounts(sessions: readonly Session[], now: number): { online: number; waiting: number } {
   const online = sessions.filter((session) => session.offline === null);
   return {
     online: online.length,
-    waiting: online.filter((session) => shownState(session.state) === "waiting").length,
+    waiting: online.filter((session) => shownState(session, now) === "waiting").length,
   };
 }

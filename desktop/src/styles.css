@@ -137,6 +137,7 @@
 .swdesk-rowicon[data-s="busy"] { color: var(--green); }
 .swdesk-rowicon[data-s="waiting"] { color: var(--amber); }
 .swdesk-rowicon[data-s="offline"] { color: var(--faint); }
+.swdesk-rowicon[data-s="starting"] { color: var(--purple); }
 .swdesk-row:hover { background: var(--accent); }
 /* The selected row keeps its ground under the pointer: this rule comes after the hover rule, with the same specificity. */
 .swdesk-row[aria-pressed="true"] { background: var(--accent-strong); }
@@ -184,6 +185,14 @@
 [data-restore="running"] svg { animation: swdesk-spin 1s linear infinite; }
 @keyframes swdesk-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { [data-restore="running"] svg { animation: none; } }
+/* A starting session's loader stands in for its icon, or for a worker's dot in the dot's 8 px column, and turns as a
+   running restore's does (session-workspace::US-002/AC-02). */
+.swdesk-starting { display: grid; place-items: center; width: 8px; height: 8px; color: var(--purple); }
+/* The 10 px loader, whose circle is about the dot's size, overflows the 8 px box by 1 px on each side: an overflowing
+   grid item is aligned to the box's start, so its margin box is brought back to 8 px to centre it on the dot's place. */
+.swdesk-starting svg { margin: -1px; }
+.swdesk-rowicon[data-s="starting"] svg, .swdesk-starting svg { animation: swdesk-spin 1s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .swdesk-rowicon[data-s="starting"] svg, .swdesk-starting svg { animation: none; } }
 
 /* A worker's dot: idle is hollow, busy a pulsing green one, waiting an amber one (session-workspace::US-002/AC-02). */
 .swdesk-dot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--idle-ring); background: transparent; }

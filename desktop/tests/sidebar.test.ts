@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Session } from "../src/backend.ts";
-import { sidebarProjects, selectionOf, sessionKey, workspaceCounts } from "../src/sidebar.ts";
+import { sidebarProjects, selectionOf, sessionKey, shownState, workspaceCounts } from "../src/sidebar.ts";
 
 function session(fields: Pick<Session, "id" | "project" | "projectKey" | "name" | "created"> & Partial<Session>): Session {
   return { kind: "dispatcher", dispatcherId: null, folder: fields.projectKey, state: "idle", title: "notes", offline: null, ...fields };
@@ -112,14 +112,27 @@ describe("the sidebar", () => {
     ]);
   });
 
+  // session-workspace::US-002/AC-02
+  test.each([
+    { case: "unlisted 14 s after its creation", state: null, now: 1014, shown: "starting" },
+    { case: "unlisted 15 s after its creation", state: null, now: 1015, shown: "waiting" },
+    { case: "listed idle as it is created", state: "idle", now: 1000, shown: "idle" },
+  ] as const)("shows a session $case as $shown", ({ state, now, shown }) => {
+    const created = session({ id: "$1", project: "atlas", projectKey: "/work/atlas", name: "dispatcher", created: 1000, state });
+
+    expect(shownState(created, now)).toBe(shown);
+  });
+
   // session-workspace::US-002/AC-01, session-workspace::US-002/AC-02
-  test("counts the workspace's online sessions and those waiting for the owner, unlisted ones among them and offline ones not", () => {
+  test("counts the workspace's online sessions and those waiting for the owner, unlisted ones among them and offline ones not, starting ones online but not waiting", () => {
     const sessions = [
       session({ id: "$1", project: "atlas", projectKey: "/work/atlas", name: "dispatcher", created: 1, state: "idle" }),
       session({ id: "$2", project: "atlas", projectKey: "/work/atlas", name: "dispatcher-qa", created: 2, state: "waiting" }),
       session({ id: "$3", project: "harbor", projectKey: "/work/harbor", name: "dispatcher", created: 3, state: "busy" }),
-      // Claude Code does not list it yet.
+      // Claude Code has not listed it since long ago.
       session({ id: "$4", project: "harbor", projectKey: "/work/harbor", name: "dispatcher-2", created: 4, state: null }),
+      // Created 5 s ago and not listed yet: starting.
+      session({ id: "$8", project: "harbor", projectKey: "/work/harbor", name: "dispatcher-3", created: 1000, state: null }),
       worker({ id: "$5", project: "atlas", projectKey: "/work/atlas", name: "worker-01", dispatcherId: "$1", state: "waiting" }),
       worker({ id: "$6", project: "atlas", projectKey: "/work/atlas", name: "worker-02", dispatcherId: "$1", state: "busy" }),
       // Offline, with no state, which would otherwise count as waiting.
@@ -127,7 +140,7 @@ describe("the sidebar", () => {
       session({ id: "offline:harbor-lead", project: "harbor", projectKey: "/work/harbor", name: "lead", created: 0, state: null, offline: { code: "noConversation" } }),
     ];
 
-    expect(workspaceCounts(sessions)).toEqual({ online: 6, waiting: 3 });
+    expect(workspaceCounts(sessions, 1005)).toEqual({ online: 7, waiting: 3 });
   });
 
   // session-workspace::US-002/AC-05

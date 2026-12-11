@@ -19,6 +19,7 @@ import { cdp, page, userEvent, type Locator } from "vitest/browser";
 import { cleanup, render } from "vitest-browser-react";
 import { App } from "../src/App.tsx";
 import type {
+  BoardTask,
   GatewayFailure,
   GatewayModel,
   KnownProject,
@@ -53,10 +54,11 @@ function toolsWithout(missing: Tool[]) {
  * runs, which waits until it does, change the worker settings file as from outside the app, make saves fail or succeed, and hold
  * saves until it answers them. Its model settings are `modelSource`, and its model gateway, which `modelSource` says is
  * set or not, answers a request for the models with `gatewayAnswer` at once, or when the test answers it after
- * `holdGateway`.
+ * `holdGateway`. Every dispatcher's task board holds `board`.
  */
 function backend({
   sessions = [],
+  board = [],
   projectOrder,
   waitForSnapshot,
   known = [],
@@ -69,6 +71,7 @@ function backend({
   gatewayAnswer = [],
 }: {
   sessions?: Session[];
+  board?: BoardTask[];
   projectOrder?: string[];
   waitForSnapshot?: Promise<void>;
   known?: KnownProject[];
@@ -108,7 +111,7 @@ function backend({
             projects: projectOrder ?? [...new Set(listed.filter((each) => each.kind !== "worker").map((each) => each.projectKey))],
           }));
         case "read_task_board":
-          return [];
+          return [...board];
         case "known_projects":
           // A new list each time, as from the Rust side.
           return [...projects];
@@ -189,6 +192,28 @@ function backend({
     holdGateway: () => (gatewayHeld = true),
     answerGateway: (answer: GatewayModel[] | GatewayFailure) => answerGateway?.(answer),
   };
+}
+
+/** The first path of Lucide's loader-circle. */
+const loaderCircle = "M21 12a9 9 0 1 1-6.219-8.56";
+
+/** The first path of the first icon in `element`, and whether it turns: an animation of it runs and repeats without end. */
+function icon(element: Locator) {
+  const svg = element.element().querySelector("svg")!;
+  const turns = svg
+    .getAnimations()
+    .some((each) => each.playState === "running" && each.effect?.getComputedTiming().iterations === Infinity);
+  return [svg.querySelector("path")!.getAttribute("d"), turns];
+}
+
+/** Runs `check` while the system asks for reduced motion. */
+async function underReducedMotion(check: () => void) {
+  await cdp().send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  try {
+    check();
+  } finally {
+    await cdp().send("Emulation.setEmulatedMedia", { features: [] });
+  }
 }
 
 async function expectShown(element: Locator, shown: boolean) {
@@ -1512,23 +1537,6 @@ describe("a workspace with offline sessions", () => {
     // The first path of each Lucide icon.
     const rotateCcw = "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8";
     const x = "M18 6 6 18";
-    const loaderCircle = "M21 12a9 9 0 1 1-6.219-8.56";
-    // An icon's first path, and whether it turns: an animation of it runs and repeats without end.
-    const icon = (button: Locator) => {
-      const svg = button.element().querySelector("svg")!;
-      const turns = svg
-        .getAnimations()
-        .some((each) => each.playState === "running" && each.effect?.getComputedTiming().iterations === Infinity);
-      return [svg.querySelector("path")!.getAttribute("d"), turns];
-    };
-    const underReducedMotion = async (check: () => void) => {
-      await cdp().send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
-      try {
-        check();
-      } finally {
-        await cdp().send("Emulation.setEmulatedMedia", { features: [] });
-      }
-    };
     const scratch = offline({ ...atlasDispatcher, kind: "standalone", name: "scratch" }, "offline\u001f/work/atlas\u001fscratch", { code: "restorable" });
     const rust = backend({ sessions: [...restarted, scratch] });
     const screen = await showApp();
@@ -2141,6 +2149,60 @@ describe("the task-board drawer", () => {
     await expect.element(drawerOf(screen, "atlas / dispatcher")).toBeVisible();
     return { rust, screen };
   }
+
+  // session-workspace::US-002/AC-02, session-workspace-task-board::US-005/AC-02, session-workspace-task-board::US-005/AC-04
+  test("a session created just now that Claude Code does not list shows a turning loader-circle and no state, in its row, the detail header, the drawer's header and a card", async () => {
+    // tmux's creation time, in seconds: now, so that the sessions are well within their 15 starting seconds.
+    const now = Math.floor(Date.now() / 1000);
+    const dispatcher: Session = { ...atlasDispatcher, created: now, state: null };
+    const worker: Session = { ...workerOf(dispatcher, { id: "$5", name: "worker-01", state: null, title: "修复登录" }), created: now };
+    // Listed already, with its dot.
+    const listed: Session = { ...workerOf(dispatcher, { id: "$6", name: "worker-02", state: "idle", title: "整理发布说明" }), created: now };
+    const task: BoardTask = { number: 4, title: "修复登录", tier: null, status: "dispatched", dependencies: [], slot: "worker-01", report: null, gate: null };
+    backend({ sessions: [dispatcher, worker, listed], board: [task] });
+    const screen = await showApp();
+    const dispatcherRow = row(screen, /^atlas \/ dispatcher · /);
+    const workerRow = row(screen, /^atlas \/ dispatcher \/ worker-01 · /);
+    await expect.element(workerRow).toBeVisible();
+
+    // No state's label in either row.
+    await expect.element(dispatcherRow).toHaveAttribute("aria-label", "atlas / dispatcher · 调度与派工");
+    await expect.element(workerRow).toHaveAttribute("aria-label", "atlas / dispatcher / worker-01 · 修复登录");
+    expect(icon(dispatcherRow)).toEqual([loaderCircle, true]);
+    expect(icon(workerRow)).toEqual([loaderCircle, true]);
+    expect(dispatcherRow.element().textContent).toBe("dispatcher");
+    expect(workerRow.element().textContent).toBe("worker-01修复登录");
+    // The loader takes the dot's place: the worker's name lines up with that of a worker with a dot.
+    const nameLeft = (name: string) => row(screen, new RegExp(`/ ${name} · `)).getByText(name, { exact: true }).element().getBoundingClientRect().left;
+    expect(nameLeft("worker-01")).toBe(nameLeft("worker-02"));
+    // And its middle is the dot's, within the row.
+    const middle = (mark: Element, inRow: Element) => {
+      const box = mark.getBoundingClientRect();
+      return [box.left + box.width / 2, box.top + box.height / 2 - inRow.getBoundingClientRect().top];
+    };
+    const listedRow = row(screen, /\/ worker-02 · /).element();
+    expect(middle(workerRow.element().querySelector("svg")!, workerRow.element())).toEqual(middle(listedRow.firstElementChild!, listedRow));
+    // The dispatcher is selected, and its header shows no state.
+    const header = screen.getByRole("main").getByRole("heading", { name: "dispatcher" }).element().closest("header")!;
+    expect(header.textContent).toBe("atlas /dispatcher调度与派工");
+    expect(header.querySelector("svg")).toBeNull();
+
+    await boardButton(screen, "atlas / dispatcher").click();
+    const card = drawerOf(screen, "atlas / dispatcher").getByRole("article").filter({ hasText: "#4" });
+    await expect.element(card).toBeVisible();
+    const boardHeader = drawerOf(screen, "atlas / dispatcher").getByRole("heading", { name: "任务板" }).element().closest("header")!;
+    expect(boardHeader.textContent).toBe("atlas / dispatcher任务板0/1 已完成，当前进度 0%");
+    expect(boardHeader.querySelector("svg")).toBeNull();
+    const slot = card.getByText(/^工位/);
+    expect(slot.element().textContent).toBe("工位 worker-01");
+    expect(icon(slot)).toEqual([loaderCircle, true]);
+
+    await underReducedMotion(() => {
+      expect(icon(dispatcherRow)).toEqual([loaderCircle, false]);
+      expect(icon(workerRow)).toEqual([loaderCircle, false]);
+      expect(icon(slot)).toEqual([loaderCircle, false]);
+    });
+  });
 
   // session-workspace-task-board::US-005/AC-01
   test("every dispatcher's row has the task-board button, also an offline one's; a worker's row and the rail have none", async () => {
