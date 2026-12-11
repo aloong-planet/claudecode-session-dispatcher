@@ -76,13 +76,17 @@ body{margin:0}
 /* ---------- Each dispatcher a lane with its tasks as a dependency graph, a worker on the task it holds ---------- */
 .tp-lane{flex:none;display:flex;flex-direction:column}
 .tp-lanehead{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding:7px 12px 7px 4px;border-bottom:1px solid var(--line);min-width:0}
-/* The workers that hold no task, in a row of their own under the graph or above it, wrapping when they are many */
-.tp-pool{display:flex;flex-wrap:wrap;align-items:center;gap:2px 4px;padding:6px 12px;min-width:0}
-.tp-pool[data-at=below]{border-top:1px solid var(--line)}
-.tp-pool[data-at=above]{border-bottom:1px solid var(--line)}
+/* The workers that hold no task, in a row of their own under the graph, wrapping when they are many */
+.tp-pool{display:flex;flex-wrap:wrap;align-items:center;gap:2px 4px;padding:6px 12px;min-width:0;border-top:1px solid var(--line)}
 .tp-pool>.tp-label{margin-right:4px}
 /* A worker on its way from the row to the task it was given: a copy over everything, moved by transform alone */
 .tp-flight{position:fixed;z-index:30;left:0;top:0;margin:0;pointer-events:none;background:var(--card);box-shadow:0 6px 18px -6px var(--lift-deep)}
+/* A task's node a worker lands on lifts with a green glow; a worker whose session started again pops up in the row */
+@keyframes tp-landed{40%{transform:scale(1.035);box-shadow:0 0 0 3px var(--green-pulse),0 8px 22px -10px var(--green)}}
+.tp-node.tp-landed{position:relative;z-index:2;animation:tp-landed 450ms cubic-bezier(.3,.7,.2,1)}
+@keyframes tp-popped{from{opacity:0;transform:scale(.68)}}
+.tp-session.tp-popped{animation:tp-popped 260ms cubic-bezier(.3,.7,.2,1) 120ms backwards}
+@media(prefers-reduced-motion:reduce){.tp-node.tp-landed,.tp-session.tp-popped{animation:none}}
 .tp-graph{overflow-x:auto;padding:12px}
 /* The columns hold the nodes by depth of dependency; the lines are drawn in a layer under the nodes */
 .tp-cols{position:relative;display:flex;align-items:flex-start;gap:36px;width:max-content;min-width:100%}
@@ -98,8 +102,10 @@ body{margin:0}
 .tp-nodename{min-width:0;font-weight:600;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .tp-nodemeta{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;min-width:0}
 .tp-node .tp-session{margin:-2px -8px -3px;padding-top:2px;padding-bottom:2px}
-/* A completed task keeps one line, on the lane's ground, which hides a line passing behind it */
-.tp-node[data-k=done]{padding:4px 10px;box-shadow:none;background:var(--side)}
+/* A completed task keeps its title to one line, on the lane's ground, which hides a line passing behind it; under the
+   title it names the session that gave its accepted report, by the first characters of the session's ID */
+.tp-node[data-k=done]{padding:3px 10px 4px;gap:0;box-shadow:none;background:var(--side)}
+.tp-sid{padding-left:20px;font:500 11px/1.35 var(--mono);color:var(--muted)}
 .tp-node[data-k=done] .tp-nodename{font-weight:500;color:var(--muted);-webkit-line-clamp:1}
 .tp-node[data-k=gate]{border-color:var(--amber-dot)}
 .tp-node[data-k=failed]{border-color:var(--tb-fail-mark)}
@@ -121,21 +127,22 @@ body{margin:0}
 </style></head><body><div class="swdesk-app" data-shared-block="app-shell"></div>
 <script src="../_shared/app-shell.js"></script>
 <script>AppShell.mount(document.querySelector('.swdesk-app'),{links:{settings:{goto:'session-workspace/single-window',href:'../session-workspace/prototype-single-window.html'},create:{goto:'session-workspace/single-window',href:'../session-workspace/prototype-single-window.html'}}})</script>
-<div data-demo-harness><span class="dh-tag">Demo ·</span><div class="dh-group"><span class="dh-title">任务板</span><div class="dh-opts" data-demo="load"><button type="button" class="dh-opt" data-v="loaded" aria-pressed="true">已读出</button><button type="button" class="dh-opt" data-v="empty" aria-pressed="false">都还没有任务</button><button type="button" class="dh-opt" data-v="error" aria-pressed="false">一个读取失败</button></div></div><div class="dh-group"><span class="dh-title">未派工的 worker</span><div class="dh-opts" data-demo="pool"><button type="button" class="dh-opt" data-v="below" aria-pressed="true">放在图下方</button><button type="button" class="dh-opt" data-v="above" aria-pressed="false">放在图上方</button></div></div><div class="dh-group dh-actions" id="dispatches"><span class="dh-title">派工</span><div class="dh-acts"><button type="button" class="dh-act" data-act="18">worker-02 派到 #18</button><button type="button" class="dh-act" data-act="16">worker-03 派到 #16</button><button type="button" class="dh-act" data-act="reset">复原</button></div></div><p class="dh-note">这些开关是演示用，App 内没有。各主会话的任务板读出什么，由它的任务板数据库决定——还没有建立任务时为空，数据库被锁住或已损坏时读取失败（这里是 dispatcher-qa 的）。「未派工的 worker」是两种待选的位置。「派工」模拟 atlas 的 dispatcher 把任务派给一个空闲的 worker，App 里由任务板读到的派工触发；「复原」回到最初的数据。拓扑显示哪个项目，由侧栏里按的是哪个项目条上的拓扑按钮决定。</p></div><script src="../demo-harness.js"></script>
+<div data-demo-harness><span class="dh-tag">Demo ·</span><div class="dh-group"><span class="dh-title">任务板</span><div class="dh-opts" data-demo="load"><button type="button" class="dh-opt" data-v="loaded" aria-pressed="true">已读出</button><button type="button" class="dh-opt" data-v="empty" aria-pressed="false">都还没有任务</button><button type="button" class="dh-opt" data-v="error" aria-pressed="false">一个读取失败</button></div></div><div class="dh-group dh-actions"><span class="dh-title">派工与报告</span><div class="dh-acts"><button type="button" class="dh-act" data-act="d18">worker-02 派到 #18</button><button type="button" class="dh-act" data-act="d16">worker-03 派到 #16</button><button type="button" class="dh-act" data-act="r13">#13 报告完成</button></div></div><div class="dh-group dh-actions"><span class="dh-title">worker 的会话</span><div class="dh-acts"><button type="button" class="dh-act" data-act="close">关闭 worker-04</button><button type="button" class="dh-act" data-act="restart">重启 worker-01</button><button type="button" class="dh-act" data-act="reset">复原</button></div></div><p class="dh-note">这些开关是演示用，App 内没有。各主会话的任务板读出什么，由它的任务板数据库决定——还没有建立任务时为空，数据库被锁住或已损坏时读取失败（这里是 dispatcher-qa 的）。「派工与报告」「worker 的会话」模拟 atlas 的 dispatcher 派工、worker 报告完成、关闭和重启 worker，App 里由读到的任务板与会话的变化触发；「复原」回到最初的数据。拓扑显示哪个项目，由侧栏里按的是哪个项目条上的拓扑按钮决定。</p></div><script src="../demo-harness.js"></script>
 <script>
 const $=id=>document.getElementById(id);
 const {stateLabels,offlineLabels,icons,lucide}=AppShell;
 // Each project: its dispatchers with their workers [slot, state] and every task of their boards [number, title, status,
-// depends on, slot], and its standalone sessions [name, latest prompt, state]
+// depends on, slot of its dispatch or latest report, and for a completed task the session ID of its accepted report where
+// the board recorded one], and its standalone sessions [name, latest prompt, state]
 const projects=[
  {name:'atlas',dispatchers:[
   {name:'dispatcher',task:'任务板接入桌面端',state:'idle',
    workers:[['worker-01','busy'],['worker-02','idle'],['worker-03','idle'],['worker-04','idle'],['worker-05','idle'],['worker-06','idle'],['worker-search-regression-archive-2','waiting']],
    tasks:[
-    [1,'建立任务板的数据库表结构','done',[]],[2,'派工前检查任务的依赖是否都已完成','done',[1]],[3,'只接受当前派工所在工位的任务报告','done',[1]],
-    [4,'主会话清空工位时结束派工，任务回到可开工','done',[3]],[5,'决策闸门的提问与记录回答','done',[1]],[6,'任务报告的摘要按原文保存','done',[3]],
-    [7,'验收后解除依赖它的任务','done',[2]],[8,'插件服务器在事务里写入任务板','done',[1]],[9,'锁等待超时后拒绝并报告失败','done',[8]],
-    [10,'每个主会话的任务板各存一个数据库','done',[]],[11,'status 工具列出每个工位的派工','done',[4]],[12,'为任务板的状态迁移补齐单元测试','done',[2,3,4,5,7]],
+    [1,'建立任务板的数据库表结构','done',[],null,'c41e7a0b-5d2f-4b8e-9a31-0f6d2c8e1b47'],[2,'派工前检查任务的依赖是否都已完成','done',[1],null,'8f2b6d13-a7c4-4e09-b5d8-3e1a9c7f2d60'],[3,'只接受当前派工所在工位的任务报告','done',[1],null,'1d9a4c7e-36b2-4f15-8c0e-b7a2d5f9e314'],
+    [4,'主会话清空工位时结束派工，任务回到可开工','done',[3],null,'e7b3f05a-2c91-48d6-a4e7-5b0c3d8f1a29'],[5,'决策闸门的提问与记录回答','done',[1],null,'5a0c8e2f-b4d7-4193-9e6a-c2f1d07b8e53'],[6,'任务报告的摘要按原文保存','done',[3],null,'9e4d1b7c-0a3f-4c82-b6e5-7d9a2f4c0b18'],
+    [7,'验收后解除依赖它的任务','done',[2],null,'3b7f9a2d-e5c1-4a60-8d4b-1f0e6c9a7d25'],[8,'插件服务器在事务里写入任务板','done',[1],null,'b2c6e9f1-7d4a-4f38-a0c5-9e3b1d8f6a42'],[9,'锁等待超时后拒绝并报告失败','done',[8],null,'6f1a3d8b-c9e2-4b07-9f5d-2a7c4e0b3d91'],
+    [10,'每个主会话的任务板各存一个数据库','done',[]],[11,'status 工具列出每个工位的派工','done',[4],null,'d8e2b5a7-1f6c-4d93-b2a8-6c4f0e9d7b13'],[12,'为任务板的状态迁移补齐单元测试','done',[2,3,4,5,7],null,'0a5f7c3e-8b2d-4e61-a9c4-d3b7e1f5a086'],
     [13,'桌面端只读打开任务板数据库','dispatched',[8,10],'worker-01'],
     [14,'归档搜索回归的历史记录','dispatched',[],'worker-search-regression-archive-2'],
     [15,'任务板数据库与并发写入的端到端用例','review',[12],'worker-02'],
@@ -152,11 +159,11 @@ const projects=[
   sessions:[['session','记要点','idle'],['notes','整理发布说明的草稿','busy']]},
  {name:'harbor',dispatchers:[
   {name:'dispatcher',task:'离线安装包',state:'offline',workers:[['worker-01','offline'],['worker-02','offline']],
-   tasks:[[1,'准备离线安装包的字体','done',[]],[2,'核对离线安装包的语言资源','done',[]],[3,'打离线安装包','dispatched',[1,2],'worker-01'],[4,'离线安装包要不要带 Node','gate',[]]]}],
+   tasks:[[1,'准备离线安装包的字体','done',[],null,'4c9b2e6d-f0a8-4315-8e7b-a1d6c3f9e027'],[2,'核对离线安装包的语言资源','done',[],null,'7e3a0d5c-9b6f-4a28-b1e4-f8c2d7a0b569'],[3,'打离线安装包','dispatched',[1,2],'worker-01'],[4,'离线安装包要不要带 Node','gate',[]]]}],
   sessions:[]}
 ];
 const STATUS_NAMES={pending:'等待依赖',ready:'可开工',dispatched:'进行中',review:'待验收',gate:'闸门',failed:'失败',done:'已完成'};
-const demo={load:'loaded',pool:'below'};
+const demo={load:'loaded'};
 // `selected` is the session the area shows, as [project, dispatcher or -1, worker or standalone index or -1];
 // `open` the project whose topology the drawer shows over it, or null
 let selected=[0,0,-1],open=0,shown=null;const folded=new Set();
@@ -235,11 +242,10 @@ function topology(pi){const p=projects[pi],out=[];
   head.append(sessionNode('dispatcher',[pi,di,-1],d.name,d.state));
   if(Array.isArray(tasks)&&tasks.length)head.append(progress(d,tasks));
   lane.append(head);
-  // The workers that hold no task stand in a row of their own, under the graph or above it; a worker that holds one
-  // stands on that task's node
-  const free=d.workers.map((w,wi)=>[w,wi]).filter(([w])=>!heldBy(tasks,w[0])),pool=el('div','tp-pool');pool.dataset.at=demo.pool;
+  // The workers that hold no task stand in a row of their own under the graph; a worker that holds one stands on that
+  // task's node
+  const free=d.workers.map((w,wi)=>[w,wi]).filter(([w])=>!heldBy(tasks,w[0])),pool=el('div','tp-pool');
   pool.append(el('span','tp-label','未派工'),...free.map(([[slot,state],wi])=>sessionNode('worker',[pi,di,wi],slot,state)));
-  if(free.length&&demo.pool==='above')lane.append(pool);
   if(tasks==='error'){const e=el('div','tp-laneempty');e.append(boardError());lane.append(e)}
   else if(!tasks.length)lane.append(el('div','tp-laneempty','还没有任务'));
   else{const byNum=new Map(tasks.map(t=>[t[0],t])),graph=el('div','tp-graph'),cols=el('div','tp-cols'),svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('class','tp-edges');svg.setAttribute('aria-hidden','true');cols.append(svg);
@@ -275,6 +281,7 @@ function topology(pi){const p=projects[pi],out=[];
      const t=it.task;
      const node=el('article','tp-node'),top=el('div','tp-nodetop'),name=el('span','tp-nodename',t[1]);node.dataset.k=t[2];node.dataset.num=t[0];node.dataset.deps=drawn(t)?(t[3]||[]).join(' '):'';name.title=t[1];
      top.append(mark(t[2]),el('span','tp-num','#'+t[0]),name);node.append(top);
+     if(t[2]==='done'&&t[5]){const sid=el('span','tp-sid','会话 '+t[5].slice(0,8));sid.title='会话 '+t[5];node.append(sid)}
      if(t[2]!=='done'){const meta=el('div','tp-nodemeta');
       if(t[2]==='dispatched'){const wi=d.workers.findIndex(w=>w[0]===t[4]);meta.append(sessionNode('worker',[pi,di,wi],t[4],d.workers[wi][1]))}
       else if(t[2]==='pending')meta.append(el('span','tp-statusname','等待'),...waits(t,byNum));
@@ -287,7 +294,7 @@ function topology(pi){const p=projects[pi],out=[];
     cols.append(part('done','已完成',0,doneCols));if(colEls.length>doneCols)cols.append(part('open','未完成',doneCols,colEls.length))}
    else cols.append(...colEls);
    graph.append(cols);lane.append(graph)}
-  if(free.length&&demo.pool==='below')lane.append(pool);
+  if(free.length)lane.append(pool);
   out.push(lane)});
  if(p.sessions.length){const lane=el('section','tp-box tp-lane tp-plainlane');lane.setAttribute('aria-label','普通会话');lane.append(el('span','tp-label','普通会话'),...p.sessions.map(([name,title,state],si)=>sessionNode('standalone',[pi,-1,si],name,state,{title:`${name} · ${title}`})));out.push(lane)}
  return out}
@@ -303,31 +310,53 @@ function drawEdges(){for(const cols of document.querySelectorAll('.tp-cols')){co
    const path=document.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d',d);path.dataset.open=String(dep.dataset.k!=='done');svg.append(path)}}}}
 addEventListener('resize',drawEdges);
 
-// ---------- A worker given a task flies from the row to the task's node ----------
-// The page is laid out once for the new state and its lines drawn once on that layout; then a copy of the worker's node
-// flies from its place in the row to its place on the task's node, moved by transform alone, so nothing is laid out
-// while it flies. The flight takes 400 ms and bows as the task board's card flights do. With reduced motion the worker
-// is on its task at once
+// ---------- How the topology shows the workers' changes ----------
+// A change is drawn at once: laid out once and its lines drawn once. Then each worker's node moves from where it was to
+// where it is, by transform and opacity alone, so nothing is laid out while it moves:
+// · a worker that goes from the row to a task's node, or from a task's node back to the row, flies there in 400 ms
+//   along a curve that bows as the task board's card flights do; a task's node it lands on lifts with a green glow;
+// · a worker that stays in the row, or on its task, but stands elsewhere now slides there in 220 ms;
+// · a worker whose session ended fades out where it stood; one whose session was started again fades out where it stood,
+//   and its new session pops up in the row.
+// With reduced motion the change is drawn at once
+const SLIDE={duration:220,easing:'cubic-bezier(0.3,0.7,0.2,1)'},FLIGHT={duration:400,easing:'cubic-bezier(0.2,0.7,0.3,1)'};
 function along(a,z,t){const dx=z.x-a.x,dy=z.y-a.y,len=Math.hypot(dx,dy)||1;let nx=dy/len,ny=-dx/len;if(Math.abs(ny)<.2?nx>0:ny>0){nx=-nx;ny=-ny}
  const bow=Math.min(Math.max(len*.22,24),110),cx=(a.x+z.x)/2+nx*bow,cy=(a.y+z.y)/2+ny*bow,u=1-t;return {x:u*u*a.x+2*u*t*cx+t*t*z.x,y:u*u*a.y+2*u*t*cy+t*t*z.y}}
-function fly(start,ghost,to){const end=to.getBoundingClientRect();ghost.classList.add('tp-flight');ghost.removeAttribute('aria-current');ghost.setAttribute('aria-hidden','true');ghost.tabIndex=-1;ghost.style.width=start.width+'px';
- document.body.append(ghost);to.style.visibility='hidden';
- const a={x:start.left,y:start.top},z={x:end.left,y:end.top+(end.height-start.height)/2};
- ghost.animate([...Array(25)].map((_,i)=>{const p=along(a,z,i/24);return {transform:`translate(${p.x}px,${p.y}px)`}}),{duration:400,easing:'cubic-bezier(0.2,0.7,0.3,1)',fill:'both'}).finished.finally(()=>{ghost.remove();to.style.visibility=''})}
-// The demo's dispatches, on atlas's dispatcher: the task and the worker it goes to
-const initial=JSON.stringify(projects),DISPATCHES={18:'worker-02',16:'worker-03'};
-function dispatch(num){const d=projects[0].dispatchers[0],t=d.tasks.find(x=>x[0]===num),slot=DISPATCHES[num];if(t[2]==='dispatched')return;
- if(open!==0){open=0;render()}
- const lane=()=>document.querySelector('.tp-drawer .tp-lane[aria-label="dispatcher"]');
- const from=lane()?.querySelector(`.tp-pool .tp-session[data-name="${slot}"]`),start=from?.getBoundingClientRect(),ghost=from?.cloneNode(true);
- t[2]='dispatched';t[4]=slot;d.workers.find(w=>w[0]===slot)[1]='busy';render();
- const to=lane()?.querySelector(`.tp-node[data-num="${num}"] .tp-session[data-name="${slot}"]`);
- if(start&&to&&!matchMedia('(prefers-reduced-motion: reduce)').matches)fly(start,ghost,to)}
+// The workers' nodes in the drawer, by lane and name, with where they stand
+const workerNodes=()=>new Map([...document.querySelectorAll('.tp-drawer .tp-lane .tp-session[data-kind=worker]')].map(b=>[`${b.closest('.tp-lane').getAttribute('aria-label')}/${b.dataset.name}`,{el:b,rect:b.getBoundingClientRect(),onTask:!!b.closest('.tp-node')}]));
+// A copy of a worker's node, over everything at the box `r`
+function ghost(b,r){const g=b.cloneNode(true);g.classList.add('tp-flight');g.removeAttribute('aria-current');g.setAttribute('aria-hidden','true');g.tabIndex=-1;g.style.width=r.width+'px';g.style.transform=`translate(${r.left}px,${r.top}px)`;document.body.append(g);return g}
+function fly(b,r,to){const g=ghost(b,r),e=to.getBoundingClientRect(),a={x:r.left,y:r.top},z={x:e.left,y:e.top+(e.height-r.height)/2};to.style.visibility='hidden';
+ g.animate([...Array(25)].map((_,i)=>{const p=along(a,z,i/24);return {transform:`translate(${p.x}px,${p.y}px)`}}),{...FLIGHT,fill:'both'}).finished.finally(()=>{g.remove();to.style.visibility='';
+  const node=to.closest('.tp-node');if(node){node.classList.add('tp-landed');node.addEventListener('animationend',()=>node.classList.remove('tp-landed'),{once:true})}})}
+function fadeOut(b,r){const g=ghost(b,r),at=`translate(${r.left}px,${r.top}px)`;g.animate([{opacity:1,transform:at},{opacity:0,transform:`${at} scale(.85)`}],{...SLIDE,fill:'forwards'}).finished.finally(()=>g.remove())}
+// Applies `apply` to the data, draws it, and moves the workers; `restarted` names the workers whose session started again
+function change(apply,restarted=[]){const before=workerNodes();apply();render();if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+ const after=workerNodes();
+ for(const [key,b] of before){const a=after.get(key);
+  if(!a||restarted.includes(key)){fadeOut(b.el,b.rect);continue}
+  if(a.onTask!==b.onTask){fly(b.el,b.rect,a.el);continue}
+  const dx=b.rect.left-a.rect.left,dy=b.rect.top-a.rect.top;if(Math.abs(dx)>.5||Math.abs(dy)>.5)a.el.animate([{transform:`translate(${dx}px,${dy}px)`},{transform:'none'}],SLIDE)}
+ for(const key of restarted)after.get(key)?.el.classList.add('tp-popped')}
+
+// The demo's changes, all on atlas's dispatcher
+const initial=JSON.stringify(projects),board=()=>projects[0].dispatchers[0],worker=slot=>board().workers.find(w=>w[0]===slot),task=num=>board().tasks.find(t=>t[0]===num);
+const ACTS={
+ // the dispatcher gives a task to a worker without one
+ d18:()=>give(18,'worker-02'),d16:()=>give(16,'worker-03'),
+ // a worker reports its task done: the task awaits acceptance and the worker is free
+ r13:()=>{const t=task(13);if(t[2]!=='dispatched')return;change(()=>{t[2]='review';worker(t[4])[1]='idle'})},
+ // the dispatcher closes a worker without a task
+ close:()=>{if(!worker('worker-04'))return;change(()=>{board().workers=board().workers.filter(w=>w[0]!=='worker-04')})},
+ // the dispatcher starts worker-01's session again: a dispatch it held ends, and its task can start again
+ restart:()=>{if(!worker('worker-01'))return;change(()=>{const t=board().tasks.find(x=>x[2]==='dispatched'&&x[4]==='worker-01');if(t){t[2]='ready';t[4]=null}worker('worker-01')[1]='idle'},['dispatcher/worker-01'])},
+ reset:()=>{projects.splice(0,projects.length,...JSON.parse(initial));render()}};
+function give(num,slot){const t=task(num),w=worker(slot);if(t[2]==='dispatched'||!w||heldBy(board().tasks,slot))return;if(open!==0){open=0;render()}change(()=>{t[2]='dispatched';t[4]=slot;w[1]='busy'})}
 
 // ---------- The demo's switches and actions ----------
 function setDemo(key,value){demo[key]=value;for(const o of document.querySelector(`[data-demo=${key}]`).children)o.setAttribute('aria-pressed',String(o.dataset.v===value));render()}
 for(const group of document.querySelectorAll('[data-demo]'))group.addEventListener('click',e=>{const b=e.target.closest('.dh-opt');if(b)setDemo(group.dataset.demo,b.dataset.v)});
-$('dispatches').addEventListener('click',e=>{const b=e.target.closest('.dh-act');if(!b)return;if(b.dataset.act==='reset'){projects.splice(0,projects.length,...JSON.parse(initial));render()}else dispatch(+b.dataset.act)});
+for(const group of document.querySelectorAll('.dh-actions'))group.addEventListener('click',e=>{const b=e.target.closest('.dh-act');if(b)ACTS[b.dataset.act]()});
 addEventListener('keydown',e=>{if(e.key==='Escape'&&open!==null)closeTopology()});
 render();
 </script>
