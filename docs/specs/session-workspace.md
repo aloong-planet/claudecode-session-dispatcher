@@ -10,7 +10,7 @@ The owner needs to see which of several projects' sessions needs attention, take
 
 One desktop window presents the owner's projects and their dispatcher, worker and standalone sessions beside an interactive terminal. The saved workspace lets the owner return to running sessions or bring back unfinished conversations.
 
-For the settings card, see [worker-settings::US-004](worker-settings.md). For starting a session, see [session-workspace-creation](session-workspace-creation.md); for a dispatcher's task board, [session-workspace-task-board](session-workspace-task-board.md); for a part of the window that fails, [session-workspace-part-failures](session-workspace-part-failures.md).
+For the settings card, see [worker-settings::US-004](worker-settings.md). For starting a session, see [session-workspace-creation](session-workspace-creation.md); for a dispatcher's task board, [session-workspace-task-board](session-workspace-task-board.md); for a part of the window that fails, [session-workspace-part-failures](session-workspace-part-failures.md); for sessions ended after staying idle, [session-workspace-idle-stop](session-workspace-idle-stop.md).
 
 ## User Stories
 
