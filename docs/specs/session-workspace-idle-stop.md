@@ -113,7 +113,7 @@ As the owner, I start a hibernated dispatcher or standalone session when I want 
 
   A mark whose `name` or `folder` differs from what its key names is one that is not in its form. The keeper removes a mark when it finds the session running; the app before it starts the session, and the plugin's server before it brings the slot back, remove it too.
 - **Prompts and responses.** The records of a conversation's transcript ([claude-session-pool](claude-session-pool.md), "Facts about Claude Code and Terminal the behaviour rests on", item "Transcript") whose `type` is `user` or `assistant` and that do not have `isCompactSummary` true; the time is the record's `timestamp`. Claude Code writes, at a compaction, a record of `type` `system` and `subtype` `compact_boundary`, records of `type` `attachment`, and a `user` record with `isCompactSummary` true (observed in local transcripts, Claude Code 2.1.327, not documented).
-- **Keystrokes.** The time of a client's last keystroke is tmux's `client_activity` of that client, and the session it shows its `client_session`.
+- **Keystrokes.** The time of a client's last keystroke is tmux's `client_activity` of that client, and the session it shows the `session_id` tmux gives for that client. `client_activity` advances when a person types into the client, and not on output to the pane or on keys sent with `send-keys` (measured on tmux 3.8, not documented).
 - **The keeper.** A Node process running the keeper of the plugin the app ships, in a tmux session of the app's server that has the tmux user option `@sw-keeper` holding the app's version and none of the options by which the sidebar lists a session.
 
 ## Out of Scope
