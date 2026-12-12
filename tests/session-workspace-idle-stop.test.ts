@@ -148,7 +148,11 @@ class World {
   afterListing: (() => void) | undefined;
   events: string[] = [];
   logged: string[] = [];
+  /** How many of the keeper's sleeps a process outlives SIGTERM by; "never": it does not end. */
+  exitAfterSleeps: number | "never" = 0;
   private readonly alive = new Set<number>();
+  /** The sleeps each process asked to end has left to live. */
+  private readonly ending = new Map<number, number | "never">();
   private nextId = 1;
   readonly keeper: Keeper;
 
@@ -186,8 +190,8 @@ class World {
           const row = this.tmux.find((candidate) => candidate.panePid === pid);
           const named = row === undefined ? undefined : this.markOf(row);
           this.events.push(`terminate ${pid} (marked: ${named !== undefined && readHibernationMark(this.root, named.folder, named.name) !== undefined})`);
-          this.alive.delete(pid);
-          this.listing = this.listing.filter((entry) => entry.pid !== pid);
+          this.ending.set(pid, this.exitAfterSleeps);
+          this.age();
         },
         isAlive: (pid) => this.alive.has(pid),
       },
@@ -195,6 +199,8 @@ class World {
         now: () => this.now,
         sleep: (ms) => {
           this.now += ms;
+          for (const [pid, left] of this.ending) if (left !== "never") this.ending.set(pid, left - 1);
+          this.age();
           return Promise.resolve();
         },
       },
@@ -225,6 +231,16 @@ class World {
     if (status !== "unlisted") this.listing.push({ kind: "interactive", cwd: this.folder, pid, name: "x", sessionId, status });
     if (exchangeAgo !== undefined) this.exchanges.set(sessionId, this.now - exchangeAgo);
     return { id, pid, sessionId };
+  }
+
+  /** Ends the processes asked to end whose time has come: their listing entries go with them. */
+  private age(): void {
+    for (const [pid, left] of this.ending) {
+      if (left === "never" || left > 0) continue;
+      this.ending.delete(pid);
+      this.alive.delete(pid);
+      this.listing = this.listing.filter((entry) => entry.pid !== pid);
+    }
   }
 
   setTimeout(hours: number | null): void {
@@ -297,6 +313,28 @@ describe("a keeper's look", () => {
     ]);
     expect(world.running()).toEqual([]);
     expect(readHibernationMark(world.root, world.folder, "atlas.d1.w1")).toEqual({ name: "atlas.d1.w1", folder: world.folder, hibernatedAt: "2026-12-13T12:00:00.000Z", afterHours: 2 });
+  });
+
+  // session-workspace-idle-stop::US-001/AC-03
+  it("ends a session's tmux session only once its Claude Code process has exited", async () => {
+    const world = new World();
+    world.exitAfterSleeps = 3;
+    const session = world.add({ standalone: "s1" }, { exchangeAgo: 2 * HOUR });
+
+    await world.keeper.look();
+
+    expect(world.events).toEqual([`terminate ${session.pid} (marked: true)`, `kill ${session.id} (process alive: false)`]);
+  });
+
+  it("ends the tmux session of a Claude Code process that has not exited 10 seconds after it was asked to, and finishes the look", async () => {
+    const world = new World();
+    world.exitAfterSleeps = "never";
+    const session = world.add({ standalone: "s1" }, { exchangeAgo: 2 * HOUR });
+
+    await world.keeper.look();
+
+    expect(world.events).toEqual([`terminate ${session.pid} (marked: true)`, `kill ${session.id} (process alive: true)`]);
+    expect(world.now - NOW).toBe(10_000);
   });
 
   // session-workspace-idle-stop::US-001/AC-03; the failure row "A session's state changes from idle between the look that finds it due and the end of the session".
