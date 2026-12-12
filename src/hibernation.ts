@@ -1,16 +1,16 @@
 // The hibernation settings file and the hibernation marks (docs/specs/session-workspace-idle-stop.md, "Implementation
 // Decisions"), read and written here only: the keeper, the plugin's server and the desktop app's command take them from
-// this module, so that all of them read the same forms.
+// this module, so that all of them read the same forms. The plugin's mod, which can load no Node module, reads a mark's
+// file with its own engine and its form with `parseHibernationMark` of pool-rule.ts, which this module reads it with too.
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { groupKey } from "../plugin/hooks/pool-rule.ts";
+import { HIBERNATION_HOURS, type HibernationMark, hibernationMarkFile, parseHibernationMark } from "../plugin/hooks/pool-rule.ts";
 import { writeJsonFile } from "./json-file.ts";
 import { messageOf } from "./report.ts";
 
-const VERSION = 1;
+export { HIBERNATION_HOURS, type HibernationMark };
 
-/** The hibernation timeouts in hours that the settings file may hold; `null` is 不自动停止. */
-export const HIBERNATION_HOURS: readonly (number | null)[] = [1, 2, 4, 8, null];
+const VERSION = 1;
 
 /** The hibernation timeout without a usable settings file (session-workspace-idle-stop::US-003/AC-02). */
 export const DEFAULT_HIBERNATION_HOURS = 1;
@@ -67,15 +67,12 @@ function unusable(problem: SettingsProblem): HibernationSettings {
   return { hours: DEFAULT_HIBERNATION_HOURS, problem };
 }
 
-/** A session's hibernation mark: its session name, its folder with symbolic links resolved, when it was hibernated and under which timeout. */
-export type HibernationMark = { name: string; folder: string; hibernatedAt: string; afterHours: number };
-
 /**
  * The mark of the session named `name` in `folder`, its symbolic links resolved, in the state directory `root`: keyed as
  * a dispatcher's roster is, a worker's folder being its dispatcher's.
  */
 export function hibernationMarkPath(root: string, folder: string, name: string): string {
-  return join(root, "hibernated", `${groupKey(folder, name)}.json`);
+  return join(root, hibernationMarkFile(folder, name));
 }
 
 /** Writes the mark `mark`. Throws when it cannot be written. */
@@ -94,24 +91,10 @@ export function readHibernationMark(root: string, folder: string, name: string):
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "ENOENT" ? undefined : "unusable";
   }
-  let data: unknown;
-  try {
-    data = JSON.parse(text);
-  } catch {
-    return "unusable";
-  }
-  if (typeof data !== "object" || data === null || Array.isArray(data)) return "unusable";
-  const fields = data as Record<string, unknown>;
-  const { hibernatedAt, afterHours } = fields;
-  if (fields.version !== VERSION || fields.name !== name || fields.folder !== folder) return "unusable";
-  if (typeof hibernatedAt !== "string" || !UTC_TIME.test(hibernatedAt) || Number.isNaN(Date.parse(hibernatedAt))) return "unusable";
-  if (typeof afterHours !== "number" || !HIBERNATION_HOURS.includes(afterHours)) return "unusable";
-  return { name, folder, hibernatedAt, afterHours };
+  return parseHibernationMark(text, folder, name);
 }
 
 /** Removes the mark of the session named `name` in `folder`, if there is one. Throws when it is there and cannot be removed. */
 export function removeHibernationMark(root: string, folder: string, name: string): void {
   rmSync(hibernationMarkPath(root, folder, name), { force: true });
 }
-
-const UTC_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;

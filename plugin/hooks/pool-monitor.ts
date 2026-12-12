@@ -204,7 +204,8 @@ function blindLine(monitor: Monitor, reason: "listing" | "roster"): Line[] {
  * in one line. While the line waits for a report it holds those of them that are still `gone`.
  */
 function firstLookLine(monitor: Monitor, slots: readonly SlotSight[], leftOut: (name: string) => boolean): Line | undefined {
-  const goneNow = slots.filter(({ slot, resolved }) => resolved.state === "gone" && !leftOut(slot.name));
+  // session-workspace-idle-stop::REQ-003/AC-01: a hibernated slot is not due.
+  const goneNow = slots.filter(({ slot, resolved, hibernated }) => resolved.state === "gone" && !hibernated && !leftOut(slot.name));
   const names = goneNow.map(({ slot }) => slot.name);
   if (monitor.firstLook === "not made") monitor.firstLook = names;
   if (monitor.firstLook === "done") return undefined;
@@ -234,6 +235,12 @@ async function slotLines(slot: Slot, seen: SlotSight, at: number, loadedAt: numb
   if (resolved.state === "gone") {
     slot.ambiguousReported = undefined;
     const { livened } = slot;
+    // session-workspace-idle-stop::REQ-003/AC-01: a hibernated slot is not due, and its ending counts as dealt with, so
+    // that it is not reported once its mark is removed to bring it back.
+    if (seen.hibernated) {
+      slot.goneReported = livened;
+      return [];
+    }
     if (livened === 0 || slot.goneReported === livened) return [];
     return [{ text: `- ${name}: gone. No live session in the pool directory answers to this name any more.`, reported: () => (slot.goneReported = Math.max(slot.goneReported, livened)) }];
   }

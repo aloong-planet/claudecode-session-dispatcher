@@ -164,6 +164,42 @@ export function parseLookRecord(text: string, directory: string, dispatcher?: st
   return slots.map(({ name, sessionId, state, seenAt, worked }) => ({ name, sessionId, state, seenAt, worked }));
 }
 
+/** The hibernation timeouts in hours that the settings file may hold; `null` is 不自动停止 (docs/specs/session-workspace-idle-stop.md, "Hibernation settings file"). */
+export const HIBERNATION_HOURS: readonly (number | null)[] = [1, 2, 4, 8, null];
+
+/** A session's hibernation mark: its session name, its folder with symbolic links resolved, when it was hibernated and under which timeout. */
+export type HibernationMark = { name: string; folder: string; hibernatedAt: string; afterHours: number };
+
+/**
+ * The file of the hibernation mark of the session named `name` in `folder`, its symbolic links resolved, under the state
+ * directory: keyed as a dispatcher's roster is, a worker's folder being its dispatcher's
+ * (docs/specs/session-workspace-idle-stop.md, "Hibernation mark").
+ */
+export function hibernationMarkFile(folder: string, name: string): string {
+  return `hibernated/${groupKey(folder, name)}.json`;
+}
+
+/**
+ * The mark that the text `text` of the mark file of the session named `name` in `folder` holds; "unusable" when it is not
+ * in its form, a mark whose `name` or `folder` differs from what its key names among them. The server, the keeper and the
+ * plugin's mod read marks through this one function, so that they agree on which session is hibernated.
+ */
+export function parseHibernationMark(text: string, folder: string, name: string): HibernationMark | "unusable" {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return "unusable";
+  }
+  if (typeof data !== "object" || data === null || Array.isArray(data)) return "unusable";
+  const fields = data as Record<string, unknown>;
+  const { hibernatedAt, afterHours } = fields;
+  if (fields.version !== 1 || fields.name !== name || fields.folder !== folder) return "unusable";
+  if (typeof hibernatedAt !== "string" || !TIME.test(hibernatedAt) || Number.isNaN(Date.parse(hibernatedAt))) return "unusable";
+  if (typeof afterHours !== "number" || !HIBERNATION_HOURS.includes(afterHours)) return "unusable";
+  return { name, folder, hibernatedAt, afterHours };
+}
+
 /** Whether `restore` resumes a slot's conversation, and if not, why not (claude-session-pool::US-008/AC-04). */
 export type RestoreJudgement =
   | { verdict: "restore"; entry: LookEntry }

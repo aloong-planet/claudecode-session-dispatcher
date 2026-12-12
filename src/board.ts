@@ -201,15 +201,29 @@ export class TaskBoard {
     } finally { db.close(); }
   }
 
+  /** Refuses, as `dispatch` would and changing nothing, a dispatch of the task `number` to `slot` that task-board::US-002/AC-01 does not allow. */
+  checkDispatch(number: number, slot: string): void {
+    this.read((db) => {
+      if (!db) throw notOnTheBoard(number);
+      this.dispatchable(db, number, slot);
+    });
+  }
+
+  /** The task `number`, when task-board::US-002/AC-01 allows dispatching it to `slot`; otherwise the refusal of task-board::US-002/AC-02. */
+  private dispatchable(db: DatabaseSync, number: number, slot: string): Task {
+    const task = this.task(db, number);
+    if (!task) throw notOnTheBoard(number);
+    const held = db.prepare("SELECT task FROM dispatches WHERE slot = ? AND ended_at IS NULL").get(slot);
+    if (held) throw new Refusal(`Slot ${slot} already holds task #${String(held.task)}. Nothing was changed.`);
+    if (db.prepare("SELECT 1 FROM gates WHERE task = ? AND answer IS NULL").get(number)) throw new Refusal(`Task #${number} has an unanswered gate. Nothing was changed.`);
+    if (!this.allCompleted(db, task.dependsOn)) throw new Refusal(`Task #${number} has an uncompleted dependency. Nothing was changed.`);
+    if (!["ready", "awaiting_acceptance", "failed"].includes(task.status)) throw new Refusal(`Task #${number} is ${task.status}; dispatch requires ready, awaiting_acceptance or failed. Nothing was changed.`);
+    return task;
+  }
+
   dispatch(number: number, slot: string) {
     const { result, cleanupFailure } = this.changeAndClearNotices(number, (db) => {
-      const task = this.task(db, number);
-      if (!task) throw notOnTheBoard(number);
-      const held = db.prepare("SELECT task FROM dispatches WHERE slot = ? AND ended_at IS NULL").get(slot);
-      if (held) throw new Refusal(`Slot ${slot} already holds task #${String(held.task)}. Nothing was changed.`);
-      if (db.prepare("SELECT 1 FROM gates WHERE task = ? AND answer IS NULL").get(number)) throw new Refusal(`Task #${number} has an unanswered gate. Nothing was changed.`);
-      if (!this.allCompleted(db, task.dependsOn)) throw new Refusal(`Task #${number} has an uncompleted dependency. Nothing was changed.`);
-      if (!["ready", "awaiting_acceptance", "failed"].includes(task.status)) throw new Refusal(`Task #${number} is ${task.status}; dispatch requires ready, awaiting_acceptance or failed. Nothing was changed.`);
+      const task = this.dispatchable(db, number, slot);
       const id = randomBytes(6).toString("hex");
       db.prepare("INSERT INTO dispatches (id, task, slot, dispatched_at) VALUES (?, ?, ?, ?)").run(id, number, slot, new Date().toISOString());
       db.prepare("UPDATE tasks SET status = 'dispatched' WHERE number = ?").run(number);

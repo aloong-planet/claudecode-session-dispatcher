@@ -21,8 +21,10 @@ import {
   SLOT_NAME,
   appVariables,
   groupKey,
+  hibernationMarkFile,
   isRosterSlot,
   judgeRestore,
+  parseHibernationMark,
   parseLookRecord,
   parseSessionListing,
   poolKey,
@@ -64,6 +66,11 @@ export type SlotSight = {
   record: ActivityRecord | undefined;
   /** Whether `restore` would bring back the slot's conversation, judged with the entries that this look wrote. */
   restorable: boolean;
+  /**
+   * Whether the slot is hibernated (docs/specs/session-workspace-idle-stop.md): `gone`, in the pool of a dispatcher session
+   * the desktop app started, with a hibernation mark in its form.
+   */
+  hibernated: boolean;
 };
 /**
  * What a look found: nothing, in a session that is not a dispatcher session; that it judged no slot, and why
@@ -212,11 +219,13 @@ async function look($: PoolEngine, poolLook: PoolLook, only: readonly string[] |
       // Nothing is written; the next look writes the record again. What the look found stands.
     }
     if (named !== undefined) return NOTHING;
-    const slots = roster.map((slot): SlotSight => {
+    const slots: SlotSight[] = [];
+    for (const slot of roster) {
       const { resolved, record } = found.get(slot.name)!;
       const restorable = judgeRestore(slot, sessions, pool.directory, canonical, entries, sessionNameOf(pool, slot.name)).verdict === "restore";
-      return { slot, resolved, record, restorable };
-    });
+      const hibernated = resolved.state === "gone" && (await isHibernated($, pool, slot.name));
+      slots.push({ slot, resolved, record, restorable, hibernated });
+    }
     return { seen: "slots", at: now, slots };
   } catch {
     // Nothing is written, and nothing found; the next look looks again.
@@ -303,6 +312,22 @@ async function standingEntries($: PoolEngine, pool: Pool): Promise<LookEntry[]> 
     return parseLookRecord(await $.fs.read(pool.recordPath), pool.directory, pool.dispatcher) ?? [];
   } catch {
     return [];
+  }
+}
+
+/**
+ * Whether the slot `name` has a hibernation mark in its form: only in the pool of a dispatcher session the desktop app
+ * started, whose sessions alone are hibernated. A mark that cannot be read, or is not in its form, is none
+ * (docs/specs/session-workspace-idle-stop.md, "Failure modes and boundaries").
+ */
+async function isHibernated($: PoolEngine, pool: Pool, name: string): Promise<boolean> {
+  if (pool.dispatcher === undefined) return false;
+  const sessionName = sessionNameOf(pool, name);
+  try {
+    const text = await $.fs.read(`${pool.home}/${STATE_DIRECTORY}/${hibernationMarkFile(pool.directory, sessionName)}`);
+    return parseHibernationMark(text, pool.directory, sessionName) !== "unusable";
+  } catch {
+    return false;
   }
 }
 

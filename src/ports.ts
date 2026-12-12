@@ -78,6 +78,11 @@ export type TranscriptMark = {
 export interface Transcripts {
   /** The current end of the session's transcript, or undefined when it cannot be found or read. */
   mark(sessionId: string): TranscriptMark | undefined;
+  /**
+   * Whether the session's transcript exists: "unknown" when it is in none of the folders that could be searched and some
+   * could not be, or the folders cannot be listed.
+   */
+  presence(sessionId: string): "present" | "absent" | "unknown";
   /** Whether a finished compaction was recorded after `mark`. */
   compactedSince(mark: TranscriptMark): boolean;
   /** The texts that were queued for the session after `mark`, oldest first. */

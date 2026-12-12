@@ -26,6 +26,15 @@ export class FileTranscripts implements Transcripts {
     }
   }
 
+  presence(sessionId: string): "present" | "absent" | "unknown" {
+    try {
+      return this.find(sessionId) === undefined ? "absent" : "present";
+    } catch (error) {
+      // No directory of projects at all: no transcript is there.
+      return (error as NodeJS.ErrnoException).code === "ENOENT" ? "absent" : "unknown";
+    }
+  }
+
   latestInputTokens(mark: TranscriptMark): number | undefined {
     let contents: Buffer;
     try {

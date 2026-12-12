@@ -54,7 +54,10 @@ function poolInstructions(pool: Pool): string {
       : "Manages the pool of worker sessions of the dispatcher session this server is attached to: interactive Claude Code " +
         "sessions in tmux sessions of the desktop app, started in the dispatcher session's directory. The tools name a " +
         `worker by its slot name; for a cross-session message, the worker of slot <slot> answers to the session name "${sessionName}.<slot>", ` +
-        "which init, open, recycle and restore give. Name the work you give a worker with assign before you send the worker that work. ";
+        "which init, open, recycle and restore give. Name the work you give a worker with assign before you send the worker that work. " +
+        // session-workspace-idle-stop::US-004/AC-03
+        "The desktop app hibernates a worker that stays idle too long: its session ends, and its slot, its conversation and its dispatch are kept; status says which slots are hibernated. " +
+        "task_dispatch to a hibernated worker brings it back before it dispatches. Before you send a hibernated worker any other message than a dispatch's text, bring it back with restore naming its slot. ";
   return (
     RESPONSIBILITIES +
     "Keep the run's tasks on the board. Dispatch with task_dispatch and pass its returned text in the message handing over the work. Once work is merged under the authorization rules in place, accept it with task_status. Answer a gate only with the owner's decision or under the owner's authorization. " +
@@ -139,7 +142,7 @@ function registerPoolTools(server: McpServer, pool: Pool): void {
   server.registerTool(
     "status",
     {
-      description: "List every slot with its state: idle, busy, waiting (and for what), gone or ambiguous.",
+      description: `List every slot with its state: idle, busy, waiting (and for what), gone${pool.startedByApp ? " (and whether hibernated)" : ""} or ambiguous.`,
       _meta: placement,
       inputSchema: {},
     },
@@ -186,7 +189,7 @@ function registerPoolTools(server: McpServer, pool: Pool): void {
     "restore",
     {
       description:
-        `Bring back the conversations of slots whose sessions are gone: each in a new ${window} under the slot's name, resuming the conversation the pool's look record names, when that conversation had work in it. Without names, acts on every such slot and names the other gone slots as not restored. A restored session starts idle and is sent nothing.`,
+        `Bring back the conversations of slots whose sessions are gone: each in a new ${window} under the slot's name, resuming the conversation the pool's look record names, when that conversation had work in it. Without names, acts on every such slot${pool.startedByApp ? " that is not hibernated" : ""} and names the other gone slots as not restored. A restored session starts idle and is sent nothing.`,
       _meta: placement,
       inputSchema: {
         names: z.array(z.string()).optional().describe("Slot names to restore, in order. Default: every gone slot whose conversation had work in it."),
@@ -233,8 +236,9 @@ const taskNumber = z.number().int().positive().describe("The task's number on th
 /** task-board::REQ-004/AC-01: the tools with which a dispatcher session keeps its run's tasks on the pool's task board. */
 function registerBoardTools(server: McpServer, pool: Pool, placement: Record<string, unknown>): void {
   const { board } = pool;
+  const bringsBack = pool.startedByApp ? " A hibernated worker is brought back first; when it cannot be, nothing is dispatched." : "";
   server.registerTool("task_dispatch", {
-    description: "Dispatch a task to a registered slot. Returns the dispatch ID and text for you to send; the server sends nothing to the worker.",
+    description: `Dispatch a task to a registered slot. Returns the dispatch ID and text for you to send; the server sends nothing to the worker.${bringsBack}`,
     _meta: placement, inputSchema: { task: taskNumber, slot: name },
   }, async (args) => reply(await pool.dispatch(args)));
   server.registerTool(

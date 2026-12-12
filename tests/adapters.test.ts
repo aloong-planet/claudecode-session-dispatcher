@@ -505,6 +505,26 @@ describe("transcripts", () => {
     expect(new FileTranscripts(join(tmpdir(), "no-such-root-for-claude-session-pool")).mark(sessionId)).toBeUndefined();
   });
 
+  // session-workspace-idle-stop::US-001/AC-06: a transcript that does not exist, told apart from one that cannot be found.
+  it("says whether a transcript exists, and that it is unknown while a project directory that may hold it cannot be searched", () => {
+    const { transcripts } = transcript();
+    const absent = "00000000-0000-4000-8000-000000000000";
+    const before = [transcripts.presence(sessionId), transcripts.presence(absent)];
+    const { path, transcripts: blocked } = transcript();
+    const other = join(dirname(dirname(path)), "-Users-someone-other");
+    chmodSync(other, 0o000);
+    let whileBlocked: string[];
+    try {
+      whileBlocked = [blocked.presence(sessionId), blocked.presence(absent)];
+    } finally {
+      chmodSync(other, 0o755);
+    }
+
+    expect(before).toEqual(["present", "absent"]);
+    expect(whileBlocked).toEqual(["present", "unknown"]);
+    expect(new FileTranscripts(join(tmpdir(), "no-such-root-for-claude-session-pool")).presence(sessionId)).toBe("absent");
+  });
+
   it("sees only a compaction that was recorded after the mark", () => {
     const { path, transcripts } = transcript();
     appendFileSync(path, `${JSON.stringify(compaction)}\n`);
