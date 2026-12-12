@@ -36,7 +36,6 @@ import {
   type RestoreScope,
   type Session,
   type SettingsFile,
-  type SessionState,
   type Snapshot,
   type TerminalSize,
   type Tool,
@@ -76,7 +75,7 @@ import {
   viewScope,
   type Restores,
 } from "./restoring.ts";
-import { ancestorsOf, sidebarProjects, selectionOf, sessionKey, shownState, stateLabels, workspaceCounts } from "./sidebar.ts";
+import { ancestorsOf, sidebarProjects, selectionOf, sessionKey, shownState, stateLabels, workspaceCounts, type ShownState } from "./sidebar.ts";
 import { TerminalView } from "./TerminalView.tsx";
 import {
   defaultWorkerSettings,
@@ -282,7 +281,10 @@ export function App() {
   if (!tools || (listable && !snapshot)) return <Shell {...rail} sidebar={() => null} detail={settingsOpen ? settings : null} />;
   const sessions = (listable && snapshot?.sessions) || [];
   const projectOrder = snapshot?.projects ?? [];
-  const stateOf = (session: Session) => (statesKnown ? shownState(session.state) : null);
+  // The time of this drawing, in seconds; the window is drawn again at each refresh, so a session's starting seconds end
+  // within one refresh of their end (session-workspace::US-002/AC-02).
+  const now = Date.now() / 1000;
+  const stateOf = (session: Session) => (statesKnown ? shownState(session, now) : null);
   const restorable = (session: Session) => wouldRestore(session, tools);
   // An offline session's label and reason (session-workspace::US-002/AC-02, session-workspace::US-003/AC-07, AC-09): while a
   // restore runs or waits to bring it back, and after a restore that left it offline.
@@ -345,7 +347,7 @@ export function App() {
     const { active } = selection.get();
     testThrow?.("sidebar projects");
     const projects = sidebarProjects(sessions, projectOrder);
-    const counts = workspaceCounts(sessions);
+    const counts = workspaceCounts(sessions, now);
     // The sidebar header's button collapses every project while one is open, and expands them all while none is.
     const anyOpen = projects.some((project) => !collapsed.has(project.key));
     return (
@@ -597,8 +599,9 @@ export function App() {
       <Part key={board} name="task board">
         {() => (
           <TaskBoard key={JSON.stringify([boardOf.folder, boardOf.project, boardOf.name])} dispatcher={boardOf}
-            workers={sessions.filter((s) => s.dispatcherId === boardOf.id)} state={boardOf.offline ? "offline" : stateOf(boardOf) ?? null}
-            stateLabel={stateLabelOf(boardOf)} workerStateLabel={stateLabelOf} />
+            workers={sessions.filter((s) => s.dispatcherId === boardOf.id)} state={boardOf.offline ? "offline" : stateOf(boardOf)}
+            stateLabel={stateLabelOf(boardOf)} workerState={(worker) => (worker.offline ? "offline" : stateOf(worker))}
+            workerStateLabel={stateLabelOf} />
         )}
       </Part>
     </aside>
@@ -677,8 +680,15 @@ function Shell({
   );
 }
 
-function StateDot({ state }: { state: SessionState | "offline" }) {
-  return <span className="swdesk-dot" data-s={state} />;
+/** A worker's dot, or while it is starting a turning loader in the dot's place (session-workspace::US-002/AC-02). */
+function StateDot({ state }: { state: ShownState | "offline" }) {
+  return state === "starting" ? (
+    <span className="swdesk-starting" aria-hidden="true">
+      <LoaderIcon size={10} />
+    </span>
+  ) : (
+    <span className="swdesk-dot" data-s={state} />
+  );
 }
 
 /** How an offline session is shown: its label and why it is offline. */
@@ -698,7 +708,7 @@ function SessionRow({
   ancestors: string[];
   session: Session;
   /** The state the row shows, or null while none is known. */
-  state: SessionState | null;
+  state: ShownState | null;
   /** How the row shows an offline session; null while it runs. */
   offline: Offline | null;
   selected: boolean;
@@ -721,11 +731,18 @@ function SessionRow({
       aria-label={[path, session.title, ...(label ? [label] : [])].join(" · ")}
       onClick={onSelect}
     >
-      {/* A dispatcher and a standalone session have their icons, grey without a state. A worker has its state's dot;
-          without a state the dot's column stays, so that the names line up with those of rows that have one. */}
+      {/* A dispatcher and a standalone session have their icons, grey without a state, and a turning loader in their
+          place while starting. A worker has its state's dot; without a state the dot's column stays, so that the names
+          line up with those of rows that have one. */}
       {session.kind !== "worker" ? (
         <span className="swdesk-rowicon" data-s={shown ?? undefined} aria-hidden="true">
-          {session.kind === "dispatcher" ? <NetworkIcon size={14} /> : <MessageSquareIcon size={14} />}
+          {shown === "starting" ? (
+            <LoaderIcon size={14} />
+          ) : session.kind === "dispatcher" ? (
+            <NetworkIcon size={14} />
+          ) : (
+            <MessageSquareIcon size={14} />
+          )}
         </span>
       ) : shown ? (
         <StateDot state={shown} />
@@ -735,7 +752,7 @@ function SessionRow({
       <strong>{session.name}</strong>
       {/* A worker's task name; a dispatcher's latest prompt is in the detail header and the row's tooltip alone. */}
       {session.kind === "worker" && <small>{session.title}</small>}
-      {shown && (
+      {shown && label && (
         <span className="swdesk-pill" data-s={shown}>
           {label}
         </span>
@@ -818,11 +835,13 @@ function SessionHeader({
   session: Session;
   ancestors: string[];
   /** The state the header shows, or null while none is known. */
-  state: SessionState | null;
+  state: ShownState | null;
   /** How the header shows an offline session; null while it runs. */
   offline: Offline | null;
 }) {
   const shown = offline ? "offline" : state;
+  // A starting session's header shows no state (session-workspace::US-002/AC-02).
+  const label = offline ? offline.label : state ? stateLabels[state] : null;
   return (
     <header className="swdesk-head">
       <div>
@@ -834,10 +853,10 @@ function SessionHeader({
           <span className="swdesk-task">{session.title}</span>
         </div>
       </div>
-      {shown && (
+      {shown && label && (
         <span className="swdesk-pill" data-s={shown}>
           <StateDot state={shown} />
-          {offline ? offline.label : stateLabels[shown as SessionState]}
+          {label}
         </span>
       )}
     </header>

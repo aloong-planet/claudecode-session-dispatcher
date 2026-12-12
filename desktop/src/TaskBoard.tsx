@@ -1,16 +1,19 @@
 import { Alert } from "@aloong-planet/ui";
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { onBoardMessage, readTaskBoard, taskBoardKey, type BoardTask, type Session, type SessionState } from "./backend.ts";
+import { onBoardMessage, readTaskBoard, taskBoardKey, type BoardTask, type Session } from "./backend.ts";
 import { BAR, DOT, FLIGHT, along, countsOf, dotStart, easeInOut, heldCounts, motionReduced, movesBetween, tween, type Counts, type Move, type Point, type Status } from "./boardMotion.ts";
 import { BoardReads } from "./boardReads.ts";
-import { shownState } from "./sidebar.ts";
+import { LoaderIcon } from "./icons.tsx";
+import type { ShownState } from "./sidebar.ts";
 import "./TaskBoard.css";
 
 type Props = {
   dispatcher: Session;
   stateLabel: string | null;
-  state: SessionState | "offline" | null;
+  state: ShownState | "offline" | null;
   workers: Session[];
+  /** The state a worker's row shows, or null while none is known. */
+  workerState: (worker: Session) => ShownState | "offline" | null;
   workerStateLabel: (worker: Session) => string | null;
 };
 
@@ -117,13 +120,17 @@ function Report({ report }: { report: NonNullable<BoardTask["report"]> }) {
   </>;
 }
 
-type CardProps = Pick<Props, "workers" | "workerStateLabel"> & { task: BoardTask; byNumber: Map<number, BoardTask> };
+type CardProps = Pick<Props, "workers" | "workerState" | "workerStateLabel"> & { task: BoardTask; byNumber: Map<number, BoardTask> };
 
 /** A task's card; the copy that flies over the board for a moving card is `flyer`, and a reader skips it. */
-function Card({ task, byNumber, workers, workerStateLabel, flyer = false }: CardProps & { flyer?: boolean }) {
+function Card({ task, byNumber, workers, workerState, workerStateLabel, flyer = false }: CardProps & { flyer?: boolean }) {
   const worker = task.status === "dispatched" ? workers.find(w => w.name === task.slot) : undefined;
-  const state = worker && (worker.offline ? "offline" : shownState(worker.state));
+  const state = worker && workerState(worker);
   const label = worker && workerStateLabel(worker);
+  // A starting worker has a turning loader in its dot's place and no label, as its row (session-workspace-task-board::US-005/AC-04).
+  const mark = state === "starting"
+    ? <span className="swdesk-starting" aria-hidden="true"><LoaderIcon size={10} /></span>
+    : label && <span className="swdesk-dot" data-s={state ?? undefined} />;
   return <article className={flyer ? "swboard-card swboard-flyer" : "swboard-card"} data-status={task.status} data-task={flyer ? undefined : task.number} data-flyer={flyer ? task.number : undefined} aria-hidden={flyer || undefined}>
     <div className="swboard-task-title"><span className="swboard-number">#{task.number}</span>{task.tier && <span className="swboard-tier" data-tier={task.tier}>{tierLabels[task.tier]}</span>}{task.title}</div>
     {task.status === "pending" && <div className="swboard-meta">等待 {task.dependencies.map(number => {
@@ -131,7 +138,7 @@ function Card({ task, byNumber, workers, workerStateLabel, flyer = false }: Card
       if (dependency?.status === "completed") return null;
       return <span className="swboard-dep" key={number} title={dependency && `#${number} ${dependency.title} · ${statusLabels[dependency.status]}`}>#{number}</span>;
     })}</div>}
-    {task.status === "dispatched" && task.slot && <div className="swboard-meta">工位 {label && <span className="swdesk-dot" data-s={state} />}<span className="swboard-slot">{task.slot}</span>{label}</div>}
+    {task.status === "dispatched" && task.slot && <div className="swboard-meta">工位 {mark}<span className="swboard-slot">{task.slot}</span>{label}</div>}
     {(task.status === "awaiting_acceptance" || task.status === "failed") && task.report && <Report report={task.report} />}
     {task.status === "gated" && task.gate && <div className="swboard-gate"><strong>{task.gate.question}</strong><ol>{task.gate.options.map((option, i) => <li key={i}>{option}</li>)}</ol></div>}
   </article>;
@@ -202,7 +209,7 @@ function sendEnergy(board: HTMLElement, card: HTMLElement, grow: () => void): ()
   };
 }
 
-export function TaskBoard({ dispatcher, stateLabel, state, workers, workerStateLabel }: Props) {
+export function TaskBoard({ dispatcher, stateLabel, state, workers, workerState, workerStateLabel }: Props) {
   const { folder } = dispatcher;
   const sessionName = `${dispatcher.project}.${dispatcher.name}`;
   const [result, setResult] = useState<{ tasks: BoardTask[] } | { error: string } | null>(null);
@@ -339,7 +346,7 @@ export function TaskBoard({ dispatcher, stateLabel, state, workers, workerStateL
   const done = flight ? flight.held.completed : (shownDone ?? countsOf(tasks).completed);
   const moving = new Map(flight?.moves.map((move) => [move.number, move]));
   const renderCard = (task: BoardTask) => {
-    const card = <Card key={task.number} task={task} byNumber={byNumber} workers={workers} workerStateLabel={workerStateLabel} />;
+    const card = <Card key={task.number} task={task} byNumber={byNumber} workers={workers} workerState={workerState} workerStateLabel={workerStateLabel} />;
     return moving.has(task.number) ? <div key={task.number} className="swboard-opening" data-opening={task.number}>{card}</div> : card;
   };
   /** A list's cards in number order, with the old places of the cards leaving it, closing, among them; `none` marks an empty list. */
@@ -365,7 +372,7 @@ export function TaskBoard({ dispatcher, stateLabel, state, workers, workerStateL
         <div className="swboard-cards">{column !== "todo" ? list(statuses, true) : !anyShown ? <div className="swboard-none">无</div> : (["ready", "pending"] as const).map(status =>
           <Fragment key={status}><h4>{statusLabels[status]} {counts[status]}</h4>{list([status], false)}</Fragment>)}</div>
       </section>;
-    })}{flight?.moves.map(move => <Card key={`flyer-${flight.id}-${move.number}`} task={move.old} byNumber={byNumber} workers={workers} workerStateLabel={workerStateLabel} flyer />)}</div>
+    })}{flight?.moves.map(move => <Card key={`flyer-${flight.id}-${move.number}`} task={move.old} byNumber={byNumber} workers={workers} workerState={workerState} workerStateLabel={workerStateLabel} flyer />)}</div>
       : <div className="swboard-message">{"error" in result ? <Alert aria-label="无法读取任务板" messages={[{id: "read-error", text: `无法读取任务板（${result.error}）。`}]} /> : <><strong>还没有任务</strong><span>主会话建立的任务会按状态列在这里。</span></>}</div>)}
   </div>;
 }

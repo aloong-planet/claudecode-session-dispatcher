@@ -156,7 +156,7 @@ export function RestoreIcon({ size }: IconProps) {
   );
 }
 
-/** Lucide `loader-circle`: a restore that runs. */
+/** Lucide `loader-circle`: a restore that runs, and a session that is starting. */
 export function LoaderIcon({ size }: IconProps) {
   return (
     <Icon size={size}>
