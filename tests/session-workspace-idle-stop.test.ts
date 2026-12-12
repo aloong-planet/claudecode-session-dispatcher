@@ -72,7 +72,8 @@ describe("the hibernation settings file", () => {
     const settings = readHibernationSettings(path);
 
     expect(settings.hours).toBe(1);
-    expect(settings.problem).toEqual({ reason: "unreadable", text: expect.stringContaining("EISDIR") });
+    expect(settings.problem?.reason).toBe("unreadable");
+    expect(settings.problem?.reason === "unreadable" && settings.problem.text).toContain("EISDIR");
   });
 
   it("keeps other fields out of what it reads", () => {
@@ -208,7 +209,7 @@ class World {
    */
   add(
     session: { dispatcher: string } | { standalone: string } | { worker: string; of: string },
-    { createdAgo = 3 * HOUR, status = "idle" as string, exchangeAgo = undefined as number | undefined } = {},
+    { createdAgo = 3 * HOUR, status = "idle", exchangeAgo = undefined as number | undefined } = {},
   ): { id: string; pid: number; sessionId: string } {
     const n = this.nextId++;
     const id = `$${n}`;
