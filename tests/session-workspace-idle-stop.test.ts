@@ -198,6 +198,8 @@ class World {
       clock: {
         now: () => this.now,
         sleep: (ms) => {
+          // A look that waits a minute would run into the next one: fail it, rather than let a wait without end hang the test.
+          if (this.now + ms - NOW > MINUTE) return Promise.reject(new Error("the keeper waited for more than a minute"));
           this.now += ms;
           for (const [pid, left] of this.ending) if (left !== "never") this.ending.set(pid, left - 1);
           this.age();
