@@ -17,8 +17,8 @@ import { ClaudeCli } from "../src/adapters/claude-cli.ts";
 import { type Run, runWith } from "../src/adapters/exec.ts";
 import { SystemProcesses } from "../src/adapters/processes.ts";
 import { TerminalApp, shellCommandFor } from "../src/adapters/terminal-app.ts";
-import { TmuxTerminal } from "../src/adapters/tmux.ts";
-import { FileTranscripts } from "../src/adapters/transcripts.ts";
+import { TmuxAppServer, TmuxTerminal } from "../src/adapters/tmux.ts";
+import { EXCHANGE_PIECE_BYTES, FileTranscripts } from "../src/adapters/transcripts.ts";
 import { eventually } from "./support/eventually.ts";
 import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
 
@@ -391,6 +391,42 @@ describe.skipIf(TMUX === undefined)("the app's tmux server", () => {
     await expect(terminal.close(opened.windowId)).resolves.toBeUndefined();
   }, 20_000);
 
+  // docs/specs/session-workspace-idle-stop.md, "The keeper"; docs/specs/session-workspace.md, "A worker's tmux session"
+  it("lists the app's sessions with the options that name them, their creation and their pane's process, and ends one", async () => {
+    const server = new TmuxAppServer(tmux, { tmux: TMUX!, socket });
+    const folder = join(home, "a #1 dir;");
+    mkdirSync(folder, { recursive: true });
+    const before = Math.floor(Date.now() / 1000) * 1000;
+    // The folder ends in `;`, which tmux would take as the end of the command unless it is escaped.
+    const id = (
+      await tmux(TMUX!, ["-L", socket, "new-session", "-d", "-P", "-F", "#{session_id}", "--", "/bin/sleep", "30", ";", "set-option", "@sw-project", "atlas", ";", "set-option", "@sw-dispatcher", "d1", ";", "set-option", "@sw-folder", `${folder.slice(0, -1)}\\;`])
+    ).trim();
+    const worker = await terminal.open({ directory: folder, argv: ["/bin/sleep", "30"], slot: "worker-01" });
+
+    const rows = await server.sessions();
+
+    const dispatcher = rows.find((row) => row.id === id)!;
+    expect(dispatcher).toMatchObject({ project: "atlas", dispatcher: "d1", standalone: "", folder, workerOf: "", workerFolder: "", slot: "" });
+    expect(dispatcher.created).toBeGreaterThanOrEqual(before);
+    expect(dispatcher.created).toBeLessThanOrEqual(Date.now());
+    expect(execFileSync("ps", ["-o", "comm=", "-p", String(dispatcher.panePid)], { encoding: "utf8" }).trim()).toBe("/bin/sleep");
+    expect(rows.find((row) => row.id === `$${worker.windowId}`)).toMatchObject({ project: "", dispatcher: "", workerOf: "atlas.d1", workerFolder: folder, slot: "worker-01" });
+    expect(await server.clients()).toEqual([]);
+
+    await server.kill(id);
+    await server.kill(id);
+    expect((await server.sessions()).map((row) => row.id)).not.toContain(id);
+    await terminal.close(worker.windowId);
+  }, 20_000);
+
+  it("finds no sessions and no clients where no server runs", async () => {
+    const nowhere = new TmuxAppServer(tmux, { tmux: TMUX!, socket: `${socket}-none` });
+
+    expect(await nowhere.sessions()).toEqual([]);
+    expect(await nowhere.clients()).toEqual([]);
+    await expect(nowhere.kill("$1")).resolves.toBeUndefined();
+  }, 20_000);
+
   it("finds no session for a device it does not have, nor on a socket where no server runs", async () => {
     const nowhere = new TmuxTerminal(tmux, { tmux: TMUX!, socket: `${socket}-none`, shell: "/bin/zsh" }, "atlas.d1");
 
@@ -536,6 +572,46 @@ describe("transcripts", () => {
     appendFileSync(path, records.map((record) => JSON.stringify(record)).join("\n") + "\n");
 
     expect(transcripts.nameState(sessionId)).toBe(state);
+  });
+
+  // docs/specs/session-workspace-idle-stop.md, "Prompts and responses": shaped like what Claude Code 2.1.327 wrote when it
+  // compacted an idle session (records seen on 2026-12-13 in local transcripts): the boundary, the summary as a user
+  // record timed just before it, attachments, then records without a time.
+  const prompt = { type: "user", timestamp: "2026-12-13T09:00:00.000Z", isSidechain: false, message: { role: "user", content: "Go on." }, sessionId };
+  const response = { type: "assistant", timestamp: "2026-12-13T09:00:07.250Z", isSidechain: false, message: { role: "assistant", content: [{ type: "text", text: "Done." }] }, sessionId };
+  const idleCompaction = [
+    { ...compaction, timestamp: "2026-12-13T09:55:10.286Z", compactMetadata: { ...compaction.compactMetadata, trigger: "auto" } },
+    { ...summary, isSidechain: false, isVisibleInTranscriptOnly: true, timestamp: "2026-12-13T09:55:10.280Z" },
+    { type: "attachment", isSidechain: false, timestamp: "2026-12-13T09:55:10.627Z", attachment: { type: "plan_mode" }, sessionId },
+    { type: "last-prompt", lastPrompt: "Go on.", sessionId },
+    { type: "custom-title", customTitle: "atlas.d1", sessionId },
+  ];
+  const jsonl = (records: object[]) => records.map((record) => JSON.stringify(record)).join("\n") + "\n";
+
+  it("finds the time of the last prompt or response, passing over a compaction and records without a time", () => {
+    const { path, transcripts } = transcript();
+    appendFileSync(path, jsonl([prompt, response, ...idleCompaction]));
+
+    expect(transcripts.lastExchangeAt(sessionId)).toBe(Date.parse("2026-12-13T09:00:07.250Z"));
+  });
+
+  it("finds a last response whose record began in an earlier piece of the file, passing over a record still being written", () => {
+    const { path, transcripts } = transcript();
+    const long = { ...response, message: { role: "assistant", content: [{ type: "text", text: "x".repeat(EXCHANGE_PIECE_BYTES) }] } };
+    const attachment = { type: "attachment", timestamp: "2026-12-13T09:55:10.627Z", attachment: { content: "y".repeat(EXCHANGE_PIECE_BYTES / 4) }, sessionId };
+    appendFileSync(path, jsonl([prompt, long, attachment, attachment]) + JSON.stringify({ ...response, timestamp: "2026-12-13T10:00:00.000Z" }).slice(0, 80));
+
+    expect(transcripts.lastExchangeAt(sessionId)).toBe(Date.parse("2026-12-13T09:00:07.250Z"));
+  });
+
+  it("finds no last prompt or response without a transcript, nor in one that has none", () => {
+    const { path, transcripts } = transcript();
+
+    expect(transcripts.lastExchangeAt(sessionId)).toBeUndefined();
+    appendFileSync(path, jsonl(idleCompaction));
+    expect(transcripts.lastExchangeAt(sessionId)).toBeUndefined();
+    expect(transcripts.lastExchangeAt("00000000-0000-4000-8000-000000000000")).toBeUndefined();
+    expect(new FileTranscripts(join(tmpdir(), "no-such-root-for-claude-session-pool")).lastExchangeAt(sessionId)).toBeUndefined();
   });
 
   it("cannot tell whether a session was given a name when its transcript is not found", () => {
