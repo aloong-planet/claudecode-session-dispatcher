@@ -19,7 +19,7 @@ import { SystemProcesses } from "../src/adapters/processes.ts";
 import { TerminalApp, shellCommandFor } from "../src/adapters/terminal-app.ts";
 import { TmuxAppServer, TmuxTerminal } from "../src/adapters/tmux.ts";
 import { EXCHANGE_PIECE_BYTES, FileTranscripts } from "../src/adapters/transcripts.ts";
-import { eventually } from "./support/eventually.ts";
+import { eventually, eventuallyAsync } from "./support/eventually.ts";
 import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
 
 afterEach(cleanUpTemporaryDirectories);
@@ -417,6 +417,30 @@ describe.skipIf(TMUX === undefined)("the app's tmux server", () => {
     await server.kill(id);
     expect((await server.sessions()).map((row) => row.id)).not.toContain(id);
     await terminal.close(worker.windowId);
+  }, 20_000);
+
+  // docs/specs/session-workspace-idle-stop.md, "Keystrokes"
+  it("lists a client with its last activity in milliseconds and the session it shows", async () => {
+    const server = new TmuxAppServer(tmux, { tmux: TMUX!, socket });
+    const id = (await tmux(TMUX!, ["-L", socket, "new-session", "-d", "-P", "-F", "#{session_id}", "--", "/bin/sleep", "30"])).trim();
+    const before = Math.floor(Date.now() / 1000) * 1000;
+    // A client in control mode, which needs no terminal: it attaches as a person's terminal would.
+    const client = spawn(TMUX!, ["-L", socket, "-C", "attach", "-t", id], { stdio: ["pipe", "ignore", "ignore"], env: { PATH: process.env.PATH, HOME: home, TERM: "xterm-256color" } });
+    try {
+      const [row] = await eventuallyAsync(async () => {
+        const rows = await server.clients();
+        return rows.length > 0 ? rows : undefined;
+      }, "the client to attach");
+
+      expect(row!.sessionId).toBe(id);
+      expect(row!.name).toMatch(/^client-\d+$/);
+      expect(row!.activity).toBeGreaterThanOrEqual(before);
+      expect(row!.activity).toBeLessThanOrEqual(Date.now());
+      expect(row!.activity % 1000).toBe(0);
+    } finally {
+      client.kill();
+      await tmux(TMUX!, ["-L", socket, "kill-session", "-t", id]).catch(() => undefined);
+    }
   }, 20_000);
 
   it("finds no sessions and no clients where no server runs", async () => {
