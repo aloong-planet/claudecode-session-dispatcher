@@ -1,4 +1,5 @@
 import { BOARD_SOCKET_VARIABLE } from "../board-messages.ts";
+import type { AppServer, TmuxClientRow, TmuxSessionRow } from "../keeper.ts";
 import type { Launch, TabRef, Terminal } from "../ports.ts";
 import { messageOf } from "../report.ts";
 import type { Run } from "./exec.ts";
@@ -123,4 +124,88 @@ function startDirectory(directory: string): string {
 /** Whether tmux failed because no server runs on the socket; such a server has no sessions. */
 function noServer(message: string): boolean {
   return message.includes("no server running") || message.includes("error connecting to");
+}
+
+/** Separates the fields tmux prints for one session or client: a character no folder or name of the app holds. */
+const FIELD_SEPARATOR = "\u001f";
+
+/** The fields of a tmux session that the keeper reads, in the order of `TmuxSessionRow`'s options. */
+const SESSION_FIELDS = [
+  "#{session_id}",
+  "#{session_created}",
+  "#{pane_pid}",
+  "#{@sw-project}",
+  "#{@sw-dispatcher}",
+  "#{@sw-session}",
+  "#{@sw-folder}",
+  "#{@sw-worker-of}",
+  "#{@sw-worker-folder}",
+  "#{@sw-slot}",
+];
+
+/**
+ * The app's tmux server as the keeper reads and ends its sessions: the dispatcher and standalone sessions the app started
+ * (`@sw-project`, `@sw-dispatcher` or `@sw-session`, `@sw-folder`), the worker sessions a dispatcher's pool opened (see
+ * `TmuxTerminal`), and the clients through which the owner types (docs/specs/session-workspace-idle-stop.md, "Keystrokes").
+ */
+export class TmuxAppServer implements AppServer {
+  private readonly run: Run;
+  private readonly server: Pick<TmuxServer, "tmux" | "socket">;
+
+  constructor(run: Run, server: Pick<TmuxServer, "tmux" | "socket">) {
+    this.run = run;
+    this.server = server;
+  }
+
+  async sessions(): Promise<TmuxSessionRow[]> {
+    return (await this.rows("list-sessions", SESSION_FIELDS)).flatMap((fields): TmuxSessionRow[] => {
+      const [id, created, pid, project, dispatcher, standalone, folder, workerOf, workerFolder, slot] = fields;
+      if (id === undefined || slot === undefined || !/^\d+$/.test(created ?? "")) return [];
+      return [
+        {
+          id,
+          created: Number(created) * 1000,
+          panePid: /^\d+$/.test(pid ?? "") ? Number(pid) : undefined,
+          project: project!,
+          dispatcher: dispatcher!,
+          standalone: standalone!,
+          folder: folder!,
+          workerOf: workerOf!,
+          workerFolder: workerFolder!,
+          slot,
+        },
+      ];
+    });
+  }
+
+  async clients(): Promise<TmuxClientRow[]> {
+    return (await this.rows("list-clients", ["#{client_name}", "#{client_activity}", "#{session_id}"])).flatMap(([name, activity, sessionId]) =>
+      name === undefined || sessionId === undefined || !/^\d+$/.test(activity ?? "") ? [] : [{ name, activity: Number(activity) * 1000, sessionId }],
+    );
+  }
+
+  async kill(id: string): Promise<void> {
+    try {
+      await this.tmux("kill-session", "-t", id);
+    } catch (error) {
+      const message = messageOf(error);
+      if (!noServer(message) && !message.includes("can't find session")) throw error;
+    }
+  }
+
+  /** The rows tmux prints for `command` with `fields`, each split into its fields; none when no server runs. */
+  private async rows(command: string, fields: string[]): Promise<string[][]> {
+    let output: string;
+    try {
+      output = await this.tmux(command, "-F", fields.join(FIELD_SEPARATOR));
+    } catch (error) {
+      if (noServer(messageOf(error))) return [];
+      throw error;
+    }
+    return output.split("\n").filter((line) => line !== "").map((line) => line.split(FIELD_SEPARATOR));
+  }
+
+  private tmux(...args: string[]): Promise<string> {
+    return this.run(this.server.tmux, ["-u", "-L", this.server.socket, "-f", "/dev/null", ...args]);
+  }
 }

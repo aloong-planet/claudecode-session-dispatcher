@@ -63,6 +63,6 @@ function workerArguments(): string[] {
  * The environment of a tmux client: none of the session's tmux or Claude Code variables, which a server that the client
  * starts would hand every session it opens.
  */
-function tmuxClientEnvironment(): NodeJS.ProcessEnv {
+export function tmuxClientEnvironment(): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(TMUX|CLAUDECODE|CLAUDE_CODE_|CLAUDE_SESSION_POOL_)/.test(name)));
 }

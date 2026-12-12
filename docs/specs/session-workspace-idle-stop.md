@@ -59,6 +59,7 @@ As the owner, I start a hibernated dispatcher or standalone session when I want 
 
 - session-workspace-idle-stop::REQ-001/AC-01: A session's idle time runs from the latest of the creation of its tmux session, the time of the last prompt or response in its conversation's transcript ("Prompts and responses"), and the last keystroke the owner sent it through a client of the app's tmux server.
 - session-workspace-idle-stop::REQ-001/AC-02: A keystroke counts for the session that the client showed at the look at which the keeper first finds it.
+- session-workspace-idle-stop::REQ-001/AC-03: When looking for, opening or reading a session's transcript fails for any reason other than that it does not exist, the transcript file's modification time takes the place of the time of the last prompt or response in session-workspace-idle-stop::REQ-001/AC-01. When no file was found, or its modification time cannot be read either, the session is not judged at that look. Looking for it fails when the transcript is in none of the project folders that can be searched and a folder that holds transcripts, or the directory that holds those folders, cannot be searched.
 
 ### session-workspace-idle-stop::REQ-002 Restores leave hibernated sessions alone
 
@@ -113,7 +114,7 @@ As the owner, I start a hibernated dispatcher or standalone session when I want 
 
   A mark whose `name` or `folder` differs from what its key names is one that is not in its form. The keeper removes a mark when it finds the session running; the app before it starts the session, and the plugin's server before it brings the slot back, remove it too.
 - **Prompts and responses.** The records of a conversation's transcript ([claude-session-pool](claude-session-pool.md), "Facts about Claude Code and Terminal the behaviour rests on", item "Transcript") whose `type` is `user` or `assistant` and that do not have `isCompactSummary` true; the time is the record's `timestamp`. Claude Code writes, at a compaction, a record of `type` `system` and `subtype` `compact_boundary`, records of `type` `attachment`, and a `user` record with `isCompactSummary` true (observed in local transcripts, Claude Code 2.1.327, not documented).
-- **Keystrokes.** The time of a client's last keystroke is tmux's `client_activity` of that client, and the session it shows its `client_session`.
+- **Keystrokes.** The time of a client's last keystroke is tmux's `client_activity` of that client, and the session it shows the `session_id` tmux gives for that client. `client_activity` advances when a person types into the client, and not on output to the pane or on keys sent with `send-keys` (measured on tmux 3.8, not documented).
 - **The keeper.** A Node process running the keeper of the plugin the app ships, in a tmux session of the app's server that has the tmux user option `@sw-keeper` holding the app's version and none of the options by which the sidebar lists a session.
 
 ## Out of Scope

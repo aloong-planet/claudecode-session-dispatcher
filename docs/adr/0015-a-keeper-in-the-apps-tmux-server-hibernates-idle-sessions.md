@@ -23,10 +23,11 @@ We adopt option 1, as [session-workspace-idle-stop](../specs/session-workspace-i
 - Negative: a keeper started by an earlier version of the app keeps that version's judgement until the app replaces it.
 - Negative: an owner who types into a session in the moment between the keeper's last check and the end of the session loses that input; the session's conversation is kept.
 - Negative: relies on Claude Code writing no prompt or response into an idle session's transcript, compactions aside (observed on Claude Code 2.1.327, not documented); were it to write one, a session would never be due, so it would only stay running.
-- Negative: not yet verified: that tmux reports the time of a client's last keystroke as its activity, which the keeper attributes to the session the client shows.
+- Negative: relies on tmux's client activity advancing on a person's keystroke and not on output to the pane (measured on tmux 3.8, not documented); were it to stop advancing, a session the owner types into without submitting could be ended.
 - Neutral: the keeper reads the plugin's state files and Claude Code's session listing and transcripts, and writes only the hibernation marks.
 
 ## Sources
 
 - The owner's choices of 2026-12-12 among options put with their costs.
 - Measured 2026-12-12 on the owner's Mac (Claude Code 2.1.327): idle app sessions whose transcripts were last modified 46 to 47 hours before.
+- Measured 2026-12-13 on tmux 3.8: a client's `client_activity` advanced when the owner typed into it, and not on output to its pane or keys sent with `send-keys`.

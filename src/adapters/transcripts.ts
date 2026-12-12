@@ -1,4 +1,4 @@
-import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { TranscriptMark, Transcripts } from "../ports.ts";
 
@@ -7,7 +7,8 @@ export type NameState = "named" | "unnamed" | "unknown";
 
 /**
  * Reads session transcripts: `<root>/<project>/<sessionId>.jsonl`, one JSON object per line. Claude Code does not
- * document this file as a stable interface, so every failure to find or read it is reported as "not found".
+ * document this file as a stable interface, so every reader but `lastExchangeAt` reports a failure to find or read it
+ * as "not found"; `lastExchangeAt` throws when the keeper must not judge the session.
  */
 export class FileTranscripts implements Transcripts {
   private readonly root: string;
@@ -88,17 +89,94 @@ export class FileTranscripts implements Transcripts {
     return "unnamed";
   }
 
+  /**
+   * The time of the last prompt or response in the transcript of `sessionId`: its last record of `type` `user` or
+   * `assistant` that is not a compaction's summary (docs/specs/session-workspace-idle-stop.md, "Prompts and responses").
+   * Undefined when the transcript is not there or has no such record. When the transcript is there and its content
+   * cannot be read, its modification time instead (session-workspace-idle-stop::REQ-001/AC-03); throws when that cannot
+   * be read either, or the transcript cannot be looked for. The file is read from its end, a piece at a time, as far
+   * back as that record.
+   */
+  lastExchangeAt(sessionId: string): number | undefined {
+    let path: string | undefined;
+    try {
+      path = this.find(sessionId);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    }
+    if (path === undefined) return undefined;
+    try {
+      return lastExchangeIn(path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      return statSync(path).mtimeMs;
+    }
+  }
+
+  /**
+   * The path of the transcript of `sessionId`; undefined when no project directory holds it. Throws when the root cannot
+   * be listed, or when it is in none of the directories that could be searched and some directory could not be: whether
+   * it is there is then unknown.
+   */
   private find(sessionId: string): string | undefined {
     if (!/^[A-Za-z0-9-]+$/.test(sessionId)) return undefined;
+    let unsearched: NodeJS.ErrnoException | undefined;
     for (const entry of readdirSync(this.root, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
       const path = join(this.root, entry.name, `${sessionId}.jsonl`);
-      if (entry.isDirectory() && existsSync(path)) return path;
+      try {
+        statSync(path);
+        return path;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") unsearched ??= error as NodeJS.ErrnoException;
+      }
     }
+    if (unsearched !== undefined) throw unsearched;
     return undefined;
   }
 }
 
 const NAME_RECORD = "custom-title";
+
+/** How much of a transcript `lastExchangeAt` reads at a time. */
+export const EXCHANGE_PIECE_BYTES = 1024 * 1024;
+
+/** The time of the last prompt or response in the transcript at `path`, read from its end a piece at a time. Throws when it cannot be read. */
+function lastExchangeIn(path: string): number | undefined {
+  const file = openSync(path, "r");
+  try {
+    // The bytes after the last line break read so far, which belong to a line that starts in an earlier piece.
+    let carry = Buffer.alloc(0);
+    for (let end = fstatSync(file).size; end > 0;) {
+      const start = Math.max(0, end - EXCHANGE_PIECE_BYTES);
+      const piece = Buffer.alloc(end - start);
+      readSync(file, piece, 0, piece.length, start);
+      end = start;
+      const bytes = Buffer.concat([piece, carry]);
+      const lines = bytes.toString("utf8").split("\n");
+      // The first line may begin in the piece before; at the file's start it is whole.
+      const first = start === 0 ? 0 : 1;
+      carry = start === 0 ? Buffer.alloc(0) : Buffer.from(lines[0]!, "utf8");
+      for (let index = lines.length - 1; index >= first; index -= 1) {
+        const at = exchangeTime(lines[index]!);
+        if (at !== undefined) return at;
+      }
+    }
+    return undefined;
+  } finally {
+    closeSync(file);
+  }
+}
+
+/** The time of the record on `line` when it is a prompt or a response; a line that does not parse is passed over. */
+function exchangeTime(line: string): number | undefined {
+  if (line === "") return undefined;
+  const record = parse(line);
+  if (record === undefined || (record.type !== "user" && record.type !== "assistant") || record.isCompactSummary === true) return undefined;
+  const at = typeof record.timestamp === "string" ? Date.parse(record.timestamp) : NaN;
+  return Number.isFinite(at) ? at : undefined;
+}
 
 type TranscriptRecord = Record<string, unknown>;
 

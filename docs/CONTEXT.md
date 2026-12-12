@@ -92,7 +92,7 @@ The plugin's hooks module: code of the plugin that Claude Code loads into a sess
 _Avoid_: hook module, extension, in-process hook
 
 **Look**:
-One pass of the plugin's mod over what it watches in its session, made on a timer and not by the model. It is not a call to `status`, which a dispatcher session makes in a turn of its own.
+One pass of the plugin's mod over what it watches in its session, or of the keeper over the app's tmux server, made on a timer and not by the model. It is not a call to `status`, which a dispatcher session makes in a turn of its own.
 _Avoid_: poll, check, scan
 
 **Look record**:
