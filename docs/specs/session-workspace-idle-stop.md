@@ -57,7 +57,7 @@ As the owner, I start a hibernated dispatcher or standalone session when I want 
 
 ### session-workspace-idle-stop::REQ-001 Idle time
 
-- session-workspace-idle-stop::REQ-001/AC-01: A session's idle time runs from the later of the time of the last prompt or response in its conversation's transcript ("Prompts and responses") and the last keystroke the owner sent it through a client of the app's tmux server. Without a transcript, the creation of its tmux session takes the place of the first.
+- session-workspace-idle-stop::REQ-001/AC-01: A session's idle time runs from the latest of the creation of its tmux session, the time of the last prompt or response in its conversation's transcript ("Prompts and responses"), and the last keystroke the owner sent it through a client of the app's tmux server.
 - session-workspace-idle-stop::REQ-001/AC-02: A keystroke counts for the session that the client showed at the look at which the keeper first finds it.
 
 ### session-workspace-idle-stop::REQ-002 Restores leave hibernated sessions alone
