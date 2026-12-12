@@ -142,7 +142,7 @@ class World {
   tmux: TmuxSessionRow[] = [];
   clients: TmuxClientRow[] = [];
   listing: SessionEntry[] = [];
-  /** The time of the last prompt or response by session ID; an Error is a transcript that cannot be read. */
+  /** The time of the last prompt or response by session ID; an Error is a transcript whose content and modification time cannot be read. */
   exchanges = new Map<string, number | Error>();
   /** Runs after each listing, as a session changing state between two listings would. */
   afterListing: (() => void) | undefined;
@@ -491,7 +491,8 @@ describe("a keeper's look", () => {
     expect(world.logged.join("\n")).toContain("Could not write the mark of atlas.s1, so it was not ended");
   });
 
-  it("does not judge a session whose transcript cannot be read", async () => {
+  // session-workspace-idle-stop::REQ-001/AC-03
+  it("does not judge a session whose transcript's content and modification time cannot be read", async () => {
     const world = new World();
     const session = world.add({ standalone: "s1" }, { exchangeAgo: 2 * HOUR });
     world.exchanges.set(session.sessionId, new Error("EACCES: permission denied"));

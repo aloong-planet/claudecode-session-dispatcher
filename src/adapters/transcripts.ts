@@ -91,8 +91,10 @@ export class FileTranscripts implements Transcripts {
   /**
    * The time of the last prompt or response in the transcript of `sessionId`: its last record of `type` `user` or
    * `assistant` that is not a compaction's summary (docs/specs/session-workspace-idle-stop.md, "Prompts and responses").
-   * Undefined when the transcript is not there or has no such record; throws when it is there and cannot be read. The
-   * file is read from its end, a piece at a time, as far back as that record.
+   * Undefined when the transcript is not there or has no such record. When the transcript is there and its content
+   * cannot be read, its modification time instead (session-workspace-idle-stop::REQ-001/AC-03); throws when that cannot
+   * be read either, or the transcript cannot be looked for. The file is read from its end, a piece at a time, as far
+   * back as that record.
    */
   lastExchangeAt(sessionId: string): number | undefined {
     let path: string | undefined;
@@ -103,34 +105,11 @@ export class FileTranscripts implements Transcripts {
       throw error;
     }
     if (path === undefined) return undefined;
-    let file: number;
     try {
-      file = openSync(path, "r");
+      return lastExchangeIn(path);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-      throw error;
-    }
-    try {
-      // The bytes after the last line break read so far, which belong to a line that starts in an earlier piece.
-      let carry = Buffer.alloc(0);
-      for (let end = fstatSync(file).size; end > 0;) {
-        const start = Math.max(0, end - EXCHANGE_PIECE_BYTES);
-        const piece = Buffer.alloc(end - start);
-        readSync(file, piece, 0, piece.length, start);
-        end = start;
-        const bytes = Buffer.concat([piece, carry]);
-        const lines = bytes.toString("utf8").split("\n");
-        // The first line may begin in the piece before; at the file's start it is whole.
-        const first = start === 0 ? 0 : 1;
-        carry = start === 0 ? Buffer.alloc(0) : Buffer.from(lines[0]!, "utf8");
-        for (let index = lines.length - 1; index >= first; index -= 1) {
-          const at = exchangeTime(lines[index]!);
-          if (at !== undefined) return at;
-        }
-      }
-      return undefined;
-    } finally {
-      closeSync(file);
+      return statSync(path).mtimeMs;
     }
   }
 
@@ -148,6 +127,33 @@ const NAME_RECORD = "custom-title";
 
 /** How much of a transcript `lastExchangeAt` reads at a time. */
 export const EXCHANGE_PIECE_BYTES = 1024 * 1024;
+
+/** The time of the last prompt or response in the transcript at `path`, read from its end a piece at a time. Throws when it cannot be read. */
+function lastExchangeIn(path: string): number | undefined {
+  const file = openSync(path, "r");
+  try {
+    // The bytes after the last line break read so far, which belong to a line that starts in an earlier piece.
+    let carry = Buffer.alloc(0);
+    for (let end = fstatSync(file).size; end > 0;) {
+      const start = Math.max(0, end - EXCHANGE_PIECE_BYTES);
+      const piece = Buffer.alloc(end - start);
+      readSync(file, piece, 0, piece.length, start);
+      end = start;
+      const bytes = Buffer.concat([piece, carry]);
+      const lines = bytes.toString("utf8").split("\n");
+      // The first line may begin in the piece before; at the file's start it is whole.
+      const first = start === 0 ? 0 : 1;
+      carry = start === 0 ? Buffer.alloc(0) : Buffer.from(lines[0]!, "utf8");
+      for (let index = lines.length - 1; index >= first; index -= 1) {
+        const at = exchangeTime(lines[index]!);
+        if (at !== undefined) return at;
+      }
+    }
+    return undefined;
+  } finally {
+    closeSync(file);
+  }
+}
 
 /** The time of the record on `line` when it is a prompt or a response; a line that does not parse is passed over. */
 function exchangeTime(line: string): number | undefined {

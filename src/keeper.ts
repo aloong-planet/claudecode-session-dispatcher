@@ -49,7 +49,8 @@ export interface AppServer {
 export interface ConversationTimes {
   /**
    * The time of the last prompt or response in the transcript of the conversation `sessionId`, compaction records not
-   * counted; undefined when it has no transcript or none. Throws when the transcript is there and cannot be read.
+   * counted; undefined when it has no transcript or none. The transcript's modification time when its content cannot be
+   * read (session-workspace-idle-stop::REQ-001/AC-03); throws when that cannot be read either.
    */
   lastExchangeAt(sessionId: string): number | undefined;
 }

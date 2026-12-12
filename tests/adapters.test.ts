@@ -8,7 +8,7 @@
  * `claude-session-pool.live.test.ts`. Nor what Claude Code does with the keys tmux sends: the keylogger stands in for it.
  */
 import { spawn, execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -636,6 +636,30 @@ describe("transcripts", () => {
     expect(transcripts.lastExchangeAt(sessionId)).toBeUndefined();
     expect(transcripts.lastExchangeAt("00000000-0000-4000-8000-000000000000")).toBeUndefined();
     expect(new FileTranscripts(join(tmpdir(), "no-such-root-for-claude-session-pool")).lastExchangeAt(sessionId)).toBeUndefined();
+  });
+
+  // session-workspace-idle-stop::REQ-001/AC-03. Permissions do not bind the superuser, so these cases cannot run as root.
+  it.skipIf(process.getuid?.() === 0)("takes a transcript's modification time when its content cannot be read", () => {
+    const { path, transcripts } = transcript();
+    appendFileSync(path, jsonl([prompt, response]));
+    utimesSync(path, new Date("2026-12-13T11:00:00.000Z"), new Date("2026-12-13T11:00:00.000Z"));
+    chmodSync(path, 0o000);
+    try {
+      expect(transcripts.lastExchangeAt(sessionId)).toBe(Date.parse("2026-12-13T11:00:00.000Z"));
+    } finally {
+      chmodSync(path, 0o644);
+    }
+  });
+
+  it.skipIf(process.getuid?.() === 0)("throws when neither a transcript's content nor its modification time can be read", () => {
+    const { path, transcripts } = transcript();
+    const root = dirname(dirname(path));
+    chmodSync(root, 0o000);
+    try {
+      expect(() => transcripts.lastExchangeAt(sessionId)).toThrow(/EACCES/);
+    } finally {
+      chmodSync(root, 0o755);
+    }
   });
 
   it("cannot tell whether a session was given a name when its transcript is not found", () => {
