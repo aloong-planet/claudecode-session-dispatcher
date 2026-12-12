@@ -1,0 +1,122 @@
+# Session hibernation
+
+> Related: [ADR-0015 — A keeper in the app's tmux server hibernates the app's idle sessions](../adr/0015-a-keeper-in-the-apps-tmux-server-hibernates-idle-sessions.md); [ADR-0005 — App-managed sessions run in a tmux server of the desktop app's own](../adr/0005-app-managed-sessions-in-the-apps-own-tmux-server.md); [ADR-0009 — The desktop app saves its workspace beside the plugin's state and restores each group's workers through the plugin's restore](../adr/0009-the-app-saves-its-workspace-and-restores-groups-through-the-plugin.md).
+
+## Problem Statement
+
+The app's dispatcher, worker and standalone sessions keep running while nobody uses them, also while the app is closed, and each holds a Claude Code process and its memory for as long as it runs.
+
+## Solution
+
+Once a session of the workspace has stayed idle for the time the owner sets, the keeper ends it and the sidebar shows it hibernated. Its conversation is kept: a dispatch brings a hibernated worker back, and the owner starts a hibernated dispatcher or standalone session from its detail.
+
+## User Stories
+
+### session-workspace-idle-stop::US-001 Hibernate idle sessions
+
+As the owner, I have the sessions I left idle ended on their own, so that they stop holding the Mac's resources and I can carry on with them later.
+
+- session-workspace-idle-stop::US-001/AC-01: A dispatcher, worker or standalone session of the workspace is due when Claude Code lists it as `idle` ([session-workspace](session-workspace.md), "Session state") and its idle time (session-workspace-idle-stop::REQ-001) is at least the hibernation timeout (session-workspace-idle-stop::US-003). A session that Claude Code lists as busy or waiting, or does not list, is not due. The sessions of the Terminal.app pool are never hibernated.
+- session-workspace-idle-stop::US-001/AC-02: A dispatcher is due only while, besides session-workspace-idle-stop::US-001/AC-01, no worker session of its pool runs in the app's tmux server.
+- session-workspace-idle-stop::US-001/AC-03: The keeper looks at the workspace's sessions every 60 seconds, whether the app is open or closed. At a look it hibernates each session that is due: it writes the session's hibernation mark, then ends the session's Claude Code process and its tmux session. A session that Claude Code no longer lists as `idle` when the keeper is about to end it is not ended, and its mark is removed.
+- session-workspace-idle-stop::US-001/AC-04: Hibernating a worker keeps its slot in the roster with its task name, and keeps its dispatch and its task's status as they were ([task-board::REQ-002/AC-02](task-board.md)). Hibernating any session keeps its conversation.
+- session-workspace-idle-stop::US-001/AC-05: A session stays hibernated while it does not run, also across a restart of the app or of the host. Once a session runs in the app's tmux server under its session name and folder, it is no longer hibernated.
+- session-workspace-idle-stop::US-001/AC-06: A session without a conversation, whose transcript does not exist, is hibernated as any other; bringing it back (session-workspace-idle-stop::US-004, session-workspace-idle-stop::US-005) starts it under its name with a new conversation.
+
+### session-workspace-idle-stop::US-002 See which sessions are hibernated
+
+As the owner, I tell a hibernated session from one that ended otherwise.
+
+- session-workspace-idle-stop::US-002/AC-01: A hibernated session is offline ([session-workspace::US-003/AC-08](session-workspace.md)) and is shown as an offline session is ([session-workspace::US-002/AC-02](session-workspace.md)), except that its label is 已休眠 in place of 已离线 and of the labels of [session-workspace::US-003/AC-07](session-workspace.md).
+- session-workspace-idle-stop::US-002/AC-02: A hibernated session's reason, shown in its offline detail ([session-workspace::US-002/AC-04](session-workspace.md)) in place of those of [session-workspace::US-003/AC-09](session-workspace.md), is 空闲超过 <N> 小时，已自动休眠，对话已保留。 for a dispatcher or standalone session and 空闲超过 <N> 小时，已自动休眠。主会话给它派活时会自动接回。 for a worker, <N> being the hibernation timeout in hours under which the keeper hibernated it.
+
+### session-workspace-idle-stop::US-003 Set the hibernation timeout
+
+As the owner, I choose how long a session may stay idle before it is hibernated, or that none is.
+
+- session-workspace-idle-stop::US-003/AC-01: The settings card ([worker-settings::US-004](worker-settings.md)) has, after the group of the worker settings, a group headed 会话休眠 with a drop-down list 空闲多久后休眠 of 1 小时, 2 小时, 4 小时, 8 小时 and 不自动停止, and below it the help 主会话、worker 和普通会话空闲超过这个时长后自动停止，对话保留，需要时再启动；主会话要等它的 worker 都停了才停。修改立即对正在运行的会话生效。 It shows the value of the hibernation settings file, as read when the card opens, or 1 小时 without the file.
+- session-workspace-idle-stop::US-003/AC-02: The hibernation timeout is the value of the hibernation settings file at the keeper's look, so that a change applies at the next look to running sessions too. Without the file, or while the file cannot be used (session-workspace-idle-stop::US-003/AC-03), it is 1 hour. With 不自动停止 no session is due.
+- session-workspace-idle-stop::US-003/AC-03: A hibernation settings file that cannot be read, is not JSON, not a JSON object, has a `version` other than 1, or a `hibernateAfterHours` other than those of "Hibernation settings file" makes the group say 休眠设置文件 ~/.claude-session-pool/session-settings.json 无法使用：<reason>。会话按 1 小时休眠，直到在这里保存。保存时原文件会改名留在原处。 and show 1 小时. <reason> is the first of these that applies: 无法读取（<text>）, <text> being the error's own text; 不是有效的 JSON; 不是 JSON 对象; version 不是 1; hibernateAfterHours 缺失或不是允许的取值. A save renames the file to `session-settings.json.unreadable-<time>` beside it, `<time>` as for the workspace file ([session-workspace](session-workspace.md), "The workspace file").
+
+### session-workspace-idle-stop::US-004 Bring a hibernated worker back with its next task
+
+As a dispatcher session the app started, I dispatch a task to a hibernated worker as to a running one, so that I need not wake it first.
+
+- session-workspace-idle-stop::US-004/AC-01: `task_dispatch` for a hibernated slot whose task and slot meet [task-board::US-002/AC-01](task-board.md) first brings the slot back as `restore` brings back a slot ([claude-session-pool::US-008/AC-01](claude-session-pool.md), [claude-session-pool::US-008/AC-02](claude-session-pool.md)), waiting until its session is idle, and then dispatches the task.
+- session-workspace-idle-stop::US-004/AC-02: When the slot cannot be brought back, for a reason of [claude-session-pool::US-008/AC-04](claude-session-pool.md) or because its session is not idle within the time `restore` allows, `task_dispatch` refuses, changes nothing on the board, and states the reason. A dispatch that [task-board::US-002/AC-02](task-board.md) refuses starts nothing.
+- session-workspace-idle-stop::US-004/AC-03: The server's instructions to a dispatcher session the app started tell it to `restore` a hibernated worker before it sends that worker any message other than a dispatch's text.
+
+### session-workspace-idle-stop::US-005 Start a hibernated dispatcher or standalone session
+
+As the owner, I start a hibernated dispatcher or standalone session when I want to use it, without starting its workers.
+
+- session-workspace-idle-stop::US-005/AC-01: The offline detail of a hibernated dispatcher or standalone session has, below its reason, a button 启动. Choosing it is a restore that covers only that session ([session-workspace::US-003/AC-11](session-workspace.md)): it resumes the session's conversation as [session-workspace::US-003/AC-03](session-workspace.md) resumes an ended dispatcher's, brings back no worker, and shows its progress and its result as a restore does ([session-workspace::US-003/AC-07](session-workspace.md), [session-workspace::US-003/AC-09](session-workspace.md)), the button reading what the offline view's restore button reads while the restore waits or runs.
+- session-workspace-idle-stop::US-005/AC-02: Selecting a hibernated session starts nothing. A hibernated worker's detail has no button.
+
+## Functional Requirements
+
+### session-workspace-idle-stop::REQ-001 Idle time
+
+- session-workspace-idle-stop::REQ-001/AC-01: A session's idle time runs from the later of the time of the last prompt or response in its conversation's transcript ("Prompts and responses") and the last keystroke the owner sent it through a client of the app's tmux server. Without a transcript, the creation of its tmux session takes the place of the first.
+- session-workspace-idle-stop::REQ-001/AC-02: A keystroke counts for the session that the client showed at the look at which the keeper first finds it.
+
+### session-workspace-idle-stop::REQ-002 Restores leave hibernated sessions alone
+
+- session-workspace-idle-stop::REQ-002/AC-01: A hibernated session is none that a restore would bring back for [session-workspace::US-003/AC-10](session-workspace.md), and a project's or pool's restore does not set out to bring it back ([session-workspace::US-003/AC-11](session-workspace.md)), except under session-workspace-idle-stop::REQ-002/AC-02.
+- session-workspace-idle-stop::REQ-002/AC-02: A project's or pool's restore that sets out to bring back an offline worker that is not hibernated, under a hibernated dispatcher, brings that dispatcher back first; the pool's other hibernated workers stay hibernated.
+- session-workspace-idle-stop::REQ-002/AC-03: The pool's `restore` without `names` does not act on a hibernated slot, and its result names such slots as hibernated; with `names` it acts on a hibernated slot as on any other `gone` slot.
+
+### session-workspace-idle-stop::REQ-003 The dispatcher session is not told of hibernation
+
+- session-workspace-idle-stop::REQ-003/AC-01: A hibernated slot is not due for a report under [claude-session-pool-monitor::US-001/AC-02](claude-session-pool-monitor.md) or [claude-session-pool-monitor::US-001/AC-03](claude-session-pool-monitor.md).
+- session-workspace-idle-stop::REQ-003/AC-02: `status` states for a hibernated slot, besides [claude-session-pool::US-005/AC-04](claude-session-pool.md), that it is hibernated and the time of its hibernation.
+
+### session-workspace-idle-stop::REQ-004 One keeper
+
+- session-workspace-idle-stop::REQ-004/AC-01: The app's tmux server runs at most one keeper. When the app starts, and whenever its window refreshes the sidebar, it starts a keeper if none runs, and replaces one that another version of the app started.
+- session-workspace-idle-stop::REQ-004/AC-02: The sidebar does not list the keeper, and nothing in the window shows it.
+
+## Failure modes and boundaries
+
+| Situation | Governing condition |
+|---|---|
+| A session's state changes from `idle` between the look that finds it due and the end of the session | session-workspace-idle-stop::US-001/AC-03 |
+| The owner types into a session in the moment between the keeper's last check and the end of the session | The input not yet submitted is lost; the conversation is kept (session-workspace-idle-stop::US-001/AC-04) |
+| The keeper cannot write a session's hibernation mark | The session is not ended at that look |
+| A hibernation mark cannot be read or is not in its form | The session it would name is not hibernated: it is listed as an offline session that ended otherwise |
+| The hibernation settings file cannot be used | session-workspace-idle-stop::US-003/AC-03 |
+| A session auto-compacts while idle | It is busy while it compacts (session-workspace-idle-stop::US-001/AC-01), and the compaction is no prompt or response (session-workspace-idle-stop::REQ-001/AC-01) |
+| No keeper runs: after a host restart before the app is opened, or after the keeper ended | No session is hibernated until the app starts one (session-workspace-idle-stop::REQ-004/AC-01) |
+| A worker under a hibernated dispatcher ended otherwise, and the owner restores its project or pool | session-workspace-idle-stop::REQ-002/AC-02 |
+| A dispatch is given for a hibernated slot whose dispatcher's pool cannot bring it back | session-workspace-idle-stop::US-004/AC-02 |
+| A session is started under the name and folder of a hibernated one | session-workspace-idle-stop::US-001/AC-05 |
+
+## Implementation Decisions
+
+- **Hibernation settings file.** `~/.claude-session-pool/session-settings.json`, a JSON object:
+
+  | Field | Type | Meaning |
+  |---|---|---|
+  | `version` | number | `1`. |
+  | `hibernateAfterHours` | `1`, `2`, `4`, `8` or `null` | The hibernation timeout in hours; `null` is 不自动停止. |
+
+  Other fields are ignored. A file of another `version` cannot be used (session-workspace-idle-stop::US-003/AC-03).
+- **Hibernation mark.** `~/.claude-session-pool/hibernated/<key>.json`, `<key>` formed from the session's folder and session name as a dispatcher's roster key is ([session-workspace](session-workspace.md), "A dispatcher's roster"), the folder being a worker's dispatcher's folder:
+
+  | Field | Type | Meaning |
+  |---|---|---|
+  | `version` | number | `1`. |
+  | `name` | text | The session name ([session-workspace::REQ-002/AC-03](session-workspace.md)). |
+  | `folder` | text | The folder, its symbolic links resolved. |
+  | `hibernatedAt` | text | The moment of hibernation, ISO 8601 in UTC. |
+  | `afterHours` | number | The hibernation timeout in force then. |
+
+  A mark whose `name` or `folder` differs from what its key names is one that is not in its form. The keeper removes a mark when it finds the session running; the app before it starts the session, and the plugin's server before it brings the slot back, remove it too.
+- **Prompts and responses.** The records of a conversation's transcript ([claude-session-pool](claude-session-pool.md), "Facts about Claude Code and Terminal the behaviour rests on", item "Transcript") whose `type` is `user` or `assistant` and that do not have `isCompactSummary` true; the time is the record's `timestamp`. Claude Code writes, at a compaction, a record of `type` `system` and `subtype` `compact_boundary`, records of `type` `attachment`, and a `user` record with `isCompactSummary` true (observed in local transcripts, Claude Code 2.1.327, not documented).
+- **Keystrokes.** The time of a client's last keystroke is tmux's `client_activity` of that client, and the session it shows its `client_session`.
+- **The keeper.** A Node process running the keeper of the plugin the app ships, in a tmux session of the app's server that has the tmux user option `@sw-keeper` holding the app's version and none of the options by which the sidebar lists a session.
+
+## Out of Scope
+
+- A button that starts a hibernated worker by itself: a worker comes back with a dispatch (session-workspace-idle-stop::US-004) or with a `restore` of its dispatcher session that names it (session-workspace-idle-stop::REQ-002/AC-03).
+- Hibernating a session that waits for the owner: what it waits for would be lost, and a restore does not replay it ([session-workspace::US-003/AC-06](session-workspace.md)).
