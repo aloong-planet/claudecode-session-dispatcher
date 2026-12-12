@@ -7,7 +7,8 @@ export type NameState = "named" | "unnamed" | "unknown";
 
 /**
  * Reads session transcripts: `<root>/<project>/<sessionId>.jsonl`, one JSON object per line. Claude Code does not
- * document this file as a stable interface, so every failure to find or read it is reported as "not found".
+ * document this file as a stable interface, so every reader but `lastExchangeAt` reports a failure to find or read it
+ * as "not found"; `lastExchangeAt` throws when the keeper must not judge the session.
  */
 export class FileTranscripts implements Transcripts {
   private readonly root: string;
@@ -114,8 +115,9 @@ export class FileTranscripts implements Transcripts {
   }
 
   /**
-   * The path of the transcript of `sessionId`; undefined when no project directory holds it. Throws when it is in none
-   * of the directories that could be searched and some directory could not be: whether it is there is then unknown.
+   * The path of the transcript of `sessionId`; undefined when no project directory holds it. Throws when the root cannot
+   * be listed, or when it is in none of the directories that could be searched and some directory could not be: whether
+   * it is there is then unknown.
    */
   private find(sessionId: string): string | undefined {
     if (!/^[A-Za-z0-9-]+$/.test(sessionId)) return undefined;

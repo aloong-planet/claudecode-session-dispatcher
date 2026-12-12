@@ -59,7 +59,7 @@ As the owner, I start a hibernated dispatcher or standalone session when I want 
 
 - session-workspace-idle-stop::REQ-001/AC-01: A session's idle time runs from the latest of the creation of its tmux session, the time of the last prompt or response in its conversation's transcript ("Prompts and responses"), and the last keystroke the owner sent it through a client of the app's tmux server.
 - session-workspace-idle-stop::REQ-001/AC-02: A keystroke counts for the session that the client showed at the look at which the keeper first finds it.
-- session-workspace-idle-stop::REQ-001/AC-03: When a session's transcript cannot be read for any reason other than that it does not exist, the transcript file's modification time takes the place of the time of the last prompt or response in session-workspace-idle-stop::REQ-001/AC-01. When the modification time cannot be read either, the session is not judged at that look.
+- session-workspace-idle-stop::REQ-001/AC-03: When looking for, opening or reading a session's transcript fails for any reason other than that it does not exist, the transcript file's modification time takes the place of the time of the last prompt or response in session-workspace-idle-stop::REQ-001/AC-01. When no file was found, or its modification time cannot be read either, the session is not judged at that look. Looking for it fails when the transcript is in none of the project folders that can be searched and a folder that holds transcripts, or the directory that holds those folders, cannot be searched.
 
 ### session-workspace-idle-stop::REQ-002 Restores leave hibernated sessions alone
 
