@@ -824,8 +824,10 @@ describe("the pool monitor of a dispatcher session the app started", () => {
     const dispatch = await pool.mod.startsCall("mcp__plugin_cc-session-pool_pool__task_dispatch", undefined, { task: 1, slot: "wa" });
     removeHibernationMark(pool.stateDirectory, pool.real, "atlas.d1.wa");
     await pool.looks(2);
-    pool.mod.listing.text = JSON.stringify([pool.entry(601, "atlas.d1.wa", W1, "idle")]);
+    pool.mod.listing.text = JSON.stringify([pool.entry(601, "atlas.d1.wa", W1, "busy")]);
     await dispatch.returns();
+    // claude-session-pool-monitor::REQ-004/AC-03: its entry is written anew once the dispatch has returned.
+    expect(pool.lookRecord()).toMatchObject({ slots: [{ name: "wa", sessionId: W1, state: "busy", seenAt: new Date(pool.mod.time.now).toISOString() }] });
     await pool.looks(2);
 
     expect(pool.mod.prompts.filter((prompt) => prompt.includes("- wa: "))).toEqual([]);

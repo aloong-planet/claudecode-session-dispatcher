@@ -230,7 +230,7 @@ export class Pool {
       try {
         return `${broughtBack}\n${await this.dispatchNow(args)}`;
       } catch (error) {
-        // The board changed while the worker was brought back: what the bring-back did still stands.
+        // The worker is back whatever stopped the dispatch, so the refusal says so.
         throw new Refusal(`${broughtBack}\n${messageOf(error)}`);
       }
     });
