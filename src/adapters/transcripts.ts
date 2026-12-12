@@ -1,4 +1,4 @@
-import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { TranscriptMark, Transcripts } from "../ports.ts";
 
@@ -113,12 +113,24 @@ export class FileTranscripts implements Transcripts {
     }
   }
 
+  /**
+   * The path of the transcript of `sessionId`; undefined when no project directory holds it. Throws when it is in none
+   * of the directories that could be searched and some directory could not be: whether it is there is then unknown.
+   */
   private find(sessionId: string): string | undefined {
     if (!/^[A-Za-z0-9-]+$/.test(sessionId)) return undefined;
+    let unsearched: NodeJS.ErrnoException | undefined;
     for (const entry of readdirSync(this.root, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
       const path = join(this.root, entry.name, `${sessionId}.jsonl`);
-      if (entry.isDirectory() && existsSync(path)) return path;
+      try {
+        statSync(path);
+        return path;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") unsearched ??= error as NodeJS.ErrnoException;
+      }
     }
+    if (unsearched !== undefined) throw unsearched;
     return undefined;
   }
 }

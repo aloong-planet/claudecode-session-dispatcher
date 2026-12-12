@@ -662,6 +662,28 @@ describe("transcripts", () => {
     }
   });
 
+  it.skipIf(process.getuid?.() === 0)("throws when the project directory holding a transcript cannot be searched", () => {
+    const { path, transcripts } = transcript();
+    chmodSync(dirname(path), 0o600);
+    try {
+      expect(() => transcripts.lastExchangeAt(sessionId)).toThrow(/EACCES/);
+    } finally {
+      chmodSync(dirname(path), 0o755);
+    }
+  });
+
+  it.skipIf(process.getuid?.() === 0)("finds a transcript beside a project directory that cannot be searched", () => {
+    const { path, transcripts } = transcript();
+    appendFileSync(path, jsonl([prompt, response]));
+    const other = join(dirname(dirname(path)), "-Users-someone-other");
+    chmodSync(other, 0o600);
+    try {
+      expect(transcripts.lastExchangeAt(sessionId)).toBe(Date.parse("2026-12-13T09:00:07.250Z"));
+    } finally {
+      chmodSync(other, 0o755);
+    }
+  });
+
   it("cannot tell whether a session was given a name when its transcript is not found", () => {
     const { transcripts } = transcript();
 
