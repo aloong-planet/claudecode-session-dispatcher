@@ -11,9 +11,8 @@
  * Not covered here: the keeper's process (`src/keeper-command.ts`), which runs the looks every 60 seconds against the
  * real programs; it was run by hand against a scratch tmux server (see the delivery note of ticket 01). Nor the moment
  * between the keeper's last check and the end of a session, in which input the owner types is lost: the spec accepts it.
- * Nor two `task_dispatch` calls for one hibernated slot at once: the board's transaction checks the dispatch again after
- * the bring-back, and the second bring-back is refused as a second `restore` of one name is; driving the race needs two
- * calls interleaved at a chosen moment, which the fake does not offer.
+ * Two `task_dispatch` calls for one hibernated slot are interleaved only at the moment the worker's window is opened, which
+ * the fake's Terminal offers; the moments before it, while the session listing and the board are read, are not driven.
  */
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -29,20 +28,15 @@ import {
   writeHibernationMark,
   writeHibernationSettings,
 } from "../src/hibernation.ts";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { floorOfText } from "../plugin/hooks/compaction-limit.ts";
 import { FileTranscripts } from "../src/adapters/transcripts.ts";
 import { Keeper, type TmuxClientRow, type TmuxSessionRow } from "../src/keeper.ts";
 import { LookRecordStore } from "../src/look-records.ts";
-import { createServer } from "../src/mcp.ts";
 import { Pool } from "../src/pool.ts";
 import type { SessionEntry } from "../src/ports.ts";
 import { RosterStore } from "../src/roster.ts";
-import { SelfCompaction } from "../src/self-compaction.ts";
-import { taskReporter } from "../src/task-reporter.ts";
 import { WakeState } from "../src/wake.ts";
 import { dispatcher } from "./support/dispatcher-mod.ts";
+import { connect } from "./support/mcp-client.ts";
 import { FakeMac } from "./support/fake-mac.ts";
 import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
 
@@ -662,6 +656,48 @@ describe("a dispatch to a hibernated worker", () => {
     expect(group.launched()).toHaveLength(started);
   });
 
+  // session-workspace-idle-stop::US-004/AC-01, AC-02; the task-board failure row "Two writers change the board at the same moment".
+  it("refuses a second dispatch to the slot while the first brings the worker back, starting nothing for it", async () => {
+    const group = await hibernatedGroup([{ name: "w1", worked: true, hibernated: true }]);
+    group.pool.board.create({ title: "Ship more" });
+    let second: Promise<{ ok: boolean; text: string }> | undefined;
+    const open = group.mac.terminal.open.bind(group.mac.terminal);
+    group.mac.terminal.open = (launch) => {
+      // The first dispatch has removed the mark and is starting the worker.
+      second ??= group.pool.dispatch({ task: 2, slot: "w1" });
+      return open(launch);
+    };
+
+    const first = await group.pool.dispatch({ task: 1, slot: "w1" });
+
+    expect(await second).toEqual({
+      ok: false,
+      text: 'Another call is bringing back the hibernated slot "w1", so task #2 was not dispatched and nothing was changed on the board.',
+    });
+    expect(first.ok).toBe(true);
+    expect(group.launched()).toHaveLength(1);
+    expect(group.pool.board.list()).toBe("#1 Ship it\n  status: dispatched\n  slot: w1\n\n#2 Ship more\n  status: ready");
+    // Once the first has returned, a dispatch to the slot is the board's to judge again.
+    expect(await group.pool.dispatch({ task: 2, slot: "w1" })).toEqual({ ok: false, text: "Slot w1 already holds task #1. Nothing was changed." });
+  });
+
+  // The task-board failure row "Two writers change the board at the same moment".
+  it("says that the worker was brought back when the board, changed meanwhile, refuses the dispatch", async () => {
+    const group = await hibernatedGroup([{ name: "w1", worked: true, hibernated: true }]);
+    const open = group.mac.terminal.open.bind(group.mac.terminal);
+    group.mac.terminal.open = (launch) => {
+      // Another writer of the board dispatches the task while the worker is being started.
+      group.pool.board.dispatch(1, "w1");
+      return open(launch);
+    };
+
+    const outcome = await group.pool.dispatch({ task: 1, slot: "w1" });
+
+    expect(outcome.ok).toBe(false);
+    expect(outcome.text).toMatch(new RegExp(`^The slot "w1" was hibernated and was brought back\\. Session ${group.ids.w1} is idle in a new window[^\\n]*\\n.+ Nothing was changed\\.$`));
+    expect(group.launched()).toHaveLength(1);
+  });
+
   // session-workspace-idle-stop::US-004/AC-02: a dispatch the board refuses starts nothing.
   it("starts nothing, and keeps the mark, when the board refuses the dispatch", async () => {
     const group = await hibernatedGroup([{ name: "w1", worked: true }]);
@@ -745,24 +781,9 @@ describe("restore of a pool with a hibernated slot", () => {
 
 // session-workspace-idle-stop::US-004/AC-03
 describe("the server's instructions", () => {
-  async function instructionsOf(app: string | undefined): Promise<string> {
-    const home = temporaryDirectory();
-    const mac = new FakeMac();
-    fakes.push(mac);
-    const wake = new WakeState(join(home, "state"));
-    const adapters = { sessions: mac.lister, terminal: mac.terminal, processes: mac.processes, transcripts: new FileTranscripts(home), clock: mac.clock };
-    const pool = new Pool({ directory: home, dispatcherPid: 4242, rosterRoot: home, wake, ...adapters, app: app === undefined ? undefined : { sessionName: app, workerArguments: () => [] } });
-    const selfCompaction = new SelfCompaction({ sessionPid: 4242, wake, floor: floorOfText(undefined), ...adapters });
-    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-    await createServer({ selfCompaction, pool, report: taskReporter(home, mac.lister, 4242) }).connect(serverSide);
-    const client = new Client({ name: "test", version: "0" });
-    await client.connect(clientSide);
-    return client.getInstructions() ?? "";
-  }
-
   it("tell a dispatcher session the app started to restore a hibernated worker before sending it any message but a dispatch's text", async () => {
-    const app = await instructionsOf("atlas.d1");
-    const terminal = await instructionsOf(undefined);
+    const app = (await connect({ dispatcher: true, app: "atlas.d1" })).instructions;
+    const terminal = (await connect({ dispatcher: true })).instructions;
 
     expect(app).toContain("task_dispatch to a hibernated worker brings it back before it dispatches. Before you send a hibernated worker any other message than a dispatch's text, bring it back with restore naming its slot.");
     expect(terminal).not.toMatch(/hibernat/);
@@ -790,6 +811,24 @@ describe("the pool monitor of a dispatcher session the app started", () => {
 
     expect(pool.mod.prompts.filter((prompt) => prompt.includes(GONE))).toHaveLength(reported ? 1 : 0);
     expect(pool.mod.prompts.filter((prompt) => prompt.includes("- wa: "))).toHaveLength(reported ? 1 : 0);
+  });
+
+  it("does not report a worker that a dispatch brings back before any look found it hibernated", async () => {
+    const pool = await dispatcher(["wa"], { app: "atlas.d1" });
+    await (await pool.worker(W1)).loads();
+    pool.mod.listing.text = JSON.stringify([pool.entry(501, "atlas.d1.wa", W1, "idle")]);
+    await pool.looks();
+    // Between two looks the keeper marks and ends the worker, and a dispatch starts bringing it back.
+    pool.mod.listing.text = "[]";
+    writeHibernationMark(pool.stateDirectory, { name: "atlas.d1.wa", folder: pool.real, hibernatedAt: HIBERNATED_AT, afterHours: 1 });
+    const dispatch = await pool.mod.startsCall("mcp__plugin_cc-session-pool_pool__task_dispatch", undefined, { task: 1, slot: "wa" });
+    removeHibernationMark(pool.stateDirectory, pool.real, "atlas.d1.wa");
+    await pool.looks(2);
+    pool.mod.listing.text = JSON.stringify([pool.entry(601, "atlas.d1.wa", W1, "idle")]);
+    await dispatch.returns();
+    await pool.looks(2);
+
+    expect(pool.mod.prompts.filter((prompt) => prompt.includes("- wa: "))).toEqual([]);
   });
 
   // claude-session-pool-monitor::US-001/AC-03

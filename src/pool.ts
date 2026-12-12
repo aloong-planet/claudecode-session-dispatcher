@@ -124,6 +124,8 @@ export class Pool {
   private readonly workerSettings: string;
   private readonly host: { window: string; tab: string };
   private readonly opening = new Set<string>();
+  /** The hibernated slots that a dispatch is bringing back at this moment. */
+  private readonly bringingBack = new Set<string>();
   private queue: Promise<unknown> = Promise.resolve();
 
   constructor(deps: PoolDeps) {
@@ -224,8 +226,13 @@ export class Pool {
   dispatch(args: { task: number; slot: string }): Promise<Outcome> {
     return attempt(async () => {
       const broughtBack = await this.bringBackToDispatch(args.task, args.slot);
-      const dispatched = await this.dispatchNow(args);
-      return broughtBack === undefined ? dispatched : `${broughtBack}\n${dispatched}`;
+      if (broughtBack === undefined) return this.dispatchNow(args);
+      try {
+        return `${broughtBack}\n${await this.dispatchNow(args)}`;
+      } catch (error) {
+        // The board changed while the worker was brought back: what the bring-back did still stands.
+        throw new Refusal(`${broughtBack}\n${messageOf(error)}`);
+      }
     });
   }
 
@@ -254,17 +261,26 @@ export class Pool {
    */
   private async bringBackToDispatch(task: number, slot: string): Promise<string | undefined> {
     checkSlotName(slot);
+    // The mark is removed as the worker is started, so a second dispatch meanwhile would find none and dispatch at once.
+    if (this.bringingBack.has(slot)) {
+      throw new Refusal(`Another call is bringing back the hibernated slot "${slot}", so task #${task} was not dispatched and nothing was changed on the board.`);
+    }
     const mark = this.hibernation(slot);
     if (mark === undefined || !this.roster.read().some(({ name }) => name === slot)) return undefined;
-    // A slot that runs under its name is not hibernated (session-workspace-idle-stop::US-001/AC-05).
-    if ((await this.resolve(slot)).state !== "gone") return undefined;
-    this.board.checkDispatch(task, slot);
+    this.bringingBack.add(slot);
     try {
-      return await this.bringBack(slot);
-    } catch (error) {
-      throw new Refusal(
-        `The slot "${slot}" is hibernated and could not be brought back, so task #${task} was not dispatched and nothing was changed on the board: ${messageOf(error)}`,
-      );
+      // A slot that runs under its name is not hibernated (session-workspace-idle-stop::US-001/AC-05).
+      if ((await this.resolve(slot)).state !== "gone") return undefined;
+      this.board.checkDispatch(task, slot);
+      try {
+        return await this.bringBack(slot);
+      } catch (error) {
+        throw new Refusal(
+          `The slot "${slot}" is hibernated and could not be brought back, so task #${task} was not dispatched and nothing was changed on the board: ${messageOf(error)}`,
+        );
+      }
+    } finally {
+      this.bringingBack.delete(slot);
     }
   }
 

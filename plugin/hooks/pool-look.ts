@@ -97,20 +97,27 @@ async function poolDirectoryOf($: PoolEngine): Promise<string | undefined> {
 
 const POOL_TOOL = "mcp__plugin_cc-session-pool_pool__";
 /** The pool tools whose return has the mod write the entries of the slots they name anew (claude-session-pool-monitor::REQ-004/AC-03). */
-const POOL_TOOLS: readonly string[] = ["clear", "open", "recycle", "restore"].map((tool) => `${POOL_TOOL}${tool}`);
+const POOL_TOOLS: readonly string[] = ["clear", "open", "recycle", "restore", "task_dispatch"].map((tool) => `${POOL_TOOL}${tool}`);
 /** The pool tools that act on the slots they name, which looks leave out of the reports while the call runs (claude-session-pool-monitor, "A pool tool"). */
-const ACTING_TOOLS: readonly string[] = ["init", "open", "recycle", "close", "clear", "compact", "restore"].map((tool) => `${POOL_TOOL}${tool}`);
+const ACTING_TOOLS: readonly string[] = ["init", "open", "recycle", "close", "clear", "compact", "restore", "task_dispatch"].map((tool) => `${POOL_TOOL}${tool}`);
+
+/** A pool tool's call: its name, and the arguments that name slots, as fields beside it. */
+type PoolCall = { tool: string; name?: unknown; names?: unknown; slot?: unknown };
+
+/** The one slot a call names: under `slot` for `task_dispatch`, which brings back a hibernated slot, under `name` for the others. */
+const namedSlot = (call: PoolCall): unknown => (call.tool === `${POOL_TOOL}task_dispatch` ? call.slot : call.name);
 
 /**
  * The slots that the call `call` acts on while it runs (claude-session-pool-monitor, "A pool tool of the dispatcher session
- * is acting on the slot"): those it names, under `names` for `init` and `restore`, under `name` for the others. A `restore`
- * without names names none.
+ * is acting on the slot"): those it names, under `names` for `init` and `restore`, under `slot` for `task_dispatch`, under
+ * `name` for the others. A `restore` without names names none.
  */
-export function slotsActedOn(call: { tool: string; name?: unknown; names?: unknown }): readonly string[] {
+export function slotsActedOn(call: PoolCall): readonly string[] {
   if (!ACTING_TOOLS.includes(call.tool)) return [];
   if (call.tool === `${POOL_TOOL}init` || call.tool === `${POOL_TOOL}restore`)
     return Array.isArray(call.names) ? call.names.filter((name): name is string => typeof name === "string") : [];
-  return typeof call.name === "string" ? [call.name] : [];
+  const slot = namedSlot(call);
+  return typeof slot === "string" ? [slot] : [];
 }
 
 /**
@@ -118,13 +125,14 @@ export function slotsActedOn(call: { tool: string; name?: unknown; names?: unkno
  * of the slots it names, every one for a `restore` without names, or none (undefined). The call's arguments are fields
  * beside `tool`, as measured on Claude Code 2.1.327.
  */
-export function entriesWrittenAfter(call: { tool: string; name?: unknown; names?: unknown }): readonly string[] | "every slot" | undefined {
+export function entriesWrittenAfter(call: PoolCall): readonly string[] | "every slot" | undefined {
   if (!POOL_TOOLS.includes(call.tool)) return undefined;
   if (call.tool === `${POOL_TOOL}restore`) {
     if (call.names === undefined) return "every slot";
     return Array.isArray(call.names) ? call.names.filter((name): name is string => typeof name === "string") : undefined;
   }
-  return typeof call.name === "string" ? [call.name] : undefined;
+  const slot = namedSlot(call);
+  return typeof slot === "string" ? [slot] : undefined;
 }
 
 const STATE_DIRECTORY = ".claude-session-pool";
