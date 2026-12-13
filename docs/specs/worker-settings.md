@@ -8,7 +8,7 @@ The owner needs to set defaults for new workers without specifying the same laun
 
 ## Solution
 
-The workspace settings card lets the owner choose the default model, effort and permission mode for new worker sessions. Its interface follows [session-workspace::REQ-004](session-workspace.md).
+The workspace settings card lets the owner choose the default model, effort and permission mode for new worker sessions, and the hibernation timeout of [session-workspace-idle-stop::US-003](session-workspace-idle-stop.md). Its interface follows [session-workspace::REQ-004](session-workspace.md).
 
 ## User Stories
 
