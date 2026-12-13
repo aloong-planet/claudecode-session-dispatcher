@@ -7,6 +7,8 @@ pub mod frontend_log;
 pub mod group;
 pub mod group_command;
 pub mod hibernation;
+pub mod hibernation_settings;
+pub mod keeper;
 pub mod known_projects;
 pub mod links;
 pub mod model_sources;
@@ -14,6 +16,8 @@ pub mod offline;
 pub mod plugin;
 pub mod project;
 pub mod restore;
+pub mod settings;
+pub mod settings_file;
 pub mod snapshot;
 pub mod status;
 pub mod task_board;
@@ -75,7 +79,8 @@ pub fn run() {
             app::open_link,
             app::restore,
             app::worker_settings,
-            app::save_worker_settings,
+            app::hibernation_settings,
+            app::save_settings,
             app::model_settings,
             app::gateway_models,
             app::log_frontend_error,

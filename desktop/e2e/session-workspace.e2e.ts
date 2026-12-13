@@ -33,11 +33,13 @@ import { groupKey, poolKey } from "../../plugin/hooks/pool-rule.ts";
 import { TmuxTerminal } from "../../src/adapters/tmux.ts";
 import { runWith } from "../../src/adapters/exec.ts";
 import { RosterStore } from "../../src/roster.ts";
-import { writeHibernationMark } from "../../src/hibernation.ts";
+import { hibernationSettingsPath, readHibernationSettings, writeHibernationMark } from "../../src/hibernation.ts";
 import { readWorkerSettings, workerSettingsPath } from "../../src/worker-settings.ts";
 import { testIdentifier } from "./support/build.ts";
-import { DESKTOP, OUTPUT } from "./support/paths.ts";
+import { APP_VERSION, DESKTOP, OUTPUT } from "./support/paths.ts";
 import { Run, type SessionScript } from "./support/run.ts";
+import { waitUntil } from "./support/wait.ts";
+import { ROW_LABELS, startDispatcher } from "./support/window.ts";
 
 const SESSIONS: Record<string, SessionScript> = {
   "atlas.dispatcher": { status: "idle", screen: "atlas.dispatcher is waiting for the next task" },
@@ -49,7 +51,6 @@ const SESSIONS: Record<string, SessionScript> = {
   "atlas.dispatcher-qa.worker-01": { status: "idle", screen: "worker-01 of dispatcher-qa finished the keyboard acceptance" },
 };
 
-const ROW_LABELS = "return [...document.querySelectorAll('button.swdesk-row')].map((row) => row.getAttribute('aria-label'))";
 const COUNTS = "return [...document.querySelectorAll('.swdesk-summary b')].map((count) => count.textContent)";
 const DETAIL =
   "return { kicker: document.querySelector('.swdesk-kicker')?.textContent ?? null, name: document.querySelector('.swdesk-head h2')?.textContent ?? null, terminal: document.querySelector('.xterm-rows')?.innerText ?? null }";
@@ -58,15 +59,6 @@ const SUMMARY = "return document.querySelector('.swdesk-summary')?.textContent ?
 const EMPTY_SIDEBAR = "return document.querySelector('.swdesk-emptysidebar')?.textContent ?? null";
 const TOOL_ROWS = "return [...document.querySelectorAll('.swdesk-tool')].map((row) => row.textContent)";
 const KNOWN_ROWS = "return [...document.querySelectorAll('[role=option]')].map((row) => row.textContent)";
-
-/** Starts a dispatcher through the app's own command, as its creation card does. */
-async function startDispatcher(run: Run, folder: string, name: string): Promise<void> {
-  await run.driver.execute(
-    "return window.__TAURI_INTERNALS__.invoke('start_dispatcher', { path: arguments[0], name: arguments[1], cols: 100, rows: 30 })",
-    folder,
-    name,
-  );
-}
 
 /** The id of the tmux session of the dispatcher `<project>.<dispatcher>` that the app started. */
 function dispatcherSession(run: Run, name: string): string {
@@ -917,16 +909,6 @@ describe("the session workspace when the owner closes the app and opens it again
   });
 });
 
-/** Whether `holds` came to hold within 10 s. */
-async function waitUntil(holds: () => boolean): Promise<boolean> {
-  const deadline = Date.now() + 10_000;
-  while (!holds()) {
-    if (Date.now() > deadline) return false;
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  return true;
-}
-
 /** Writes a transcript of conversation `sessionId` of the session named `name` started in `folder`, as Claude Code 2.1.327
  * writes one, in the folder under `~/.claude/projects/` in which it keeps the transcripts of sessions started there. */
 function writeTranscript(run: Run, folder: string, sessionId: string, name: string, prompt: string): void {
@@ -1083,9 +1065,9 @@ describe("the session workspace after a host restart", () => {
     await run.driver.waitFor<number>("return window.innerWidth", (inner) => inner === 720);
     await run.driver.screenshot(join(OUTPUT, "us-003-restart-720.png"));
     await run.driver.resize(1200, 780);
-    // Nothing was started: no session, and no tmux server.
+    // Nothing was started but the keeper (session-workspace-idle-stop::REQ-004/AC-01).
     expect(run.sessionsStarted()).toEqual(startedBefore);
-    expect(() => run.tmuxCommand("list-sessions")).toThrow(/no server running|error connecting/);
+    expect(run.keeperOptions()).toEqual([APP_VERSION]);
   });
 
   it("restores a pool, its dispatcher before its workers, while a standalone session's restore waits, then that session, resuming their own conversations and sending them nothing, and labels those left offline", async () => {
@@ -1243,7 +1225,8 @@ describe("the session workspace's hibernated sessions", () => {
     await run.driver.click(`button.swdesk-row[aria-label="${expected[0]}"]`);
     await run.driver.screenshot(join(OUTPUT, "hibernation-dispatcher.png"));
     expect(run.sessionsStarted()).toEqual(startedBefore);
-    expect(() => run.tmuxCommand("list-sessions")).toThrow(/no server running|error connecting/);
+    // Nothing runs on the server but the keeper, and its first look removed no mark.
+    expect(run.keeperOptions()).toEqual([APP_VERSION]);
     expect(marked()).toEqual(["atlas.dispatcher", "atlas.dispatcher.worker-01", "atlas.notes"]);
   });
 
@@ -1566,8 +1549,10 @@ describe("the session workspace when Claude Code's sessions cannot be listed", (
       command,
     );
     expect(outcome).toEqual({ refused: "无法列出 Claude Code 的会话：agents: no session list in this scenario" });
-    // The private server was never started: its socket does not exist.
-    expect(() => run.tmuxCommand("list-sessions")).toThrow(/error connecting to .*\(No such file or directory\)/);
+    // No session was started; the window's refresh starts the keeper, whose session alone the private server may run
+    // (session-workspace-idle-stop::REQ-004/AC-01).
+    expect(await waitUntil(() => run.keeperOptions().length > 0)).toBe(true);
+    expect(run.keeperOptions()).toEqual([APP_VERSION]);
   });
 });
 
@@ -1647,7 +1632,7 @@ const SETTINGS_BUTTON = '.swdesk-rail button[aria-label="设置"]';
 const SEARCH = 'input[placeholder="搜索项目名或路径…"]';
 const CREATE = 'section[aria-label="新建会话池"]';
 const START = `${CREATE} .swdesk-actions button:last-child`;
-const SETTINGS = 'section[aria-label="工作者设置"]';
+const SETTINGS = 'section[aria-label="设置"]';
 const TERMINAL_TEXT = "return document.querySelector('.xterm-rows')?.innerText ?? ''";
 
 async function fillDraft(run: Run, empty = false): Promise<string> {
@@ -1879,8 +1864,8 @@ describe("the session workspace on a Mac without Claude Code", () => {
   });
 });
 
-// worker-settings::US-004: the worker settings card writes the file the plugin's server reads when it opens a worker
-// session; tests/claude-session-pool.test.ts shows the server starting a worker with what the file holds. No worker is
+// worker-settings::US-004: the settings card writes the file the plugin's server reads when it opens a worker
+// session, and with it the hibernation settings file the keeper reads (session-workspace-idle-stop::US-003); tests/claude-session-pool.test.ts shows the server starting a worker with what the file holds. No worker is
 // opened here, as a run never starts real Claude Code. The model gateway is a server of the case's own on 127.0.0.1,
 // named by the `env` of the run's `~/.claude/settings.json`, which lists models as Magpie does (worker-settings::US-004/AC-10).
 describe("the session workspace's worker settings", () => {
@@ -1936,7 +1921,7 @@ describe("the session workspace's worker settings", () => {
     await run.driver.click("[data-e2e-target]");
   }
 
-  it("names a worker settings file the server refuses, and saves the owner's values in its place for the server", async () => {
+  it("names the settings files the plugin refuses, and saves the owner's values in their place for the plugin", async () => {
     await run.driver.resize(1200, 780);
     const claudeDir = join(run.home, ".claude");
     mkdirSync(claudeDir, { recursive: true });
@@ -1950,6 +1935,8 @@ describe("the session workspace's worker settings", () => {
     const state = join(run.home, ".claude-session-pool");
     const refused = JSON.stringify({ version: 1, model: "opus", effort: "huge", permissionMode: "auto" });
     writeFileSync(workerSettingsPath(state), refused);
+    const refusedHours = JSON.stringify({ version: 2, hibernateAfterHours: 4 });
+    writeFileSync(hibernationSettingsPath(state), refusedHours);
 
     await run.driver.click('.swdesk-rail button[aria-label="设置"]');
 
@@ -1960,6 +1947,20 @@ describe("the session workspace's worker settings", () => {
     expect(alert).toBe(
       "工作者设置文件 ~/.claude-session-pool/worker-settings.json 无法使用：effort 的值 huge 不是允许的取值。主会话新开 worker 会被拒绝，直到在这里保存。保存时原文件会改名留在原处。",
     );
+    expect(await run.driver.execute<string | null>("return document.querySelector('[role=log][aria-label=\"休眠设置文件无法使用\"]')?.textContent ?? null")).toBe(
+      "休眠设置文件 ~/.claude-session-pool/session-settings.json 无法使用：version 不是 1。会话按 1 小时休眠，直到在这里保存。保存时原文件会改名留在原处。",
+    );
+    // The card's two groups under its title, the hibernation timeout shown as 1 小时 (session-workspace-idle-stop::US-003/AC-03).
+    expect(await run.driver.execute<string[]>("return [...document.querySelectorAll('section[aria-label=\"设置\"] h2, section[aria-label=\"设置\"] h3')].map((heading) => heading.textContent)")).toEqual([
+      "设置",
+      "新 worker 的默认值",
+      "会话休眠",
+    ]);
+    expect(
+      await run.driver.execute<string | null>(
+        "return [...document.querySelectorAll('[role=combobox]')].find((box) => document.getElementById(box.getAttribute('aria-labelledby'))?.textContent === '空闲多久后休眠')?.textContent ?? null",
+      ),
+    ).toBe("1 小时");
     await run.driver.screenshot(join(OUTPUT, "us-004-worker-settings-unusable.png"));
 
     // The gateway's models are added to the model drop-down, under a group for each route.
@@ -1974,12 +1975,23 @@ describe("the session workspace's worker settings", () => {
     await clickText("radio", "最高");
     await clickDropDown("权限模式");
     await clickText("option", "免确认编辑");
+    await clickDropDown("空闲多久后休眠");
+    expect(await run.driver.waitFor<string[]>("return [...document.querySelectorAll('[role=option]')].map((option) => option.textContent)", (shown) => shown.length === 5)).toEqual([
+      "1 小时",
+      "2 小时",
+      "4 小时",
+      "8 小时",
+      "不自动停止",
+    ]);
+    await run.driver.screenshot(join(OUTPUT, "us-003-hibernation-timeouts.png"));
+    await clickText("option", "4 小时");
+    await run.driver.screenshot(join(OUTPUT, "us-004-settings-before-save.png"));
     await clickText("button", "保存");
 
     // A save that succeeds leaves the card for the creation card of the empty workspace.
     expect(
       await run.driver.waitFor<boolean>(
-        "return document.querySelector('section[aria-label=\"工作者设置\"]') === null && document.querySelector('[aria-label=\"新建会话池\"]') !== null",
+        "return document.querySelector('section[aria-label=\"设置\"]') === null && document.querySelector('[aria-label=\"新建会话池\"]') !== null",
         (left) => left,
       ),
     ).toBe(true);
@@ -1991,6 +2003,12 @@ describe("the session workspace's worker settings", () => {
     // The plugin's server reads the file back, so it allows a model of a gateway's form.
     expect(readWorkerSettings(workerSettingsPath(state))).toEqual({ model: "auto/claude-sonnet-5-5", effort: "max", permissionMode: "acceptEdits" });
     expect(asked).toEqual(["GET /v1/models?limit=1000 Bearer e2e-token"]);
+    // The keeper reads the hibernation settings file back, and the unusable one is beside it.
+    expect(readHibernationSettings(hibernationSettingsPath(state))).toEqual({ hours: 4 });
+    const hourFiles = readdirSync(state).filter((name) => name.startsWith("session-settings.json")).sort();
+    expect(hourFiles).toHaveLength(2);
+    expect(hourFiles[1]).toMatch(/^session-settings\.json\.unreadable-\d{8}T\d{6}Z$/);
+    expect(readFileSync(join(state, hourFiles[1]!), "utf8")).toBe(refusedHours);
     await run.driver.screenshot(join(OUTPUT, "us-004-worker-settings-saved.png"));
   });
 
@@ -2013,7 +2031,7 @@ describe("the session workspace's worker settings", () => {
       await expect.poll(() => readdirSync(run.home).includes("login-runs")).toBe(true);
       const requestsBefore = asked.length;
       await run.driver.click(settings);
-      const cardReady = "return !!document.querySelector('section[aria-label=工作者设置] [role=combobox]')";
+      const cardReady = "return !!document.querySelector('section[aria-label=设置] [role=combobox]')";
       expect(await run.driver.waitFor(cardReady, Boolean, 2000)).toBe(true);
       await clickDropDown("模型");
       const options = 'return [...document.querySelectorAll("[role=option]")].map(row => row.textContent)';
@@ -2065,7 +2083,7 @@ describe("the session workspace's worker settings", () => {
       await clickText("option", "Haikuroute/h");
       writeFileSync(workerFile, JSON.stringify({ version: 1, model: "external", effort: "max", permissionMode: "auto" }));
       await clickText("button", "保存");
-      expect(await run.driver.waitFor("return !document.querySelector('section[aria-label=工作者设置]')", Boolean)).toBe(true);
+      expect(await run.driver.waitFor("return !document.querySelector('section[aria-label=设置]')", Boolean)).toBe(true);
       expect(readWorkerSettings(workerFile)).toEqual({ model: "route/h", effort: "low", permissionMode: "plan" });
     } finally {
       writeFileSync(release, "ready");
@@ -2112,7 +2130,7 @@ describe("a part of the window that fails", () => {
     "return [...document.querySelectorAll('.swdesk-fault')].map((box) => ({ where: box.closest('nav.swdesk-rail') ? 'rail' : box.closest('nav.swdesk-nav') ? 'sidebar' : box.closest('main') ? 'main' : 'elsewhere', title: box.querySelector('strong')?.textContent ?? null, line: box.querySelector('code')?.textContent ?? null, select: box.querySelector('code') && getComputedStyle(box.querySelector('code')).webkitUserSelect, buttons: [...box.querySelectorAll('button')].map((button) => button.textContent) }))";
   /** What each part shows besides failure boxes. */
   const DRAWN =
-    "return { rail: document.querySelectorAll('nav.swdesk-rail button.swdesk-railbtn').length, rows: document.querySelectorAll('nav.swdesk-nav button.swdesk-row').length, session: document.querySelector('main .swdesk-head h2')?.textContent ?? null, card: !!document.querySelector('main section[aria-label=\"新建会话池\"]:not([hidden] *)'), board: !!document.querySelector('main [class^=\"swboard\"]'), settings: document.querySelector('main section[aria-label=\"工作者设置\"] .swdesk-cardtitle')?.textContent ?? null, selected: document.querySelector('button.swdesk-row[aria-pressed=\"true\"]')?.getAttribute('aria-label') ?? null }";
+    "return { rail: document.querySelectorAll('nav.swdesk-rail button.swdesk-railbtn').length, rows: document.querySelectorAll('nav.swdesk-nav button.swdesk-row').length, session: document.querySelector('main .swdesk-head h2')?.textContent ?? null, card: !!document.querySelector('main section[aria-label=\"新建会话池\"]:not([hidden] *)'), board: !!document.querySelector('main [class^=\"swboard\"]'), settings: document.querySelector('main section[aria-label=\"设置\"] .swdesk-cardtitle')?.textContent ?? null, selected: document.querySelector('button.swdesk-row[aria-pressed=\"true\"]')?.getAttribute('aria-label') ?? null }";
   type Box = { where: string; title: string | null; line: string | null; select: string | null; buttons: string[] };
   type Drawn = { rail: number; rows: number; session: string | null; card: boolean; board: boolean; settings: string | null; selected: string | null };
   const SETTINGS_BUTTON = 'nav[aria-label="主导航"] button[aria-label="设置"]';
@@ -2155,7 +2173,7 @@ describe("a part of the window that fails", () => {
     session: { where: "main", isDrawn: (shown: Drawn) => shown.session === "dispatcher" },
     "creation card": { where: "main", isDrawn: (shown: Drawn) => shown.card },
     "task board": { where: "main", isDrawn: (shown: Drawn) => shown.board },
-    settings: { where: "main", isDrawn: (shown: Drawn) => shown.settings === "工作者设置" },
+    settings: { where: "main", isDrawn: (shown: Drawn) => shown.settings === "设置" },
   } as const;
   type PartName = keyof typeof parts;
 
@@ -2236,7 +2254,7 @@ describe("a part of the window that fails", () => {
       expect((await drawn((shown) => shown.session !== null)).session).toBe("worker-01");
     } else if (part !== "rail") {
       await run.driver.click(SETTINGS_BUTTON);
-      expect((await drawn(parts.settings.isDrawn)).settings).toBe("工作者设置");
+      expect((await drawn(parts.settings.isDrawn)).settings).toBe("设置");
     }
 
     // Back at the part, still made to throw: its box again. 重试 while it still throws shows the box with the new error;
@@ -2284,7 +2302,7 @@ describe("a part of the window that fails", () => {
 
     expect((await run.driver.execute<Drawn>(DRAWN)).rail).toBe(4);
     await run.driver.click(SETTINGS_BUTTON);
-    expect((await drawn(parts.settings.isDrawn)).settings).toBe("工作者设置");
+    expect((await drawn(parts.settings.isDrawn)).settings).toBe("设置");
     expect(await run.driver.execute<Box[]>(BOXES)).toMatchObject([{ where: "sidebar" }]);
 
     await toggle("stopThrowing()");
@@ -2303,7 +2321,7 @@ describe("a part of the window that fails", () => {
     await entryFor("sidebar", box.line!);
     expect(await run.driver.execute<Drawn>(DRAWN)).toMatchObject({ rail: 4, session: "dispatcher" });
     await run.driver.click(SETTINGS_BUTTON);
-    expect((await drawn(parts.settings.isDrawn)).settings).toBe("工作者设置");
+    expect((await drawn(parts.settings.isDrawn)).settings).toBe("设置");
 
     await toggle("stopThrowing()");
     await run.driver.click(".swdesk-fault button");
@@ -2360,7 +2378,7 @@ describe("a part of the window that fails", () => {
     await boxes(0);
     await toggle("stopThrowing()");
     await run.driver.click(SETTINGS_BUTTON);
-    expect((await drawn(parts.settings.isDrawn)).settings).toBe("工作者设置");
+    expect((await drawn(parts.settings.isDrawn)).settings).toBe("设置");
     expect(await run.driver.execute<Box[]>(BOXES)).toEqual([]);
 
     await show("creation card");

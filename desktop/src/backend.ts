@@ -173,6 +173,29 @@ export type SettingsFile =
  * What the card takes from Claude Code's model settings (worker-settings::US-004/AC-09), as `model_settings` reads it:
  * a setting of another form is absent.
  */
+/** A hibernation timeout in hours; null is 不自动停止 (docs/specs/session-workspace-idle-stop.md, "Hibernation settings file"). */
+export type HibernationHours = 1 | 2 | 4 | 8 | null;
+
+/** Why the keeper cannot use the hibernation settings file: the first that applies (session-workspace-idle-stop::US-003/AC-03). */
+export type HibernationProblem =
+  | { kind: "unreadable"; text: string }
+  | { kind: "notJson" }
+  | { kind: "notObject" }
+  | { kind: "version" }
+  | { kind: "hours" };
+
+/** What the hibernation settings file holds, as `hibernation_settings` reads it. */
+export type HibernationFile =
+  | { state: "missing" }
+  | { state: "usable"; hours: HibernationHours }
+  | { state: "unusable"; problem: HibernationProblem };
+
+/** Why a save of the settings card failed, with the error's own text (worker-settings::US-004/AC-08). */
+export type SaveFailure =
+  | { kind: "worker"; text: string }
+  | { kind: "hibernation"; text: string }
+  | { kind: "hibernationAfterWorker"; text: string };
+
 export type ModelSettings = {
   /** The model each family's `ANTHROPIC_DEFAULT_<FAMILY>_MODEL` names. */
   families: { fable?: string; opus?: string; sonnet?: string; haiku?: string };
@@ -293,13 +316,16 @@ export function workerSettings(): Promise<SettingsFile> {
   return invoke<SettingsFile>("worker_settings");
 }
 
+export function hibernationSettings(): Promise<HibernationFile> {
+  return invoke<HibernationFile>("hibernation_settings");
+}
+
 /**
- * Writes `values` to the worker settings file; resolves to the name an unusable file was renamed to, or null. Rejects
- * with the error's own text.
+ * Writes `values` to the worker settings file and `hours` to the hibernation settings file, both at once. Rejects with
+ * the `SaveFailure`.
  */
-export async function saveWorkerSettings(values: WorkerSettings): Promise<string | null> {
-  const saved = await invoke<{ renamedTo: string | null }>("save_worker_settings", { values });
-  return saved.renamedTo;
+export async function saveSettings(values: WorkerSettings, hours: HibernationHours): Promise<void> {
+  await invoke("save_settings", { values, hours });
 }
 
 /** An error of the window's code, as the front-end error log takes it (session-workspace-part-failures::REQ-005/AC-04). */

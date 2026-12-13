@@ -10,7 +10,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::workspace_file::utc_stamp;
+use crate::settings_file::{Staged, stage};
 
 const NAME: &str = "worker-settings.json";
 const VERSION: u32 = 1;
@@ -108,11 +108,14 @@ impl WorkerSettingsFile {
     /// claude-session-pool::CON-003 does not allow are refused, and nothing is written. A save that fails errs with the
     /// error's own text and leaves the file, an unusable one included, with its name and content.
     pub fn save(&self, values: &WorkerSettings, now: SystemTime) -> Result<Option<String>, String> {
+        self.stage(values)?.commit(self.unusable(), now)
+    }
+
+    /// Writes `values` beside the file, to be put in its place with `Staged::commit`; refuses values
+    /// claude-session-pool::CON-003 does not allow, writing nothing.
+    pub fn stage(&self, values: &WorkerSettings) -> Result<Staged, String> {
         if let Some((key, value)) = not_allowed(values) {
             return Err(format!("{key} 的值 {value} 不是允许的取值"));
-        }
-        if let Some(folder) = self.path.parent() {
-            std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
         }
         let form = Form {
             version: VERSION,
@@ -121,51 +124,12 @@ impl WorkerSettingsFile {
             permission_mode: &values.permission_mode,
         };
         let text = serde_json::to_string_pretty(&form).map_err(|error| error.to_string())? + "\n";
-        // Written beside it first: a folder that cannot be written fails here, before the file is touched.
-        let partial = self
-            .path
-            .with_file_name(format!("{NAME}.{}.partial", std::process::id()));
-        if let Err(error) = std::fs::write(&partial, text) {
-            let _ = std::fs::remove_file(&partial);
-            return Err(error.to_string());
-        }
-        // An unusable file gets its new name beside the old one while the old still holds the path: the server reads
-        // a path with no file as the defaults of claude-session-pool::REQ-009/AC-01, which would start a worker the
-        // owner's file refuses. A folder cannot be given a second name, so it is renamed, and for a moment no file
-        // is there. A file already holding the new name fails the save; it is not written over.
-        let aside = match self.read() {
-            Read::Unusable { .. } => {
-                let name = format!("{NAME}.unreadable-{}", utc_stamp(now));
-                let to = self.path.with_file_name(&name);
-                let linked =
-                    !std::fs::symlink_metadata(&self.path).is_ok_and(|found| found.is_dir());
-                let named = if linked {
-                    std::fs::hard_link(&self.path, &to)
-                } else {
-                    std::fs::rename(&self.path, &to)
-                };
-                if let Err(error) = named {
-                    let _ = std::fs::remove_file(&partial);
-                    return Err(error.to_string());
-                }
-                Some((name, linked))
-            }
-            Read::Missing | Read::Usable { .. } => None,
-        };
-        if let Err(error) = std::fs::rename(&partial, &self.path) {
-            let _ = std::fs::remove_file(&partial);
-            match &aside {
-                Some((name, true)) => {
-                    let _ = std::fs::remove_file(self.path.with_file_name(name));
-                }
-                Some((name, false)) => {
-                    let _ = std::fs::rename(self.path.with_file_name(name), &self.path);
-                }
-                None => {}
-            }
-            return Err(error.to_string());
-        }
-        Ok(aside.map(|(name, _)| name))
+        stage(&self.path, &text)
+    }
+
+    /// Whether the server refuses the file now, so that a save renames it aside.
+    pub fn unusable(&self) -> bool {
+        matches!(self.read(), Read::Unusable { .. })
     }
 }
 

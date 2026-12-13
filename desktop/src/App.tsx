@@ -22,18 +22,22 @@ import {
   onRestoreProgress,
   resolveFolder,
   restore,
-  saveWorkerSettings,
+  hibernationSettings,
+  saveSettings,
   startDispatcher,
   startStandalone,
   workerSettings,
   workspaceSnapshot,
   type GatewayFailure,
   type GatewayModel,
+  type HibernationFile,
+  type HibernationHours,
   type ModelSettings,
   type KnownProject,
   type Project,
   type RestoreLeft,
   type RestoreScope,
+  type SaveFailure,
   type Session,
   type SettingsFile,
   type Snapshot,
@@ -83,8 +87,11 @@ import { TerminalView } from "./TerminalView.tsx";
 import {
   defaultWorkerSettings,
   efforts,
+  hibernationChoices,
+  hibernationUnusableText,
   permissionModes,
   saveFailureText,
+  shownHours,
   unusableText,
   worthSaving,
 } from "./workerSettings.ts";
@@ -1542,11 +1549,12 @@ function isReturn(event: KeyboardEvent<HTMLInputElement>): boolean {
 }
 
 /**
- * The worker settings card (worker-settings::US-004): the default model, effort and permission mode for new
- * worker sessions, as the worker settings file holds them when the card opens. **Cancel**
- * leaves it, dropping the changes not saved, and a save that succeeds leaves it as **Cancel** does
- * (worker-settings::US-004/AC-06). The model is chosen from the model choices (worker-settings::US-004/AC-09); the
- * gateway's models are requested each time the card opens, and added when they arrive (worker-settings::US-004/AC-10).
+ * The settings card (worker-settings::US-004): the default model, effort and permission mode for new worker sessions,
+ * and the hibernation timeout (session-workspace-idle-stop::US-003), as their files hold them when the card opens.
+ * **Cancel** leaves it, dropping the changes not saved, and a save, which writes both files at once, leaves it as
+ * **Cancel** does when it succeeds (worker-settings::US-004/AC-06). The model is chosen from the model choices
+ * (worker-settings::US-004/AC-09); the gateway's models are requested each time the card opens, and added when they
+ * arrive (worker-settings::US-004/AC-10).
  */
 function SettingsCard({ onLeave }: { onLeave: () => void }) {
   // What the file holds, as read when the card opened; undefined until it is read.
@@ -1555,14 +1563,20 @@ function SettingsCard({ onLeave }: { onLeave: () => void }) {
   const [modelSource, setModelSource] = useState<ModelSettings>();
   const [gateway, setGateway] = useState<GatewayModel[]>([]);
   const [gatewayState, setGatewayState] = useState<GatewayState>({ kind: "none" });
+  // What the hibernation settings file holds, as read when the card opened; undefined until it is read.
+  const [hibernationFile, setHibernationFile] = useState<HibernationFile>();
   // The values the card shows.
   const [values, setValues] = useState<WorkerSettings>(defaultWorkerSettings);
+  const [hours, setHours] = useState<HibernationHours>(1);
   const [failure, setFailure] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const modelField = useRef<HTMLDivElement>(null);
   const modelLabel = useId();
   const effortLabel = useId();
   const modeLabel = useId();
+  const workerGroup = useId();
+  const hibernationGroup = useId();
+  const hoursLabel = useId();
 
   useEffect(() => {
     let current = true;
@@ -1584,6 +1598,14 @@ function SettingsCard({ onLeave }: { onLeave: () => void }) {
         setValues(read.state === "usable" ? read.values : defaultWorkerSettings);
       },
       (error: unknown) => console.error("Reading the worker settings failed:", error),
+    );
+    hibernationSettings().then(
+      (read) => {
+        if (!current) return;
+        setHibernationFile(read);
+        setHours(shownHours(read));
+      },
+      (error: unknown) => console.error("Reading the hibernation settings failed:", error),
     );
     void modelSettings((source) => {
       if (!current || sourceReady) return;
@@ -1652,7 +1674,7 @@ function SettingsCard({ onLeave }: { onLeave: () => void }) {
     };
   }, []);
 
-  const loaded = file !== undefined && modelSource !== undefined;
+  const loaded = file !== undefined && hibernationFile !== undefined && modelSource !== undefined;
   useEffect(() => {
     if (loaded) modelField.current?.querySelector<HTMLElement>("[role=combobox]")?.focus();
   }, [loaded]);
@@ -1660,7 +1682,7 @@ function SettingsCard({ onLeave }: { onLeave: () => void }) {
   const initialModel = file?.state === "usable" ? file.values.model : defaultWorkerSettings.model;
   const { groups, gatewayOffered } = modelChoices(initialModel, modelSource ?? noModelSettings, gateway, values.model);
   const note = gatewayNote(gatewayState, gatewayOffered);
-  const canSave = loaded && !saving && worthSaving(file, values);
+  const canSave = loaded && !saving && worthSaving(file, values, hibernationFile, hours);
 
   // A change removes the message of a save that failed (worker-settings::US-004/AC-08).
   function change(next: Partial<WorkerSettings>) {
@@ -1668,13 +1690,18 @@ function SettingsCard({ onLeave }: { onLeave: () => void }) {
     setFailure(null);
   }
 
+  function changeHours(next: HibernationHours) {
+    setHours(next);
+    setFailure(null);
+  }
+
   async function save() {
     if (!canSave) return;
     setSaving(true);
     try {
-      await saveWorkerSettings(values);
+      await saveSettings(values, hours);
     } catch (error) {
-      setFailure(saveFailureText(String(error)));
+      setFailure(saveFailureText(asSaveFailure(error)));
       setSaving(false);
       return;
     }
@@ -1682,61 +1709,95 @@ function SettingsCard({ onLeave }: { onLeave: () => void }) {
   }
 
   return (
-    <section className="swdesk-create" aria-label="工作者设置">
+    <section className="swdesk-create" aria-label="设置">
       {loaded && (
         <Card className="swdesk-card">
-          <div>
-            <h2 className="swdesk-cardtitle">工作者设置</h2>
-            <p className="swdesk-cardhint">
-              这里设置的是新 worker 的默认值。App 里和终端窗口里的主会话都适用；已在运行的
-              worker 不受影响。
-            </p>
-            {file.state === "missing" && <p className="swdesk-help">还没有保存过设置，下面是默认值。</p>}
-          </div>
-          {file.state === "unusable" && (
-            <Alert aria-label="工作者设置文件无法使用" messages={[{ id: "unusable", text: unusableText(file.problem) }]} />
-          )}
-          <div className="swdesk-setting" ref={modelField}>
-            <span className="swdesk-label" id={modelLabel}>
-              模型
-            </span>
-            <Select
-              aria-labelledby={modelLabel}
-              groups={groups.map((group) => ({
-                heading: group.heading,
-                options: group.options.map((choice) => ({ value: choice.value, label: <ModelChoice choice={choice} /> })),
-              }))}
-              value={values.model}
-              onValueChange={(model) => change({ model })}
-            />
-            {note && <p className="swdesk-help">{note}</p>}
-          </div>
-          <div className="swdesk-setting">
-            <span className="swdesk-label" id={effortLabel}>
-              强度
-            </span>
-            <SegmentedControl
-              aria-labelledby={effortLabel}
-              options={efforts}
-              value={values.effort}
-              onValueChange={(effort) => change({ effort })}
-            />
-            <p className="swdesk-help">自动：不指定强度，worker 用你在 Claude Code 里设定的。</p>
-          </div>
-          <div className="swdesk-setting">
-            <span className="swdesk-label" id={modeLabel}>
-              权限模式
-            </span>
-            <Select
-              aria-labelledby={modeLabel}
-              options={permissionModes}
-              value={values.permissionMode}
-              onValueChange={(permissionMode) => change({ permissionMode })}
-            />
-            <p className="swdesk-help">
-              {permissionModes.find((mode) => mode.value === values.permissionMode)?.description}
-            </p>
-          </div>
+          <h2 className="swdesk-cardtitle">设置</h2>
+          <section className="swdesk-settingsgroup" aria-labelledby={workerGroup}>
+            <div>
+              <h3 className="swdesk-grouptitle" id={workerGroup}>
+                新 worker 的默认值
+              </h3>
+              <p className="swdesk-cardhint">
+                这里设置的是新 worker 的默认值。App 里和终端窗口里的主会话都适用；已在运行的
+                worker 不受影响。
+              </p>
+              {file.state === "missing" && <p className="swdesk-help">还没有保存过设置，下面是默认值。</p>}
+            </div>
+            {file.state === "unusable" && (
+              <Alert aria-label="工作者设置文件无法使用" messages={[{ id: "unusable", text: unusableText(file.problem) }]} />
+            )}
+            <div className="swdesk-setting" ref={modelField}>
+              <span className="swdesk-label" id={modelLabel}>
+                模型
+              </span>
+              <Select
+                aria-labelledby={modelLabel}
+                groups={groups.map((group) => ({
+                  heading: group.heading,
+                  options: group.options.map((choice) => ({ value: choice.value, label: <ModelChoice choice={choice} /> })),
+                }))}
+                value={values.model}
+                onValueChange={(model) => change({ model })}
+              />
+              {note && <p className="swdesk-help">{note}</p>}
+            </div>
+            <div className="swdesk-setting">
+              <span className="swdesk-label" id={effortLabel}>
+                强度
+              </span>
+              <SegmentedControl
+                aria-labelledby={effortLabel}
+                options={efforts}
+                value={values.effort}
+                onValueChange={(effort) => change({ effort })}
+              />
+              <p className="swdesk-help">自动：不指定强度，worker 用你在 Claude Code 里设定的。</p>
+            </div>
+            <div className="swdesk-setting">
+              <span className="swdesk-label" id={modeLabel}>
+                权限模式
+              </span>
+              <Select
+                aria-labelledby={modeLabel}
+                options={permissionModes}
+                value={values.permissionMode}
+                onValueChange={(permissionMode) => change({ permissionMode })}
+              />
+              <p className="swdesk-help">
+                {permissionModes.find((mode) => mode.value === values.permissionMode)?.description}
+              </p>
+            </div>
+          </section>
+          <section className="swdesk-settingsgroup" aria-labelledby={hibernationGroup}>
+            <h3 className="swdesk-grouptitle" id={hibernationGroup}>
+              会话休眠
+            </h3>
+            {hibernationFile.state === "unusable" && (
+              <Alert
+                aria-label="休眠设置文件无法使用"
+                messages={[{ id: "unusable", text: hibernationUnusableText(hibernationFile.problem) }]}
+              />
+            )}
+            <div className="swdesk-setting">
+              <span className="swdesk-label" id={hoursLabel}>
+                空闲多久后休眠
+              </span>
+              <Select
+                aria-labelledby={hoursLabel}
+                options={hibernationChoices}
+                value={hibernationChoices.find((choice) => choice.hours === hours)?.value ?? "1"}
+                onValueChange={(value) => {
+                  const chosen = hibernationChoices.find((choice) => choice.value === value);
+                  if (chosen) changeHours(chosen.hours);
+                }}
+              />
+              <p className="swdesk-help">
+                主会话、worker 和普通会话空闲超过这个时长后自动停止，对话保留，需要时再启动；主会话要等它的 worker
+                都停了才停。修改立即对正在运行的会话生效。
+              </p>
+            </div>
+          </section>
           {failure && <p className="swdesk-error">{failure}</p>}
           <div className="swdesk-actions">
             <Button onClick={onLeave}>取消</Button>
@@ -1755,6 +1816,12 @@ const GATEWAY_BUDGET_MS = 3000;
 
 /** The model settings before they are read, or when they cannot be: none, and no gateway. */
 const noModelSettings: ModelSettings = { families: {}, pickerRows: [], replaceBuiltInOptions: false, gateway: false };
+
+/** The failure the Rust side rejected a save with; any other rejection is a failure to write the worker settings file. */
+function asSaveFailure(rejection: unknown): SaveFailure {
+  if (typeof rejection === "object" && rejection !== null && "kind" in rejection) return rejection as SaveFailure;
+  return { kind: "worker", text: String(rejection) };
+}
 
 /** The failure the Rust side rejected with; any other rejection is a failure to reach the gateway. */
 function asGatewayFailure(rejection: unknown): GatewayFailure {

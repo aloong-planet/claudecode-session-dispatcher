@@ -14,12 +14,15 @@ use crate::dispatcher::{Kind, Workspace, started, worker_panes};
 use crate::frontend_log::{self, FrontendError, FrontendLog};
 use crate::group::group_key;
 use crate::group_command::{self, GroupCommand, Restoring};
+use crate::hibernation_settings::{self, HibernationSettingsFile};
+use crate::keeper::KeeperCommand;
 use crate::model_sources::{self, GatewayFailure, GatewayModel, ModelSettings};
 use crate::plugin::PluginCopy;
 use crate::project::Placement;
 use crate::restore::{
     Failure, OfflineDispatcher, Progress, RestoreResult, Scope, Steps, wait_until_ready,
 };
+use crate::settings::{SaveFailure, Saved};
 use crate::snapshot::{Group, Judged, SessionView, Sources, plan, session_views};
 use crate::status::Agents;
 use crate::terminal::Terminal;
@@ -46,6 +49,8 @@ struct Tools {
     pool_state: PathBuf,
     /// The plugin's command that judges a dispatcher's slots, present while Node is found.
     group_command: Option<GroupCommand>,
+    /// The keeper's command, present while Node is found.
+    keeper: Option<KeeperCommand>,
 }
 
 struct ToolCheck {
@@ -64,8 +69,13 @@ pub struct AppState {
     terminal: Mutex<Option<Terminal>>,
     /// `~/.claude-session-pool/workspace.json`.
     saved: Arc<WorkspaceFile>,
-    /// `~/.claude-session-pool/worker-settings.json`; held while it is saved, so that two saves do not cross.
+    /// `~/.claude-session-pool/worker-settings.json`; held while the settings card's files are saved, so that two saves
+    /// do not cross.
     worker_settings: Mutex<WorkerSettingsFile>,
+    /// `~/.claude-session-pool/session-settings.json`, saved together with the worker settings file.
+    hibernation_settings: HibernationSettingsFile,
+    /// Held while the app sees to its keeper, so that two refreshes do not both start one.
+    keeper: Mutex<()>,
     /// The plugin's latest judgement, with what it was made from.
     judged: Mutex<Option<(u64, Judged)>>,
     /// Held while a restore runs, so that two never run at the same time (session-workspace::US-003/AC-11).
@@ -86,6 +96,8 @@ impl AppState {
             worker_settings: Mutex::new(WorkerSettingsFile::new(
                 &home.join(".claude-session-pool"),
             )),
+            hibernation_settings: HibernationSettingsFile::new(&home.join(".claude-session-pool")),
+            keeper: Mutex::new(()),
             judged: Mutex::new(None),
             restoring: Mutex::new(()),
             restore_command: Restoring::default(),
@@ -185,6 +197,9 @@ fn find_tools(
     // (docs/specs/task-board.md, "Board messages").
     let board_socket = crate::board_socket::path(&std::env::temp_dir());
     // Node runs the sessions' plugin, and the plugin's command with which the app judges and restores their slots.
+    let keeper = node
+        .as_ref()
+        .map(|node| KeeperCommand::new(node.clone(), plugin_dir));
     let group_command = node.as_ref().map(|node| {
         GroupCommand::new(node.clone(), plugin_dir, path.as_os_str().to_os_string())
             .with_board_socket(board_socket.clone())
@@ -211,6 +226,7 @@ fn find_tools(
         transcripts: Transcripts::new(home.join(".claude").join("projects")),
         pool_state: home.join(".claude-session-pool"),
         group_command,
+        keeper,
     }));
     Ok(ToolCheck {
         tools,
@@ -265,11 +281,30 @@ pub struct Snapshot {
     projects: Vec<PathBuf>,
 }
 
+/// The workspace as the window shows it. The window refreshes it as it opens and from then on, and each time the app
+/// sees to its keeper first (session-workspace-idle-stop::REQ-004/AC-01).
 #[tauri::command(async)]
 pub fn workspace_snapshot(state: State<'_, AppState>) -> Result<Snapshot, String> {
     let tools = state.tools(|tools| Some(Arc::clone(tools)))?;
+    state.keep_one_keeper(&tools);
     let (sessions, projects) = listing(&state, &tools)?;
     Ok(Snapshot { sessions, projects })
+}
+
+impl AppState {
+    /// Has one keeper of this app's version run in the app's server while Node is found; a failure is logged, and the
+    /// next refresh tries again.
+    fn keep_one_keeper(&self, tools: &Tools) {
+        let Some(keeper) = &tools.keeper else {
+            return;
+        };
+        let Ok(_held) = self.keeper.lock() else {
+            return;
+        };
+        if let Err(error) = keeper.keep_one(&tools.tmux, crate::keeper::VERSION) {
+            eprintln!("The keeper could not be started: {error}");
+        }
+    }
 }
 
 /// The workspace's sessions, and the keys of its projects in the workspace file's order, once the running dispatchers
@@ -656,26 +691,39 @@ pub fn worker_settings(state: State<'_, AppState>) -> Result<Read, String> {
     Ok(file.read())
 }
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SavedSettings {
-    /// The name an unusable file was renamed to (worker-settings::US-004/AC-07).
-    renamed_to: Option<String>,
-}
-
-/// Saves the worker settings card's values (worker-settings::US-004/AC-06); errs with the error's own text
-/// (worker-settings::US-004/AC-08).
+/// What the hibernation settings file holds as the settings card opens (session-workspace-idle-stop::US-003/AC-01).
 #[tauri::command(async)]
-pub fn save_worker_settings(
+pub fn hibernation_settings(
     state: State<'_, AppState>,
-    values: WorkerSettings,
-) -> Result<SavedSettings, String> {
-    let file = state
+) -> Result<hibernation_settings::Read, String> {
+    let _held = state
         .worker_settings
         .lock()
         .map_err(|error| error.to_string())?;
-    file.save(&values, SystemTime::now())
-        .map(|renamed_to| SavedSettings { renamed_to })
+    Ok(state.hibernation_settings.read())
+}
+
+/// Saves the settings card's values, the worker settings and the hibernation timeout `hours` (none: 不自动停止), both
+/// at once (worker-settings::US-004/AC-06, AC-08).
+#[tauri::command(async)]
+pub fn save_settings(
+    state: State<'_, AppState>,
+    values: WorkerSettings,
+    hours: Option<u32>,
+) -> Result<Saved, SaveFailure> {
+    let worker = state
+        .worker_settings
+        .lock()
+        .map_err(|error| SaveFailure::Worker {
+            text: error.to_string(),
+        })?;
+    crate::settings::save(
+        &worker,
+        &state.hibernation_settings,
+        &values,
+        hours,
+        SystemTime::now(),
+    )
 }
 
 /// The owner's user-level Claude Code settings, `~/.claude/settings.json`, read afresh.

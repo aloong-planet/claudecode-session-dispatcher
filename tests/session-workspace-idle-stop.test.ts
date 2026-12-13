@@ -39,6 +39,7 @@ import { dispatcher } from "./support/dispatcher-mod.ts";
 import { modelTurn } from "./support/sessions.ts";
 import { connect } from "./support/mcp-client.ts";
 import markForms from "./fixtures/hibernation-marks.json" with { type: "json" };
+import settingsForms from "./fixtures/hibernation-settings.json" with { type: "json" };
 import { FakeMac } from "./support/fake-mac.ts";
 import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
 
@@ -67,21 +68,16 @@ describe("the hibernation settings file", () => {
     expect(readHibernationSettings(hibernationSettingsPath(temporaryDirectory()))).toEqual({ hours: 1 });
   });
 
-  // session-workspace-idle-stop::US-003/AC-03
-  it.each([
-    { what: "is not JSON", text: "{", reason: "not json" },
-    { what: "is a list", text: "[1]", reason: "not an object" },
-    { what: "is null", text: "null", reason: "not an object" },
-    { what: "has version 2", text: '{"version":2,"hibernateAfterHours":2}', reason: "version" },
-    { what: "has no version, nor a timeout", text: "{}", reason: "version" },
-    { what: "has no timeout", text: '{"version":1}', reason: "hours" },
-    { what: "has 3 hours", text: '{"version":1,"hibernateAfterHours":3}', reason: "hours" },
-    { what: "has the timeout as a text", text: '{"version":1,"hibernateAfterHours":"2"}', reason: "hours" },
-  ])("cannot be used, and gives 1 hour, when it $what", ({ text, reason }) => {
+  // session-workspace-idle-stop::US-003/AC-02, session-workspace-idle-stop::US-003/AC-03: the texts the app's reader is
+  // tested against in desktop/src-tauri/tests/settings.rs.
+  it.each(settingsForms.cases)("reads $what as the app reads it", ({ text, ...expected }) => {
     const path = hibernationSettingsPath(temporaryDirectory());
     writeFileSync(path, text);
 
-    expect(readHibernationSettings(path)).toEqual({ hours: 1, problem: { reason } });
+    const read = readHibernationSettings(path);
+
+    if ("problem" in expected) expect(read).toEqual({ hours: 1, problem: { reason: expected.problem } });
+    else expect(read).toEqual({ hours: expected.hours });
   });
 
   // session-workspace-idle-stop::US-003/AC-03
@@ -94,13 +90,6 @@ describe("the hibernation settings file", () => {
     expect(settings.hours).toBe(1);
     expect(settings.problem?.reason).toBe("unreadable");
     expect(settings.problem?.reason === "unreadable" && settings.problem.text).toContain("EISDIR");
-  });
-
-  it("keeps other fields out of what it reads", () => {
-    const path = hibernationSettingsPath(temporaryDirectory());
-    writeFileSync(path, '{"version":1,"hibernateAfterHours":4,"other":true}');
-
-    expect(readHibernationSettings(path)).toEqual({ hours: 4 });
   });
 });
 

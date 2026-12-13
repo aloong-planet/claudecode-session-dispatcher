@@ -142,6 +142,15 @@ impl Tmux {
         }
     }
 
+    /// Ends the session `id`; one already gone is not an error.
+    pub fn kill_session(&self, id: &str) -> Result<(), String> {
+        match self.run(["kill-session", "-t", id]) {
+            Ok(_) => Ok(()),
+            Err(error) if no_server(&error) || error.contains("can't find session") => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Shows `session` in the client attached on `client_tty`.
     pub fn switch_client(&self, client_tty: &Path, session: &str) -> Result<(), String> {
         self.run([

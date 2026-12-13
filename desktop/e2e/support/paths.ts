@@ -1,5 +1,6 @@
 // Where the end-to-end suite builds the test app and saves what a run shows.
 
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const desktop = join(import.meta.dirname, "..", "..");
@@ -11,3 +12,5 @@ export const TARGET = join(desktop, "src-tauri", "target", "e2e");
 export const APP = join(TARGET, "debug", "session-workspace");
 /** The screenshots, the app's log and each run's record of what it watched; emptied when a run of the suite starts. */
 export const OUTPUT = join(desktop, "e2e", "output");
+/** The app's version, which the keeper it starts holds in its tmux session's `@sw-keeper`. */
+export const APP_VERSION = /^version = "([^"]+)"/m.exec(readFileSync(join(desktop, "src-tauri", "Cargo.toml"), "utf8"))![1]!;
