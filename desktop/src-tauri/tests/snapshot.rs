@@ -18,6 +18,7 @@ use serde_json::json;
 use session_workspace::dispatcher::{Dispatcher, Kind, WorkerPane};
 use session_workspace::group::group_key;
 use session_workspace::group_command::SlotJudgement;
+use session_workspace::hibernation::mark_path;
 use session_workspace::offline::Reason;
 use session_workspace::restore::{GroupPlan, OfflineDispatcher, OfflineWorker, Scope};
 use session_workspace::snapshot::{Group, Judged, SessionView, Sources, plan, session_views};
@@ -27,6 +28,8 @@ use session_workspace::workspace_file::{Saved, SavedDispatcher, SavedProject};
 
 /// The conversation of `$1`, the one with a transcript.
 const PROMPTED: &str = "5848f792-6091-4f71-b52f-898b2cf6064e";
+/// A conversation without a transcript.
+const NO_TRANSCRIPT: &str = "7b0f2c1e-0000-4000-8000-00000000000f";
 
 /// Shaped like the output of `claude agents --json`.
 const AGENTS: &str = r#"[
@@ -163,11 +166,11 @@ fn each_dispatcher_has_its_listed_state_and_its_latest_prompt_or_folder_as_title
         serde_json::to_value(views).unwrap(),
         json!([
             {"id": "$1", "kind": "dispatcher", "dispatcherId": null, "project": "atlas", "projectKey": "/work/atlas",
-             "name": "dispatcher", "folder": "/work/atlas", "created": 1796263449, "state": "busy", "title": "启动 2 个 worker", "offline": null},
+             "name": "dispatcher", "folder": "/work/atlas", "created": 1796263449, "state": "busy", "title": "启动 2 个 worker", "offline": null, "hibernated": null},
             {"id": "$2", "kind": "dispatcher", "dispatcherId": null, "project": "atlas", "projectKey": "/work/atlas",
-             "name": "dispatcher-qa", "folder": "/wt/atlas/search-fix", "created": 1796263449, "state": "idle", "title": "search-fix", "offline": null},
+             "name": "dispatcher-qa", "folder": "/wt/atlas/search-fix", "created": 1796263449, "state": "idle", "title": "search-fix", "offline": null, "hibernated": null},
             {"id": "$3", "kind": "dispatcher", "dispatcherId": null, "project": "notes", "projectKey": "/work/notes",
-             "name": "dispatcher", "folder": "/work/notes", "created": 1796263449, "state": null, "title": "notes", "offline": null},
+             "name": "dispatcher", "folder": "/work/notes", "created": 1796263449, "state": null, "title": "notes", "offline": null, "hibernated": null},
         ])
     );
 }
@@ -772,6 +775,7 @@ fn planned_parts() -> Planned {
                 folder: folder.into(),
                 conversation: conversation.map(str::to_string),
                 reason,
+                hibernated: false,
             }
         };
     let worker = |id: &str, slot: &str| OfflineWorker {
@@ -963,5 +967,286 @@ fn the_key_of_a_dispatcher_roster_is_the_one_the_plugin_computes() {
     assert_eq!(
         group_key(Path::new("/pools/fixture/project"), "atlas.dispatcher-qa"),
         "c2af200679e99ac0"
+    );
+}
+
+/// Writes the hibernation mark of the session named `session_name` in `folder`, as the keeper writes it.
+fn write_mark(state: &Path, folder: &Path, session_name: &str, after_hours: u32) {
+    let path = mark_path(state, folder, session_name);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(
+        path,
+        json!({"version": 1, "name": session_name, "folder": folder, "hibernatedAt": "2026-12-13T11:00:00.000Z", "afterHours": after_hours})
+            .to_string(),
+    )
+    .unwrap();
+}
+
+/// A workspace of the project atlas with hibernated sessions beside others: the offline dispatcher lead, hibernated
+/// without a conversation, with its hibernated worker w1 and w3 and its worker w2 that ended otherwise; the offline
+/// dispatcher rest, hibernated, whose only worker is hibernated; the offline dispatcher solo, whose mark is not in its
+/// form; the running dispatcher qa, whose mark the keeper has not removed yet; the hibernated standalone session notes,
+/// which has a conversation; and the standalone session scratch, which ended otherwise.
+fn hibernated_workspace() -> (tempfile::TempDir, tempfile::TempDir, Vec<SessionView>) {
+    let state = tempfile::tempdir().unwrap();
+    let atlas = Path::new("/work/atlas");
+    let (root, transcripts) = transcripts_with(
+        PROMPTED,
+        &[
+            r#"{"type":"user","message":{"role":"user","content":"记要点"},"timestamp":"2026-12-13T09:00:00.000Z","sessionId":"5848f792-6091-4f71-b52f-898b2cf6064e"}"#,
+            r#"{"type":"last-prompt","lastPrompt":"记要点","leafUuid":"u1","sessionId":"5848f792-6091-4f71-b52f-898b2cf6064e"}"#,
+        ],
+    );
+    let held = |name: &str, session_id: Option<&str>| SavedDispatcher {
+        project: atlas.into(),
+        name: name.into(),
+        folder: atlas.into(),
+        session_id: session_id.map(str::to_string),
+    };
+    let saved = Saved {
+        projects: vec![SavedProject {
+            name: "atlas".into(),
+            key: atlas.into(),
+        }],
+        dispatchers: vec![
+            held("lead", None),
+            held("rest", Some(PROMPTED)),
+            held("solo", Some(PROMPTED)),
+            held("qa", None),
+            held("taken", Some(PROMPTED)),
+            held("gone", Some(NO_TRANSCRIPT)),
+        ],
+        sessions: vec![
+            held("notes", Some(PROMPTED)),
+            held("scratch", Some(PROMPTED)),
+        ],
+    };
+    write_roster(
+        state.path(),
+        atlas,
+        "atlas.lead",
+        json!([{"name": "w1", "origin": "opened"}, {"name": "w2", "origin": "opened"}, {"name": "w3", "origin": "opened"}]),
+    );
+    write_roster(
+        state.path(),
+        atlas,
+        "atlas.rest",
+        json!([{"name": "w1", "origin": "opened"}]),
+    );
+    write_roster(
+        state.path(),
+        atlas,
+        "atlas.taken",
+        json!([{"name": "w1", "origin": "opened"}]),
+    );
+    write_roster(
+        state.path(),
+        atlas,
+        "atlas.gone",
+        json!([{"name": "w1", "origin": "opened"}]),
+    );
+    write_mark(state.path(), atlas, "atlas.lead", 2);
+    // gone's conversation has no transcript: it is started with a new one, so its ordinary worker is brought back.
+    write_mark(state.path(), atlas, "atlas.gone", 4);
+    // A live session answers to taken's name, so it cannot be started, and its ordinary worker waits for it.
+    write_mark(state.path(), atlas, "atlas.taken", 2);
+    write_mark(state.path(), atlas, "atlas.lead.w1", 2);
+    write_mark(state.path(), atlas, "atlas.lead.w3", 4);
+    write_mark(state.path(), atlas, "atlas.rest", 1);
+    write_mark(state.path(), atlas, "atlas.rest.w1", 1);
+    write_mark(state.path(), atlas, "atlas.qa", 1);
+    write_mark(state.path(), atlas, "atlas.notes", 8);
+    // solo's mark names another session.
+    let solo = mark_path(state.path(), atlas, "atlas.solo");
+    fs::write(
+        &solo,
+        json!({"version": 1, "name": "atlas.other", "folder": atlas, "hibernatedAt": "2026-12-13T11:00:00.000Z", "afterHours": 1}).to_string(),
+    )
+    .unwrap();
+    let mut qa = dispatcher("$1", "atlas", "qa", "/work/atlas", 37993);
+    qa.project_key = atlas.into();
+    let restore = |session_name: &str, name: &str| {
+        judged(session_name, name, "restore", Some(PROMPTED), Some(true))
+    };
+    let views = views_of(
+        vec![qa],
+        &saved,
+        (
+            &[],
+            &Agents::parse(r#"[{"pid":61000,"cwd":"/elsewhere","kind":"interactive","sessionId":"7b0f2c1e-0000-4000-8000-000000000000","name":"atlas.taken","status":"idle"}]"#).unwrap(),
+            &transcripts,
+            state.path(),
+        ),
+        |_| {
+            Judged::from([
+                (
+                    (atlas.to_path_buf(), "atlas.lead".to_string()),
+                    vec![
+                        restore("atlas.lead", "w1"),
+                        restore("atlas.lead", "w2"),
+                        restore("atlas.lead", "w3"),
+                    ],
+                ),
+                (
+                    (atlas.to_path_buf(), "atlas.rest".to_string()),
+                    vec![restore("atlas.rest", "w1")],
+                ),
+                (
+                    (atlas.to_path_buf(), "atlas.taken".to_string()),
+                    vec![restore("atlas.taken", "w1")],
+                ),
+                (
+                    (atlas.to_path_buf(), "atlas.gone".to_string()),
+                    vec![restore("atlas.gone", "w1")],
+                ),
+            ])
+        },
+    );
+    (state, root, views)
+}
+
+// session-workspace-idle-stop::US-002/AC-01, session-workspace-idle-stop::US-002/AC-02,
+// session-workspace-idle-stop::US-001/AC-05; the failure-mode row "A hibernation mark cannot be read or is not in its form"
+#[test]
+fn an_offline_session_with_a_mark_in_its_form_is_hibernated_under_the_marks_timeout_and_a_running_one_or_an_off_form_mark_is_not()
+ {
+    let (_state, _root, views) = hibernated_workspace();
+
+    let shown: Vec<serde_json::Value> = serde_json::to_value(views)
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|view| {
+            json!([
+                view["kind"],
+                view["name"],
+                view["offline"],
+                view["hibernated"]
+            ])
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            // Without a conversation, yet its workers are judged as under a dispatcher a restore would bring back.
+            json!(["dispatcher", "lead", {"code": "noConversation"}, {"afterHours": 2}]),
+            json!(["worker", "w1", {"code": "restorable"}, {"afterHours": 2}]),
+            json!(["worker", "w2", {"code": "restorable"}, null]),
+            json!(["worker", "w3", {"code": "restorable"}, {"afterHours": 4}]),
+            json!(["dispatcher", "rest", {"code": "restorable"}, {"afterHours": 1}]),
+            json!(["worker", "w1", {"code": "restorable"}, {"afterHours": 1}]),
+            json!(["dispatcher", "solo", {"code": "restorable"}, null]),
+            json!(["dispatcher", "qa", null, null]),
+            json!(["dispatcher", "taken", {"code": "nameTaken", "sessionName": "atlas.taken"}, {"afterHours": 2}]),
+            json!(["worker", "w1", {"code": "dispatcherNotRestorable"}, null]),
+            json!(["dispatcher", "gone", {"code": "noTranscript"}, {"afterHours": 4}]),
+            json!(["worker", "w1", {"code": "restorable"}, null]),
+            json!(["standalone", "notes", {"code": "restorable"}, {"afterHours": 8}]),
+            json!(["standalone", "scratch", {"code": "restorable"}, null]),
+        ]
+    );
+}
+
+// session-workspace-idle-stop::REQ-002/AC-01, session-workspace-idle-stop::REQ-002/AC-02,
+// session-workspace-idle-stop::US-005/AC-01
+#[test]
+fn a_restore_sets_out_for_no_hibernated_session_but_a_dispatcher_before_its_ordinary_worker_and_start_for_its_session_alone()
+ {
+    let (_state, _root, views) = hibernated_workspace();
+    let atlas = PathBuf::from("/work/atlas");
+    let id = |name: &str| format!("offline\u{1f}/work/atlas\u{1f}{name}");
+    let session = |name: &str, reason: Reason, hibernated: bool| OfflineDispatcher {
+        id: id(name),
+        project: "atlas".into(),
+        key: atlas.clone(),
+        name: name.into(),
+        folder: atlas.clone(),
+        conversation: (name != "lead").then(|| PROMPTED.to_string()),
+        reason,
+        hibernated,
+    };
+    let lead = |workers: Vec<OfflineWorker>| GroupPlan {
+        folder: atlas.clone(),
+        session_name: "atlas.lead".into(),
+        dispatcher: Some(session("lead", Reason::NoConversation, true)),
+        workers,
+    };
+    let w2 = OfflineWorker {
+        id: format!("{}\u{1f}w2", id("lead")),
+        slot: "w2".into(),
+        reason: Reason::Restorable,
+    };
+    let solo = GroupPlan {
+        folder: atlas.clone(),
+        session_name: "atlas.solo".into(),
+        dispatcher: Some(session("solo", Reason::Restorable, false)),
+        workers: vec![],
+    };
+    let project = Scope::Project { key: atlas.clone() };
+    let pool = |name: &str| Scope::Pool {
+        key: atlas.clone(),
+        name: name.into(),
+    };
+    let start = |name: &str| Scope::Start {
+        key: atlas.clone(),
+        name: name.into(),
+    };
+
+    // taken stays hibernated, and its worker, waiting for it, is only labelled after the restore.
+    let taken = GroupPlan {
+        folder: atlas.clone(),
+        session_name: "atlas.taken".into(),
+        dispatcher: None,
+        workers: vec![OfflineWorker {
+            id: format!("{}\u{1f}w1", id("taken")),
+            slot: "w1".into(),
+            reason: Reason::DispatcherNotRestorable,
+        }],
+    };
+
+    // gone, started with a new conversation, is brought back before its ordinary worker.
+    let gone = GroupPlan {
+        folder: atlas.clone(),
+        session_name: "atlas.gone".into(),
+        dispatcher: Some(OfflineDispatcher {
+            conversation: Some(NO_TRANSCRIPT.into()),
+            ..session("gone", Reason::NoTranscript, true)
+        }),
+        workers: vec![OfflineWorker {
+            id: format!("{}\u{1f}w1", id("gone")),
+            slot: "w1".into(),
+            reason: Reason::Restorable,
+        }],
+    };
+
+    let planned = plan(&views, &project);
+    assert_eq!(planned.groups, [lead(vec![w2.clone()]), solo, taken, gone]);
+    assert_eq!(
+        planned.standalone,
+        [session("scratch", Reason::Restorable, false)]
+    );
+    let planned = plan(&views, &pool("lead"));
+    assert_eq!(planned.groups, [lead(vec![w2])]);
+    assert_eq!(planned.standalone, []);
+    assert_eq!(plan(&views, &pool("rest")), Default::default());
+    let planned = plan(&views, &start("lead"));
+    assert_eq!(planned.groups, [lead(vec![])]);
+    assert_eq!(planned.standalone, []);
+    let planned = plan(&views, &start("notes"));
+    assert_eq!(planned.groups, []);
+    assert_eq!(
+        planned.standalone,
+        [session("notes", Reason::Restorable, true)]
+    );
+    assert_eq!(
+        plan(
+            &views,
+            &Scope::Standalone {
+                key: atlas.clone(),
+                name: "notes".into()
+            }
+        ),
+        Default::default()
     );
 }

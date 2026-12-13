@@ -90,6 +90,11 @@ impl WorkspaceFile {
         }
     }
 
+    /// The state folder the file is in, which also holds the hibernation marks.
+    pub fn state(&self) -> &Path {
+        self.path.parent().unwrap_or(Path::new(""))
+    }
+
     /// What the file holds once the dispatchers and standalone sessions of `running` are recorded in it: each one it does
     /// not hold yet, with its project when it does not hold that either, in the order they started, and for each one the conversation
     /// `listed_conversation` gives, the one Claude Code lists for its process now, if it gives one. The file is

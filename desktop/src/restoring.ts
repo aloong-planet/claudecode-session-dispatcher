@@ -1,5 +1,6 @@
-// Restoring a project, a pool or a standalone session (session-workspace::US-003/AC-07, AC-10, AC-11): what each
-// restore covers, the queue of restores, which buttons are shown and how a session is labelled meanwhile.
+// Restoring a project, a pool or a standalone session (session-workspace::US-003/AC-07, AC-10, AC-11), and starting a
+// hibernated dispatcher or standalone session (session-workspace-idle-stop::US-005/AC-01): what each restore covers and
+// sets out for, the queue of restores, which buttons are shown and how a session is labelled meanwhile.
 
 import type { RestoreScope, Session } from "./backend.ts";
 
@@ -11,7 +12,7 @@ export interface Restores {
 
 export const noRestores: Restores = { running: null, waiting: [] };
 
-/** Whether `a` and `b` are the same project's, pool's or standalone session's restore. */
+/** Whether `a` and `b` are the same project's, pool's or standalone session's restore, or the same 启动. */
 export function sameScope(a: RestoreScope, b: RestoreScope): boolean {
   if (a.kind !== b.kind || a.key !== b.key) return false;
   return a.kind === "project" || a.name === (b as typeof a).name;
@@ -20,7 +21,7 @@ export function sameScope(a: RestoreScope, b: RestoreScope): boolean {
 /**
  * Whether the restore of `scope` covers `session` of `sessions` (session-workspace::US-003/AC-11): a project's covers its
  * dispatchers, their workers and its standalone sessions; a pool's its dispatcher and its workers; a standalone
- * session's that session.
+ * session's that session; 启动 its dispatcher or standalone session alone.
  */
 export function covers(scope: RestoreScope, session: Session, sessions: readonly Session[]): boolean {
   if (session.projectKey !== scope.key) return false;
@@ -34,7 +35,33 @@ export function covers(scope: RestoreScope, session: Session, sessions: readonly
     }
     case "standalone":
       return session.kind === "standalone" && session.name === scope.name;
+    case "start":
+      return session.kind !== "worker" && session.name === scope.name;
   }
+}
+
+/**
+ * The sessions of `sessions` the restore of `scope` sets out to bring back when it starts, in the window's order: those it
+ * covers that are offline and that `wouldRestore` says a restore would bring back, which no hibernated session is, and a
+ * hibernated dispatcher under which it sets out for a worker (session-workspace-idle-stop::REQ-002/AC-02); 启动 sets out
+ * for its hibernated session whatever its reason, and the restore says why one it cannot start is not brought back
+ * (session-workspace-idle-stop::US-005/AC-01).
+ */
+export function setsOutFor(scope: RestoreScope, sessions: readonly Session[], wouldRestore: (session: Session) => boolean): string[] {
+  const covered = sessions.filter((session) => session.offline !== null && covers(scope, session, sessions));
+  if (scope.kind === "start") {
+    return covered.filter((session) => session.hibernated !== null || wouldRestore(session)).map((session) => session.id);
+  }
+  const workerWanted = (dispatcher: Session) =>
+    covered.some((worker) => worker.kind === "worker" && worker.dispatcherId === dispatcher.id && wouldRestore(worker));
+  return covered
+    .filter((session) => wouldRestore(session) || (session.kind === "dispatcher" && session.hibernated !== null && workerWanted(session)))
+    .map((session) => session.id);
+}
+
+/** 启动 of a hibernated dispatcher or standalone session; a worker has none (session-workspace-idle-stop::US-005/AC-02). */
+export function startScope(session: Session): RestoreScope | null {
+  return session.kind === "worker" ? null : { kind: "start", key: session.projectKey, name: session.name };
 }
 
 /** The restore of `session`'s own row: its pool's for a dispatcher, its own for a standalone session; a worker has none. */
@@ -84,10 +111,18 @@ export function restoreShown(
   );
 }
 
+/** Of `restores`, only those of `scope`: a hibernated session shows only its own 启动's labels. */
+export function onlyOf(scope: RestoreScope, restores: Restores): Restores {
+  return {
+    running: restores.running && sameScope(restores.running.scope, scope) ? restores.running : null,
+    waiting: restores.waiting.filter((each) => sameScope(each, scope)),
+  };
+}
+
 /**
  * How a restore labels `session` (session-workspace::US-003/AC-07): 恢复中 while the running restore has still to finish
- * with it; 等待恢复 while it is offline, one a restore would bring back, covered by a waiting restore and by no running
- * one; otherwise nothing.
+ * with it; 等待恢复 while a waiting restore would set out for it (`setsOutFor`) and no running one covers it; otherwise
+ * nothing.
  */
 export function restoreLabel(
   session: Session,
@@ -97,7 +132,7 @@ export function restoreLabel(
 ): "restoring" | "waiting" | null {
   const { running, waiting } = restores;
   if (running?.pending.includes(session.id)) return "restoring";
-  if (session.offline === null || !wouldRestore(session)) return null;
+  if (session.offline === null) return null;
   if (running && covers(running.scope, session, sessions)) return null;
-  return waiting.some((scope) => covers(scope, session, sessions)) ? "waiting" : null;
+  return waiting.some((scope) => setsOutFor(scope, sessions, wouldRestore).includes(session.id)) ? "waiting" : null;
 }

@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use common::{TestWorkspace, no_sessions, wait_for};
 use session_workspace::dispatcher::{Dispatcher, Kind, started, worker_panes};
+use session_workspace::hibernation::mark_path;
 use session_workspace::offline::Reason;
 use session_workspace::restore::Failure;
 use session_workspace::status::Agents;
@@ -159,7 +160,7 @@ fn a_restored_dispatcher_resumes_its_conversation_under_its_names_with_its_role_
             ("atlas-2", &key),
             "dispatcher",
             &folder,
-            "5848f792-6091-4f71-b52f-898b2cf6064e",
+            Some("5848f792-6091-4f71-b52f-898b2cf6064e"),
             &no_sessions(),
         )
         .unwrap();
@@ -281,7 +282,7 @@ fn a_dispatcher_is_not_restored_under_a_session_name_a_live_session_answers_to_a
         ("atlas-2", &key),
         "dispatcher",
         &folder,
-        "5848f792-6091-4f71-b52f-898b2cf6064e",
+        Some("5848f792-6091-4f71-b52f-898b2cf6064e"),
         &listed,
     );
 
@@ -294,6 +295,82 @@ fn a_dispatcher_is_not_restored_under_a_session_name_a_live_session_answers_to_a
         })
     );
     assert_eq!(dispatchers(&test.tmux).unwrap(), []);
+}
+
+// session-workspace-idle-stop::US-001/AC-05 and AC-06: the app removes a hibernated session's mark before it starts it,
+// and starts one without a conversation under its names with a new one.
+#[test]
+fn a_hibernated_dispatcher_without_a_conversation_loses_its_mark_before_it_starts_under_its_names_with_a_new_one()
+ {
+    let test = TestWorkspace::new(
+        "#!/bin/sh\n{ [ -n \"$(ls ../state/hibernated)\" ] && echo marked || echo unmarked; for arg; do echo \"$arg\"; done; } > .launch.tmp && mv .launch.tmp .launch\nexec cat\n",
+    );
+    let folder = test.folder("atlas-fix");
+    let key = test.dir.path().join("work").join("atlas");
+    let state = test.dir.path().join("state");
+    let mark = mark_path(
+        &state,
+        &fs::canonicalize(&folder).unwrap(),
+        "atlas-2.dispatcher",
+    );
+    fs::create_dir_all(mark.parent().unwrap()).unwrap();
+    fs::write(&mark, "{}").unwrap();
+
+    test.workspace
+        .restore_dispatcher(
+            ("atlas-2", &key),
+            "dispatcher",
+            &folder,
+            None,
+            &no_sessions(),
+        )
+        .unwrap();
+
+    let launch = wait_for(WAIT, "the stand-in to start", || {
+        read(&folder.join(".launch"))
+    });
+    let launch: Vec<&str> = launch.lines().collect();
+    assert_eq!(launch[0], "unmarked");
+    assert_eq!(
+        launch[1..],
+        [
+            "-n",
+            "atlas-2.dispatcher",
+            "--plugin-dir",
+            test.plugin.dir.to_str().unwrap()
+        ]
+    );
+    assert!(!mark.exists());
+}
+
+// session-workspace-idle-stop::US-001/AC-05: a mark the app cannot remove leaves the session not started.
+#[test]
+fn a_standalone_session_whose_mark_cannot_be_removed_is_not_started() {
+    let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
+    let folder = test.folder("atlas-fix");
+    let key = test.dir.path().join("work").join("atlas");
+    let state = test.dir.path().join("state");
+    // A folder in the mark file's place.
+    fs::create_dir_all(mark_path(
+        &state,
+        &fs::canonicalize(&folder).unwrap(),
+        "atlas-2.notes",
+    ))
+    .unwrap();
+
+    let restored = test.workspace.restore_standalone(
+        ("atlas-2", &key),
+        "notes",
+        &folder,
+        Some("5848f792-6091-4f71-b52f-898b2cf6064e"),
+        &no_sessions(),
+    );
+
+    assert!(
+        matches!(&restored, Err(Failure::Error { text }) if text.starts_with("无法删除休眠标记")),
+        "{restored:?}"
+    );
+    assert_eq!(started(&test.tmux).unwrap(), []);
 }
 
 // Claude Code asks the tmux it runs in, as the stand-in does here, whether focus events are on; when they are not, it
@@ -702,7 +779,7 @@ fn a_restored_standalone_session_resumes_its_conversation_under_its_names_and_is
             ("atlas-2", &key),
             "session",
             &folder,
-            "5848f792-6091-4f71-b52f-898b2cf6064e",
+            Some("5848f792-6091-4f71-b52f-898b2cf6064e"),
             &no_sessions(),
         )
         .unwrap();
@@ -763,7 +840,7 @@ fn a_standalone_session_is_neither_started_nor_restored_under_a_session_name_a_l
         ("atlas", &folder),
         "session",
         &folder,
-        "5848f792-6091-4f71-b52f-898b2cf6064e",
+        Some("5848f792-6091-4f71-b52f-898b2cf6064e"),
         &listed,
     );
 

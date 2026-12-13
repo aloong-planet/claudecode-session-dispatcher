@@ -348,14 +348,10 @@ struct AppSteps<'a> {
 }
 
 impl AppSteps<'_> {
-    /// Starts the offline dispatcher or standalone session `session`, resuming its conversation, and waits until
-    /// Claude Code lists it as idle.
+    /// Starts the offline dispatcher or standalone session `session`, resuming its conversation or, hibernated without
+    /// one, with a new one, and waits until Claude Code lists it as idle.
     fn restore(&mut self, kind: Kind, session: &OfflineDispatcher) -> Result<(), Failure> {
-        let Some(conversation) = session.conversation.as_deref() else {
-            return Err(Failure::Refused {
-                reason: crate::offline::Reason::NoConversation,
-            });
-        };
+        let conversation = session.start_with()?;
         let listed = Agents::read(self.claude).map_err(|text| Failure::Error { text })?;
         let project = (session.project.as_str(), session.key.as_path());
         let id = match kind {

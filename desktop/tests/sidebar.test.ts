@@ -3,7 +3,7 @@ import type { Session } from "../src/backend.ts";
 import { sidebarProjects, selectionOf, sessionKey, shownState, workspaceCounts } from "../src/sidebar.ts";
 
 function session(fields: Pick<Session, "id" | "project" | "projectKey" | "name" | "created"> & Partial<Session>): Session {
-  return { kind: "dispatcher", dispatcherId: null, folder: fields.projectKey, state: "idle", title: "notes", offline: null, ...fields };
+  return { kind: "dispatcher", dispatcherId: null, folder: fields.projectKey, state: "idle", title: "notes", offline: null, hibernated: null, ...fields };
 }
 
 /** A worker of the dispatcher `dispatcherId`, as the snapshot lists it after that dispatcher. */

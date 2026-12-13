@@ -169,6 +169,7 @@ function backend({
             state: null,
             title: "search-fix",
             offline: null,
+            hibernated: null,
           });
           return id;
         }
@@ -241,6 +242,7 @@ const atlasDispatcher: Session = {
   state: "idle",
   title: "调度与派工",
   offline: null,
+  hibernated: null,
 };
 const atlasQa: Session = {
   id: "$3",
@@ -255,6 +257,7 @@ const atlasQa: Session = {
   state: null,
   title: "search-fix",
   offline: null,
+  hibernated: null,
 };
 const harborDispatcher: Session = {
   id: "$2",
@@ -268,6 +271,7 @@ const harborDispatcher: Session = {
   state: "busy",
   title: "发布调度",
   offline: null,
+  hibernated: null,
 };
 // In the order the app first started or found them.
 const workspace = [atlasDispatcher, atlasQa, harborDispatcher];
@@ -1700,6 +1704,119 @@ describe("a workspace with offline sessions", () => {
     await expect.element(screen.getByText("atlas 已有名为 dispatcher 的主会话。")).toBeVisible();
     await expect.element(screen.getByRole("button", { name: "启动" })).toBeDisabled();
     expect(rust.calls("start_dispatcher")).toEqual([]);
+  });
+
+  describe("hibernated", () => {
+    const asleep = (session: Session, afterHours: number): Session => ({ ...session, hibernated: { afterHours } });
+    // atlas's dispatcher and its worker-01 were hibernated, its worker-02 ended otherwise; harbor's dispatcher runs and its
+    // worker was hibernated; atlas's standalone session scratch was hibernated.
+    const atlasAsleep = asleep(atlasOffline, 2);
+    const scratchAsleep = asleep(
+      offline({ ...atlasDispatcher, kind: "standalone", name: "scratch", title: "记要点" }, "offline\u001f/work/atlas\u001fscratch", { code: "restorable" }),
+      8,
+    );
+    const hibernated = [
+      atlasAsleep,
+      asleep(atlasWorker("worker-01", "修复登录", { code: "restorable" }), 2),
+      atlasWorker("worker-02", "整理文档", { code: "restorable" }),
+      harborDispatcher,
+      asleep(harborWorker, 4),
+      scratchAsleep,
+    ];
+    const atlasStart = { kind: "start", key: "/work/atlas", name: "dispatcher" };
+    const scratchStart = { kind: "start", key: "/work/atlas", name: "scratch" };
+    /** What the offline view of the session at `path` shows: its label, its reason and its buttons. */
+    const viewOf = async (screen: Screen, path: string) => {
+      await screen.getByRole("button", { name: new RegExp(`^${path} · `) }).click();
+      const shown = screen.getByRole("region", { name: "离线会话" });
+      await expect.element(shown.getByText(/^(已休眠|恢复中|等待恢复|恢复失败|已离线)$/)).toBeVisible();
+      return [
+        shown.element().querySelector("strong")!.textContent,
+        shown.element().querySelector("span")!.textContent,
+        ...shown.getByRole("button").elements().map((each) => each.textContent),
+      ];
+    };
+
+    // session-workspace-idle-stop::US-002/AC-01, session-workspace-idle-stop::US-002/AC-02,
+    // session-workspace-idle-stop::US-005/AC-01, session-workspace-idle-stop::US-005/AC-02,
+    // session-workspace-idle-stop::REQ-002/AC-01
+    test("lists hibernated sessions as 已休眠 with their reasons, offers 启动 in a dispatcher's or standalone session's view and nothing in a worker's, starts nothing when one is selected, and restores only what ended otherwise", async () => {
+      const rust = backend({ sessions: hibernated });
+      const screen = await showApp();
+
+      await expect.element(rowOf(screen, "atlas / dispatcher", "已休眠")).toBeVisible();
+      await expect.element(rowOf(screen, "atlas / dispatcher / worker-01", "已休眠")).toBeVisible();
+      await expect.element(rowOf(screen, "atlas / dispatcher / worker-02", "已离线")).toBeVisible();
+      await expect.element(rowOf(screen, "harbor / dispatcher / worker-01", "已休眠")).toBeVisible();
+      await expect.element(rowOf(screen, "atlas / scratch", "已休眠")).toBeVisible();
+      // atlas's pool has worker-02 to bring back; harbor's has nothing.
+      expect(restoreButtons(screen)).toEqual(["恢复项目 · atlas", "恢复会话池 · atlas / dispatcher"]);
+
+      expect(await viewOf(screen, "atlas / dispatcher")).toEqual(["已休眠", "空闲超过 2 小时，已自动休眠，对话已保留。", "启动"]);
+      expect(await viewOf(screen, "atlas / dispatcher / worker-01")).toEqual(["已休眠", "空闲超过 2 小时，已自动休眠。主会话给它派活时会自动接回。"]);
+      expect(await viewOf(screen, "harbor / dispatcher / worker-01")).toEqual(["已休眠", "空闲超过 4 小时，已自动休眠。主会话给它派活时会自动接回。"]);
+      expect(await viewOf(screen, "atlas / scratch")).toEqual(["已休眠", "空闲超过 8 小时，已自动休眠，对话已保留。", "启动"]);
+      expect(await viewOf(screen, "atlas / dispatcher / worker-02")).toEqual(["已离线", "进程已结束，可恢复上次对话。", "恢复会话池"]);
+      expect([rust.calls("restore"), rust.calls("start_dispatcher"), rust.calls("start_standalone")]).toEqual([[], [], []]);
+    });
+
+    // session-workspace-idle-stop::US-002/AC-02, session-workspace-idle-stop::US-005/AC-01, session-workspace::US-003/AC-09
+    test("gives a hibernated dispatcher or standalone session the missing tool's reason and no 启动, and a hibernated worker its own reason, while a tool starting it is missing", async () => {
+      backend({ sessions: hibernated, missing: [["node"]] });
+      const screen = await showApp();
+
+      // Node is needed for a dispatcher, not for a standalone session.
+      expect(await viewOf(screen, "atlas / dispatcher")).toEqual(["已休眠", "找不到 Node，暂时无法恢复。"]);
+      expect(await viewOf(screen, "atlas / scratch")).toEqual(["已休眠", "空闲超过 8 小时，已自动休眠，对话已保留。", "启动"]);
+      expect(await viewOf(screen, "atlas / dispatcher / worker-01")).toEqual(["已休眠", "空闲超过 2 小时，已自动休眠。主会话给它派活时会自动接回。"]);
+      expect(await viewOf(screen, "atlas / dispatcher / worker-02")).toEqual(["已离线", "找不到 Node，暂时无法恢复。"]);
+    });
+
+    // session-workspace-idle-stop::US-005/AC-01, session-workspace::US-003/AC-07, session-workspace::US-003/AC-11
+    test("启动 restores the session alone, showing on its row and in its view that it runs or waits, and the result it leaves", async () => {
+      const rust = backend({ sessions: hibernated });
+      const screen = await showApp();
+      const shown = screen.getByRole("region", { name: "离线会话" });
+
+      await screen.getByRole("button", { name: /^atlas \/ dispatcher · / }).click();
+      await shown.getByRole("button", { name: "启动", exact: true }).click();
+
+      expect(rust.calls("restore")).toEqual([{ scope: atlasStart }]);
+      await expect.element(shown.getByRole("button", { name: "正在恢复…", exact: true })).toBeDisabled();
+      await expect.element(rowOf(screen, "atlas / dispatcher", "恢复中")).toBeVisible();
+      // Its workers are not brought back.
+      await expect.element(rowOf(screen, "atlas / dispatcher / worker-01", "已休眠")).toBeVisible();
+      await expect.element(rowOf(screen, "atlas / dispatcher / worker-02", "已离线")).toBeVisible();
+
+      // 启动 of scratch waits for it, and shows so.
+      await screen.getByRole("button", { name: /^atlas \/ scratch · / }).click();
+      await shown.getByRole("button", { name: "启动", exact: true }).click();
+      await expect.element(shown.getByRole("button", { name: "取消等待", exact: true })).toBeEnabled();
+      await expect.element(rowOf(screen, "atlas / scratch", "等待恢复")).toBeVisible();
+
+      // The dispatcher was refused, and stays hibernated; then scratch's 启动 runs and brings it back.
+      act(() =>
+        rust.answerRestore({
+          left: [{ id: atlasAsleep.id, label: "failed", failure: { code: "refused", reason: { code: "nameTaken", sessionName: "atlas.dispatcher" } } }],
+        }),
+      );
+      await expect.poll(() => rust.calls("restore")).toEqual([{ scope: atlasStart }, { scope: scratchStart }]);
+      await expect.element(rowOf(screen, "atlas / dispatcher", "恢复失败")).toBeVisible();
+      expect(await viewOf(screen, "atlas / dispatcher")).toEqual(["恢复失败", "恢复失败：已有会话使用名称 atlas.dispatcher。", "启动"]);
+      rust.list(hibernated.map((each) => (each.id === scratchAsleep.id ? { ...each, id: "$9", state: "idle", offline: null, hibernated: null } : each)));
+      act(() => rust.answerRestore({ left: [] }));
+      await expect.element(rowOf(screen, "atlas / scratch", "空闲")).toBeVisible();
+
+      // A later restore of the project covers the dispatcher, whose 启动's label and result go: it brings it back before
+      // worker-02, which ended otherwise, and leaves worker-01 hibernated (session-workspace-idle-stop::REQ-002/AC-02);
+      // until it is back the dispatcher shows 已休眠, which only its own 启动 replaces (session-workspace-idle-stop::US-002/AC-01).
+      await restoreButton(screen, "恢复项目", "atlas").click();
+      expect(rust.calls("restore").at(-1)).toEqual({ scope: { kind: "project", key: "/work/atlas" } });
+      await expect.element(rowOf(screen, "atlas / dispatcher / worker-02", "恢复中")).toBeVisible();
+      await expect.element(rowOf(screen, "atlas / dispatcher", "已休眠")).toBeVisible();
+      await expect.element(rowOf(screen, "atlas / dispatcher / worker-01", "已休眠")).toBeVisible();
+      expect(await viewOf(screen, "atlas / dispatcher")).toEqual(["已休眠", "空闲超过 2 小时，已自动休眠，对话已保留。", "启动"]);
+    });
   });
 });
 

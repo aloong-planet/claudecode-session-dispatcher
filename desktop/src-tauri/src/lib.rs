@@ -6,6 +6,7 @@ mod e2e;
 pub mod frontend_log;
 pub mod group;
 pub mod group_command;
+pub mod hibernation;
 pub mod known_projects;
 pub mod links;
 pub mod model_sources;

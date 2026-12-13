@@ -27,8 +27,8 @@ As the owner, I have the sessions I left idle ended on their own, so that they s
 
 As the owner, I tell a hibernated session from one that ended otherwise.
 
-- session-workspace-idle-stop::US-002/AC-01: A hibernated session is offline ([session-workspace::US-003/AC-08](session-workspace.md)) and is shown as an offline session is ([session-workspace::US-002/AC-02](session-workspace.md)), except that its label is 已休眠 in place of 已离线 and of the labels of [session-workspace::US-003/AC-07](session-workspace.md).
-- session-workspace-idle-stop::US-002/AC-02: A hibernated session's reason, shown in its offline detail ([session-workspace::US-002/AC-04](session-workspace.md)) in place of those of [session-workspace::US-003/AC-09](session-workspace.md), is 空闲超过 <N> 小时，已自动休眠，对话已保留。 for a dispatcher or standalone session and 空闲超过 <N> 小时，已自动休眠。主会话给它派活时会自动接回。 for a worker, <N> being the hibernation timeout in hours under which the keeper hibernated it.
+- session-workspace-idle-stop::US-002/AC-01: A hibernated session is offline ([session-workspace::US-003/AC-08](session-workspace.md)) and is shown as an offline session is ([session-workspace::US-002/AC-02](session-workspace.md)), except that its label is 已休眠 in place of 已离线 and of the labels of [session-workspace::US-003/AC-07](session-workspace.md); it has those labels only while its own 启动 (session-workspace-idle-stop::US-005/AC-01) waits or runs, and afterwards as session-workspace::US-003/AC-07 gives them.
+- session-workspace-idle-stop::US-002/AC-02: A hibernated session's reason, shown in its offline detail ([session-workspace::US-002/AC-04](session-workspace.md)) in place of those of [session-workspace::US-003/AC-09](session-workspace.md), except the 恢复失败：<reason>。 that its own 启动 leaves when it fails and, for a dispatcher or standalone session, the 找不到 <tool>，暂时无法恢复。 that [session-workspace::US-003/AC-09](session-workspace.md) gives while a tool restoring it is missing, is 空闲超过 <N> 小时，已自动休眠，对话已保留。 for a dispatcher or standalone session and 空闲超过 <N> 小时，已自动休眠。主会话给它派活时会自动接回。 for a worker, <N> being the hibernation timeout in hours under which the keeper hibernated it.
 
 ### session-workspace-idle-stop::US-003 Set the hibernation timeout
 
@@ -52,7 +52,7 @@ As a dispatcher session the app started, I dispatch a task to a hibernated worke
 
 As the owner, I start a hibernated dispatcher or standalone session when I want to use it, without starting its workers.
 
-- session-workspace-idle-stop::US-005/AC-01: The offline detail of a hibernated dispatcher or standalone session has, below its reason, a button 启动. Choosing it is a restore that covers only that session ([session-workspace::US-003/AC-11](session-workspace.md)): it resumes the session's conversation as [session-workspace::US-003/AC-03](session-workspace.md) resumes an ended dispatcher's, brings back no worker, and shows its progress and its result as a restore does ([session-workspace::US-003/AC-07](session-workspace.md), [session-workspace::US-003/AC-09](session-workspace.md)), the button reading what the offline view's restore button reads while the restore waits or runs.
+- session-workspace-idle-stop::US-005/AC-01: The offline detail of a hibernated dispatcher or standalone session has, below its reason, a button 启动, except while Claude Code or, for a dispatcher, Node is missing and its 启动 neither waits nor runs. Choosing it is a restore that covers only that session ([session-workspace::US-003/AC-11](session-workspace.md)): it resumes the session's conversation as [session-workspace::US-003/AC-03](session-workspace.md) resumes an ended dispatcher's, brings back no worker, and shows its progress and its result as a restore does ([session-workspace::US-003/AC-07](session-workspace.md), [session-workspace::US-003/AC-09](session-workspace.md)), the button reading what the offline view's restore button reads while the restore waits or runs.
 - session-workspace-idle-stop::US-005/AC-02: Selecting a hibernated session starts nothing. A hibernated worker's detail has no button.
 
 ## Functional Requirements
@@ -94,6 +94,9 @@ As the owner, I start a hibernated dispatcher or standalone session when I want 
 | A dispatch is given for a hibernated slot whose dispatcher's pool cannot bring it back | session-workspace-idle-stop::US-004/AC-02 |
 | `task_dispatch` brings back a hibernated slot that no look of the pool monitor saw hibernated: the mark is removed before the slot's new session is listed | While the call runs, the slot is left out of the reports, and once it has returned its look record entry is written anew, as for a call to `restore` that names it ([claude-session-pool-monitor](claude-session-pool-monitor.md), "A pool tool of the dispatcher session is acting on the slot"; [claude-session-pool-monitor::REQ-004/AC-03](claude-session-pool-monitor.md)). A `task_dispatch` for a slot that has no hibernation mark in its form as the call starts acts on no slot |
 | A session is started under the name and folder of a hibernated one | session-workspace-idle-stop::US-001/AC-05 |
+| The app or the plugin's server cannot remove a session's hibernation mark before it starts the session | Nothing is started: the restore that set out for the session, 启动 included, leaves it 恢复失败 with the error ([session-workspace::US-003/AC-09](session-workspace.md); for the label of a hibernated session, session-workspace-idle-stop::US-002/AC-01), and `task_dispatch` refuses and states it |
+| A hibernated session's transcript exists but cannot be opened or read | It is not without a conversation (session-workspace-idle-stop::US-001/AC-06): 启动 resumes its conversation, and a resume that fails leaves it 恢复失败 (session-workspace-idle-stop::US-005/AC-01) |
+| A hibernated dispatcher or standalone session without a conversation, whose session name a live session answers to | It is not started; 启动 leaves it 恢复失败 with that reason ([session-workspace::US-003/AC-09](session-workspace.md)) |
 
 ## Implementation Decisions
 
@@ -112,10 +115,10 @@ As the owner, I start a hibernated dispatcher or standalone session when I want 
   | `version` | number | `1`. |
   | `name` | text | The session name ([session-workspace::REQ-002/AC-03](session-workspace.md)). |
   | `folder` | text | The folder, its symbolic links resolved. |
-  | `hibernatedAt` | text | The moment of hibernation, ISO 8601 in UTC. |
-  | `afterHours` | number | The hibernation timeout in force then. |
+  | `hibernatedAt` | text | The moment of hibernation, ISO 8601 in UTC: `YYYY-MM-DDTHH:MM:SS`, up to three digits of fraction, and `Z`, a time JavaScript's `Date.parse` reads. |
+  | `afterHours` | `1`, `2`, `4` or `8` | The hibernation timeout in hours in force then. |
 
-  A mark whose `name` or `folder` differs from what its key names is one that is not in its form. The keeper removes a mark when it finds the session running; the app before it starts the session, and the plugin's server before it brings the slot back, remove it too.
+  A mark whose `name` or `folder` differs from what its key names, or whose `afterHours` or `hibernatedAt` is not as the table gives it, is one that is not in its form. The keeper removes a mark when it finds the session running; the app before it starts the session, and the plugin's server before it brings the slot back, remove it too.
 - **Prompts and responses.** The records of a conversation's transcript ([claude-session-pool](claude-session-pool.md), "Facts about Claude Code and Terminal the behaviour rests on", item "Transcript") whose `type` is `user` or `assistant` and that do not have `isCompactSummary` true; the time is the record's `timestamp`. Claude Code writes, at a compaction, a record of `type` `system` and `subtype` `compact_boundary`, records of `type` `attachment`, and a `user` record with `isCompactSummary` true (observed in local transcripts, Claude Code 2.1.327, not documented).
 - **Keystrokes.** The time of a client's last keystroke is tmux's `client_activity` of that client, and the session it shows the `session_id` tmux gives for that client. `client_activity` advances when a person types into the client, and not on output to the pane or on keys sent with `send-keys` (measured on tmux 3.8, not documented).
 - **The keeper.** A Node process running the keeper of the plugin the app ships, in a tmux session of the app's server that has the tmux user option `@sw-keeper` holding the app's version and none of the options by which the sidebar lists a session.

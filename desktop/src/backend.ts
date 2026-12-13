@@ -38,6 +38,11 @@ export interface Session {
   title: string;
   /** Why the session is offline; null while a tmux session of the app's server runs it (session-workspace::US-003/AC-08). */
   offline: OfflineReason | null;
+  /**
+   * For an offline session the keeper hibernated, the hibernation timeout in hours under which it did; null otherwise
+   * (session-workspace-idle-stop::US-002/AC-01).
+   */
+  hibernated: { afterHours: number } | null;
 }
 
 export interface BoardTask {
@@ -75,12 +80,14 @@ export interface Snapshot {
 
 /**
  * What a restore covers (session-workspace::US-003/AC-11), by project key and name, which stay while a session's id
- * changes: a project, a dispatcher's pool or a standalone session.
+ * changes: a project, a dispatcher's pool or a standalone session; or, for 启动, a dispatcher or standalone session
+ * alone, hibernated or not (session-workspace-idle-stop::US-005/AC-01).
  */
 export type RestoreScope =
   | { kind: "project"; key: string }
   | { kind: "pool"; key: string; name: string }
-  | { kind: "standalone"; key: string; name: string };
+  | { kind: "standalone"; key: string; name: string }
+  | { kind: "start"; key: string; name: string };
 
 /** Why a restore did not bring back a session it set out to. */
 export type RestoreFailure =

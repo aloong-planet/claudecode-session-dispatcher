@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::offline::Reason;
+use crate::offline::{Reason, hibernated_can_start};
 use crate::status::SessionState;
 
 /// What a restore covers (session-workspace::US-003/AC-11), by project key and name: a session's id changes as it starts
@@ -23,6 +23,9 @@ pub enum Scope {
     Pool { key: PathBuf, name: String },
     /// The standalone session `name` of the project.
     Standalone { key: PathBuf, name: String },
+    /// The dispatcher or standalone session `name` of the project alone, without a dispatcher's workers: what 启动 of a
+    /// hibernated one restores (session-workspace-idle-stop::US-005/AC-01).
+    Start { key: PathBuf, name: String },
 }
 
 impl Scope {
@@ -34,7 +37,7 @@ impl Scope {
                 key: project,
                 name: pool,
             } => project == key && pool == name,
-            Scope::Standalone { .. } => false,
+            Scope::Standalone { .. } | Scope::Start { .. } => false,
         }
     }
 
@@ -46,8 +49,13 @@ impl Scope {
                 key: project,
                 name: session,
             } => project == key && session == name,
-            Scope::Pool { .. } => false,
+            Scope::Pool { .. } | Scope::Start { .. } => false,
         }
+    }
+
+    /// Whether it is 启动 of the dispatcher or standalone session `name` of the project `key`.
+    pub fn starts(&self, key: &Path, name: &str) -> bool {
+        matches!(self, Scope::Start { key: project, name: session } if project == key && session == name)
     }
 }
 
@@ -63,6 +71,29 @@ pub struct OfflineDispatcher {
     /// Its conversation ("A dispatcher's conversation").
     pub conversation: Option<String>,
     pub reason: Reason,
+    /// Whether it is hibernated. A plan holds a hibernated one only where the restore sets out to bring it back
+    /// (session-workspace-idle-stop::REQ-002).
+    pub hibernated: bool,
+}
+
+impl OfflineDispatcher {
+    /// Whether the restore sets out to bring it back: one a restore would bring back, or a hibernated one the plan holds.
+    fn set_out(&self) -> bool {
+        self.reason == Reason::Restorable || self.hibernated
+    }
+
+    /// The conversation it is started with: its own, resumed; none, for a new conversation, when it is hibernated
+    /// without one (session-workspace-idle-stop::US-001/AC-06); refused for its reason otherwise.
+    pub fn start_with(&self) -> Result<Option<&str>, Failure> {
+        let refused = || Failure::Refused {
+            reason: self.reason.clone(),
+        };
+        match (&self.reason, self.hibernated) {
+            (Reason::Restorable, _) => self.conversation.as_deref().map(Some).ok_or_else(refused),
+            (reason, true) if hibernated_can_start(reason) => Ok(None),
+            _ => Err(refused()),
+        }
+    }
 }
 
 /// An offline worker as a restore finds it.
@@ -177,11 +208,7 @@ pub fn restore(
     } else {
         &[]
     };
-    let restorable_standalone = || {
-        plan.standalone
-            .iter()
-            .filter(|session| session.reason == Reason::Restorable)
-    };
+    let restorable_standalone = || plan.standalone.iter().filter(|session| session.set_out());
     // The sessions it sets out to bring back, in the order it brings them back.
     let mut pending: Vec<&str> = groups
         .iter()
@@ -189,7 +216,7 @@ pub fn restore(
             let dispatcher = group
                 .dispatcher
                 .iter()
-                .filter(|dispatcher| dispatcher.reason == Reason::Restorable)
+                .filter(|dispatcher| dispatcher.set_out())
                 .map(|dispatcher| dispatcher.id.as_str());
             let workers = group
                 .workers
@@ -212,7 +239,7 @@ pub fn restore(
             .collect();
         let dispatcher_runs = match &group.dispatcher {
             None => true,
-            Some(dispatcher) if dispatcher.reason == Reason::Restorable => {
+            Some(dispatcher) if dispatcher.set_out() => {
                 let outcome = steps.restore_dispatcher(dispatcher);
                 let runs = outcome.is_ok();
                 outcomes.insert(&dispatcher.id, outcome);
@@ -314,17 +341,18 @@ pub const READY_WITHIN: Duration = Duration::from_secs(60);
 /// How often Claude Code's listing is read meanwhile.
 const POLL: Duration = Duration::from_secs(1);
 
-/// Waits until `listed` gives the restored dispatcher as idle in its conversation `conversation`, for up to
-/// `READY_WITHIN` of the time `elapsed` measures since its start, sleeping with `sleep` between reads.
+/// Waits until `listed` gives the restored dispatcher as idle in its conversation `conversation`, or in any while it was
+/// started with a new one, for up to `READY_WITHIN` of the time `elapsed` measures since its start, sleeping with
+/// `sleep` between reads.
 pub fn wait_until_ready(
-    conversation: &str,
+    conversation: Option<&str>,
     mut listed: impl FnMut() -> Option<(SessionState, String)>,
     elapsed: impl Fn() -> Duration,
     mut sleep: impl FnMut(Duration),
 ) -> Result<(), Failure> {
     loop {
         if let Some((SessionState::Idle, session_id)) = listed()
-            && session_id == conversation
+            && conversation.is_none_or(|conversation| session_id == conversation)
         {
             return Ok(());
         }

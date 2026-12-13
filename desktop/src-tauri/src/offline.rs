@@ -29,18 +29,23 @@ pub enum Reason {
 
 /// The reason of an offline dispatcher whose session name is `session_name` and whose conversation is `conversation`
 /// ("A dispatcher's conversation"), from its transcript and the sessions `agents` lists. One without a conversation,
-/// or whose conversation has no latest prompt, is skipped (session-workspace::US-003/AC-04).
+/// or whose conversation has no latest prompt, is skipped (session-workspace::US-003/AC-04). A `hibernated` one is
+/// without a conversation when it has none, or its transcript holds no prompt or response, and is then started with a
+/// new one (session-workspace-idle-stop::US-001/AC-06), though not under a name a live session answers to.
 pub fn dispatcher_reason(
     session_name: &str,
     conversation: Option<&str>,
     transcripts: &Transcripts,
     agents: &Agents,
+    hibernated: bool,
 ) -> Reason {
-    let Some(conversation) = conversation else {
-        return Reason::NoConversation;
+    let found = conversation.is_some_and(|conversation| transcripts.exists(conversation));
+    let without = match conversation {
+        None => true,
+        Some(conversation) if hibernated => found && !transcripts.has_exchange(conversation),
+        Some(conversation) => found && transcripts.latest_prompt(conversation).is_none(),
     };
-    let found = transcripts.exists(conversation);
-    if found && transcripts.latest_prompt(conversation).is_none() {
+    if without && !hibernated {
         return Reason::NoConversation;
     }
     if agents.live_named(session_name).is_some() {
@@ -48,6 +53,9 @@ pub fn dispatcher_reason(
             session_name: session_name.to_string(),
         };
     }
+    let Some(conversation) = conversation.filter(|_| !without) else {
+        return Reason::NoConversation;
+    };
     if agents.holds(conversation) {
         return Reason::ConversationHeld;
     }
@@ -55,6 +63,16 @@ pub fn dispatcher_reason(
         return Reason::NoTranscript;
     }
     Reason::Restorable
+}
+
+/// Whether a hibernated dispatcher or standalone session offline for `reason` can be started: resuming its conversation,
+/// or with a new one when it has none (session-workspace-idle-stop::US-001/AC-06); one whose name a live session answers
+/// to, or whose conversation another session holds, cannot.
+pub fn hibernated_can_start(reason: &Reason) -> bool {
+    matches!(
+        reason,
+        Reason::Restorable | Reason::NoConversation | Reason::NoTranscript
+    )
 }
 
 /// The reason of an offline worker, from how the plugin judges its slot (`judged`; none when the plugin could not judge

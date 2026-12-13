@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { OfflineReason, RestoreFailure } from "../src/backend.ts";
-import { failureText, missingToolsReason, offlineReason } from "../src/offline.ts";
+import { failureText, hibernationReason, missingToolsReason, offlineReason } from "../src/offline.ts";
 
 describe("what the window says of an offline session", () => {
   // session-workspace::US-003/AC-09
@@ -35,5 +35,14 @@ describe("what the window says of an offline session", () => {
     [{ code: "error", text: "tmux could not run: No such file or directory (os error 2)" }, "恢复失败：tmux could not run: No such file or directory (os error 2)"],
   ])("says why a restore did not bring one back: %j", (failure, text) => {
     expect(failureText(failure)).toBe(text);
+  });
+
+  // session-workspace-idle-stop::US-002/AC-02
+  test.each<[Parameters<typeof hibernationReason>[0], number, string]>([
+    ["dispatcher", 2, "空闲超过 2 小时，已自动休眠，对话已保留。"],
+    ["standalone", 8, "空闲超过 8 小时，已自动休眠，对话已保留。"],
+    ["worker", 1, "空闲超过 1 小时，已自动休眠。主会话给它派活时会自动接回。"],
+  ])("gives a hibernated %s's reason under %d hours", (kind, hours, text) => {
+    expect(hibernationReason(kind, hours)).toBe(text);
   });
 });

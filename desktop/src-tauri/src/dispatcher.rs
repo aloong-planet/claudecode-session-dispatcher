@@ -199,7 +199,7 @@ impl Workspace {
     }
 
     /// Starts the offline dispatcher `name` of the project `project`, whose key is `key`, in its folder `folder`,
-    /// resuming its conversation `conversation`, as a dispatcher is started (docs/specs/session-workspace.md, "Judging
+    /// resuming its conversation `conversation`, or with a new one without it, as a dispatcher is started (docs/specs/session-workspace.md, "Judging
     /// and restoring workers"), and returns its id. As at a start, a session name that a session of `listed` answers to
     /// is refused before anything starts (session-workspace::REQ-002/AC-05): the restore judged the dispatcher when it
     /// began, and the groups before it may have taken minutes since.
@@ -208,7 +208,7 @@ impl Workspace {
         (project, key): (&str, &Path),
         name: &str,
         folder: &Path,
-        conversation: &str,
+        conversation: Option<&str>,
         listed: &Agents,
     ) -> Result<String, Failure> {
         self.restore(
@@ -228,7 +228,7 @@ impl Workspace {
         (project, key): (&str, &Path),
         name: &str,
         folder: &Path,
-        conversation: &str,
+        conversation: Option<&str>,
         listed: &Agents,
     ) -> Result<String, Failure> {
         self.restore(
@@ -247,7 +247,7 @@ impl Workspace {
         (project, key): (&str, &Path),
         name: &str,
         folder: &Path,
-        conversation: &str,
+        conversation: Option<&str>,
         listed: &Agents,
     ) -> Result<String, Failure> {
         let session_name = format!("{project}.{name}");
@@ -256,14 +256,15 @@ impl Workspace {
                 reason: Reason::NameTaken { session_name },
             });
         }
-        self.launch(kind, folder, project, key, name, Some(conversation))
+        self.launch(kind, folder, project, key, name, conversation)
             .map_err(|text| Failure::Error { text })
     }
 
     /// Starts the session `name` of the project `project` in `folder` in a new tmux session, resuming `resume` where
     /// it is given, records it in the workspace file and returns its id. A dispatcher is marked as a dispatcher session
     /// and given the app's plugin, its options and the board socket; a standalone session none of them
-    /// (session-workspace-creation::US-006/AC-01).
+    /// (session-workspace-creation::US-006/AC-01). The session's hibernation mark is removed first, and nothing starts
+    /// while it cannot be (session-workspace-idle-stop::US-001/AC-05).
     fn launch(
         &self,
         kind: Kind,
@@ -275,6 +276,7 @@ impl Workspace {
     ) -> Result<String, String> {
         // session-workspace::REQ-002/AC-03
         let session_name = format!("{project}.{name}");
+        crate::hibernation::remove_mark(self.saved.state(), folder, &session_name)?;
         let mut command: Vec<OsString> = vec![
             // Through the owner's login shell, so that Claude Code sees the environment a Terminal window would give it;
             // the shell then replaces itself with Claude Code.
