@@ -625,7 +625,8 @@ describe("a dispatch to a hibernated worker", () => {
     expect(group.pool.board.list()).toBe("#1 Ship it\n  status: dispatched\n  slot: w1");
   });
 
-  // session-workspace-idle-stop::US-004/AC-02; the failure row "A dispatch is given for a hibernated slot whose dispatcher's pool cannot bring it back".
+  // session-workspace-idle-stop::US-004/AC-02; the failure rows "A dispatch is given for a hibernated slot whose dispatcher's pool cannot bring it back"
+  // and "The app or the plugin's server cannot remove a session's hibernation mark before it starts the session" (the server's part).
   it.each([
     {
       what: "whether its transcript exists cannot be told",
@@ -648,6 +649,18 @@ describe("a dispatch to a hibernated worker", () => {
       arrange: (group: Awaited<ReturnType<typeof hibernatedGroup>>) => void (group.mac.startupMs = undefined),
       reason: /its session was not idle after 60 seconds\./,
       started: 1,
+    },
+    {
+      what: "its hibernation mark cannot be removed",
+      worked: true,
+      recordedWorked: true,
+      arrange: (group: Awaited<ReturnType<typeof hibernatedGroup>>) => {
+        const folder = join(group.root, "hibernated");
+        chmodSync(folder, 0o555);
+        return () => chmodSync(folder, 0o755);
+      },
+      reason: /: The hibernation mark of "w1" could not be removed, so nothing was opened: /,
+      started: 0,
     },
   ])("refuses, changing nothing on the board, when the worker cannot be brought back: $what", async ({ worked, recordedWorked, arrange, reason, started }) => {
     const group = await hibernatedGroup([{ name: "w1", worked, recordedWorked, hibernated: true }]);
