@@ -205,8 +205,8 @@ export class Run {
   }
 
   /**
-   * What each session on the run's private server holds in `@sw-keeper`, the version of the app that started it for
-   * the keeper's session and empty for any other, in tmux's order; none while no server runs.
+   * What each session on the run's private server holds in `@sw-keeper`, the identity of the keeper for the keeper's
+   * session and empty for any other, in tmux's order; none while no server runs.
    */
   keeperOptions(): string[] {
     try {

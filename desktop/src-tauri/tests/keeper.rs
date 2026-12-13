@@ -9,23 +9,28 @@ mod common;
 use std::fs;
 use std::time::Duration;
 
+use std::path::Path;
+
 use common::{TestWorkspace, no_sessions, wait_for, write_executable};
 use session_workspace::dispatcher::{started, worker_panes};
-use session_workspace::keeper::{KeeperCommand, Launch, OPTION, Running, launch, running};
+use session_workspace::keeper::{
+    KeeperCommand, Launch, OPTION, Running, identity, launch, running,
+};
 
 const WAIT: Duration = Duration::from_secs(10);
 
-fn keeper(id: &str, version: &str) -> Running {
+fn keeper(id: &str, identity: &str) -> Running {
     Running {
         id: id.into(),
-        version: version.into(),
+        identity: identity.into(),
     }
 }
 
 // session-workspace-idle-stop::REQ-004/AC-01
 #[test]
-fn one_keeper_of_the_apps_version_is_kept_and_every_other_ended_or_one_started() {
+fn one_keeper_of_the_apps_identity_is_kept_and_every_other_ended_or_one_started() {
     let ids = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+    let ours = "0.2.0+00112233aabbccdd";
     let cases = [
         (
             "none",
@@ -36,35 +41,51 @@ fn one_keeper_of_the_apps_version_is_kept_and_every_other_ended_or_one_started()
             },
         ),
         (
-            "one of this version",
-            vec![keeper("$1", "0.2.0")],
+            "the same identity",
+            vec![keeper("$1", ours)],
             Launch {
                 end: vec![],
                 start: false,
             },
         ),
         (
-            "one of another version",
-            vec![keeper("$1", "0.1.0")],
+            "the same version from other plugin files",
+            vec![keeper("$1", "0.2.0+99887766aabbccdd")],
             Launch {
                 end: ids(&["$1"]),
                 start: true,
             },
         ),
         (
-            "another version listed before this one",
-            vec![keeper("$1", "0.1.0"), keeper("$2", "0.2.0")],
+            "one of another version",
+            vec![keeper("$1", "0.1.0+00112233aabbccdd")],
+            Launch {
+                end: ids(&["$1"]),
+                start: true,
+            },
+        ),
+        (
+            "one an app holding only its version started",
+            vec![keeper("$1", "0.2.0")],
+            Launch {
+                end: ids(&["$1"]),
+                start: true,
+            },
+        ),
+        (
+            "another listed before ours",
+            vec![keeper("$1", "0.1.0"), keeper("$2", ours)],
             Launch {
                 end: ids(&["$1"]),
                 start: false,
             },
         ),
         (
-            "two of this version and one of another",
+            "two of ours and another",
             vec![
-                keeper("$1", "0.2.0"),
-                keeper("$2", "0.3.0"),
-                keeper("$3", "0.2.0"),
+                keeper("$1", ours),
+                keeper("$2", "0.3.0+00112233aabbccdd"),
+                keeper("$3", ours),
             ],
             Launch {
                 end: ids(&["$2", "$3"]),
@@ -73,8 +94,187 @@ fn one_keeper_of_the_apps_version_is_kept_and_every_other_ended_or_one_started()
         ),
     ];
     for (what, keepers, expected) in cases {
-        assert_eq!(launch(&keepers, "0.2.0"), expected, "{what}");
+        assert_eq!(launch(&keepers, Some(ours)), expected, "{what}");
     }
+    // An identity the app could not compute: the keepers are left as they are, and none is started.
+    for keepers in [vec![], vec![keeper("$1", "0.1.0"), keeper("$2", ours)]] {
+        assert_eq!(launch(&keepers, None), Launch::default(), "{keepers:?}");
+    }
+}
+
+/// A copy of the plugin as the app ships it: `plugin/` with the keeper's sources in `src/` beside it, one of them
+/// importing a file of the plugin.
+fn plugin_copy(root: &Path) -> std::path::PathBuf {
+    fs::create_dir_all(root.join("plugin").join("hooks")).unwrap();
+    fs::write(root.join("plugin").join("mod.ts"), "export {};\n").unwrap();
+    fs::write(
+        root.join("plugin").join("hooks").join("rule.ts"),
+        "export const rule = 1;\n",
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("src").join("adapters")).unwrap();
+    fs::write(
+        root.join("src").join("keeper-command.ts"),
+        "import { Keeper } from \"./keeper.ts\";\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src").join("keeper.ts"),
+        "import { rule } from \"../plugin/hooks/rule.ts\";\nexport class Keeper {}\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src").join("adapters").join("tmux.ts"),
+        "export const tmux = 1;\n",
+    )
+    .unwrap();
+    root.join("plugin")
+}
+
+// session-workspace-idle-stop::REQ-004/AC-01, docs/specs/session-workspace-idle-stop.md "The keeper"
+#[test]
+fn the_keepers_identity_is_the_apps_version_with_a_fingerprint_that_changes_only_with_the_keepers_sources()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = plugin_copy(dir.path());
+    let first = identity(&plugin, "0.2.0").unwrap();
+    let (version, fingerprint) = first.split_once('+').unwrap();
+    assert_eq!(version, "0.2.0");
+    assert_eq!(fingerprint.len(), 16, "{first}");
+    assert!(
+        fingerprint
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
+        "{first}"
+    );
+    assert_eq!(
+        identity(&plugin, "0.3.0").unwrap(),
+        format!("0.3.0+{fingerprint}")
+    );
+
+    // What the keeper does not run from changes nothing: files that are not sources, and plugin files it does not import.
+    fs::write(dir.path().join("src").join("keeper.log"), "a line").unwrap();
+    fs::write(
+        dir.path().join("src").join("adapters").join(".DS_Store"),
+        "x",
+    )
+    .unwrap();
+    fs::write(plugin.join("mod.ts"), "export const changed = 1;\n").unwrap();
+    fs::write(dir.path().join("package.json"), "{}").unwrap();
+    assert_eq!(identity(&plugin, "0.2.0").unwrap(), first);
+
+    // Each edit of the keeper's sources changes it.
+    let mut seen = vec![first.clone()];
+    let edits: [(&str, &dyn Fn()); 4] = [
+        ("a plugin file a source imports edited", &|| {
+            fs::write(
+                dir.path().join("plugin").join("hooks").join("rule.ts"),
+                "export const rule = 2;\n",
+            )
+            .unwrap()
+        }),
+        ("a source edited", &|| {
+            fs::write(
+                dir.path().join("src").join("keeper.ts"),
+                "import { rule } from \"../plugin/hooks/rule.ts\";\nexport class Keeper { look() {} }\n",
+            )
+            .unwrap()
+        }),
+        ("a source in a folder below edited", &|| {
+            fs::write(
+                dir.path().join("src").join("adapters").join("tmux.ts"),
+                "export const tmux = 2;\n",
+            )
+            .unwrap()
+        }),
+        ("a source added", &|| {
+            fs::write(
+                dir.path().join("src").join("adapters").join("clock.ts"),
+                "export {};\n",
+            )
+            .unwrap()
+        }),
+    ];
+    for (what, edit) in edits {
+        edit();
+        let now = identity(&plugin, "0.2.0").unwrap();
+        assert!(!seen.contains(&now), "{what}: {now}");
+        seen.push(now);
+    }
+}
+
+// docs/specs/session-workspace-idle-stop.md, the failure-mode row "The app cannot compute the keeper's identity"
+#[test]
+fn the_keepers_identity_cannot_be_computed_without_its_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("plugin")).unwrap();
+    let missing = identity(&dir.path().join("plugin"), "0.2.0").unwrap_err();
+    assert!(missing.contains("src"), "{missing}");
+
+    // A source the keeper imports that leads out of the plugin's copy.
+    let plugin = plugin_copy(&dir.path().join("copy"));
+    fs::write(dir.path().join("outside.ts"), "export {};\n").unwrap();
+    fs::write(
+        dir.path().join("copy").join("src").join("keeper.ts"),
+        "import \"../../outside.ts\";\n",
+    )
+    .unwrap();
+    let refused = identity(&plugin, "0.2.0").unwrap_err();
+    assert!(refused.contains("outside"), "{refused}");
+}
+
+/// Every module `src/keeper-command.ts` loads, by its path below the repository, or as named when it is no file of it.
+fn keeper_modules() -> Vec<String> {
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let mut found: Vec<String> = Vec::new();
+    let mut queue = vec![repository.join("src").join("keeper-command.ts")];
+    while let Some(file) = queue.pop() {
+        let text = fs::read_to_string(&file).unwrap();
+        for marker in ["from \"", "import \"", "import(\""] {
+            for (at, _) in text.match_indices(marker) {
+                let rest = &text[at + marker.len()..];
+                let name = &rest[..rest.find('"').unwrap()];
+                if name.starts_with("node:") {
+                    continue;
+                }
+                let module = file.parent().unwrap().join(name).canonicalize();
+                let shown = match &module {
+                    Ok(path) if path.starts_with(&repository) => path
+                        .strip_prefix(&repository)
+                        .unwrap()
+                        .display()
+                        .to_string(),
+                    _ => name.to_string(),
+                };
+                if !found.contains(&shown) {
+                    found.push(shown);
+                    if let Ok(path) = module {
+                        queue.push(path);
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+// docs/specs/session-workspace-idle-stop.md "The keeper": the keeper runs from files of the plugin's copy, which its
+// identity fingerprints, and from Node's own modules; a package would be left out of the fingerprint.
+#[test]
+fn the_keeper_loads_only_files_of_the_plugins_copy() {
+    let modules = keeper_modules();
+    assert!(
+        modules.contains(&"src/keeper.ts".to_string()),
+        "{modules:?}"
+    );
+    let others: Vec<&String> = modules
+        .iter()
+        .filter(|module| !(module.starts_with("src/") || module.starts_with("plugin/")))
+        .collect();
+    assert_eq!(others, Vec::<&String>::new());
 }
 
 /// A stand-in for Node that records its arguments in `node-args` beside it, one per line, and waits.
@@ -82,28 +282,30 @@ const RECORDS_ITS_ARGUMENTS: &str = "#!/bin/sh\n{ for arg; do echo \"$arg\"; don
 
 // session-workspace-idle-stop::REQ-004/AC-01, docs/specs/session-workspace-idle-stop.md "The keeper"
 #[test]
-fn the_app_starts_one_keeper_of_its_version_from_its_plugin_replacing_one_of_another_and_starts_none_beside_it()
+fn the_app_starts_one_keeper_of_its_identity_from_its_plugin_replacing_one_of_another_and_starts_none_beside_it()
  {
     let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
     let node = test.dir.path().join("node-bin").join("node");
     fs::create_dir(node.parent().unwrap()).unwrap();
     write_executable(&node, RECORDS_ITS_ARGUMENTS);
-    // A keeper an earlier version of the app started.
+    // A keeper an app started from other plugin files.
     test.tmux
         .new_session(
             test.dir.path(),
             &[],
-            &[(OPTION, "0.0.9")],
+            &[(OPTION, "0.2.0+99887766aabbccdd")],
             &["/bin/sh".into(), "-c".into(), "exec cat".into()],
         )
         .unwrap();
     let command = KeeperCommand::new(node.clone(), &test.plugin.dir);
 
-    command.keep_one(&test.tmux, "0.2.0").unwrap();
+    command
+        .keep_one(&test.tmux, Some("0.2.0+00112233aabbccdd"))
+        .unwrap();
 
     let keepers = running(&test.tmux).unwrap();
     assert_eq!(keepers.len(), 1);
-    assert_eq!(keepers[0].version, "0.2.0");
+    assert_eq!(keepers[0].identity, "0.2.0+00112233aabbccdd");
     let arguments = wait_for(WAIT, "the keeper to record its arguments", || {
         fs::read_to_string(node.parent().unwrap().join("node-args")).ok()
     });
@@ -119,9 +321,28 @@ fn the_app_starts_one_keeper_of_its_version_from_its_plugin_replacing_one_of_ano
         ]
     );
 
-    command.keep_one(&test.tmux, "0.2.0").unwrap();
-
+    command
+        .keep_one(&test.tmux, Some("0.2.0+00112233aabbccdd"))
+        .unwrap();
     assert_eq!(running(&test.tmux).unwrap(), keepers);
+
+    // Without an identity the running keeper is left as it is.
+    command.keep_one(&test.tmux, None).unwrap();
+    assert_eq!(running(&test.tmux).unwrap(), keepers);
+}
+
+// docs/specs/session-workspace-idle-stop.md, the failure-mode row "The app cannot compute the keeper's identity"
+#[test]
+fn without_an_identity_the_app_starts_no_keeper() {
+    let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
+    let node = test.dir.path().join("node");
+    write_executable(&node, "#!/bin/sh\nexec cat\n");
+
+    KeeperCommand::new(node, &test.plugin.dir)
+        .keep_one(&test.tmux, None)
+        .unwrap();
+
+    assert_eq!(running(&test.tmux).unwrap(), []);
 }
 
 // session-workspace-idle-stop::REQ-004/AC-02
@@ -137,7 +358,7 @@ fn the_keepers_session_is_listed_as_no_dispatcher_standalone_session_or_worker()
     write_executable(&node, "#!/bin/sh\nexec cat\n");
 
     KeeperCommand::new(node, &test.plugin.dir)
-        .keep_one(&test.tmux, "0.2.0")
+        .keep_one(&test.tmux, Some("0.2.0+00112233aabbccdd"))
         .unwrap();
 
     assert_eq!(running(&test.tmux).unwrap().len(), 1);

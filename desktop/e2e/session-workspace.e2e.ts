@@ -36,7 +36,7 @@ import { RosterStore } from "../../src/roster.ts";
 import { hibernationSettingsPath, readHibernationSettings, writeHibernationMark } from "../../src/hibernation.ts";
 import { readWorkerSettings, workerSettingsPath } from "../../src/worker-settings.ts";
 import { testIdentifier } from "./support/build.ts";
-import { APP_VERSION, DESKTOP, OUTPUT } from "./support/paths.ts";
+import { DESKTOP, KEEPER_IDENTITY, OUTPUT } from "./support/paths.ts";
 import { Run, type SessionScript } from "./support/run.ts";
 import { waitUntil } from "./support/wait.ts";
 import { clickDropDown, clickText, ROW_LABELS, startDispatcher } from "./support/window.ts";
@@ -1072,7 +1072,7 @@ describe("the session workspace after a host restart", () => {
     await run.driver.resize(1200, 780);
     // Nothing was started but the keeper (session-workspace-idle-stop::REQ-004/AC-01).
     expect(run.sessionsStarted()).toEqual(startedBefore);
-    expect(run.keeperOptions()).toEqual([APP_VERSION]);
+    expect(run.keeperOptions()).toEqual([expect.stringMatching(KEEPER_IDENTITY)]);
   });
 
   it("restores a pool, its dispatcher before its workers, while a standalone session's restore waits, then that session, resuming their own conversations and sending them nothing, and labels those left offline", async () => {
@@ -1231,7 +1231,7 @@ describe("the session workspace's hibernated sessions", () => {
     await run.driver.screenshot(join(OUTPUT, "hibernation-dispatcher.png"));
     expect(run.sessionsStarted()).toEqual(startedBefore);
     // Nothing runs on the server but the keeper, and its first look removed no mark.
-    expect(run.keeperOptions()).toEqual([APP_VERSION]);
+    expect(run.keeperOptions()).toEqual([expect.stringMatching(KEEPER_IDENTITY)]);
     expect(marked()).toEqual(["atlas.dispatcher", "atlas.dispatcher.worker-01", "atlas.notes"]);
   });
 
@@ -1557,7 +1557,7 @@ describe("the session workspace when Claude Code's sessions cannot be listed", (
     // No session was started; the window's refresh starts the keeper, whose session alone the private server may run
     // (session-workspace-idle-stop::REQ-004/AC-01).
     expect(await waitUntil(() => run.keeperOptions().length > 0)).toBe(true);
-    expect(run.keeperOptions()).toEqual([APP_VERSION]);
+    expect(run.keeperOptions()).toEqual([expect.stringMatching(KEEPER_IDENTITY)]);
   });
 });
 

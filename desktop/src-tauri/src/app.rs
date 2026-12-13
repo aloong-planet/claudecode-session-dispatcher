@@ -76,6 +76,9 @@ pub struct AppState {
     hibernation_settings: HibernationSettingsFile,
     /// Held while the app sees to its keeper, so that two refreshes do not both start one.
     keeper: Mutex<()>,
+    /// The identity of the keeper the app's copy of the plugin runs, computed as the app starts; none when it could not
+    /// be computed, so that the app leaves the keepers as they are (session-workspace-idle-stop::REQ-004/AC-01).
+    keeper_identity: Option<String>,
     /// The plugin's latest judgement, with what it was made from.
     judged: Mutex<Option<(u64, Judged)>>,
     /// Held while a restore runs, so that two never run at the same time (session-workspace::US-003/AC-11).
@@ -87,7 +90,11 @@ pub struct AppState {
 impl AppState {
     pub fn new(plugin_dir: PathBuf, socket: String) -> Result<AppState, String> {
         let home = std::env::home_dir().ok_or("the home folder is unknown")?;
+        let keeper_identity = crate::keeper::identity(&plugin_dir, crate::keeper::VERSION)
+            .inspect_err(|error| eprintln!("The keeper's identity could not be computed: {error}"))
+            .ok();
         Ok(AppState {
+            keeper_identity,
             plugin_dir,
             socket,
             tool_check: Mutex::new(None),
@@ -292,8 +299,8 @@ pub fn workspace_snapshot(state: State<'_, AppState>) -> Result<Snapshot, String
 }
 
 impl AppState {
-    /// Has one keeper of this app's version run in the app's server while Node is found; a failure is logged, and the
-    /// next refresh tries again.
+    /// Has one keeper of the identity the app computed run in the app's server while Node is found; a failure is
+    /// logged, and the next refresh tries again.
     fn keep_one_keeper(&self, tools: &Tools) {
         let Some(keeper) = &tools.keeper else {
             return;
@@ -301,7 +308,7 @@ impl AppState {
         let Ok(_held) = self.keeper.lock() else {
             return;
         };
-        if let Err(error) = keeper.keep_one(&tools.tmux, crate::keeper::VERSION) {
+        if let Err(error) = keeper.keep_one(&tools.tmux, self.keeper_identity.as_deref()) {
             eprintln!("The keeper could not be started: {error}");
         }
     }
