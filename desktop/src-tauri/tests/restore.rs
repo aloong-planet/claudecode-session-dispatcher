@@ -43,6 +43,7 @@ fn offline_dispatcher(id: &str, reason: Reason) -> OfflineDispatcher {
         folder: "/work/atlas".into(),
         conversation: Some("5848f792-6091-4f71-b52f-898b2cf6064e".into()),
         reason,
+        hibernated: false,
     }
 }
 
@@ -414,46 +415,185 @@ fn a_slot_the_plugin_refuses_has_the_reason_the_app_words_and_otherwise_the_plug
     }
 }
 
-// session-workspace::US-003/AC-05
+fn hibernated(id: &str, reason: Reason) -> OfflineDispatcher {
+    OfflineDispatcher {
+        hibernated: true,
+        ..offline_dispatcher(id, reason)
+    }
+}
+
+// session-workspace-idle-stop::REQ-002/AC-02, session-workspace-idle-stop::US-005/AC-01: a hibernated dispatcher or
+// standalone session the plan holds is brought back as any other the restore sets out for, a dispatcher before its
+// workers, and one that is not brought back is labelled with why.
 #[test]
-fn a_restored_dispatcher_is_ready_once_listed_idle_in_its_conversation_within_60_seconds() {
+fn a_restore_brings_back_the_hibernated_sessions_its_plan_holds_and_labels_one_it_does_not_bring_back()
+ {
+    let plan = Plan {
+        groups: vec![group(
+            "atlas.one",
+            Some(hibernated("one", Reason::NoConversation)),
+            vec![worker("one/w1", Reason::Restorable)],
+        )],
+        standalone: vec![
+            hibernated("notes", Reason::Restorable),
+            hibernated("held", Reason::ConversationHeld),
+        ],
+    };
+    let mut steps = StoodIn {
+        asked: Vec::new(),
+        dispatchers: vec![(
+            "held",
+            Failure::Refused {
+                reason: Reason::ConversationHeld,
+            },
+        )],
+        workers: vec![],
+        broken: None,
+        node: true,
+    };
+    let mut progress = Vec::new();
+
+    let result = restore(&plan, &mut steps, &mut |seen: Progress| {
+        progress.push(seen.pending)
+    });
+
+    assert_eq!(
+        steps.asked,
+        [
+            "dispatcher one",
+            "workers of atlas.one: w1",
+            "standalone notes",
+            "standalone held"
+        ]
+    );
+    assert_eq!(progress[0], ["one", "one/w1", "notes", "held"]);
+    assert_eq!(
+        serde_json::to_value(&result).unwrap(),
+        json!({
+            "left": [
+                {"id": "held", "label": "failed", "failure": {"code": "refused", "reason": {"code": "conversationHeld"}}},
+            ],
+        })
+    );
+}
+
+// session-workspace-idle-stop::US-001/AC-06: a dispatcher or standalone session is started resuming its own
+// conversation, a hibernated one without a conversation with a new one, and any other is refused for its reason.
+#[test]
+fn a_session_is_started_in_its_conversation_or_hibernated_without_one_in_a_new_one_and_otherwise_refused()
+ {
+    const CONVERSATION: &str = "5848f792-6091-4f71-b52f-898b2cf6064e";
+    let held = Reason::ConversationHeld;
+    let taken = Reason::NameTaken {
+        session_name: "atlas.one".into(),
+    };
+    for (what, session, expected) in [
+        (
+            "restorable",
+            offline_dispatcher("one", Reason::Restorable),
+            Ok(Some(CONVERSATION)),
+        ),
+        (
+            "hibernated and restorable",
+            hibernated("one", Reason::Restorable),
+            Ok(Some(CONVERSATION)),
+        ),
+        (
+            "hibernated without a conversation",
+            hibernated("one", Reason::NoConversation),
+            Ok(None),
+        ),
+        (
+            "hibernated without a transcript",
+            hibernated("one", Reason::NoTranscript),
+            Ok(None),
+        ),
+        (
+            "hibernated, its conversation held",
+            hibernated("one", held.clone()),
+            Err(held.clone()),
+        ),
+        (
+            "hibernated, its name taken",
+            hibernated("one", taken.clone()),
+            Err(taken.clone()),
+        ),
+        (
+            "without a conversation",
+            offline_dispatcher("one", Reason::NoConversation),
+            Err(Reason::NoConversation),
+        ),
+        (
+            "without a transcript",
+            offline_dispatcher("one", Reason::NoTranscript),
+            Err(Reason::NoTranscript),
+        ),
+    ] {
+        let expected = expected.map_err(|reason| Failure::Refused { reason });
+        assert_eq!(session.start_with(), expected, "{what}");
+    }
+}
+
+// session-workspace::US-003/AC-05, session-workspace-idle-stop::US-001/AC-06
+#[test]
+fn a_restored_dispatcher_is_ready_once_listed_idle_in_its_conversation_or_started_anew_in_any_within_60_seconds()
+ {
     const CONVERSATION: &str = "5848f792-6091-4f71-b52f-898b2cf6064e";
     let other = "9a1f3c2e-5b7d-4e08-a6c4-1d2e3f405162";
-    for (what, listed_at, listed, expected) in [
+    for (what, conversation, listed_at, listed, expected) in [
         (
             "idle at 20 s",
+            Some(CONVERSATION),
             20,
             (SessionState::Idle, CONVERSATION),
             Ok(()),
         ),
         (
             "idle at 60 s",
+            Some(CONVERSATION),
             60,
             (SessionState::Idle, CONVERSATION),
             Ok(()),
         ),
         (
             "idle only at 61 s",
+            Some(CONVERSATION),
             61,
             (SessionState::Idle, CONVERSATION),
             Err(Failure::NotReady),
         ),
         (
             "busy throughout",
+            Some(CONVERSATION),
             0,
             (SessionState::Busy, CONVERSATION),
             Err(Failure::NotReady),
         ),
         (
             "idle in another conversation",
+            Some(CONVERSATION),
             0,
             (SessionState::Idle, other),
+            Err(Failure::NotReady),
+        ),
+        (
+            "started anew, idle in its new conversation",
+            None,
+            5,
+            (SessionState::Idle, other),
+            Ok(()),
+        ),
+        (
+            "started anew, busy throughout",
+            None,
+            0,
+            (SessionState::Busy, other),
             Err(Failure::NotReady),
         ),
     ] {
         let clock = Cell::new(Duration::ZERO);
         let outcome = wait_until_ready(
-            CONVERSATION,
+            conversation,
             || {
                 (clock.get() >= Duration::from_secs(listed_at))
                     .then(|| (listed.0, listed.1.to_string()))

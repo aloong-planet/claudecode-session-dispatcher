@@ -8,7 +8,8 @@ use serde::Serialize;
 use crate::dispatcher::{Dispatcher, Kind, WorkerPane};
 use crate::group::{Slot, roster};
 use crate::group_command::SlotJudgement;
-use crate::offline::{Reason, dispatcher_reason, worker_reason};
+use crate::hibernation::read_mark;
+use crate::offline::{Reason, dispatcher_reason, hibernated_can_start, worker_reason};
 use crate::project::folder_name;
 use crate::restore::{GroupPlan, OfflineDispatcher, OfflineWorker, Plan, Scope};
 use crate::status::{Agents, SessionState};
@@ -42,12 +43,33 @@ pub struct SessionView {
     title: String,
     /// Why the session is offline, while no tmux session of the app's server runs it (session-workspace::US-003/AC-08).
     offline: Option<Reason>,
+    /// For an offline session that has a hibernation mark in its form, what the mark says
+    /// (session-workspace-idle-stop::US-002/AC-01).
+    hibernated: Option<Hibernated>,
     /// The group of the dispatcher, or of the worker's dispatcher.
     #[serde(skip)]
     group: Group,
     /// For an offline dispatcher or standalone session, its conversation ("A dispatcher's conversation").
     #[serde(skip)]
     conversation: Option<String>,
+}
+
+/// What the window is told of a hibernated session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Hibernated {
+    /// The hibernation timeout in hours under which the keeper hibernated it (session-workspace-idle-stop::US-002/AC-02).
+    after_hours: u32,
+}
+
+impl Hibernated {
+    /// The hibernation of the offline session named `session_name` in `folder`, its symbolic links resolved: none
+    /// without a mark in its form under the state folder `state`.
+    fn of(state: &Path, folder: &Path, session_name: &str) -> Option<Hibernated> {
+        read_mark(state, folder, session_name).map(|mark| Hibernated {
+            after_hours: mark.after_hours,
+        })
+    }
 }
 
 /// What the listing reads beside the dispatchers.
@@ -203,7 +225,9 @@ fn offline_view(
         .as_deref()
         .and_then(|conversation| sources.transcripts.latest_prompt(conversation))
         .unwrap_or_else(|| folder_name(&held.folder));
+    let resolved = std::fs::canonicalize(&held.folder).unwrap_or_else(|_| held.folder.clone());
     let view = SessionView {
+        hibernated: Hibernated::of(sources.state, &resolved, &session_name),
         id: offline_id(&held.project, &held.name, None),
         kind,
         dispatcher_id: None,
@@ -256,6 +280,7 @@ fn running_view(
         folder: dispatcher.folder,
         created: dispatcher.created,
         offline: None,
+        hibernated: None,
         group: Group::default(),
         conversation: None,
     };
@@ -303,21 +328,29 @@ fn workers(dispatcher: &Listed, sources: &Sources, judged: &Judged) -> Vec<Sessi
             .and_then(|candidate| candidate.task.clone())
     };
     let base = &dispatcher.view;
-    let view = |id: String, name: &str, created: u64, state, title, offline| SessionView {
-        id,
-        kind: SessionKind::Worker,
-        dispatcher_id: Some(base.id.clone()),
-        project: base.project.clone(),
-        project_key: base.project_key.clone(),
-        name: name.to_string(),
-        folder: base.folder.clone(),
-        created,
-        state,
-        title,
-        offline,
-        group: base.group.clone(),
-        conversation: None,
+    // A hibernated dispatcher that can be started is brought back before the workers a restore sets out for
+    // (session-workspace-idle-stop::REQ-002/AC-02), so that they are judged as under one a restore would bring back.
+    let dispatcher_reason = match (&base.hibernated, &base.offline) {
+        (Some(_), Some(reason)) if hibernated_can_start(reason) => Some(&Reason::Restorable),
+        (_, reason) => reason.as_ref(),
     };
+    let view =
+        |id: String, name: &str, created: u64, state, title, offline, hibernated| SessionView {
+            id,
+            kind: SessionKind::Worker,
+            dispatcher_id: Some(base.id.clone()),
+            project: base.project.clone(),
+            project_key: base.project_key.clone(),
+            name: name.to_string(),
+            folder: base.folder.clone(),
+            created,
+            state,
+            title,
+            offline,
+            hibernated,
+            group: base.group.clone(),
+            conversation: None,
+        };
     let running = |pane: &WorkerPane| {
         let listed = pane.pid.and_then(|pid| sources.agents.by_pid(pid));
         let title = task_of(&pane.slot)
@@ -334,6 +367,7 @@ fn workers(dispatcher: &Listed, sources: &Sources, judged: &Judged) -> Vec<Sessi
             listed.map(|listed| listed.state),
             title,
             None,
+            None,
         )
     };
     let mut views = Vec::new();
@@ -346,7 +380,7 @@ fn workers(dispatcher: &Listed, sources: &Sources, judged: &Judged) -> Vec<Sessi
         let judgement = judged
             .get(&group)
             .and_then(|slots| slots.iter().find(|judged| judged.name == slot.name));
-        let reason = worker_reason(judgement, base.offline.as_ref());
+        let reason = worker_reason(judgement, dispatcher_reason);
         let title = task_of(&slot.name)
             .or_else(|| {
                 judgement
@@ -361,6 +395,11 @@ fn workers(dispatcher: &Listed, sources: &Sources, judged: &Judged) -> Vec<Sessi
             None,
             title,
             Some(reason),
+            Hibernated::of(
+                sources.state,
+                &dispatcher.folder,
+                &format!("{}.{}", dispatcher.session_name, slot.name),
+            ),
         ));
     }
     views.extend(
@@ -373,7 +412,10 @@ fn workers(dispatcher: &Listed, sources: &Sources, judged: &Judged) -> Vec<Sessi
 
 /// What a restore of `scope` sets out from (session-workspace::US-003/AC-11): each group it covers with an offline
 /// session, in the listing's order of `views`, with its offline dispatcher and workers and their reasons, and the
-/// offline standalone sessions it covers with theirs.
+/// offline standalone sessions it covers with theirs. Hibernated sessions are left out
+/// (session-workspace-idle-stop::REQ-002/AC-01), but for a hibernated dispatcher under which a worker that is not
+/// hibernated is one a restore would bring back (session-workspace-idle-stop::REQ-002/AC-02). 启动 sets out from its
+/// dispatcher or standalone session alone, hibernated or not (session-workspace-idle-stop::US-005/AC-01).
 pub fn plan(views: &[SessionView], scope: &Scope) -> Plan {
     let offline = |view: &SessionView, reason: &Reason| OfflineDispatcher {
         id: view.id.clone(),
@@ -383,11 +425,27 @@ pub fn plan(views: &[SessionView], scope: &Scope) -> Plan {
         folder: view.folder.clone(),
         conversation: view.conversation.clone(),
         reason: reason.clone(),
+        hibernated: view.hibernated.is_some(),
     };
     let mut groups: Vec<(String, GroupPlan)> = Vec::new();
     let mut standalone = Vec::new();
     for view in views {
+        let started = scope.starts(&view.project_key, &view.name);
         match view.kind {
+            SessionKind::Dispatcher if started => {
+                if let Some(reason) = &view.offline {
+                    let (folder, session_name) = view.group.clone();
+                    groups.push((
+                        String::new(),
+                        GroupPlan {
+                            folder,
+                            session_name,
+                            dispatcher: Some(offline(view, reason)),
+                            workers: Vec::new(),
+                        },
+                    ));
+                }
+            }
             SessionKind::Dispatcher => {
                 // A worker whose dispatcher's group is not taken is left out with it.
                 if !scope.covers_pool(&view.project_key, &view.name) {
@@ -406,7 +464,9 @@ pub fn plan(views: &[SessionView], scope: &Scope) -> Plan {
                 ));
             }
             SessionKind::Worker => {
-                let (Some(reason), Some(dispatcher)) = (&view.offline, &view.dispatcher_id) else {
+                let (Some(reason), Some(dispatcher), None) =
+                    (&view.offline, &view.dispatcher_id, &view.hibernated)
+                else {
                     continue;
                 };
                 if let Some((_, group)) = groups.iter_mut().find(|(id, _)| id == dispatcher) {
@@ -418,11 +478,28 @@ pub fn plan(views: &[SessionView], scope: &Scope) -> Plan {
                 }
             }
             SessionKind::Standalone => {
-                if !scope.covers_standalone(&view.project_key, &view.name) {
+                let covered = scope.covers_standalone(&view.project_key, &view.name)
+                    && view.hibernated.is_none();
+                if !(started || covered) {
                     continue;
                 }
                 standalone.extend(view.offline.as_ref().map(|reason| offline(view, reason)));
             }
+        }
+    }
+    // A project's or pool's restore brings a hibernated dispatcher back only before a worker it sets out for; 启动's group
+    // has no id.
+    for (id, group) in &mut groups {
+        let wanted = group
+            .workers
+            .iter()
+            .any(|worker| worker.reason == Reason::Restorable);
+        let hibernated = group
+            .dispatcher
+            .as_ref()
+            .is_some_and(|dispatcher| dispatcher.hibernated);
+        if !id.is_empty() && hibernated && !wanted {
+            group.dispatcher = None;
         }
     }
     Plan {

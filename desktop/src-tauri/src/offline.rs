@@ -57,6 +57,16 @@ pub fn dispatcher_reason(
     Reason::Restorable
 }
 
+/// Whether a hibernated dispatcher or standalone session offline for `reason` can be started: resuming its conversation,
+/// or with a new one when it has none (session-workspace-idle-stop::US-001/AC-06); one whose name a live session answers
+/// to, or whose conversation another session holds, cannot.
+pub fn hibernated_can_start(reason: &Reason) -> bool {
+    matches!(
+        reason,
+        Reason::Restorable | Reason::NoConversation | Reason::NoTranscript
+    )
+}
+
 /// The reason of an offline worker, from how the plugin judges its slot (`judged`; none when the plugin could not judge
 /// it), under a dispatcher that is offline for `dispatcher` or, with none, runs.
 pub fn worker_reason(judged: Option<&SlotJudgement>, dispatcher: Option<&Reason>) -> Reason {

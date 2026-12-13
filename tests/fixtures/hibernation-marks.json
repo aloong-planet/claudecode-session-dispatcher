@@ -1,0 +1,33 @@
+{
+  "about": "The texts of a hibernation mark file of the session `name` in `folder`, each with the mark it holds or null where it is not in its form (docs/specs/session-workspace-idle-stop.md, \"Hibernation mark\"). Read by tests/session-workspace-idle-stop.test.ts against the plugin's parseHibernationMark and by desktop/src-tauri/tests/hibernation.rs against the app's reader, so that both read the same marks. The times follow what JavaScript's Date.parse accepts in this form (measured on Node 26): any day up to 31 in any month, and 24:00:00 with no fraction.",
+  "folder": "/Users/someone/atlas",
+  "name": "atlas.d1.worker-01",
+  "cases": [
+    { "what": "a mark in its form", "text": "{\"version\":1,\"name\":\"atlas.d1.worker-01\",\"folder\":\"/Users/someone/atlas\",\"hibernatedAt\":\"2026-12-13T11:00:00.000Z\",\"afterHours\":2}", "mark": { "hibernatedAt": "2026-12-13T11:00:00.000Z", "afterHours": 2 } },
+    { "what": "a mark with other fields and a time without a fraction", "text": "{\"version\":1,\"name\":\"atlas.d1.worker-01\",\"folder\":\"/Users/someone/atlas\",\"hibernatedAt\":\"2026-12-13T11:00:00Z\",\"afterHours\":8,\"other\":true}", "mark": { "hibernatedAt": "2026-12-13T11:00:00Z", "afterHours": 8 } },
+    { "what": "a timeout written as 1.0", "text": "{\"version\":1,\"name\":\"atlas.d1.worker-01\",\"folder\":\"/Users/someone/atlas\",\"hibernatedAt\":\"2026-12-13T11:00:00.5Z\",\"afterHours\":1.0}", "mark": { "hibernatedAt": "2026-12-13T11:00:00.5Z", "afterHours": 1 } },
+    { "what": "the 31st of a month of 30 days", "text": "{\"version\":1,\"name\":\"atlas.d1.worker-01\",\"folder\":\"/Users/someone/atlas\",\"hibernatedAt\":\"2026-04-31T00:00:00Z\",\"afterHours\":4}", "mark": { "hibernatedAt": "2026-04-31T00:00:00Z", "afterHours": 4 } },
+    { "what": "24:00:00", "text": "{\"version\":1,\"name\":\"atlas.d1.worker-01\",\"folder\":\"/Users/someone/atlas\",\"hibernatedAt\":\"2026-12-13T24:00:00.000Z\",\"afterHours\":4}", "mark": { "hibernatedAt": "2026-12-13T24:00:00.000Z", "afterHours": 4 } },
+    { "what": "not JSON", "text": "{", "mark": null },
+    { "what": "a list", "text": "[]", "mark": null },
+    { "what": "null", "text": "null", "mark": null },
+    { "what": "version 2", "text": "{\"version\":2,\"name\":\"atlas.d1.worker-01\",\"folder\":\"/Users/someone/atlas\",\"hibernatedAt\":\"2026-12-13T11:00:00.000Z\",\"afterHours\":2}", "mark": null },
+    { "what": "no version", "text": "{\"name\":\"atlas.d1.worker-01\",\"folder\":\"/Users/someone/atlas\",\"hibernatedAt\":\"2026-12-13T11:00:00.000Z\",\"afterHours\":2}", "mark": null },
+    { "what": "another session's name", "text": "{\"version\":1,\"name\":\"atlas.d1.worker-02\",\"folder\":\"/Users/someone/atlas\",\"hibernatedAt\":\"2026-12-13T11:00:00.000Z\",\"afterHours\":2}", "mark": null },
+    { "what": "another folder", "text": "{\"version\":1,\"name\":\"atlas.d1.worker-01\",\"folder\":\"/Users/someone/other\",\"hibernatedAt\":\"2026-12-13T11:00:00.000Z\",\"afterHours\":2}", "mark": null },
+    { "what": "a timeout that is not allowed", "text": "{\"version\":1,\"name\":\"atlas.d1.worker-01\",\"folder\":\"/Users/someone/atlas\",\"hibernatedAt\":\"2026-12-13T11:00:00.000Z\",\"afterHours\":3}", "mark": null },
+    { "what": "no timeout", "text": "{\"version\":1,\"name\":\"atlas.d1.worker-01\",\"folder\":\"/Users/someone/atlas\",\"hibernatedAt\":\"2026-12-13T11:00:00.000Z\",\"afterHours\":null}", "mark": null },
+    { "what": "a timeout written as text", "text": "{\"version\":1,\"name\":\"atlas.d1.worker-01\",\"folder\":\"/Users/someone/atlas\",\"hibernatedAt\":\"2026-12-13T11:00:00.000Z\",\"afterHours\":\"2\"}", "mark": null },
+    { "what": "a time that is not in UTC", "text": "{\"version\":1,\"name\":\"atlas.d1.worker-01\",\"folder\":\"/Users/someone/atlas\",\"hibernatedAt\":\"2026-12-13T11:00:00+08:00\",\"afterHours\":2}", "mark": null },
+    { "what": "no time", "text": "{\"version\":1,\"name\":\"atlas.d1.worker-01\",\"folder\":\"/Users/someone/atlas\",\"afterHours\":2}", "mark": null },
+    { "what": "a time with four digits of fraction", "text": "{\"version\":1,\"name\":\"atlas.d1.worker-01\",\"folder\":\"/Users/someone/atlas\",\"hibernatedAt\":\"2026-12-13T11:00:00.0000Z\",\"afterHours\":2}", "mark": null },
+    { "what": "month 13", "text": "{\"version\":1,\"name\":\"atlas.d1.worker-01\",\"folder\":\"/Users/someone/atlas\",\"hibernatedAt\":\"2026-13-01T00:00:00Z\",\"afterHours\":2}", "mark": null },
+    { "what": "month 0", "text": "{\"version\":1,\"name\":\"atlas.d1.worker-01\",\"folder\":\"/Users/someone/atlas\",\"hibernatedAt\":\"2026-00-10T00:00:00Z\",\"afterHours\":2}", "mark": null },
+    { "what": "day 32", "text": "{\"version\":1,\"name\":\"atlas.d1.worker-01\",\"folder\":\"/Users/someone/atlas\",\"hibernatedAt\":\"2026-01-32T00:00:00Z\",\"afterHours\":2}", "mark": null },
+    { "what": "day 0", "text": "{\"version\":1,\"name\":\"atlas.d1.worker-01\",\"folder\":\"/Users/someone/atlas\",\"hibernatedAt\":\"2026-01-00T00:00:00Z\",\"afterHours\":2}", "mark": null },
+    { "what": "24:00:01", "text": "{\"version\":1,\"name\":\"atlas.d1.worker-01\",\"folder\":\"/Users/someone/atlas\",\"hibernatedAt\":\"2026-12-13T24:00:01Z\",\"afterHours\":2}", "mark": null },
+    { "what": "24:00:00.001", "text": "{\"version\":1,\"name\":\"atlas.d1.worker-01\",\"folder\":\"/Users/someone/atlas\",\"hibernatedAt\":\"2026-12-13T24:00:00.001Z\",\"afterHours\":2}", "mark": null },
+    { "what": "minute 60", "text": "{\"version\":1,\"name\":\"atlas.d1.worker-01\",\"folder\":\"/Users/someone/atlas\",\"hibernatedAt\":\"2026-12-13T23:60:00Z\",\"afterHours\":2}", "mark": null },
+    { "what": "second 60", "text": "{\"version\":1,\"name\":\"atlas.d1.worker-01\",\"folder\":\"/Users/someone/atlas\",\"hibernatedAt\":\"2026-12-13T23:59:60Z\",\"afterHours\":2}", "mark": null }
+  ]
+}

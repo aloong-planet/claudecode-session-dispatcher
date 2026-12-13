@@ -38,6 +38,7 @@ import { WakeState } from "../src/wake.ts";
 import { dispatcher } from "./support/dispatcher-mod.ts";
 import { modelTurn } from "./support/sessions.ts";
 import { connect } from "./support/mcp-client.ts";
+import markForms from "./fixtures/hibernation-marks.json" with { type: "json" };
 import { FakeMac } from "./support/fake-mac.ts";
 import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
 
@@ -127,21 +128,23 @@ describe("hibernation marks", () => {
     expect(() => removeHibernationMark(root, mark.folder, mark.name)).not.toThrow();
   });
 
-  // The failure row "A hibernation mark cannot be read or is not in its form".
-  it.each([
-    { what: "is not JSON", content: "{" },
-    { what: "is a list", content: [] },
-    { what: "has version 2", content: { ...mark, version: 2 } },
-    { what: "names another session", content: { version: 1, ...mark, name: "atlas.d1.worker-02" } },
-    { what: "names another folder", content: { version: 1, ...mark, folder: "/Users/someone/other" } },
-    { what: "has a timeout that is not allowed", content: { version: 1, ...mark, afterHours: 3 } },
-    { what: "has a time that is not in UTC", content: { version: 1, ...mark, hibernatedAt: "2026-12-13T11:00:00+08:00" } },
-    { what: "has no time", content: { version: 1, ...mark, hibernatedAt: undefined } },
-  ])("cannot be used when it $what", ({ content }) => {
+  // The failure row "A hibernation mark cannot be read or is not in its form". The texts are shared with the desktop app's
+  // reader (desktop/src-tauri/tests/hibernation.rs), so that both read the same marks.
+  it.each(markForms.cases)("reads $what as the mark it holds, or as not in its form", ({ text, mark: held }) => {
     const root = temporaryDirectory();
-    const path = hibernationMarkPath(root, mark.folder, mark.name);
+    const path = hibernationMarkPath(root, markForms.folder, markForms.name);
     mkdirSync(join(root, "hibernated"));
-    writeFileSync(path, typeof content === "string" ? content : JSON.stringify(content));
+    writeFileSync(path, text);
+
+    expect(readHibernationMark(root, markForms.folder, markForms.name)).toEqual(
+      held === null ? "unusable" : { name: markForms.name, folder: markForms.folder, ...held },
+    );
+  });
+
+  it("cannot use a mark that cannot be read", () => {
+    const root = temporaryDirectory();
+    // A folder in the mark file's place: reading it fails with an error other than its absence.
+    mkdirSync(hibernationMarkPath(root, mark.folder, mark.name), { recursive: true });
 
     expect(readHibernationMark(root, mark.folder, mark.name)).toBe("unusable");
   });
