@@ -63,7 +63,7 @@ import {
 } from "./icons.tsx";
 import { matching, moved, sourceLabels } from "./knownProjects.ts";
 import { gatewayNote, modelChoices, type Choice, type GatewayState } from "./modelChoices.ts";
-import { failureText, missingToolsReason, offlineLabels, offlineReason } from "./offline.ts";
+import { failureText, hibernationReason, missingToolsReason, offlineLabels, offlineReason } from "./offline.ts";
 import {
   covers,
   noRestores,
@@ -72,6 +72,8 @@ import {
   restoreState,
   rowScope,
   sameScope,
+  setsOutFor,
+  startScope,
   viewScope,
   type Restores,
 } from "./restoring.ts";
@@ -103,10 +105,21 @@ function missingForRestore(tools: readonly ToolState[], kind: Session["kind"]): 
   return tools.filter((tool) => needed(tool.tool) && !tool.found).map((tool) => toolNames[tool.tool]);
 }
 
-/** Whether a restore would bring back `session` with the tools that are found (session-workspace::US-003/AC-09). */
+/**
+ * Whether a restore would bring back `session` with the tools that are found (session-workspace::US-003/AC-09); a
+ * hibernated session is none (session-workspace-idle-stop::REQ-002/AC-01).
+ */
 function wouldRestore(session: Session, tools: readonly ToolState[] | undefined): boolean {
-  return session.offline?.code === "restorable" && tools !== undefined && missingForRestore(tools, session.kind).length === 0;
+  return session.hibernated === null && session.offline?.code === "restorable" && canRestore(session, tools);
 }
+
+/** Whether the tools that restoring `session` needs are found. */
+function canRestore(session: Session, tools: readonly ToolState[] | undefined): boolean {
+  return tools !== undefined && missingForRestore(tools, session.kind).length === 0;
+}
+
+/** A session a restore left offline, with whether that restore was its 启动 (session-workspace-idle-stop::US-005/AC-01). */
+type Left = RestoreLeft & { started: boolean };
 
 // What the window draws, and what it computes for one part, is drawn and computed within that part; the rest is
 // contained by the window's own box (session-workspace-part-failures::REQ-005).
@@ -121,7 +134,7 @@ export function App() {
   const [restores, setRestores] = useState<Restores>(noRestores);
   const restoreRuns = useRef(false);
   // The sessions restores left offline, each with its label until a later restore covers it (session-workspace::US-003/AC-07).
-  const [left, setLeft] = useState<ReadonlyMap<string, RestoreLeft>>(new Map());
+  const [left, setLeft] = useState<ReadonlyMap<string, Left>>(new Map());
   const [selected, setSelected] = useState<string | null>(null);
   // What the session shown last is known by, so that the selection follows it when its id changes.
   const [shownKey, setShownKey] = useState<string | undefined>(undefined);
@@ -196,13 +209,14 @@ export function App() {
     restoreRuns.current = true;
     const listed = snapshot?.sessions ?? [];
     const covered = new Set(listed.filter((session) => covers(scope, session, listed)).map((session) => session.id));
-    const pending = listed.filter((session) => covered.has(session.id) && wouldRestore(session, tools)).map((session) => session.id);
+    const pending = setsOutFor(scope, listed, (session) => wouldRestore(session, tools));
     setRestores((was) => ({ running: { scope, pending }, waiting: was.waiting.filter((each) => !sameScope(each, scope)) }));
     // It takes away the labels earlier restores gave the sessions it covers (session-workspace::US-003/AC-07).
     setLeft((was) => new Map([...was].filter(([id]) => !covered.has(id))));
     restore(scope)
       .then(
-        (result) => setLeft((was) => new Map([...was, ...result.left.map((each) => [each.id, each] as const)])),
+        (result) =>
+          setLeft((was) => new Map([...was, ...result.left.map((each) => [each.id, { ...each, started: scope.kind === "start" }] as const)])),
         (error: unknown) => console.error("Restoring failed:", error),
       )
       .finally(() => {
@@ -290,6 +304,15 @@ export function App() {
   // restore runs or waits to bring it back, and after a restore that left it offline.
   const offlineOf = (session: Session) => {
     if (!session.offline) return null;
+    const now = restoreLabel(session, sessions, restores, restorable);
+    if (session.hibernated) {
+      // Hibernated, it shows only its own 启动's labels and result (session-workspace-idle-stop::US-002/AC-01, US-005/AC-01).
+      const after = left.get(session.id)?.started ? left.get(session.id) : undefined;
+      return {
+        label: offlineLabels[now ?? after?.label ?? "hibernated"],
+        reason: after?.failure ? failureText(after.failure) : hibernationReason(session.kind, session.hibernated.afterHours),
+      };
+    }
     const after = left.get(session.id);
     const missing = missingForRestore(tools, session.kind);
     const reason =
@@ -298,7 +321,6 @@ export function App() {
         : after?.failure
           ? failureText(after.failure)
           : offlineReason(session.offline);
-    const now = restoreLabel(session, sessions, restores, restorable);
     return { label: offlineLabels[now ?? after?.label ?? "offline"], reason };
   };
   // The restore button of a project's band or a session's row, and of an offline session's view, while it is shown
@@ -307,6 +329,18 @@ export function App() {
     scope && restoreShown(scope, sessions, restores, restorable)
       ? { state: restoreState(scope, restores), onChoose: () => chooseRestore(scope) }
       : null;
+  // The button of an offline session's view: 启动 for a hibernated dispatcher or standalone session while the tools it needs
+  // are found, and while its 启动 runs or waits (session-workspace-idle-stop::US-005/AC-01); none for a hibernated worker
+  // (US-005/AC-02); otherwise its row's or its pool's restore.
+  const viewRestoreOf = (session: Session) => {
+    const start = startScope(session);
+    const starting = start !== null && restoreState(start, restores) !== null;
+    if (session.hibernated === null && !starting) {
+      return { restore: restoreOf(viewScope(session, sessions)), name: session.kind === "standalone" ? "恢复会话" : "恢复会话池" };
+    }
+    const shown = start !== null && (starting || canRestore(session, tools));
+    return { restore: shown ? { state: restoreState(start, restores), onChoose: () => chooseRestore(start) } : null, name: "启动" };
+  };
 
   // The selection, which the sidebar, the session and the creation card need: an error in it is thrown within each of
   // them, and the rail, settings and the task board are drawn (session-workspace-part-failures::REQ-005).
@@ -540,11 +574,7 @@ export function App() {
               offline={offlineOf(active)}
             />
             {active.offline ? (
-              <OfflineView
-                offline={offlineOf(active)!}
-                restore={restoreOf(viewScope(active, sessions))}
-                name={active.kind === "standalone" ? "恢复会话" : "恢复会话池"}
-              />
+              <OfflineView offline={offlineOf(active)!} {...viewRestoreOf(active)} />
             ) : (
               <TerminalView sessionId={active.id} sizeRef={sizeRef} />
             )}

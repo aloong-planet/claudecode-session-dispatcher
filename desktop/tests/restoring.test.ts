@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { OfflineReason, RestoreScope, Session } from "../src/backend.ts";
-import { covers, noRestores, restoreLabel, restoreShown, viewScope, type Restores } from "../src/restoring.ts";
+import { covers, noRestores, restoreLabel, restoreShown, setsOutFor, startScope, viewScope, type Restores } from "../src/restoring.ts";
 
 const restorable: OfflineReason = { code: "restorable" };
 
@@ -14,6 +14,7 @@ function session(id: string, fields: Partial<Session> & Pick<Session, "kind" | "
     state: null,
     title: fields.name,
     offline: restorable,
+    hibernated: null,
     ...fields,
   };
 }
@@ -102,5 +103,64 @@ describe("how a restore labels a session", () => {
     ["nothing while no restore covers it", "harbor-d", { running: null, waiting: [project(atlas)] }, null],
   ])("%s", (_, id, restores, label) => {
     expect(restoreLabel(sessions.find((each) => each.id === id)!, sessions, restores, would)).toBe(label);
+  });
+});
+
+describe("restores and hibernated sessions", () => {
+  const asleep = { afterHours: 2 };
+  // atlas: the hibernated dispatcher lead, without a conversation, with a hibernated worker and one that ended otherwise;
+  // the hibernated dispatcher rest, whose only worker is hibernated; the hibernated standalone session notes, and held,
+  // whose conversation another session holds.
+  const hibernated: Session[] = [
+    session("lead", { kind: "dispatcher", projectKey: atlas, name: "lead", offline: { code: "noConversation" }, hibernated: asleep }),
+    session("lead-w1", { kind: "worker", projectKey: atlas, name: "w1", dispatcherId: "lead", hibernated: asleep }),
+    session("lead-w2", { kind: "worker", projectKey: atlas, name: "w2", dispatcherId: "lead" }),
+    session("rest", { kind: "dispatcher", projectKey: atlas, name: "rest", hibernated: asleep }),
+    session("rest-w1", { kind: "worker", projectKey: atlas, name: "w1", dispatcherId: "rest", hibernated: asleep }),
+    session("notes", { kind: "standalone", projectKey: atlas, name: "notes", hibernated: asleep }),
+    session("held", { kind: "standalone", projectKey: atlas, name: "held", offline: { code: "conversationHeld" }, hibernated: asleep }),
+  ];
+  // As the window judges: no hibernated session is one a restore would bring back.
+  const wouldBringBack = (each: Session) => each.hibernated === null && each.offline?.code === "restorable";
+  const start = (key: string, name: string): RestoreScope => ({ kind: "start", key, name });
+
+  // session-workspace-idle-stop::US-005/AC-01, session-workspace-idle-stop::US-005/AC-02
+  test("启动 covers its dispatcher or standalone session alone, and a worker has none", () => {
+    expect(hibernated.filter((each) => covers(start(atlas, "lead"), each, hibernated)).map((each) => each.id)).toEqual(["lead"]);
+    expect(hibernated.filter((each) => covers(start(atlas, "notes"), each, hibernated)).map((each) => each.id)).toEqual(["notes"]);
+    expect(startScope(hibernated[0]!)).toEqual(start(atlas, "lead"));
+    expect(startScope(hibernated[1]!)).toBeNull();
+  });
+
+  // session-workspace-idle-stop::REQ-002/AC-01, session-workspace-idle-stop::REQ-002/AC-02,
+  // session-workspace-idle-stop::US-005/AC-01, session-workspace-idle-stop::US-001/AC-06
+  test.each<[string, RestoreScope, string[]]>([
+    ["a project's: a hibernated dispatcher only before a worker that ended otherwise", project(atlas), ["lead", "lead-w2"]],
+    ["a pool's: none of its hibernated sessions while each is hibernated", pool(atlas, "rest"), []],
+    ["启动 of a dispatcher without a conversation: it alone, with a new one", start(atlas, "lead"), ["lead"]],
+    ["启动 of a standalone session: it alone", start(atlas, "notes"), ["notes"]],
+    ["启动 of one whose conversation another session holds: nothing", start(atlas, "held"), []],
+  ])("what a restore sets out for: %s", (_, scope, ids) => {
+    expect(setsOutFor(scope, hibernated, wouldBringBack)).toEqual(ids);
+  });
+
+  // session-workspace-idle-stop::REQ-002/AC-01
+  test.each<[RestoreScope, boolean]>([
+    [pool(atlas, "lead"), true],
+    [pool(atlas, "rest"), false],
+    [standalone(atlas, "notes"), false],
+  ])("the restore button of %j is shown: %s", (scope, shown) => {
+    expect(restoreShown(scope, hibernated, noRestores, wouldBringBack)).toBe(shown);
+  });
+
+  // session-workspace::US-003/AC-07, session-workspace-idle-stop::US-002/AC-01, session-workspace-idle-stop::US-005/AC-01
+  test.each<[string, string, Restores, "restoring" | "waiting" | null]>([
+    ["等待恢复 while its 启动 waits", "notes", { running: { scope: project(harbor), pending: [] }, waiting: [start(atlas, "notes")] }, "waiting"],
+    ["等待恢复 for a dispatcher a waiting restore brings back first", "lead", { running: null, waiting: [project(atlas)] }, "waiting"],
+    ["nothing for a hibernated worker a waiting restore covers", "lead-w1", { running: null, waiting: [project(atlas)] }, null],
+    ["nothing for a hibernated standalone session a waiting restore covers", "notes", { running: null, waiting: [project(atlas)] }, null],
+    ["恢复中 while its 启动 has still to finish with it", "notes", { running: { scope: start(atlas, "notes"), pending: ["notes"] }, waiting: [] }, "restoring"],
+  ])("%s", (_, id, restores, label) => {
+    expect(restoreLabel(hibernated.find((each) => each.id === id)!, hibernated, restores, wouldBringBack)).toBe(label);
   });
 });

@@ -1,13 +1,14 @@
 // What the window says of offline sessions and of restoring them (session-workspace::US-003/AC-07, AC-09).
 
-import type { OfflineReason, RestoreFailure } from "./backend.ts";
+import type { OfflineReason, RestoreFailure, Session } from "./backend.ts";
 
 /**
  * The label of an offline session: while a restore runs or waits to bring it back; after a restore, of one it skipped or
- * did not bring back (session-workspace::US-003/AC-07).
+ * did not bring back (session-workspace::US-003/AC-07); of a hibernated one (session-workspace-idle-stop::US-002/AC-01).
  */
 export const offlineLabels = {
   offline: "已离线",
+  hibernated: "已休眠",
   restoring: "恢复中",
   waiting: "等待恢复",
   skipped: "已跳过",
@@ -32,6 +33,16 @@ export function offlineReason(reason: OfflineReason): string {
     case "restorable":
       return "进程已结束，可恢复上次对话。";
   }
+}
+
+/**
+ * Why a hibernated session of `kind` is offline, hibernated under the timeout of `afterHours` hours
+ * (session-workspace-idle-stop::US-002/AC-02).
+ */
+export function hibernationReason(kind: Session["kind"], afterHours: number): string {
+  return kind === "worker"
+    ? `空闲超过 ${afterHours} 小时，已自动休眠。主会话给它派活时会自动接回。`
+    : `空闲超过 ${afterHours} 小时，已自动休眠，对话已保留。`;
 }
 
 /** The reason of an offline session while a tool that restoring it needs, named in `tools`, is missing. */

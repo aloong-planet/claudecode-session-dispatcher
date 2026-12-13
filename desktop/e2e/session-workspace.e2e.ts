@@ -4,8 +4,8 @@
 // restore of a pool and of a standalone session, one waiting for the other, also with a restored dispatcher that is
 // not ready in time, a standalone session started from a project's menu and restored, a start refused when Claude Code's sessions cannot be
 // listed, the tools the app looks for on a Mac without tmux, the sessions it lists and shows on a Mac without Claude
-// Code, the known projects it lists from Claude Code's and Codex's files, and the worker settings it saves for the
-// plugin's server. The screenshots are saved in e2e/output/.
+// Code, the known projects it lists from Claude Code's and Codex's files, the worker settings it saves for the
+// plugin's server, and the sessions the keeper hibernated, with 启动 of one. The screenshots are saved in e2e/output/.
 //
 // Gaps:
 // - A host restart is stood in for by ending the run's tmux server while the app is closed; the plugin's mod and Claude
@@ -21,7 +21,7 @@
 //   socket another app answers on is.
 
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { userInfo } from "node:os";
@@ -33,6 +33,7 @@ import { groupKey, poolKey } from "../../plugin/hooks/pool-rule.ts";
 import { TmuxTerminal } from "../../src/adapters/tmux.ts";
 import { runWith } from "../../src/adapters/exec.ts";
 import { RosterStore } from "../../src/roster.ts";
+import { writeHibernationMark } from "../../src/hibernation.ts";
 import { readWorkerSettings, workerSettingsPath } from "../../src/worker-settings.ts";
 import { testIdentifier } from "./support/build.ts";
 import { DESKTOP, OUTPUT } from "./support/paths.ts";
@@ -1135,6 +1136,141 @@ describe("the session workspace after a host restart", () => {
     await run.driver.click('button.swdesk-row[aria-label^="atlas / dispatcher / worker-03 · "]');
     await run.driver.screenshot(join(OUTPUT, "us-003-restored.png"));
     expect(readFileSync(terminalPool.path, "utf8")).toBe(terminalPool.text);
+  });
+});
+
+// session-workspace-idle-stop::US-002/AC-01, AC-02, US-005/AC-01, AC-02, US-001/AC-05 and REQ-002/AC-01: the wiring
+// from the keeper's marks to the sidebar and the offline views, and from 启动 to the session it brings back alone. The
+// marks are written by hand, as the keeper writes them; the rules of each are covered by desktop/tests/ and
+// desktop/src-tauri/tests/.
+describe("the session workspace's hibernated sessions", () => {
+  const DISPATCHER = "6848f792-6091-4f71-b52f-898b2cf6064e";
+  const WORKER_01 = "6b6f4c1e-3d2a-4f5b-9c8d-7e6f5a4b3c21";
+  const WORKER_02 = "7b6f4c1e-3d2a-4f5b-9c8d-7e6f5a4b3c22";
+  const SCREENS: Record<string, SessionScript> = {
+    "atlas.dispatcher": { status: "idle", screen: "atlas.dispatcher is waiting for the next task" },
+    "atlas.dispatcher.worker-01": { status: "idle", screen: "worker-01 of dispatcher finished the search regression" },
+    "atlas.dispatcher.worker-02": { status: "idle", screen: "worker-02 of dispatcher wrote the release notes" },
+    "atlas.notes": { status: "idle", screen: "atlas.notes is a plain conversation" },
+  };
+  let run: Run;
+  let atlas: string;
+  let notes: string;
+  let marks: string;
+  let startedBefore: string[];
+
+  beforeAll(async () => {
+    run = await Run.start(SCREENS);
+    atlas = run.folder("atlas");
+    await startDispatcher(run, atlas, "dispatcher");
+    await openWorkers(run, atlas, "atlas.dispatcher", [
+      ["worker-01", "搜索回归"],
+      ["worker-02", "发布说明"],
+    ]);
+    await run.driver.execute(
+      "return window.__TAURI_INTERNALS__.invoke('start_standalone', { path: arguments[0], name: 'notes', cols: 100, rows: 30 })",
+      atlas,
+    );
+    await run.driver.resize(1200, 780);
+    await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => labels.length === 4);
+    const workspaceFile = join(run.home, ".claude-session-pool", "workspace.json");
+    const notesConversation = () =>
+      (JSON.parse(readFileSync(workspaceFile, "utf8")) as { sessions: { sessionId?: string }[] }).sessions[0]?.sessionId;
+    expect(await waitUntil(() => notesConversation() !== undefined)).toBe(true);
+    notes = notesConversation()!;
+    writeTranscript(run, atlas, DISPATCHER, "atlas.dispatcher", "启动 2 个 worker");
+    writeTranscript(run, atlas, WORKER_01, "atlas.dispatcher.worker-01", "跑搜索回归");
+    writeTranscript(run, atlas, WORKER_02, "atlas.dispatcher.worker-02", "写发布说明");
+    writeTranscript(run, atlas, notes, "atlas.notes", "记要点");
+    writeLookRecord(run, atlas, "atlas.dispatcher", [
+      ["worker-01", WORKER_01, true],
+      ["worker-02", WORKER_02, true],
+    ]);
+    // The keeper hibernated the dispatcher, its worker-01 and the standalone session, and worker-02 ended otherwise: the
+    // app closes and the run's tmux server ends, and the marks are written as the keeper writes them.
+    await run.closeApp();
+    run.tmuxCommand("kill-server");
+    const root = join(run.home, ".claude-session-pool");
+    const folder = realpathSync(atlas);
+    const mark = (name: string, afterHours: number) =>
+      writeHibernationMark(root, { name, folder, hibernatedAt: "2026-12-13T11:00:00.000Z", afterHours });
+    mark("atlas.dispatcher", 2);
+    mark("atlas.dispatcher.worker-01", 2);
+    mark("atlas.notes", 8);
+    marks = join(root, "hibernated");
+    startedBefore = run.sessionsStarted();
+    await run.openApp();
+    await run.driver.resize(1200, 780);
+  });
+
+  afterAll(async () => {
+    await run?.finish();
+  });
+
+  /** The names of the sessions whose marks are left. */
+  const marked = () =>
+    readdirSync(marks)
+      .map((file) => (JSON.parse(readFileSync(join(marks, file), "utf8")) as { name: string }).name)
+      .sort();
+
+  it("lists the hibernated sessions as 已休眠 with their reasons, offers 启动 only in a dispatcher's or standalone session's view and the pool's restore only for the worker that ended otherwise, and starts nothing", async () => {
+    const expected = [
+      "atlas / dispatcher · 启动 2 个 worker · 已休眠",
+      "atlas / dispatcher / worker-01 · 搜索回归 · 已休眠",
+      "atlas / dispatcher / worker-02 · 发布说明 · 已离线",
+      "atlas / notes · 记要点 · 已休眠",
+    ];
+    expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(expected))).toEqual(expected);
+    expect((await run.driver.waitFor<{ buttons: [string, boolean][] }>(RESTORES, (shown) => shown.buttons.length > 0)).buttons).toEqual([
+      ["恢复项目 · atlas", false],
+      ["恢复会话池 · atlas / dispatcher", false],
+    ]);
+    const reasons: string[] = [];
+    for (const row of expected) {
+      await run.driver.click(`button.swdesk-row[aria-label="${row}"]`);
+      const path = row.split(" · ")[0]!.split(" / ");
+      const name = path.pop();
+      await run.driver.waitFor<{ kicker: string | null; name: string | null }>(DETAIL, (shown) => shown.kicker === `${path.join(" / ")} /` && shown.name === name);
+      reasons.push(`${row.split(" · ")[0]}: ${await run.driver.execute<string | null>(REASON)}`);
+      if (name === "worker-01") await run.driver.screenshot(join(OUTPUT, "hibernation-worker.png"));
+    }
+    expect(reasons).toEqual([
+      "atlas / dispatcher: 已休眠\n空闲超过 2 小时，已自动休眠，对话已保留。\n启动",
+      "atlas / dispatcher / worker-01: 已休眠\n空闲超过 2 小时，已自动休眠。主会话给它派活时会自动接回。",
+      "atlas / dispatcher / worker-02: 已离线\n进程已结束，可恢复上次对话。\n恢复会话池",
+      "atlas / notes: 已休眠\n空闲超过 8 小时，已自动休眠，对话已保留。\n启动",
+    ]);
+    await run.driver.click(`button.swdesk-row[aria-label="${expected[0]}"]`);
+    await run.driver.screenshot(join(OUTPUT, "hibernation-dispatcher.png"));
+    expect(run.sessionsStarted()).toEqual(startedBefore);
+    expect(() => run.tmuxCommand("list-sessions")).toThrow(/no server running|error connecting/);
+    expect(marked()).toEqual(["atlas.dispatcher", "atlas.dispatcher.worker-01", "atlas.notes"]);
+  });
+
+  it("启动 brings back the dispatcher alone and, waiting its turn, the standalone session, resuming their conversations and removing their marks", async () => {
+    await run.driver.click('button.swdesk-row[aria-label^="atlas / dispatcher · "]');
+    await run.driver.click(".swdesk-offline button");
+
+    // The dispatcher's 启动 runs until Claude Code lists it as idle; its workers are not brought back.
+    expect(await run.driver.execute(VIEW_BUTTON)).toEqual(["正在恢复…", true]);
+    const labels = await run.driver.execute<string[]>(ROW_LABELS);
+    expect(labels).toContain("atlas / dispatcher · 启动 2 个 worker · 恢复中");
+    expect(labels).toContain("atlas / dispatcher / worker-01 · 搜索回归 · 已休眠");
+    expect(labels).toContain("atlas / dispatcher / worker-02 · 发布说明 · 已离线");
+    await run.driver.screenshot(join(OUTPUT, "hibernation-starting.png"));
+    await run.driver.click('button.swdesk-row[aria-label^="atlas / notes · "]');
+    await run.driver.click(".swdesk-offline button");
+
+    const expected = [
+      "atlas / dispatcher · 启动 2 个 worker · 空闲",
+      "atlas / dispatcher / worker-01 · 搜索回归 · 已休眠",
+      "atlas / dispatcher / worker-02 · 发布说明 · 已离线",
+      "atlas / notes · 记要点 · 空闲",
+    ];
+    expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(expected), 90_000)).toEqual(expected);
+    expect(run.sessionsResumed()).toEqual([`atlas.dispatcher ${DISPATCHER}`, `atlas.notes ${notes}`]);
+    expect(marked()).toEqual(["atlas.dispatcher.worker-01"]);
+    await run.driver.screenshot(join(OUTPUT, "hibernation-started.png"));
   });
 });
 
