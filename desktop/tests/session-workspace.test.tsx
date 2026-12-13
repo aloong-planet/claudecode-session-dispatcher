@@ -22,10 +22,13 @@ import type {
   BoardTask,
   GatewayFailure,
   GatewayModel,
+  HibernationFile,
+  HibernationHours,
   KnownProject,
   ModelSettings,
   Project,
   RestoreResult,
+  SaveFailure,
   Session,
   SettingsFile,
   Tool,
@@ -48,8 +51,8 @@ function toolsWithout(missing: Tool[]) {
  * `project`, and whose checks of the tools find all but `missing[0]`, then all but `missing[1]` and so on, the last
  * one again once each was given. Its snapshot names the projects in `projectOrder`, or without it in the order of their first sessions. Its
  * worker settings file holds
- * `settingsFile`, and a save of it fails with the text `saveFailure` while that is given; a save over an unusable one
- * renames it to `worker-settings.json.unreadable-20261205T081530Z`. A test can end a session, list others in place of
+ * `settingsFile` and its hibernation settings file `hibernationFile`, and a save of them fails with `saveFailure` while
+ * that is given. A test can end a session, list others in place of
  * them, change the known projects, change what the folder resolves to, which a failure makes the resolution fail with, answer the restore that
  * runs, which waits until it does, change the worker settings file as from outside the app, make saves fail or succeed, and hold
  * saves until it answers them. Its model settings are `modelSource`, and its model gateway, which `modelSource` says is
@@ -66,6 +69,7 @@ function backend({
   project,
   missing = [[]],
   settingsFile = { state: "missing" },
+  hibernationFile = { state: "missing" },
   saveFailure,
   modelSource = noModelSource,
   gatewayAnswer = [],
@@ -79,13 +83,15 @@ function backend({
   project?: Project;
   missing?: Tool[][];
   settingsFile?: SettingsFile;
-  saveFailure?: string;
+  hibernationFile?: HibernationFile;
+  saveFailure?: SaveFailure;
   modelSource?: ModelSettings;
   gatewayAnswer?: GatewayModel[] | GatewayFailure;
 }) {
   const listed = [...sessions];
   let projects = known;
   let file = settingsFile;
+  let hibernation = hibernationFile;
   let failure = saveFailure;
   let checks = 0;
   let resolved: Project | Error | undefined = project;
@@ -119,6 +125,8 @@ function backend({
           return new Promise<RestoreResult>((resolve) => (answerRestore = resolve));
         case "worker_settings":
           return file;
+        case "hibernation_settings":
+          return hibernation;
         case "model_settings":
           return { source: modelSource, request: modelSource.gateway && !modelSource.replaceBuiltInOptions ? 1 : null };
         case "plugin:resources|close":
@@ -136,14 +144,14 @@ function backend({
           }
           return answer(gatewayAnswer);
         }
-        case "save_worker_settings": {
-          // The Rust side rejects with its error's own text.
+        case "save_settings": {
+          // The Rust side rejects with the failure.
           // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
           if (failure !== undefined) return Promise.reject(failure);
           const write = () => {
-            const renamedTo = file.state === "unusable" ? "worker-settings.json.unreadable-20261205T081530Z" : null;
             file = { state: "usable", values: args.values as WorkerSettings };
-            return { renamedTo };
+            hibernation = { state: "usable", hours: args.hours as HibernationHours };
+            return { workerRenamedTo: null, hibernationRenamedTo: null };
           };
           if (savesHeld) return new Promise((resolve) => (answerSave = () => resolve(write())));
           return write();
@@ -187,7 +195,7 @@ function backend({
     resolveTo: (outcome: Project | Error) => (resolved = outcome),
     answerRestore: (result: RestoreResult) => answerRestore?.(result),
     holdSettings: (held: SettingsFile) => (file = held),
-    failSaves: (text: string | undefined) => (failure = text),
+    failSaves: (failed: SaveFailure | undefined) => (failure = failed),
     holdSaves: () => (savesHeld = true),
     answerSave: () => answerSave?.(),
     holdGateway: () => (gatewayHeld = true),
@@ -2518,7 +2526,7 @@ describe("the task-board drawer", () => {
     if (shown === "the session") {
       await expect.element(screen.getByRole("heading", { name: "dispatcher-qa", exact: true })).toBeVisible();
     } else {
-      await expect.element(screen.getByRole("region", { name: shown === "settings" ? "工作者设置" : "新建会话池" })).toBeVisible();
+      await expect.element(screen.getByRole("region", { name: shown === "settings" ? "设置" : "新建会话池" })).toBeVisible();
       expect(screen.getByLabelText("当前会话位置").query()).toBeNull();
     }
     expect(inert(screen.getByRole("main").getByRole(shown === "the session" ? "heading" : "region").first())).toBe(false);
@@ -2598,13 +2606,13 @@ describe("the task-board drawer", () => {
     await expect.element(model()).toHaveTextContent("Haikuhaiku");
     await expect.element(screen.getByRole("button", { name: "保存" })).toBeEnabled();
     expect(rust.calls("worker_settings")).toHaveLength(1);
-    expect(rust.calls("save_worker_settings")).toEqual([]);
+    expect(rust.calls("save_settings")).toEqual([]);
   });
 });
 
 describe("the worker settings", () => {
   type Screen = Awaited<ReturnType<typeof showApp>>;
-  const card = (screen: Screen) => screen.getByRole("region", { name: "工作者设置" });
+  const card = (screen: Screen) => screen.getByRole("region", { name: "设置", exact: true });
   const railButton = (screen: Screen, name: "会话工作区" | "设置") => screen.getByRole("button", { name, exact: true });
   const model = (screen: Screen) => screen.getByRole("combobox", { name: "模型" });
   const effort = (screen: Screen, label: string) => screen.getByRole("radio", { name: label, exact: true });
@@ -2644,14 +2652,20 @@ describe("the worker settings", () => {
 
     await expect.element(card(screen)).toBeVisible();
     await expect.element(model(screen)).toHaveFocus();
-    await expect.element(screen.getByRole("heading", { name: "工作者设置" })).toBeVisible();
+    // Titled 设置, the group of the worker settings first, with its sentence and its three fields, then 会话休眠.
+    expect(card(screen).getByRole("heading").elements().map((heading) => heading.textContent)).toEqual(["设置", "新 worker 的默认值", "会话休眠"]);
+    const workerGroup = screen.getByRole("region", { name: "新 worker 的默认值" });
     await expect
       .element(
-        screen.getByText(
+        workerGroup.getByText(
           "这里设置的是新 worker 的默认值。App 里和终端窗口里的主会话都适用；已在运行的 worker 不受影响。",
         ),
       )
       .toBeVisible();
+    await expect.element(workerGroup.getByRole("combobox", { name: "模型" })).toBeVisible();
+    await expect.element(workerGroup.getByRole("radiogroup", { name: "强度" })).toBeVisible();
+    await expect.element(workerGroup.getByRole("combobox", { name: "权限模式" })).toBeVisible();
+    await expect.element(screen.getByRole("region", { name: "会话休眠" }).getByRole("combobox", { name: "空闲多久后休眠" })).toBeVisible();
     await expect.element(railButton(screen, "设置")).toHaveAttribute("aria-current", "page");
     await expect.element(railButton(screen, "会话工作区")).not.toHaveAttribute("aria-current");
     expect(screen.getByRole("region", { name: "新建会话池" }).query()).toBeNull();
@@ -2694,7 +2708,7 @@ describe("the worker settings", () => {
 
     await railButton(screen, "设置").click();
     await expect.element(model(screen)).toHaveTextContent("Sonnetsonnet");
-    expect(rust.calls("save_worker_settings")).toEqual([]);
+    expect(rust.calls("save_settings")).toEqual([]);
   });
 
   // worker-settings::US-004/AC-02, AC-04, AC-05
@@ -2786,8 +2800,8 @@ describe("the worker settings", () => {
     await screen.getByRole("option", { name: "Claude Opus 4.5 claude/claude-opus-4-5", exact: true }).click();
     await save(screen).click();
     await expect.poll(() => card(screen).query()).toBeNull();
-    expect(rust.calls("save_worker_settings")).toEqual([
-      { values: { model: "claude/claude-opus-4-5", effort: "auto", permissionMode: "auto" } },
+    expect(rust.calls("save_settings")).toEqual([
+      { values: { model: "claude/claude-opus-4-5", effort: "auto", permissionMode: "auto" }, hours: 1 },
     ]);
   });
 
@@ -2889,7 +2903,7 @@ describe("the worker settings", () => {
     await save(screen).click();
 
     await expect.poll(() => card(screen).query()).toBeNull();
-    expect(rust.calls("save_worker_settings")).toEqual([{ values: { model: "sonnet", effort: "max", permissionMode: "acceptEdits" } }]);
+    expect(rust.calls("save_settings")).toEqual([{ values: { model: "sonnet", effort: "max", permissionMode: "acceptEdits" }, hours: 1 }]);
     await expect.element(railButton(screen, "会话工作区")).toHaveAttribute("aria-current", "page");
     await expect.element(screen.getByRole("region", { name: "新建会话池" })).toBeVisible();
   });
@@ -2900,7 +2914,7 @@ describe("the worker settings", () => {
     rust.holdSaves();
     await chooseModel(screen, "Sonnet");
     await save(screen).click();
-    await expect.poll(() => rust.calls("save_worker_settings")).toHaveLength(1);
+    await expect.poll(() => rust.calls("save_settings")).toHaveLength(1);
     await screen.getByRole("button", { name: "取消" }).click();
     await railButton(screen, "设置").click();
     await expect.element(model(screen)).toBeVisible();
@@ -2930,12 +2944,12 @@ describe("the worker settings", () => {
     await save(screen).click();
 
     await expect.poll(() => card(screen).query()).toBeNull();
-    expect(rust.calls("save_worker_settings")).toEqual([{ values: { model: "opus", effort: "auto", permissionMode: "auto" } }]);
+    expect(rust.calls("save_settings")).toEqual([{ values: { model: "opus", effort: "auto", permissionMode: "auto" }, hours: 1 }]);
   });
 
   // worker-settings::US-004/AC-08
   test("keeps the owner's values after a save that fails, with its reason, and Save available until a value changes", async () => {
-    const { rust, screen } = await opened({ settingsFile: sonnetPlan, saveFailure: "Permission denied (os error 13)" });
+    const { rust, screen } = await opened({ settingsFile: sonnetPlan, saveFailure: { kind: "worker", text: "Permission denied (os error 13)" } });
     const failure = screen.getByText("保存失败：无法写入工作者设置文件（Permission denied (os error 13)）。设置没有改变。");
     await chooseModel(screen, "Haiku");
 
@@ -2945,7 +2959,7 @@ describe("the worker settings", () => {
     await expect.element(model(screen)).toHaveTextContent("Haikuhaiku");
     await expect.element(save(screen)).toBeEnabled();
     await expect.element(card(screen)).toBeVisible();
-    expect(rust.calls("save_worker_settings")).toHaveLength(1);
+    expect(rust.calls("save_settings")).toHaveLength(1);
 
     await effort(screen, "低").click();
 
@@ -2954,7 +2968,7 @@ describe("the worker settings", () => {
 
   // worker-settings::US-004/AC-06, AC-08
   test("leaves the card when Save, pressed again after a failure, succeeds", async () => {
-    const { rust, screen } = await opened({ settingsFile: sonnetPlan, saveFailure: "Permission denied (os error 13)" });
+    const { rust, screen } = await opened({ settingsFile: sonnetPlan, saveFailure: { kind: "worker", text: "Permission denied (os error 13)" } });
     await chooseModel(screen, "Haiku");
     await save(screen).click();
     await expect.element(screen.getByText("保存失败：无法写入工作者设置文件（Permission denied (os error 13)）。设置没有改变。")).toBeVisible();
@@ -2963,9 +2977,84 @@ describe("the worker settings", () => {
     await save(screen).click();
 
     await expect.poll(() => card(screen).query()).toBeNull();
-    expect(rust.calls("save_worker_settings")).toEqual([
-      { values: { model: "haiku", effort: "xhigh", permissionMode: "plan" } },
-      { values: { model: "haiku", effort: "xhigh", permissionMode: "plan" } },
+    expect(rust.calls("save_settings")).toEqual([
+      { values: { model: "haiku", effort: "xhigh", permissionMode: "plan" }, hours: 1 },
+      { values: { model: "haiku", effort: "xhigh", permissionMode: "plan" }, hours: 1 },
     ]);
+  });
+
+  const hoursField = (screen: Screen) => screen.getByRole("combobox", { name: "空闲多久后休眠" });
+
+  // session-workspace-idle-stop::US-003/AC-01
+  test.each<{ hibernation: HibernationFile; shown: string }>([
+    { hibernation: { state: "missing" }, shown: "1 小时" },
+    { hibernation: { state: "usable", hours: 4 }, shown: "4 小时" },
+    { hibernation: { state: "usable", hours: null }, shown: "不自动停止" },
+  ])("shows the hibernation timeout the file holds as it opens, or 1 小时 without it: $shown", async ({ hibernation, shown }) => {
+    const { screen } = await opened({ settingsFile: sonnetPlan, hibernationFile: hibernation });
+
+    await expect.element(hoursField(screen)).toHaveTextContent(shown);
+    await expect
+      .element(
+        screen.getByText(
+          "主会话、worker 和普通会话空闲超过这个时长后自动停止，对话保留，需要时再启动；主会话要等它的 worker 都停了才停。修改立即对正在运行的会话生效。",
+        ),
+      )
+      .toBeVisible();
+    await expect.element(save(screen)).toBeDisabled();
+    await hoursField(screen).click();
+    expect(screen.getByRole("option").elements().map((option) => option.textContent)).toEqual(["1 小时", "2 小时", "4 小时", "8 小时", "不自动停止"]);
+  });
+
+  // worker-settings::US-004/AC-06, session-workspace-idle-stop::US-003/AC-01
+  test("offers Save once only the timeout differs, and saves it with the worker settings", async () => {
+    const { rust, screen } = await opened({ settingsFile: sonnetPlan, hibernationFile: { state: "usable", hours: 2 } });
+    await expect.element(save(screen)).toBeDisabled();
+
+    await hoursField(screen).click();
+    await screen.getByRole("option", { name: "不自动停止" }).click();
+    await save(screen).click();
+
+    await expect.poll(() => card(screen).query()).toBeNull();
+    expect(rust.calls("save_settings")).toEqual([{ values: { model: "sonnet", effort: "xhigh", permissionMode: "plan" }, hours: null }]);
+  });
+
+  // session-workspace-idle-stop::US-003/AC-03
+  test("names a hibernation file that cannot be used, shows 1 小时, and saves over it", async () => {
+    const { rust, screen } = await opened({ settingsFile: sonnetPlan, hibernationFile: { state: "unusable", problem: { kind: "hours" } } });
+
+    await expect
+      .element(screen.getByRole("log", { name: "休眠设置文件无法使用" }))
+      .toHaveTextContent(
+        "休眠设置文件 ~/.claude-session-pool/session-settings.json 无法使用：hibernateAfterHours 缺失或不是允许的取值。会话按 1 小时休眠，直到在这里保存。保存时原文件会改名留在原处。",
+      );
+    await expect.element(hoursField(screen)).toHaveTextContent("1 小时");
+    expect(screen.getByRole("log", { name: "工作者设置文件无法使用" }).query()).toBeNull();
+
+    await save(screen).click();
+
+    await expect.poll(() => card(screen).query()).toBeNull();
+    expect(rust.calls("save_settings")).toEqual([{ values: { model: "sonnet", effort: "xhigh", permissionMode: "plan" }, hours: 1 }]);
+  });
+
+  // worker-settings::US-004/AC-08
+  test.each<{ failure: SaveFailure; said: string }>([
+    { failure: { kind: "hibernation", text: "Is a directory (os error 21)" }, said: "保存失败：无法写入休眠设置文件（Is a directory (os error 21)）。设置没有改变。" },
+    { failure: { kind: "hibernationAfterWorker", text: "File exists (os error 17)" }, said: "休眠设置没有保存：无法写入休眠设置文件（File exists (os error 17)）。工作者设置已保存。" },
+  ])("says which file a failed save could not write: $failure.kind", async ({ failure, said }) => {
+    const { screen } = await opened({ settingsFile: sonnetPlan, saveFailure: failure });
+    await hoursField(screen).click();
+    await screen.getByRole("option", { name: "8 小时" }).click();
+
+    await save(screen).click();
+
+    await expect.element(screen.getByText(said)).toBeVisible();
+    await expect.element(hoursField(screen)).toHaveTextContent("8 小时");
+    await expect.element(save(screen)).toBeEnabled();
+
+    await hoursField(screen).click();
+    await screen.getByRole("option", { name: "4 小时" }).click();
+
+    expect(screen.getByText(said).query()).toBeNull();
   });
 });

@@ -1,7 +1,17 @@
-// The worker settings card's rules: the values it offers, which model IDs it accepts, and what it says of
-// the worker settings file.
+// The settings card's rules: the values it offers, which model IDs it accepts, and what it says of the worker
+// settings file and the hibernation settings file.
 
-import type { Effort, PermissionMode, SettingsFile, SettingsProblem, WorkerSettings } from "./backend.ts";
+import type {
+  Effort,
+  HibernationFile,
+  HibernationHours,
+  HibernationProblem,
+  PermissionMode,
+  SaveFailure,
+  SettingsFile,
+  SettingsProblem,
+  WorkerSettings,
+} from "./backend.ts";
 
 /** The worker settings without a worker settings file (claude-session-pool::REQ-009/AC-01). */
 export const defaultWorkerSettings: WorkerSettings = { model: "opus", effort: "auto", permissionMode: "auto" };
@@ -33,15 +43,45 @@ export function modelAllowed(model: string): boolean {
   return MODEL.test(model);
 }
 
+/** The hibernation timeout without a usable hibernation settings file (session-workspace-idle-stop::US-003/AC-01). */
+export const defaultHibernationHours: HibernationHours = 1;
+
+/**
+ * The hibernation timeouts the card offers, in its order (session-workspace-idle-stop::US-003/AC-01); the drop-down's
+ * values are texts, `off` standing for 不自动停止.
+ */
+export const hibernationChoices: readonly { value: string; label: string; hours: HibernationHours }[] = [
+  { value: "1", label: "1 小时", hours: 1 },
+  { value: "2", label: "2 小时", hours: 2 },
+  { value: "4", label: "4 小时", hours: 4 },
+  { value: "8", label: "8 小时", hours: 8 },
+  { value: "off", label: "不自动停止", hours: null },
+];
+
+/** The timeout the card shows for the hibernation settings file as read (session-workspace-idle-stop::US-003/AC-01, AC-03). */
+export function shownHours(file: HibernationFile): HibernationHours {
+  return file.state === "usable" ? file.hours : defaultHibernationHours;
+}
+
 /**
  * Whether **Save** has something to write (worker-settings::US-004/AC-06): the chosen model is allowed, and a value
- * differs from what the file holds, or from the defaults without a usable file, or the file cannot be used.
+ * differs from what its file holds, or from the defaults without a file, or either file cannot be used.
  */
-export function worthSaving(file: SettingsFile, chosen: WorkerSettings): boolean {
+export function worthSaving(
+  file: SettingsFile,
+  chosen: WorkerSettings,
+  hibernation: HibernationFile,
+  hours: HibernationHours,
+): boolean {
   if (!modelAllowed(chosen.model)) return false;
-  if (file.state === "unusable") return true;
+  if (file.state === "unusable" || hibernation.state === "unusable") return true;
   const held = file.state === "usable" ? file.values : defaultWorkerSettings;
-  return chosen.model !== held.model || chosen.effort !== held.effort || chosen.permissionMode !== held.permissionMode;
+  return (
+    chosen.model !== held.model ||
+    chosen.effort !== held.effort ||
+    chosen.permissionMode !== held.permissionMode ||
+    hours !== shownHours(hibernation)
+  );
 }
 
 /** What the card says of a worker settings file the plugin's server refuses (worker-settings::US-004/AC-07). */
@@ -66,7 +106,34 @@ function reason(problem: SettingsProblem): string {
   }
 }
 
-/** The message after a save that failed with the error text `text` (worker-settings::US-004/AC-08). */
-export function saveFailureText(text: string): string {
-  return `保存失败：无法写入工作者设置文件（${text}）。设置没有改变。`;
+/** What the card says of a hibernation settings file the keeper cannot use (session-workspace-idle-stop::US-003/AC-03). */
+export function hibernationUnusableText(problem: HibernationProblem): string {
+  return `休眠设置文件 ~/.claude-session-pool/session-settings.json 无法使用：${hibernationReason(problem)}。会话按 1 小时休眠，直到在这里保存。保存时原文件会改名留在原处。`;
+}
+
+function hibernationReason(problem: HibernationProblem): string {
+  switch (problem.kind) {
+    case "unreadable":
+      return `无法读取（${problem.text}）`;
+    case "notJson":
+      return "不是有效的 JSON";
+    case "notObject":
+      return "不是 JSON 对象";
+    case "version":
+      return "version 不是 1";
+    case "hours":
+      return "hibernateAfterHours 缺失或不是允许的取值";
+  }
+}
+
+/** The message after a save that failed (worker-settings::US-004/AC-08). */
+export function saveFailureText(failure: SaveFailure): string {
+  switch (failure.kind) {
+    case "worker":
+      return `保存失败：无法写入工作者设置文件（${failure.text}）。设置没有改变。`;
+    case "hibernation":
+      return `保存失败：无法写入休眠设置文件（${failure.text}）。设置没有改变。`;
+    case "hibernationAfterWorker":
+      return `休眠设置没有保存：无法写入休眠设置文件（${failure.text}）。工作者设置已保存。`;
+  }
 }

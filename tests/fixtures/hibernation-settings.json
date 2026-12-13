@@ -1,0 +1,21 @@
+{
+  "about": "Texts of the hibernation settings file, each with the timeout it holds (null: 不自动停止) or the reason it cannot be used (docs/specs/session-workspace-idle-stop.md, \"Hibernation settings file\"; session-workspace-idle-stop::US-003/AC-03). Read by tests/session-workspace-idle-stop.test.ts against the plugin's readHibernationSettings and by desktop/src-tauri/tests/settings.rs against the app's reader, so that the keeper and the settings card judge a file alike.",
+  "cases": [
+    { "what": "1 hour", "text": "{\"version\":1,\"hibernateAfterHours\":1}", "hours": 1 },
+    { "what": "2 hours", "text": "{\"version\":1,\"hibernateAfterHours\":2}", "hours": 2 },
+    { "what": "4 hours", "text": "{\"version\":1,\"hibernateAfterHours\":4}", "hours": 4 },
+    { "what": "8 hours", "text": "{\"version\":1,\"hibernateAfterHours\":8}", "hours": 8 },
+    { "what": "no hibernation", "text": "{\"version\":1,\"hibernateAfterHours\":null}", "hours": null },
+    { "what": "other fields, and the numbers written with a fraction", "text": "{\"version\":1.0,\"hibernateAfterHours\":4.0,\"other\":true}", "hours": 4 },
+    { "what": "not JSON", "text": "{", "problem": "not json" },
+    { "what": "a list", "text": "[1]", "problem": "not an object" },
+    { "what": "null", "text": "null", "problem": "not an object" },
+    { "what": "version 2", "text": "{\"version\":2,\"hibernateAfterHours\":2}", "problem": "version" },
+    { "what": "no version, nor a timeout", "text": "{}", "problem": "version" },
+    { "what": "the version as a text", "text": "{\"version\":\"1\",\"hibernateAfterHours\":2}", "problem": "version" },
+    { "what": "no timeout", "text": "{\"version\":1}", "problem": "hours" },
+    { "what": "3 hours", "text": "{\"version\":1,\"hibernateAfterHours\":3}", "problem": "hours" },
+    { "what": "the timeout as a text", "text": "{\"version\":1,\"hibernateAfterHours\":\"2\"}", "problem": "hours" },
+    { "what": "a fraction of an hour", "text": "{\"version\":1,\"hibernateAfterHours\":1.5}", "problem": "hours" }
+  ]
+}

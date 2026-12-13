@@ -276,7 +276,11 @@
 .swdesk-help { font-size: 12px; color: var(--muted); }
 .swdesk-help b { color: var(--ink); font-weight: 600; }
 .swdesk-error { font-size: 12px; color: var(--error-foreground); }
-/* A setting of the worker settings card: its label, its control at the control's own width, and its help. */
+/* A group of the settings card under its heading; a group after the first is set off by a line. */
+.swdesk-settingsgroup { display: grid; gap: 16px; min-width: 0; }
+.swdesk-settingsgroup + .swdesk-settingsgroup { padding-top: 16px; border-top: 1px solid var(--line); }
+.swdesk-grouptitle { font: 600 14px/1.4 var(--sans); }
+/* A setting of the settings card: its label, its control at the control's own width, and its help. */
 .swdesk-setting { display: grid; justify-items: start; gap: 4px; min-width: 0; }
 /* A model choice in the worker settings card's drop-down: its label and its value in grey, each cut with … on its own. */
 .swdesk-choice { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
