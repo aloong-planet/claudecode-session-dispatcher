@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::offline::Reason;
+use crate::offline::{Reason, hibernated_can_start};
 use crate::status::SessionState;
 
 /// What a restore covers (session-workspace::US-003/AC-11), by project key and name: a session's id changes as it starts
@@ -90,7 +90,7 @@ impl OfflineDispatcher {
         };
         match (&self.reason, self.hibernated) {
             (Reason::Restorable, _) => self.conversation.as_deref().map(Some).ok_or_else(refused),
-            (Reason::NoConversation | Reason::NoTranscript, true) => Ok(None),
+            (reason, true) if hibernated_can_start(reason) => Ok(None),
             _ => Err(refused()),
         }
     }

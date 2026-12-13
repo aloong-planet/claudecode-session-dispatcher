@@ -175,6 +175,14 @@ fn a_hibernated_dispatcher_is_without_a_conversation_only_when_its_transcript_ho
             &filler,
         ],
     );
+    // A compaction's summary, then a response.
+    let response_only = transcripts_with(
+        CONVERSATION,
+        &[
+            r#"{"type":"user","isCompactSummary":true,"message":{"role":"user","content":"summary"},"sessionId":"400bebc4-82ae-49b9-8ec6-b721a6e4998d"}"#,
+            r#"{"type":"assistant","message":{"role":"assistant","content":[]},"timestamp":"2026-12-13T09:00:05.000Z","sessionId":"400bebc4-82ae-49b9-8ec6-b721a6e4998d"}"#,
+        ],
+    );
     // Only a compaction's summary and records that are not prompts or responses.
     let summary_only = transcripts_with(
         CONVERSATION,
@@ -219,6 +227,13 @@ fn a_hibernated_dispatcher_is_without_a_conversation_only_when_its_transcript_ho
             "a prompt far from the transcript's end",
             Some(CONVERSATION),
             &long.1,
+            &none,
+            Reason::Restorable,
+        ),
+        (
+            "only a response after a compaction's summary",
+            Some(CONVERSATION),
+            &response_only.1,
             &none,
             Reason::Restorable,
         ),

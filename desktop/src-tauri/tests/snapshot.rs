@@ -28,6 +28,8 @@ use session_workspace::workspace_file::{Saved, SavedDispatcher, SavedProject};
 
 /// The conversation of `$1`, the one with a transcript.
 const PROMPTED: &str = "5848f792-6091-4f71-b52f-898b2cf6064e";
+/// A conversation without a transcript.
+const NO_TRANSCRIPT: &str = "7b0f2c1e-0000-4000-8000-00000000000f";
 
 /// Shaped like the output of `claude agents --json`.
 const AGENTS: &str = r#"[
@@ -1012,6 +1014,7 @@ fn hibernated_workspace() -> (tempfile::TempDir, tempfile::TempDir, Vec<SessionV
             held("solo", Some(PROMPTED)),
             held("qa", None),
             held("taken", Some(PROMPTED)),
+            held("gone", Some(NO_TRANSCRIPT)),
         ],
         sessions: vec![
             held("notes", Some(PROMPTED)),
@@ -1036,7 +1039,15 @@ fn hibernated_workspace() -> (tempfile::TempDir, tempfile::TempDir, Vec<SessionV
         "atlas.taken",
         json!([{"name": "w1", "origin": "opened"}]),
     );
+    write_roster(
+        state.path(),
+        atlas,
+        "atlas.gone",
+        json!([{"name": "w1", "origin": "opened"}]),
+    );
     write_mark(state.path(), atlas, "atlas.lead", 2);
+    // gone's conversation has no transcript: it is started with a new one, so its ordinary worker is brought back.
+    write_mark(state.path(), atlas, "atlas.gone", 4);
     // A live session answers to taken's name, so it cannot be started, and its ordinary worker waits for it.
     write_mark(state.path(), atlas, "atlas.taken", 2);
     write_mark(state.path(), atlas, "atlas.lead.w1", 2);
@@ -1084,6 +1095,10 @@ fn hibernated_workspace() -> (tempfile::TempDir, tempfile::TempDir, Vec<SessionV
                     (atlas.to_path_buf(), "atlas.taken".to_string()),
                     vec![restore("atlas.taken", "w1")],
                 ),
+                (
+                    (atlas.to_path_buf(), "atlas.gone".to_string()),
+                    vec![restore("atlas.gone", "w1")],
+                ),
             ])
         },
     );
@@ -1125,6 +1140,8 @@ fn an_offline_session_with_a_mark_in_its_form_is_hibernated_under_the_marks_time
             json!(["dispatcher", "qa", null, null]),
             json!(["dispatcher", "taken", {"code": "nameTaken", "sessionName": "atlas.taken"}, {"afterHours": 2}]),
             json!(["worker", "w1", {"code": "dispatcherNotRestorable"}, null]),
+            json!(["dispatcher", "gone", {"code": "noTranscript"}, {"afterHours": 4}]),
+            json!(["worker", "w1", {"code": "restorable"}, null]),
             json!(["standalone", "notes", {"code": "restorable"}, {"afterHours": 8}]),
             json!(["standalone", "scratch", {"code": "restorable"}, null]),
         ]
@@ -1188,8 +1205,23 @@ fn a_restore_sets_out_for_no_hibernated_session_but_a_dispatcher_before_its_ordi
         }],
     };
 
+    // gone, started with a new conversation, is brought back before its ordinary worker.
+    let gone = GroupPlan {
+        folder: atlas.clone(),
+        session_name: "atlas.gone".into(),
+        dispatcher: Some(OfflineDispatcher {
+            conversation: Some(NO_TRANSCRIPT.into()),
+            ..session("gone", Reason::NoTranscript, true)
+        }),
+        workers: vec![OfflineWorker {
+            id: format!("{}\u{1f}w1", id("gone")),
+            slot: "w1".into(),
+            reason: Reason::Restorable,
+        }],
+    };
+
     let planned = plan(&views, &project);
-    assert_eq!(planned.groups, [lead(vec![w2.clone()]), solo, taken]);
+    assert_eq!(planned.groups, [lead(vec![w2.clone()]), solo, taken, gone]);
     assert_eq!(
         planned.standalone,
         [session("scratch", Reason::Restorable, false)]

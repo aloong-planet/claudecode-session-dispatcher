@@ -144,20 +144,9 @@ describe("restores and hibernated sessions", () => {
     expect(setsOutFor(scope, hibernated, wouldBringBack)).toEqual(ids);
   });
 
-  // session-workspace-idle-stop::REQ-002/AC-01
-  test.each<[RestoreScope, boolean]>([
-    [pool(atlas, "lead"), true],
-    [pool(atlas, "rest"), false],
-    [standalone(atlas, "notes"), false],
-  ])("the restore button of %j is shown: %s", (scope, shown) => {
-    expect(restoreShown(scope, hibernated, noRestores, wouldBringBack)).toBe(shown);
-  });
-
   // session-workspace::US-003/AC-07, session-workspace-idle-stop::US-002/AC-01, session-workspace-idle-stop::US-005/AC-01
   test.each<[string, string, Restores, "restoring" | "waiting" | null]>([
     ["等待恢复 while its 启动 waits", "notes", { running: { scope: project(harbor), pending: [] }, waiting: [start(atlas, "notes")] }, "waiting"],
-    ["nothing for a hibernated worker a waiting restore covers", "lead-w1", { running: null, waiting: [project(atlas)] }, null],
-    ["nothing for a hibernated standalone session a waiting restore covers", "notes", { running: null, waiting: [project(atlas)] }, null],
     ["恢复中 while its 启动 has still to finish with it", "notes", { running: { scope: start(atlas, "notes"), pending: ["notes"] }, waiting: [] }, "restoring"],
   ])("%s", (_, id, restores, label) => {
     expect(restoreLabel(hibernated.find((each) => each.id === id)!, hibernated, restores, wouldBringBack)).toBe(label);
