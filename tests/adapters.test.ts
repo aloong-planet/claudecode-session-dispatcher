@@ -505,24 +505,36 @@ describe("transcripts", () => {
     expect(new FileTranscripts(join(tmpdir(), "no-such-root-for-claude-session-pool")).mark(sessionId)).toBeUndefined();
   });
 
-  // session-workspace-idle-stop::US-001/AC-06: a transcript that does not exist, told apart from one that cannot be found.
-  it("says whether a transcript exists, and that it is unknown while a project directory that may hold it cannot be searched", () => {
-    const { transcripts } = transcript();
+  // session-workspace-idle-stop::US-001/AC-06: a session without a conversation, told apart from one whose transcript cannot be looked for.
+  it("says that a session has no conversation when its transcript does not exist or holds no prompt or response, and that it is unknown while a project directory cannot be searched", () => {
+    const { path, transcripts } = transcript();
     const absent = "00000000-0000-4000-8000-000000000000";
-    const before = [transcripts.presence(sessionId), transcripts.presence(absent)];
-    const { path, transcripts: blocked } = transcript();
+    // Records a session started with a name writes before any prompt, as in local transcripts of Claude Code 2.1.327.
+    const unexchanged = [
+      { type: "custom-title", customTitle: "atlas.d1.w1", sessionId },
+      { type: "ai-title", aiTitle: "Ship it", sessionId },
+      { type: "mode", mode: "normal", sessionId },
+      { type: "permission-mode", permissionMode: "auto", sessionId },
+      { type: "last-prompt", lastPrompt: "", leafUuid: "dec74024-2aa2-441e-8dad-edb5e073e5db", sessionId },
+      summary,
+    ];
+    appendFileSync(path, unexchanged.map((record) => `${JSON.stringify(record)}\n`).join(""));
+    const before = [transcripts.conversation(sessionId), transcripts.conversation(absent)];
+    appendFileSync(path, `${JSON.stringify({ type: "user", message: { role: "user", content: "Ship it" }, timestamp: "2026-11-10T15:20:00.000Z", sessionId })}\n`);
+    const exchanged = transcripts.conversation(sessionId);
     const other = join(dirname(dirname(path)), "-Users-someone-other");
     chmodSync(other, 0o000);
     let whileBlocked: string[];
     try {
-      whileBlocked = [blocked.presence(sessionId), blocked.presence(absent)];
+      whileBlocked = [transcripts.conversation(sessionId), transcripts.conversation(absent)];
     } finally {
       chmodSync(other, 0o755);
     }
 
-    expect(before).toEqual(["present", "absent"]);
-    expect(whileBlocked).toEqual(["present", "unknown"]);
-    expect(new FileTranscripts(join(tmpdir(), "no-such-root-for-claude-session-pool")).presence(sessionId)).toBe("absent");
+    expect(before).toEqual(["none", "none"]);
+    expect(exchanged).toBe("some");
+    expect(whileBlocked).toEqual(["some", "unknown"]);
+    expect(new FileTranscripts(join(tmpdir(), "no-such-root-for-claude-session-pool")).conversation(sessionId)).toBe("none");
   });
 
   it("sees only a compaction that was recorded after the mark", () => {

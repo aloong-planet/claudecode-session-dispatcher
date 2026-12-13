@@ -230,7 +230,7 @@ export class Pool {
       try {
         return `${broughtBack}\n${await this.dispatchNow(args)}`;
       } catch (error) {
-        // The worker is back whatever stopped the dispatch, so the refusal says so.
+        // session-workspace-idle-stop::US-004/AC-05: the worker stays back whatever stopped the dispatch, and the refusal says so.
         throw new Refusal(`${broughtBack}\n${messageOf(error)}`);
       }
     });
@@ -256,8 +256,9 @@ export class Pool {
    * Brings back the hibernated slot `slot` before the task `task` is dispatched to it (session-workspace-idle-stop::US-004):
    * once the board would take the dispatch, as `restore` brings it back, or with a new conversation where it had none
    * (session-workspace-idle-stop::US-001/AC-06). Says what it did; does nothing for a slot that is not hibernated. Refuses,
-   * starting nothing, a dispatch the board would refuse, and refuses with the reason when the slot cannot be brought
-   * back; the board is not changed either way.
+   * starting nothing, a dispatch the board would refuse, and a dispatch for a slot that another dispatch is bringing back
+   * (session-workspace-idle-stop::US-004/AC-04); refuses with the reason when the slot cannot be brought back. The board is
+   * not changed in any of these.
    */
   private async bringBackToDispatch(task: number, slot: string): Promise<string | undefined> {
     checkSlotName(slot);
@@ -287,8 +288,9 @@ export class Pool {
   private async bringBack(name: string): Promise<string> {
     const slot = this.requireSlot(name);
     const judgement = judgeRestore(slot, await this.deps.sessions.list(), this.directory, canonical, this.lookRecords.read(), this.sessionNameOf(name));
-    // session-workspace-idle-stop::US-001/AC-06: a conversation without work whose transcript does not exist is none.
-    if (judgement.verdict === "no work" && this.deps.transcripts.presence(judgement.entry.sessionId) === "absent") {
+    // session-workspace-idle-stop::US-001/AC-06: a conversation without work, or whose transcript holds no prompt or response, is none.
+    const none = judgement.verdict === "no work" || (judgement.verdict === "restore" && this.deps.transcripts.conversation(judgement.entry.sessionId) === "none");
+    if (none) {
       return `The slot "${name}" was hibernated without a conversation and was started anew. ${await this.openSlot({ name })}`;
     }
     return `The slot "${name}" was hibernated and was brought back. ${await this.restoreSlot(name, {})}`;

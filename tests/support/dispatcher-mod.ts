@@ -66,7 +66,7 @@ export async function dispatcher(names: string[], { app }: { app?: string } = {}
         sessions: new ClaudeCli(() => Promise.resolve(mod.listing.text)),
         terminal: mac.terminal,
         processes: mac.processes,
-        transcripts: { mark: () => undefined, presence: () => "unknown", compactedSince: () => false, queuedSince: () => [] },
+        transcripts: { mark: () => undefined, conversation: () => "unknown", compactedSince: () => false, queuedSince: () => [] },
         clock: mac.clock,
         wake: mod.wake,
         app: app === undefined ? undefined : { sessionName: app, workerArguments: () => [] },

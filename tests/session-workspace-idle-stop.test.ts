@@ -15,7 +15,7 @@
  * the fake's Terminal offers; the moments before it, while the session listing and the board are read, are not driven.
  */
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { boardPath } from "../src/board.ts";
@@ -36,6 +36,7 @@ import type { SessionEntry } from "../src/ports.ts";
 import { RosterStore } from "../src/roster.ts";
 import { WakeState } from "../src/wake.ts";
 import { dispatcher } from "./support/dispatcher-mod.ts";
+import { modelTurn } from "./support/sessions.ts";
 import { connect } from "./support/mcp-client.ts";
 import { FakeMac } from "./support/fake-mac.ts";
 import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
@@ -525,12 +526,13 @@ const WORKER_ARGUMENTS = ["--plugin-dir", "/Applications/Session Workspace.app/C
 const HIBERNATED_AT = "2026-12-13T11:00:00.000Z";
 const SEEN_AT = "2026-12-13T10:00:00.000Z";
 
-type SlotSetup = { name: string; worked: boolean; hibernated?: boolean };
+type SlotSetup = { name: string; worked: boolean; hibernated?: boolean; recordedWorked?: boolean };
 
 /**
  * The pool of the dispatcher session atlas.d1 the desktop app started, whose slots were opened in order and have ended:
- * a slot that `worked` has a turn in its transcript, which one that did not has none; its look record names each slot's
- * last conversation, with or without work; a `hibernated` slot has its mark. The board has the ready task #1.
+ * a slot that `worked` has a prompt and a response in its transcript, which one that did not has no transcript; its look
+ * record names each slot's last conversation, with work as `recordedWorked` says, or else as `worked`; a `hibernated` slot
+ * has its mark. The board has the ready task #1.
  * `markAtOpen` gives, for each session opened after that, whether its slot's mark was there as it was opened.
  */
 async function hibernatedGroup(slots: SlotSetup[]) {
@@ -558,10 +560,10 @@ async function hibernatedGroup(slots: SlotSetup[]) {
   for (const { name, worked } of slots) {
     await pool.open({ name });
     ids[name] = mac.session(`atlas.d1.${name}`).sessionId!;
-    if (worked) mac.appendTurnRecord(ids[name]);
+    if (worked) mac.appendTurnRecord(ids[name], modelTurn(ids[name]));
   }
   for (const { name } of slots) mac.endSession(mac.session(`atlas.d1.${name}`).pid!);
-  const entries = slots.map(({ name, worked }) => ({ name, sessionId: ids[name], state: "idle", seenAt: SEEN_AT, worked }));
+  const entries = slots.map(({ name, worked, recordedWorked }) => ({ name, sessionId: ids[name], state: "idle", seenAt: SEEN_AT, worked: recordedWorked ?? worked }));
   const lookRecord = new LookRecordStore(root, directory, "atlas.d1").path;
   mkdirSync(dirname(lookRecord), { recursive: true });
   writeFileSync(lookRecord, JSON.stringify({ version: 1, directory, dispatcher: "atlas.d1", slots: entries }));
@@ -602,52 +604,70 @@ describe("a dispatch to a hibernated worker", () => {
   });
 
   // session-workspace-idle-stop::US-001/AC-06 (the worker's part)
-  it("starts a worker that had no conversation anew under its session name with the worker settings, keeping its slot", async () => {
-    const group = await hibernatedGroup([{ name: "w1", worked: false, hibernated: true }]);
+  it.each([
+    { what: "its look record says it had no work, and it has no transcript", worked: false, recordedWorked: false, transcript: undefined },
+    { what: "its look record says it had no work, though its transcript has a prompt and a response", worked: true, recordedWorked: false, transcript: undefined },
+    {
+      what: "its transcript holds no prompt or response, though its look record says it had work",
+      worked: false,
+      recordedWorked: true,
+      transcript: [
+        { type: "custom-title", customTitle: "atlas.d1.w1" },
+        { type: "mode", mode: "normal" },
+        { type: "permission-mode", permissionMode: "auto" },
+      ],
+    },
+    { what: "its transcript does not exist, though its look record says it had work", worked: false, recordedWorked: true, transcript: undefined },
+  ])("starts a worker without a conversation anew under its session name with the worker settings, keeping its slot: $what", async ({ worked, recordedWorked, transcript }) => {
+    const group = await hibernatedGroup([{ name: "w1", worked, recordedWorked, hibernated: true }]);
+    if (transcript !== undefined) group.mac.appendTurnRecord(group.ids.w1!, transcript.map((record) => `${JSON.stringify({ ...record, sessionId: group.ids.w1 })}\n`).join(""));
     writeFileSync(join(group.root, "worker-settings.json"), JSON.stringify({ version: 1, model: "sonnet", effort: "max", permissionMode: "acceptEdits" }));
 
     const outcome = await group.pool.dispatch({ task: 1, slot: "w1" });
 
     expect(outcome.ok).toBe(true);
-    expect(outcome.text).toMatch(/^The slot "w1" was hibernated without a conversation and was started anew\. Opened "w1" as "atlas\.d1\.w1": idle, session /);
+    expect(outcome.text).toMatch(/^The slot "w1" was hibernated without a conversation and was started anew\. Opened "w1" as "atlas\.d1\.w1": idle, session [^\n]*\nDispatch [0-9a-f]{12}\. /);
     expect(group.launched()).toEqual([["claude", "-n", "atlas.d1.w1", "--model", "sonnet", "--permission-mode", "acceptEdits", "--effort", "max", ...WORKER_ARGUMENTS]]);
     expect(group.markAtOpen).toEqual([false]);
     expect(new RosterStore(group.root, group.directory, "atlas.d1").read().map(({ name, task }) => ({ name, task }))).toEqual([{ name: "w1", task: "#1 Ship it" }]);
-    expect(group.pool.board.list()).toContain("slot: w1");
+    expect(group.pool.board.list()).toBe("#1 Ship it\n  status: dispatched\n  slot: w1");
   });
 
   // session-workspace-idle-stop::US-004/AC-02; the failure row "A dispatch is given for a hibernated slot whose dispatcher's pool cannot bring it back".
   it.each([
     {
-      what: "the transcript of its conversation cannot be found",
-      worked: true,
-      arrange: (group: Awaited<ReturnType<typeof hibernatedGroup>>) => rmSync(group.transcriptOf("w1")),
-      reason: /cannot be found; nothing was opened\.$/,
-      started: 0,
-    },
-    {
-      what: "its conversation had no work in it, though its transcript exists",
+      what: "whether its transcript exists cannot be told",
       worked: false,
+      recordedWorked: true,
       arrange: (group: Awaited<ReturnType<typeof hibernatedGroup>>) => {
-        mkdirSync(dirname(group.transcriptOf("w1")), { recursive: true });
-        writeFileSync(group.transcriptOf("w1"), "");
+        // A project directory that may hold the transcript cannot be searched.
+        const blocked = join(dirname(dirname(group.transcriptOf("w1"))), "-Users-someone-blocked");
+        mkdirSync(blocked, { recursive: true });
+        chmodSync(blocked, 0o000);
+        return () => chmodSync(blocked, 0o755);
       },
-      reason: /had no work in it; nothing was opened\. open starts a new session under the name\.$/,
+      reason: /cannot be found; nothing was opened\.$/,
       started: 0,
     },
     {
       what: "its session is not idle within the time restore allows",
       worked: true,
+      recordedWorked: true,
       arrange: (group: Awaited<ReturnType<typeof hibernatedGroup>>) => void (group.mac.startupMs = undefined),
       reason: /its session was not idle after 60 seconds\./,
       started: 1,
     },
-  ])("refuses, changing nothing on the board, when the worker cannot be brought back: $what", async ({ worked, arrange, reason, started }) => {
-    const group = await hibernatedGroup([{ name: "w1", worked, hibernated: true }]);
-    arrange(group);
+  ])("refuses, changing nothing on the board, when the worker cannot be brought back: $what", async ({ worked, recordedWorked, arrange, reason, started }) => {
+    const group = await hibernatedGroup([{ name: "w1", worked, recordedWorked, hibernated: true }]);
+    const undo = arrange(group);
     const board = group.pool.board.list();
 
-    const outcome = await group.pool.dispatch({ task: 1, slot: "w1" });
+    let outcome: { ok: boolean; text: string };
+    try {
+      outcome = await group.pool.dispatch({ task: 1, slot: "w1" });
+    } finally {
+      if (typeof undo === "function") undo();
+    }
 
     expect(outcome.ok).toBe(false);
     expect(outcome.text).toMatch(/^The slot "w1" is hibernated and could not be brought back, so task #1 was not dispatched and nothing was changed on the board: /);
@@ -656,7 +676,7 @@ describe("a dispatch to a hibernated worker", () => {
     expect(group.launched()).toHaveLength(started);
   });
 
-  // session-workspace-idle-stop::US-004/AC-01, AC-02; the task-board failure row "Two writers change the board at the same moment".
+  // session-workspace-idle-stop::US-004/AC-04
   it("refuses a second dispatch to the slot while the first brings the worker back, starting nothing for it", async () => {
     const group = await hibernatedGroup([{ name: "w1", worked: true, hibernated: true }]);
     group.pool.board.create({ title: "Ship more" });
@@ -681,7 +701,7 @@ describe("a dispatch to a hibernated worker", () => {
     expect(await group.pool.dispatch({ task: 2, slot: "w1" })).toEqual({ ok: false, text: "Slot w1 already holds task #1. Nothing was changed." });
   });
 
-  // The task-board failure row "Two writers change the board at the same moment".
+  // session-workspace-idle-stop::US-004/AC-05; the task-board failure row "Two writers change the board at the same moment".
   it("says that the worker was brought back when the board, changed meanwhile, refuses the dispatch", async () => {
     const group = await hibernatedGroup([{ name: "w1", worked: true, hibernated: true }]);
     const open = group.mac.terminal.open.bind(group.mac.terminal);

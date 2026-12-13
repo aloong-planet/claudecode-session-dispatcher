@@ -26,12 +26,12 @@ export class FileTranscripts implements Transcripts {
     }
   }
 
-  presence(sessionId: string): "present" | "absent" | "unknown" {
+  conversation(sessionId: string): "some" | "none" | "unknown" {
     try {
-      return this.find(sessionId) === undefined ? "absent" : "present";
-    } catch (error) {
-      // No directory of projects at all: no transcript is there.
-      return (error as NodeJS.ErrnoException).code === "ENOENT" ? "absent" : "unknown";
+      // A transcript whose content cannot be read gives its modification time, and counts as one with a conversation.
+      return this.lastExchangeAt(sessionId) === undefined ? "none" : "some";
+    } catch {
+      return "unknown";
     }
   }
 
