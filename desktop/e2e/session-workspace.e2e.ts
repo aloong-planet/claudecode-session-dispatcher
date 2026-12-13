@@ -51,6 +51,11 @@ const SESSIONS: Record<string, SessionScript> = {
   "atlas.dispatcher-qa.worker-01": { status: "idle", screen: "worker-01 of dispatcher-qa finished the keyboard acceptance" },
 };
 
+/**
+ * The tmux filter that leaves the keeper's session out of a listing of the run's server: the app keeps it running
+ * beside the sessions it lists (session-workspace-idle-stop::REQ-004/AC-01).
+ */
+const NOT_KEEPER = ["-f", "#{==:#{@sw-keeper},}"] as const;
 const COUNTS = "return [...document.querySelectorAll('.swdesk-summary b')].map((count) => count.textContent)";
 const DETAIL =
   "return { kicker: document.querySelector('.swdesk-kicker')?.textContent ?? null, name: document.querySelector('.swdesk-head h2')?.textContent ?? null, terminal: document.querySelector('.xterm-rows')?.innerText ?? null }";
@@ -810,7 +815,7 @@ describe("the session workspace when the owner closes the app and opens it again
   });
 
   /** Every pane of the run's tmux server: its session, the pane and the process running in it. */
-  const panes = () => run.tmuxCommand("list-panes", "-a", "-F", "#{session_id} #{pane_id} #{pane_pid}").trim().split("\n").sort();
+  const panes = () => run.tmuxCommand("list-panes", "-a", ...NOT_KEEPER, "-F", "#{session_id} #{pane_id} #{pane_pid}").trim().split("\n").sort();
 
   it("keeps its sessions running when the app closes, and shows them again and starts none when it opens", async () => {
     // Once each session is listed with its state, Claude Code runs in each.
@@ -864,7 +869,7 @@ describe("the session workspace when the owner closes the app and opens it again
     writeFileSync(
       join(OUTPUT, "us-003-sessions.txt"),
       [
-        "# tmux list-panes -a -F '#{session_id} #{pane_id} #{pane_pid}', sorted",
+        "# tmux list-panes -a -f '#{==:#{@sw-keeper},}' -F '#{session_id} #{pane_id} #{pane_pid}', sorted (the keeper's session left out)",
         "## before the app closed",
         ...before,
         "## after it closed",
@@ -1106,7 +1111,7 @@ describe("the session workspace after a host restart", () => {
     expect(run.sessionsResumed()).toEqual([`atlas.dispatcher ${DISPATCHER}`, `atlas.dispatcher.worker-01 ${WORKER_01}`, `atlas.notes ${notes}`]);
     // Each restored session shows its own screen alone: nothing was typed into it (session-workspace::US-003/AC-06).
     const restored = run
-      .tmuxCommand("list-sessions", "-F", "#{session_id}\t#{@sw-project}.#{@sw-dispatcher}#{@sw-session}#{@sw-worker-of}#{?@sw-slot,.,}#{@sw-slot}")
+      .tmuxCommand("list-sessions", ...NOT_KEEPER, "-F", "#{session_id}\t#{@sw-project}.#{@sw-dispatcher}#{@sw-session}#{@sw-worker-of}#{?@sw-slot,.,}#{@sw-slot}")
       .trim()
       .split("\n")
       .map((line) => line.split("\t") as [string, string]);
@@ -1276,7 +1281,7 @@ describe("the session workspace's standalone sessions", () => {
   /** Each session the app started on the run's tmux server: its id, its name as a dispatcher or as a standalone session, and its process. */
   const started = () =>
     run
-      .tmuxCommand("list-sessions", "-F", "#{session_id}\t#{@sw-dispatcher}\t#{@sw-session}\t#{pane_pid}")
+      .tmuxCommand("list-sessions", ...NOT_KEEPER, "-F", "#{session_id}\t#{@sw-dispatcher}\t#{@sw-session}\t#{pane_pid}")
       .trim()
       .split("\n")
       .map((line) => line.split("\t") as [string, string, string, string]);
@@ -1521,7 +1526,7 @@ describe("the session workspace when a restored dispatcher is not ready in time"
 
     const expected = ["atlas / dispatcher · 启动 1 个 worker · 工作中", "atlas / dispatcher / worker-01 · 搜索回归 · 恢复失败"];
     expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(expected), 90_000)).toEqual(expected);
-    expect(run.tmuxCommand("list-sessions", "-F", "#{@sw-project}.#{@sw-dispatcher}").trim().split("\n")).toEqual(["atlas.dispatcher"]);
+    expect(run.tmuxCommand("list-sessions", ...NOT_KEEPER, "-F", "#{@sw-project}.#{@sw-dispatcher}").trim().split("\n")).toEqual(["atlas.dispatcher"]);
     expect(run.sessionsResumed()).toEqual([`atlas.dispatcher ${DISPATCHER}`]);
     await run.driver.click('button.swdesk-row[aria-label^="atlas / dispatcher / worker-01 · "]');
     expect(await run.driver.waitFor<string | null>(REASON, (shown) => shown !== null)).toBe("恢复失败\n主会话未能恢复，这个 worker 暂不恢复。\n恢复会话池");
@@ -1623,7 +1628,7 @@ describe("the session workspace's known projects", () => {
     await run.driver.click(".swdesk-actions button:last-child");
 
     await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => labels.some((label) => label.startsWith("atlas / dispatcher · ")));
-    const folders = run.tmuxCommand("list-sessions", "-F", "#{@sw-project}.#{@sw-dispatcher} #{@sw-folder}").trim().split("\n").sort();
+    const folders = run.tmuxCommand("list-sessions", ...NOT_KEEPER, "-F", "#{@sw-project}.#{@sw-dispatcher} #{@sw-folder}").trim().split("\n").sort();
     expect(folders).toEqual([`atlas.dispatcher ${atlas}`, `first.dispatcher ${run.folder("first")}`]);
   });
 });
@@ -1976,7 +1981,8 @@ describe("the session workspace's worker settings", () => {
     await clickDropDown("权限模式");
     await clickText("option", "免确认编辑");
     await clickDropDown("空闲多久后休眠");
-    expect(await run.driver.waitFor<string[]>("return [...document.querySelectorAll('[role=option]')].map((option) => option.textContent)", (shown) => shown.length === 5)).toEqual([
+    // The newest list: in the hidden window a closed one's leaving animation never ends, so it stays in the page.
+    expect(await run.driver.waitFor<string[]>("return [...([...document.querySelectorAll('[role=listbox]')].at(-1)?.querySelectorAll('[role=option]') ?? [])].map((option) => option.textContent)", (shown) => shown[0] === "1 小时")).toEqual([
       "1 小时",
       "2 小时",
       "4 小时",
