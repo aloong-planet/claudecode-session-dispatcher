@@ -12,7 +12,7 @@ export interface Restores {
 
 export const noRestores: Restores = { running: null, waiting: [] };
 
-/** Whether `a` and `b` are the same project's, pool's or standalone session's restore. */
+/** Whether `a` and `b` are the same project's, pool's or standalone session's restore, or the same 启动. */
 export function sameScope(a: RestoreScope, b: RestoreScope): boolean {
   if (a.kind !== b.kind || a.key !== b.key) return false;
   return a.kind === "project" || a.name === (b as typeof a).name;
@@ -41,24 +41,16 @@ export function covers(scope: RestoreScope, session: Session, sessions: readonly
 }
 
 /**
- * Whether a hibernated dispatcher or standalone session can be started: resuming its conversation, or with a new one when
- * it has none (session-workspace-idle-stop::US-001/AC-06).
- */
-function startable(session: Session): boolean {
-  const code = session.offline?.code;
-  return code === "restorable" || code === "noConversation" || code === "noTranscript";
-}
-
-/**
  * The sessions of `sessions` the restore of `scope` sets out to bring back when it starts, in the window's order: those it
  * covers that are offline and that `wouldRestore` says a restore would bring back, which no hibernated session is, and a
  * hibernated dispatcher under which it sets out for a worker (session-workspace-idle-stop::REQ-002/AC-02); 启动 sets out
- * for its session, hibernated or not (session-workspace-idle-stop::US-005/AC-01).
+ * for its hibernated session whatever its reason, and the restore says why one it cannot start is not brought back
+ * (session-workspace-idle-stop::US-005/AC-01).
  */
 export function setsOutFor(scope: RestoreScope, sessions: readonly Session[], wouldRestore: (session: Session) => boolean): string[] {
   const covered = sessions.filter((session) => session.offline !== null && covers(scope, session, sessions));
   if (scope.kind === "start") {
-    return covered.filter((session) => (session.hibernated !== null && startable(session)) || wouldRestore(session)).map((session) => session.id);
+    return covered.filter((session) => session.hibernated !== null || wouldRestore(session)).map((session) => session.id);
   }
   const workerWanted = (dispatcher: Session) =>
     covered.some((worker) => worker.kind === "worker" && worker.dispatcherId === dispatcher.id && wouldRestore(worker));
@@ -117,6 +109,14 @@ export function restoreShown(
       wouldRestore(session) &&
       !queued.some((each) => covers(each, session, sessions)),
   );
+}
+
+/** Of `restores`, only those of `scope`: a hibernated session shows only its own 启动's labels. */
+export function onlyOf(scope: RestoreScope, restores: Restores): Restores {
+  return {
+    running: restores.running && sameScope(restores.running.scope, scope) ? restores.running : null,
+    waiting: restores.waiting.filter((each) => sameScope(each, scope)),
+  };
 }
 
 /**

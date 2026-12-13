@@ -1804,13 +1804,15 @@ describe("a workspace with offline sessions", () => {
       act(() => rust.answerRestore({ left: [] }));
       await expect.element(rowOf(screen, "atlas / scratch", "空闲")).toBeVisible();
 
-      // A later restore of the project covers the dispatcher, whose 启动's label goes: it brings it back before worker-02,
-      // which ended otherwise, and leaves worker-01 hibernated (session-workspace-idle-stop::REQ-002/AC-02).
+      // A later restore of the project covers the dispatcher, whose 启动's label and result go: it brings it back before
+      // worker-02, which ended otherwise, and leaves worker-01 hibernated (session-workspace-idle-stop::REQ-002/AC-02);
+      // until it is back the dispatcher shows 已休眠, which only its own 启动 replaces (session-workspace-idle-stop::US-002/AC-01).
       await restoreButton(screen, "恢复项目", "atlas").click();
       expect(rust.calls("restore").at(-1)).toEqual({ scope: { kind: "project", key: "/work/atlas" } });
-      await expect.element(rowOf(screen, "atlas / dispatcher", "恢复中")).toBeVisible();
       await expect.element(rowOf(screen, "atlas / dispatcher / worker-02", "恢复中")).toBeVisible();
+      await expect.element(rowOf(screen, "atlas / dispatcher", "已休眠")).toBeVisible();
       await expect.element(rowOf(screen, "atlas / dispatcher / worker-01", "已休眠")).toBeVisible();
+      expect(await viewOf(screen, "atlas / dispatcher")).toEqual(["已休眠", "空闲超过 2 小时，已自动休眠，对话已保留。", "启动"]);
     });
   });
 });

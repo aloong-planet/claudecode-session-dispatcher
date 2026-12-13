@@ -94,6 +94,8 @@ As the owner, I start a hibernated dispatcher or standalone session when I want 
 | A dispatch is given for a hibernated slot whose dispatcher's pool cannot bring it back | session-workspace-idle-stop::US-004/AC-02 |
 | `task_dispatch` brings back a hibernated slot that no look of the pool monitor saw hibernated: the mark is removed before the slot's new session is listed | While the call runs, the slot is left out of the reports, and once it has returned its look record entry is written anew, as for a call to `restore` that names it ([claude-session-pool-monitor](claude-session-pool-monitor.md), "A pool tool of the dispatcher session is acting on the slot"; [claude-session-pool-monitor::REQ-004/AC-03](claude-session-pool-monitor.md)). A `task_dispatch` for a slot that has no hibernation mark in its form as the call starts acts on no slot |
 | A session is started under the name and folder of a hibernated one | session-workspace-idle-stop::US-001/AC-05 |
+| The app or the plugin's server cannot remove a session's hibernation mark before it starts the session | Nothing is started: 启动 or the restore leaves the session 恢复失败 with the error, and `task_dispatch` refuses and states it |
+| A hibernated dispatcher or standalone session without a conversation, whose session name a live session answers to | It is not started; 启动 leaves it 恢复失败 with that reason ([session-workspace::US-003/AC-09](session-workspace.md)) |
 
 ## Implementation Decisions
 

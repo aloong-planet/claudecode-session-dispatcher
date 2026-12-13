@@ -991,6 +991,7 @@ fn hibernated_workspace() -> (tempfile::TempDir, tempfile::TempDir, Vec<SessionV
     let (root, transcripts) = transcripts_with(
         PROMPTED,
         &[
+            r#"{"type":"user","message":{"role":"user","content":"记要点"},"timestamp":"2026-12-13T09:00:00.000Z","sessionId":"5848f792-6091-4f71-b52f-898b2cf6064e"}"#,
             r#"{"type":"last-prompt","lastPrompt":"记要点","leafUuid":"u1","sessionId":"5848f792-6091-4f71-b52f-898b2cf6064e"}"#,
         ],
     );
@@ -1010,6 +1011,7 @@ fn hibernated_workspace() -> (tempfile::TempDir, tempfile::TempDir, Vec<SessionV
             held("rest", Some(PROMPTED)),
             held("solo", Some(PROMPTED)),
             held("qa", None),
+            held("taken", Some(PROMPTED)),
         ],
         sessions: vec![
             held("notes", Some(PROMPTED)),
@@ -1028,7 +1030,15 @@ fn hibernated_workspace() -> (tempfile::TempDir, tempfile::TempDir, Vec<SessionV
         "atlas.rest",
         json!([{"name": "w1", "origin": "opened"}]),
     );
+    write_roster(
+        state.path(),
+        atlas,
+        "atlas.taken",
+        json!([{"name": "w1", "origin": "opened"}]),
+    );
     write_mark(state.path(), atlas, "atlas.lead", 2);
+    // A live session answers to taken's name, so it cannot be started, and its ordinary worker waits for it.
+    write_mark(state.path(), atlas, "atlas.taken", 2);
     write_mark(state.path(), atlas, "atlas.lead.w1", 2);
     write_mark(state.path(), atlas, "atlas.lead.w3", 4);
     write_mark(state.path(), atlas, "atlas.rest", 1);
@@ -1052,7 +1062,7 @@ fn hibernated_workspace() -> (tempfile::TempDir, tempfile::TempDir, Vec<SessionV
         &saved,
         (
             &[],
-            &Agents::parse("[]").unwrap(),
+            &Agents::parse(r#"[{"pid":61000,"cwd":"/elsewhere","kind":"interactive","sessionId":"7b0f2c1e-0000-4000-8000-000000000000","name":"atlas.taken","status":"idle"}]"#).unwrap(),
             &transcripts,
             state.path(),
         ),
@@ -1069,6 +1079,10 @@ fn hibernated_workspace() -> (tempfile::TempDir, tempfile::TempDir, Vec<SessionV
                 (
                     (atlas.to_path_buf(), "atlas.rest".to_string()),
                     vec![restore("atlas.rest", "w1")],
+                ),
+                (
+                    (atlas.to_path_buf(), "atlas.taken".to_string()),
+                    vec![restore("atlas.taken", "w1")],
                 ),
             ])
         },
@@ -1109,6 +1123,8 @@ fn an_offline_session_with_a_mark_in_its_form_is_hibernated_under_the_marks_time
             json!(["worker", "w1", {"code": "restorable"}, {"afterHours": 1}]),
             json!(["dispatcher", "solo", {"code": "restorable"}, null]),
             json!(["dispatcher", "qa", null, null]),
+            json!(["dispatcher", "taken", {"code": "nameTaken", "sessionName": "atlas.taken"}, {"afterHours": 2}]),
+            json!(["worker", "w1", {"code": "dispatcherNotRestorable"}, null]),
             json!(["standalone", "notes", {"code": "restorable"}, {"afterHours": 8}]),
             json!(["standalone", "scratch", {"code": "restorable"}, null]),
         ]
@@ -1160,8 +1176,20 @@ fn a_restore_sets_out_for_no_hibernated_session_but_a_dispatcher_before_its_ordi
         name: name.into(),
     };
 
+    // taken stays hibernated, and its worker, waiting for it, is only labelled after the restore.
+    let taken = GroupPlan {
+        folder: atlas.clone(),
+        session_name: "atlas.taken".into(),
+        dispatcher: None,
+        workers: vec![OfflineWorker {
+            id: format!("{}\u{1f}w1", id("taken")),
+            slot: "w1".into(),
+            reason: Reason::DispatcherNotRestorable,
+        }],
+    };
+
     let planned = plan(&views, &project);
-    assert_eq!(planned.groups, [lead(vec![w2.clone()]), solo]);
+    assert_eq!(planned.groups, [lead(vec![w2.clone()]), solo, taken]);
     assert_eq!(
         planned.standalone,
         [session("scratch", Reason::Restorable, false)]

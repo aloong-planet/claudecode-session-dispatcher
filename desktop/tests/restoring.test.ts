@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { OfflineReason, RestoreScope, Session } from "../src/backend.ts";
-import { covers, noRestores, restoreLabel, restoreShown, setsOutFor, startScope, viewScope, type Restores } from "../src/restoring.ts";
+import { covers, noRestores, onlyOf, restoreLabel, restoreShown, setsOutFor, startScope, viewScope, type Restores } from "../src/restoring.ts";
 
 const restorable: OfflineReason = { code: "restorable" };
 
@@ -139,7 +139,7 @@ describe("restores and hibernated sessions", () => {
     ["a pool's: none of its hibernated sessions while each is hibernated", pool(atlas, "rest"), []],
     ["启动 of a dispatcher without a conversation: it alone, with a new one", start(atlas, "lead"), ["lead"]],
     ["启动 of a standalone session: it alone", start(atlas, "notes"), ["notes"]],
-    ["启动 of one whose conversation another session holds: nothing", start(atlas, "held"), []],
+    ["启动 of one whose conversation another session holds: it, which the restore then says it cannot bring back", start(atlas, "held"), ["held"]],
   ])("what a restore sets out for: %s", (_, scope, ids) => {
     expect(setsOutFor(scope, hibernated, wouldBringBack)).toEqual(ids);
   });
@@ -156,11 +156,23 @@ describe("restores and hibernated sessions", () => {
   // session-workspace::US-003/AC-07, session-workspace-idle-stop::US-002/AC-01, session-workspace-idle-stop::US-005/AC-01
   test.each<[string, string, Restores, "restoring" | "waiting" | null]>([
     ["等待恢复 while its 启动 waits", "notes", { running: { scope: project(harbor), pending: [] }, waiting: [start(atlas, "notes")] }, "waiting"],
-    ["等待恢复 for a dispatcher a waiting restore brings back first", "lead", { running: null, waiting: [project(atlas)] }, "waiting"],
     ["nothing for a hibernated worker a waiting restore covers", "lead-w1", { running: null, waiting: [project(atlas)] }, null],
     ["nothing for a hibernated standalone session a waiting restore covers", "notes", { running: null, waiting: [project(atlas)] }, null],
     ["恢复中 while its 启动 has still to finish with it", "notes", { running: { scope: start(atlas, "notes"), pending: ["notes"] }, waiting: [] }, "restoring"],
   ])("%s", (_, id, restores, label) => {
     expect(restoreLabel(hibernated.find((each) => each.id === id)!, hibernated, restores, wouldBringBack)).toBe(label);
+  });
+
+  // session-workspace-idle-stop::US-002/AC-01: a hibernated session is labelled only by its own 启动.
+  test("of the restores, only those of one 启动 are kept", () => {
+    const restores: Restores = {
+      running: { scope: project(atlas), pending: ["lead", "lead-w2"] },
+      waiting: [pool(atlas, "lead"), start(atlas, "lead"), start(atlas, "notes")],
+    };
+    expect(onlyOf(start(atlas, "lead"), restores)).toEqual({ running: null, waiting: [start(atlas, "lead")] });
+    expect(onlyOf(start(atlas, "lead"), { running: { scope: start(atlas, "lead"), pending: ["lead"] }, waiting: [] })).toEqual({
+      running: { scope: start(atlas, "lead"), pending: ["lead"] },
+      waiting: [],
+    });
   });
 });

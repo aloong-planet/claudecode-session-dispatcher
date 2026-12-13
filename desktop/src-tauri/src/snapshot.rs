@@ -215,19 +215,21 @@ fn offline_view(
         .transcripts
         .named_conversation(&held.folder, &session_name)
         .or_else(|| held.session_id.clone());
+    let resolved = std::fs::canonicalize(&held.folder).unwrap_or_else(|_| held.folder.clone());
+    let hibernated = Hibernated::of(sources.state, &resolved, &session_name);
     let reason = dispatcher_reason(
         &session_name,
         conversation.as_deref(),
         sources.transcripts,
         sources.agents,
+        hibernated.is_some(),
     );
     let title = conversation
         .as_deref()
         .and_then(|conversation| sources.transcripts.latest_prompt(conversation))
         .unwrap_or_else(|| folder_name(&held.folder));
-    let resolved = std::fs::canonicalize(&held.folder).unwrap_or_else(|_| held.folder.clone());
     let view = SessionView {
-        hibernated: Hibernated::of(sources.state, &resolved, &session_name),
+        hibernated,
         id: offline_id(&held.project, &held.name, None),
         kind,
         dispatcher_id: None,

@@ -9,7 +9,7 @@
 //! `{"type": "custom-title", "customTitle": <name>, "sessionId": <id>}`. Claude Code does not document this file as stable.
 
 use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -31,6 +31,30 @@ impl Transcripts {
     /// The latest prompt of conversation `session_id`, or none while it has had none or has no transcript.
     pub fn latest_prompt(&self, session_id: &str) -> Option<String> {
         last_record(&self.find(session_id)?, prompt_of)
+    }
+
+    /// Whether the transcript of conversation `session_id` holds a prompt or response: a record whose `type` is `user` or
+    /// `assistant` and that is no compaction's summary (docs/specs/session-workspace-idle-stop.md, "Prompts and
+    /// responses"). It reads the whole transcript, from its start, up to the first such record; one it cannot read is
+    /// taken to hold one, so that its conversation is resumed rather than left for a new one.
+    pub fn has_exchange(&self, session_id: &str) -> bool {
+        let Some(path) = self.find(session_id) else {
+            return false;
+        };
+        let Ok(file) = File::open(path) else {
+            return true;
+        };
+        let mut reader = BufReader::new(file);
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            match reader.read_until(b'\n', &mut line) {
+                Ok(0) => return false,
+                Ok(_) if is_exchange(&String::from_utf8_lossy(&line)) => return true,
+                Ok(_) => {}
+                Err(_) => return true,
+            }
+        }
     }
 
     /// Whether conversation `session_id` has a transcript.
@@ -130,6 +154,23 @@ fn prompt_of(line: &str) -> Option<String> {
         return None;
     }
     record.get("lastPrompt")?.as_str().map(str::to_string)
+}
+
+/// Whether a line is a prompt or response record; a line still being written is not valid JSON and is none.
+fn is_exchange(line: &str) -> bool {
+    if !line.contains("\"user\"") && !line.contains("\"assistant\"") {
+        return false;
+    }
+    let Ok(record) = serde_json::from_str::<serde_json::Value>(line) else {
+        return false;
+    };
+    matches!(
+        record.get("type").and_then(|kind| kind.as_str()),
+        Some("user" | "assistant")
+    ) && record
+        .get("isCompactSummary")
+        .and_then(|summary| summary.as_bool())
+        != Some(true)
 }
 
 /// The name a `custom-title` record holds; a line still being written is not valid JSON and holds none.
