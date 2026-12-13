@@ -308,12 +308,19 @@ export function App() {
     const start = startScope(session);
     if (session.hibernated && start) {
       // Hibernated, it shows only its own 启动's labels and result (session-workspace-idle-stop::US-002/AC-01, US-005/AC-01),
-      // also while a project's or pool's restore brings a dispatcher back before its worker (REQ-002/AC-02).
+      // also while a project's or pool's restore brings a dispatcher back before its worker (REQ-002/AC-02); while a tool
+      // starting it needs is missing, that tool's reason (US-002/AC-02).
       const now = restoreLabel(session, sessions, onlyOf(start, restores), restorable);
       const after = left.get(session.id)?.started ? left.get(session.id) : undefined;
+      const missing = missingForRestore(tools, session.kind);
       return {
         label: offlineLabels[now ?? after?.label ?? "hibernated"],
-        reason: after?.failure ? failureText(after.failure) : hibernationReason(session.kind, session.hibernated.afterHours),
+        reason:
+          missing.length > 0
+            ? missingToolsReason(missing)
+            : after?.failure
+              ? failureText(after.failure)
+              : hibernationReason(session.kind, session.hibernated.afterHours),
       };
     }
     if (session.hibernated) return { label: offlineLabels.hibernated, reason: hibernationReason(session.kind, session.hibernated.afterHours) };

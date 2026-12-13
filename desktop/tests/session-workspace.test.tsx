@@ -1760,13 +1760,16 @@ describe("a workspace with offline sessions", () => {
       expect([rust.calls("restore"), rust.calls("start_dispatcher"), rust.calls("start_standalone")]).toEqual([[], [], []]);
     });
 
-    // session-workspace-idle-stop::US-002/AC-02, session-workspace::US-003/AC-09
-    test("gives a hibernated session its own reason, and no 启动, while a tool restoring it needs is missing", async () => {
-      backend({ sessions: hibernated, missing: [["claude"]] });
+    // session-workspace-idle-stop::US-002/AC-02, session-workspace-idle-stop::US-005/AC-01, session-workspace::US-003/AC-09
+    test("gives a hibernated dispatcher or standalone session the missing tool's reason and no 启动, and a hibernated worker its own reason, while a tool starting it is missing", async () => {
+      backend({ sessions: hibernated, missing: [["node"]] });
       const screen = await showApp();
 
-      expect(await viewOf(screen, "atlas / scratch")).toEqual(["已休眠", "空闲超过 8 小时，已自动休眠，对话已保留。"]);
-      expect(await viewOf(screen, "atlas / dispatcher / worker-02")).toEqual(["已离线", "找不到 Claude Code，暂时无法恢复。"]);
+      // Node is needed for a dispatcher, not for a standalone session.
+      expect(await viewOf(screen, "atlas / dispatcher")).toEqual(["已休眠", "找不到 Node，暂时无法恢复。"]);
+      expect(await viewOf(screen, "atlas / scratch")).toEqual(["已休眠", "空闲超过 8 小时，已自动休眠，对话已保留。", "启动"]);
+      expect(await viewOf(screen, "atlas / dispatcher / worker-01")).toEqual(["已休眠", "空闲超过 2 小时，已自动休眠。主会话给它派活时会自动接回。"]);
+      expect(await viewOf(screen, "atlas / dispatcher / worker-02")).toEqual(["已离线", "找不到 Node，暂时无法恢复。"]);
     });
 
     // session-workspace-idle-stop::US-005/AC-01, session-workspace::US-003/AC-07, session-workspace::US-003/AC-11
