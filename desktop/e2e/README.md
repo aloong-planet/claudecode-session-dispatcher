@@ -28,6 +28,7 @@ The app runs `claude` from the PATH its owner's login shell sets up, so a run st
 
 - Start dispatchers through the app's own command, from the page: `window.__TAURI_INTERNALS__.invoke('start_dispatcher', …)`, and standalone sessions likewise with `start_standalone`. The tmux server then has the server options the app gives its own. Either command shows the session it started in the app's terminal without the window selecting it: select a session in the window before reading the detail area or the terminal.
 - The terminal follows a resize of the window or a selection only after a moment, up to about 0.3 s in the test build. Wait until it shows the screen the case expects before asserting on it or taking a screenshot.
+- Once the window has refreshed, the run's tmux server also holds the app's keeper: a tmux session with `@sw-keeper` set, running the plugin's keeper under the run's `node`. A case that lists or counts the server's sessions or panes leaves it out with `-f '#{==:#{@sw-keeper},}'`; `keeperOptions()` lists each session's `@sw-keeper`.
 - Open workers as the plugin's pool does: `TmuxTerminal` and `RosterStore` from the repository's `src/`.
 - Script each session's screen and state in the scenario given to `Run.start`, or make `claude agents --json` fail with `listingFails`.
 - Start a run with `tmuxHidden` for an app that finds no tmux; `revealTmux()` puts tmux on its PATH. `hideClaude()` takes the stand-in `claude` off the app's PATH, and stops the run if the app would then find another `claude`. `hideNode()` does the same with the run's own `node`, as on a Mac without Node. `closeApp()` closes the app's window, as its close button does, and waits for the app to quit on its own; `openApp()` opens it again on the run's tmux server; `restartApp()` does both. The run's check of the frontmost app covers each start. `sessionsStarted()` lists each session the stand-in `claude` was started for, ended or not.
@@ -35,5 +36,6 @@ The app runs `claude` from the PATH its owner's login shell sets up, so a run st
 What the hidden window changes:
 
 - Its document timeline does not advance, so CSS transitions and animations stay where they started. `WebDriver.screenshot` finishes those that end before it takes the picture; a looping one shows its first frame.
+- A closed drop-down's list stays in the page, its leaving animation never ending: read the newest list (`NEWEST_OPTIONS` in `support/window.ts`).
 - A screenshot is the whole web view, which is taller than the page by the window's title bar: the strip below the page is the web view's background, not the app.
 - A case cannot show a flash to the front shorter than the 100 ms sampling, nor behaviour that depends on the window's focus (`document.hasFocus()` is false).

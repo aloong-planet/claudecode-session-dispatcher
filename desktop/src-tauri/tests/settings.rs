@@ -301,3 +301,70 @@ fn a_hibernation_settings_file_that_cannot_be_replaced_after_the_worker_settings
 fn text_of(state: &tempfile::TempDir, name: &str) -> String {
     text(state.path().join(name))
 }
+
+// session-workspace-idle-stop::US-003/AC-01, session-workspace-idle-stop::US-003/AC-03, worker-settings::US-004/AC-08:
+// the shapes the window's `HibernationFile` and `SaveFailure` (desktop/src/backend.ts) read.
+#[test]
+fn the_hibernation_settings_file_and_a_failed_save_reach_the_window_in_its_shapes() {
+    let cases = [
+        (
+            serde_json::to_value(Read::Missing),
+            serde_json::json!({ "state": "missing" }),
+        ),
+        (
+            serde_json::to_value(Read::Usable { hours: Some(4) }),
+            serde_json::json!({ "state": "usable", "hours": 4 }),
+        ),
+        (
+            serde_json::to_value(Read::Usable { hours: None }),
+            serde_json::json!({ "state": "usable", "hours": null }),
+        ),
+        (
+            serde_json::to_value(Read::Unusable {
+                problem: Problem::Unreadable {
+                    text: "denied".into(),
+                },
+            }),
+            serde_json::json!({ "state": "unusable", "problem": { "kind": "unreadable", "text": "denied" } }),
+        ),
+        (
+            serde_json::to_value(Read::Unusable {
+                problem: Problem::NotJson,
+            }),
+            serde_json::json!({ "state": "unusable", "problem": { "kind": "notJson" } }),
+        ),
+        (
+            serde_json::to_value(Read::Unusable {
+                problem: Problem::NotObject,
+            }),
+            serde_json::json!({ "state": "unusable", "problem": { "kind": "notObject" } }),
+        ),
+        (
+            serde_json::to_value(Read::Unusable {
+                problem: Problem::Version,
+            }),
+            serde_json::json!({ "state": "unusable", "problem": { "kind": "version" } }),
+        ),
+        (
+            serde_json::to_value(Read::Unusable {
+                problem: Problem::Hours,
+            }),
+            serde_json::json!({ "state": "unusable", "problem": { "kind": "hours" } }),
+        ),
+        (
+            serde_json::to_value(SaveFailure::Worker { text: "a".into() }),
+            serde_json::json!({ "kind": "worker", "text": "a" }),
+        ),
+        (
+            serde_json::to_value(SaveFailure::Hibernation { text: "b".into() }),
+            serde_json::json!({ "kind": "hibernation", "text": "b" }),
+        ),
+        (
+            serde_json::to_value(SaveFailure::HibernationAfterWorker { text: "c".into() }),
+            serde_json::json!({ "kind": "hibernationAfterWorker", "text": "c" }),
+        ),
+    ];
+    for (shown, expected) in cases {
+        assert_eq!(shown.unwrap(), expected);
+    }
+}

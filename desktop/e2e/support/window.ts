@@ -13,3 +13,31 @@ export async function startDispatcher(run: Run, folder: string, name: string): P
     name,
   );
 }
+
+/** Clicks the element of `role` in the window whose text is `text`, as a pointer would. */
+export async function clickText(run: Run, role: string, text: string): Promise<void> {
+  await run.driver.execute(
+    "document.querySelector('[data-e2e-target]')?.removeAttribute('data-e2e-target'); [...document.querySelectorAll(`[role=\"${arguments[0]}\"], ${arguments[0]}`)].find((element) => element.textContent === arguments[1]).setAttribute('data-e2e-target', '')",
+    role,
+    text,
+  );
+  await run.driver.click("[data-e2e-target]");
+}
+
+/** Clicks the drop-down named `label` in the settings card. */
+export async function clickDropDown(run: Run, label: string): Promise<void> {
+  await run.driver.execute(
+    "document.querySelector('[data-e2e-target]')?.removeAttribute('data-e2e-target'); [...document.querySelectorAll('[role=combobox]')].find((box) => document.getElementById(box.getAttribute('aria-labelledby'))?.textContent === arguments[0]).setAttribute('data-e2e-target', '')",
+    label,
+  );
+  await run.driver.click("[data-e2e-target]");
+}
+
+/** A script returning what the drop-down named `label` in the settings card shows. */
+export function dropDownShown(label: string): string {
+  return `return [...document.querySelectorAll('[role=combobox]')].find((box) => document.getElementById(box.getAttribute('aria-labelledby'))?.textContent === ${JSON.stringify(label)})?.textContent ?? null`;
+}
+
+/** The options of the newest list: in the hidden window a closed one's leaving animation never ends, so it stays in the page. */
+export const NEWEST_OPTIONS =
+  "return [...([...document.querySelectorAll('[role=listbox]')].at(-1)?.querySelectorAll('[role=option]') ?? [])].map((option) => option.textContent)";
