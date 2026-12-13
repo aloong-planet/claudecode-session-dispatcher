@@ -71,7 +71,7 @@ As the owner, I start a hibernated dispatcher or standalone session when I want 
 
 ### session-workspace-idle-stop::REQ-003 The dispatcher session is not told of hibernation
 
-- session-workspace-idle-stop::REQ-003/AC-01: A hibernated slot is not due for a report under [claude-session-pool-monitor::US-001/AC-02](claude-session-pool-monitor.md) or [claude-session-pool-monitor::US-001/AC-03](claude-session-pool-monitor.md).
+- session-workspace-idle-stop::REQ-003/AC-01: A hibernated slot is not due for a report under [claude-session-pool-monitor::US-001/AC-02](claude-session-pool-monitor.md) or [claude-session-pool-monitor::US-001/AC-03](claude-session-pool-monitor.md). Once a look has found a slot hibernated, the ending of its session stays not due until a look next finds the slot live, also when its mark is later removed or can no longer be read; an ending after the slot was live again is due as usual.
 - session-workspace-idle-stop::REQ-003/AC-02: `status` states for a hibernated slot, besides [claude-session-pool::US-005/AC-04](claude-session-pool.md), that it is hibernated and the time of its hibernation.
 
 ### session-workspace-idle-stop::REQ-004 One keeper
