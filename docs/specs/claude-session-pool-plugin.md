@@ -64,7 +64,7 @@ Applies to: how a session gets the pool's tools, the hooks and the mod (ADR-0004
 
 ### claude-session-pool-plugin::CON-002 Runtime (direct acceptance)
 
-Applies to: the server process, the hook processes and the start-up command; each runs on the `node` found on the `PATH` of the session it serves, which must be Node.js 22.18 or later, with no build step.
+Applies to: the server process, the hook processes, the start-up command and the keeper ([session-workspace-idle-stop](session-workspace-idle-stop.md), "The keeper"). Each runs on Node.js 22.18 or later, with no build step: the keeper on the `node` the desktop app found when it last looked for its tools ([session-workspace-creation::US-001/AC-02](session-workspace-creation.md)), each of the others on the `node` found on the `PATH` of the session it serves.
 
 ## Failure modes and boundaries
 
