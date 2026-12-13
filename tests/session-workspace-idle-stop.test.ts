@@ -3,13 +3,20 @@
  * keeper's looks. The keeper is given a stand-in for the app's tmux server, Claude Code's session listing, transcripts,
  * processes and the clock; the settings file, the marks, rosters and boards are real files in a temporary directory.
  *
+ * The pool of a dispatcher session the desktop app started is driven through its public methods with `FakeMac` in place
+ * of Claude Code's listing and the app's tmux server, its rosters, look records, boards and transcripts being real files;
+ * the server's instructions through an MCP client; the pool monitor through the real mod, handed the fake engine of
+ * support/dispatcher-mod.ts.
+ *
  * Not covered here: the keeper's process (`src/keeper-command.ts`), which runs the looks every 60 seconds against the
  * real programs; it was run by hand against a scratch tmux server (see the delivery note of ticket 01). Nor the moment
  * between the keeper's last check and the end of a session, in which input the owner types is lost: the spec accepts it.
+ * Two `task_dispatch` calls for one hibernated slot are interleaved only at the moment the worker's window is opened, which
+ * the fake's Terminal offers; the moments before it, while the session listing and the board are read, are not driven.
  */
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { boardPath } from "../src/board.ts";
 import {
@@ -21,11 +28,23 @@ import {
   writeHibernationMark,
   writeHibernationSettings,
 } from "../src/hibernation.ts";
+import { FileTranscripts } from "../src/adapters/transcripts.ts";
 import { Keeper, type TmuxClientRow, type TmuxSessionRow } from "../src/keeper.ts";
+import { LookRecordStore } from "../src/look-records.ts";
+import { Pool } from "../src/pool.ts";
 import type { SessionEntry } from "../src/ports.ts";
 import { RosterStore } from "../src/roster.ts";
+import { WakeState } from "../src/wake.ts";
+import { dispatcher } from "./support/dispatcher-mod.ts";
+import { modelTurn } from "./support/sessions.ts";
+import { connect } from "./support/mcp-client.ts";
+import { FakeMac } from "./support/fake-mac.ts";
 import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
 
+const fakes: FakeMac[] = [];
+afterEach(() => {
+  for (const fake of fakes.splice(0)) fake.stop();
+});
 afterEach(cleanUpTemporaryDirectories);
 
 const HOUR = 3_600_000;
@@ -500,5 +519,350 @@ describe("a keeper's look", () => {
     await world.keeper.look();
 
     expect(world.running()).toEqual([session.id]);
+  });
+});
+
+const WORKER_ARGUMENTS = ["--plugin-dir", "/Applications/Session Workspace.app/Contents/Resources/plugin"];
+const HIBERNATED_AT = "2026-12-13T11:00:00.000Z";
+const SEEN_AT = "2026-12-13T10:00:00.000Z";
+
+type SlotSetup = { name: string; worked: boolean; hibernated?: boolean; recordedWorked?: boolean };
+
+/**
+ * The pool of the dispatcher session atlas.d1 the desktop app started, whose slots were opened in order and have ended:
+ * a slot that `worked` has a prompt and a response in its transcript, which one that did not has no transcript; its look
+ * record names each slot's last conversation, with work as `recordedWorked` says, or else as `worked`; a `hibernated` slot
+ * has its mark. The board has the ready task #1.
+ * `markAtOpen` gives, for each session opened after that, whether its slot's mark was there as it was opened.
+ */
+async function hibernatedGroup(slots: SlotSetup[]) {
+  const home = temporaryDirectory();
+  const root = join(home, "state");
+  const transcriptRoot = join(home, "transcripts");
+  mkdirSync(transcriptRoot);
+  const directory = realpathSync(temporaryDirectory());
+  const mac = new FakeMac();
+  fakes.push(mac);
+  mac.transcriptRoot = transcriptRoot;
+  const pool = new Pool({
+    app: { sessionName: "atlas.d1", workerArguments: () => WORKER_ARGUMENTS },
+    directory,
+    dispatcherPid: 4242,
+    rosterRoot: root,
+    sessions: mac.lister,
+    terminal: mac.terminal,
+    processes: mac.processes,
+    transcripts: new FileTranscripts(transcriptRoot),
+    clock: mac.clock,
+    wake: new WakeState(root),
+  });
+  const ids: Record<string, string> = {};
+  for (const { name, worked } of slots) {
+    await pool.open({ name });
+    ids[name] = mac.session(`atlas.d1.${name}`).sessionId!;
+    if (worked) mac.appendTurnRecord(ids[name], modelTurn(ids[name]));
+  }
+  for (const { name } of slots) mac.endSession(mac.session(`atlas.d1.${name}`).pid!);
+  const entries = slots.map(({ name, worked, recordedWorked }) => ({ name, sessionId: ids[name], state: "idle", seenAt: SEEN_AT, worked: recordedWorked ?? worked }));
+  const lookRecord = new LookRecordStore(root, directory, "atlas.d1").path;
+  mkdirSync(dirname(lookRecord), { recursive: true });
+  writeFileSync(lookRecord, JSON.stringify({ version: 1, directory, dispatcher: "atlas.d1", slots: entries }));
+  const markOf = (name: string) => readHibernationMark(root, directory, `atlas.d1.${name}`);
+  for (const { name, hibernated } of slots) {
+    if (hibernated) writeHibernationMark(root, { name: `atlas.d1.${name}`, folder: directory, hibernatedAt: HIBERNATED_AT, afterHours: 1 });
+  }
+  pool.board.create({ title: "Ship it" });
+  const markAtOpen: boolean[] = [];
+  const open = mac.terminal.open.bind(mac.terminal);
+  mac.terminal.open = (launch) => {
+    markAtOpen.push(markOf(launch.slot) !== undefined);
+    return open(launch);
+  };
+  const opened = mac.launches.length;
+  /** What was started since the slots ended. */
+  const launched = () => mac.launches.slice(opened).map(({ argv }) => argv);
+  const transcriptOf = (name: string) => join(transcriptRoot, "-Users-someone-project", `${ids[name]}.jsonl`);
+  return { mac, pool, root, directory, ids, markOf, markAtOpen, launched, transcriptOf };
+}
+
+describe("a dispatch to a hibernated worker", () => {
+  // session-workspace-idle-stop::US-004/AC-01, session-workspace-idle-stop::US-001/AC-05 (the server's part)
+  it("brings the worker back, resuming its conversation, and then dispatches the task", async () => {
+    const group = await hibernatedGroup([{ name: "w1", worked: true, hibernated: true }]);
+
+    const outcome = await group.pool.dispatch({ task: 1, slot: "w1" });
+
+    expect(outcome.ok).toBe(true);
+    expect(outcome.text).toMatch(
+      new RegExp(`^The slot "w1" was hibernated and was brought back\\. Session ${group.ids.w1} is idle in a new window as "atlas\\.d1\\.w1";[^\\n]*\\nDispatch [0-9a-f]{12}\\. Pass this text to w1: #1 Ship it\\.`),
+    );
+    expect(group.launched()).toEqual([["claude", "-n", "atlas.d1.w1", "--resume", group.ids.w1, "--model", "opus", "--permission-mode", "auto", ...WORKER_ARGUMENTS]]);
+    expect(group.markAtOpen).toEqual([false]);
+    expect(group.markOf("w1")).toBeUndefined();
+    expect(group.pool.board.list()).toBe("#1 Ship it\n  status: dispatched\n  slot: w1");
+    expect(new RosterStore(group.root, group.directory, "atlas.d1").read().map(({ name, task }) => ({ name, task }))).toEqual([{ name: "w1", task: "#1 Ship it" }]);
+  });
+
+  // session-workspace-idle-stop::US-001/AC-06 (the worker's part)
+  it.each([
+    { what: "its look record says it had no work, and it has no transcript", worked: false, recordedWorked: false, transcript: undefined },
+    { what: "its look record says it had no work, though its transcript has a prompt and a response", worked: true, recordedWorked: false, transcript: undefined },
+    {
+      what: "its transcript holds no prompt or response, though its look record says it had work",
+      worked: false,
+      recordedWorked: true,
+      transcript: [
+        { type: "custom-title", customTitle: "atlas.d1.w1" },
+        { type: "mode", mode: "normal" },
+        { type: "permission-mode", permissionMode: "auto" },
+      ],
+    },
+    { what: "its transcript does not exist, though its look record says it had work", worked: false, recordedWorked: true, transcript: undefined },
+  ])("starts a worker without a conversation anew under its session name with the worker settings, keeping its slot: $what", async ({ worked, recordedWorked, transcript }) => {
+    const group = await hibernatedGroup([{ name: "w1", worked, recordedWorked, hibernated: true }]);
+    if (transcript !== undefined) group.mac.appendTurnRecord(group.ids.w1!, transcript.map((record) => `${JSON.stringify({ ...record, sessionId: group.ids.w1 })}\n`).join(""));
+    writeFileSync(join(group.root, "worker-settings.json"), JSON.stringify({ version: 1, model: "sonnet", effort: "max", permissionMode: "acceptEdits" }));
+
+    const outcome = await group.pool.dispatch({ task: 1, slot: "w1" });
+
+    expect(outcome.ok).toBe(true);
+    expect(outcome.text).toMatch(/^The slot "w1" was hibernated without a conversation and was started anew\. Opened "w1" as "atlas\.d1\.w1": idle, session [^\n]*\nDispatch [0-9a-f]{12}\. /);
+    expect(group.launched()).toEqual([["claude", "-n", "atlas.d1.w1", "--model", "sonnet", "--permission-mode", "acceptEdits", "--effort", "max", ...WORKER_ARGUMENTS]]);
+    expect(group.markAtOpen).toEqual([false]);
+    expect(new RosterStore(group.root, group.directory, "atlas.d1").read().map(({ name, task }) => ({ name, task }))).toEqual([{ name: "w1", task: "#1 Ship it" }]);
+    expect(group.pool.board.list()).toBe("#1 Ship it\n  status: dispatched\n  slot: w1");
+  });
+
+  // session-workspace-idle-stop::US-004/AC-02; the failure row "A dispatch is given for a hibernated slot whose dispatcher's pool cannot bring it back".
+  it.each([
+    {
+      what: "whether its transcript exists cannot be told",
+      worked: false,
+      recordedWorked: true,
+      arrange: (group: Awaited<ReturnType<typeof hibernatedGroup>>) => {
+        // A project directory that may hold the transcript cannot be searched.
+        const blocked = join(dirname(dirname(group.transcriptOf("w1"))), "-Users-someone-blocked");
+        mkdirSync(blocked, { recursive: true });
+        chmodSync(blocked, 0o000);
+        return () => chmodSync(blocked, 0o755);
+      },
+      reason: /cannot be found; nothing was opened\.$/,
+      started: 0,
+    },
+    {
+      what: "its session is not idle within the time restore allows",
+      worked: true,
+      recordedWorked: true,
+      arrange: (group: Awaited<ReturnType<typeof hibernatedGroup>>) => void (group.mac.startupMs = undefined),
+      reason: /its session was not idle after 60 seconds\./,
+      started: 1,
+    },
+  ])("refuses, changing nothing on the board, when the worker cannot be brought back: $what", async ({ worked, recordedWorked, arrange, reason, started }) => {
+    const group = await hibernatedGroup([{ name: "w1", worked, recordedWorked, hibernated: true }]);
+    const undo = arrange(group);
+    const board = group.pool.board.list();
+
+    let outcome: { ok: boolean; text: string };
+    try {
+      outcome = await group.pool.dispatch({ task: 1, slot: "w1" });
+    } finally {
+      if (typeof undo === "function") undo();
+    }
+
+    expect(outcome.ok).toBe(false);
+    expect(outcome.text).toMatch(/^The slot "w1" is hibernated and could not be brought back, so task #1 was not dispatched and nothing was changed on the board: /);
+    expect(outcome.text).toMatch(reason);
+    expect(group.pool.board.list()).toBe(board);
+    expect(group.launched()).toHaveLength(started);
+  });
+
+  // session-workspace-idle-stop::US-004/AC-04
+  it("refuses a second dispatch to the slot while the first brings the worker back, starting nothing for it", async () => {
+    const group = await hibernatedGroup([{ name: "w1", worked: true, hibernated: true }]);
+    group.pool.board.create({ title: "Ship more" });
+    let second: Promise<{ ok: boolean; text: string }> | undefined;
+    const open = group.mac.terminal.open.bind(group.mac.terminal);
+    group.mac.terminal.open = (launch) => {
+      // The first dispatch has removed the mark and is starting the worker.
+      second ??= group.pool.dispatch({ task: 2, slot: "w1" });
+      return open(launch);
+    };
+
+    const first = await group.pool.dispatch({ task: 1, slot: "w1" });
+
+    expect(await second).toEqual({
+      ok: false,
+      text: 'Another call is bringing back the hibernated slot "w1", so task #2 was not dispatched and nothing was changed on the board.',
+    });
+    expect(first.ok).toBe(true);
+    expect(group.launched()).toHaveLength(1);
+    expect(group.pool.board.list()).toBe("#1 Ship it\n  status: dispatched\n  slot: w1\n\n#2 Ship more\n  status: ready");
+    // Once the first has returned, a dispatch to the slot is the board's to judge again.
+    expect(await group.pool.dispatch({ task: 2, slot: "w1" })).toEqual({ ok: false, text: "Slot w1 already holds task #1. Nothing was changed." });
+  });
+
+  // session-workspace-idle-stop::US-004/AC-05; the task-board failure row "Two writers change the board at the same moment".
+  it("says that the worker was brought back when the board, changed meanwhile, refuses the dispatch", async () => {
+    const group = await hibernatedGroup([{ name: "w1", worked: true, hibernated: true }]);
+    const open = group.mac.terminal.open.bind(group.mac.terminal);
+    group.mac.terminal.open = (launch) => {
+      // Another writer of the board dispatches the task while the worker is being started.
+      group.pool.board.dispatch(1, "w1");
+      return open(launch);
+    };
+
+    const outcome = await group.pool.dispatch({ task: 1, slot: "w1" });
+
+    expect(outcome.ok).toBe(false);
+    expect(outcome.text).toMatch(new RegExp(`^The slot "w1" was hibernated and was brought back\\. Session ${group.ids.w1} is idle in a new window[^\\n]*\\n.+ Nothing was changed\\.$`));
+    expect(group.launched()).toHaveLength(1);
+  });
+
+  // session-workspace-idle-stop::US-004/AC-02: a dispatch the board refuses starts nothing.
+  it("starts nothing, and keeps the mark, when the board refuses the dispatch", async () => {
+    const group = await hibernatedGroup([{ name: "w1", worked: true }]);
+    // w1 holds #1, as a worker hibernated with its dispatch in force does (session-workspace-idle-stop::US-001/AC-04).
+    expect((await group.pool.dispatch({ task: 1, slot: "w1" })).ok).toBe(true);
+    writeHibernationMark(group.root, { name: "atlas.d1.w1", folder: group.directory, hibernatedAt: HIBERNATED_AT, afterHours: 1 });
+    group.pool.board.create({ title: "Ship more" });
+
+    const outcome = await group.pool.dispatch({ task: 2, slot: "w1" });
+
+    expect(outcome).toEqual({ ok: false, text: "Slot w1 already holds task #1. Nothing was changed." });
+    expect(group.launched()).toEqual([]);
+    expect(group.markOf("w1")).not.toBeUndefined();
+  });
+
+  // The failure rows "A hibernation mark cannot be read or is not in its form" and "A session is started under the name and folder of a hibernated one".
+  it.each([
+    { what: "an ended worker whose mark is not in its form", afterHours: 3, live: false },
+    { what: "a worker running under the name of a hibernated one", afterHours: 1, live: true },
+  ])("dispatches to $what as to any slot, starting nothing", async ({ afterHours, live }) => {
+    const group = await hibernatedGroup([{ name: "w1", worked: true }]);
+    if (live) group.mac.addSession({ name: "atlas.d1.w1", cwd: group.directory });
+    writeHibernationMark(group.root, { name: "atlas.d1.w1", folder: group.directory, hibernatedAt: HIBERNATED_AT, afterHours });
+
+    const outcome = await group.pool.dispatch({ task: 1, slot: "w1" });
+
+    expect(outcome.ok).toBe(true);
+    expect(outcome.text).toMatch(/^Dispatch [0-9a-f]{12}\. /);
+    expect(group.launched()).toEqual([]);
+  });
+});
+
+// session-workspace-idle-stop::REQ-003/AC-02; the failure rows "A hibernation mark cannot be read or is not in its form" and "A session is started under the name and folder of a hibernated one".
+describe("status of a hibernated slot", () => {
+  it("states that it is hibernated and when, besides what the look record last saw, and not for a mark out of form or a running worker", async () => {
+    const group = await hibernatedGroup([
+      { name: "w1", worked: true, hibernated: true },
+      { name: "w2", worked: false },
+      { name: "w3", worked: true },
+    ]);
+    writeHibernationMark(group.root, { name: "atlas.d1.w2", folder: group.directory, hibernatedAt: "2026-12-13T11:00:00+08:00", afterHours: 1 });
+    const w3 = group.mac.addSession({ name: "atlas.d1.w3", cwd: group.directory });
+    writeHibernationMark(group.root, { name: "atlas.d1.w3", folder: group.directory, hibernatedAt: HIBERNATED_AT, afterHours: 1 });
+
+    const outcome = await group.pool.status();
+
+    expect(outcome.text).toBe(
+      [
+        `w1: gone, hibernated at ${HIBERNATED_AT}, last seen idle at ${SEEN_AT}, session ${group.ids.w1}, whose conversation had work in it`,
+        `w2: gone, last seen idle at ${SEEN_AT}, session ${group.ids.w2}, whose conversation had no work in it`,
+        `w3: idle, session ${w3.sessionId}`,
+      ].join("\n"),
+    );
+  });
+});
+
+// session-workspace-idle-stop::REQ-002/AC-03
+describe("restore of a pool with a hibernated slot", () => {
+  it("leaves the hibernated slot alone without names, naming it as hibernated, and brings it back when named", async () => {
+    const group = await hibernatedGroup([
+      { name: "w1", worked: true, hibernated: true },
+      { name: "w2", worked: true },
+    ]);
+
+    const unnamed = await group.pool.restore({});
+    const startedUnnamed = group.launched();
+    const named = await group.pool.restore({ names: ["w1"] });
+
+    expect(unnamed.ok).toBe(true);
+    expect(unnamed.text.split("\n")).toEqual([
+      `w1: not restored. The slot "w1" is hibernated, since ${HIBERNATED_AT}; restore without names leaves it alone. Name it to bring it back; task_dispatch to it brings it back too.`,
+      expect.stringMatching(new RegExp(`^w2: restored\\. Session ${group.ids.w2} is idle`)) as unknown,
+    ]);
+    expect(startedUnnamed.map((argv) => argv[2])).toEqual(["atlas.d1.w2"]);
+    expect(named.ok).toBe(true);
+    expect(named.text).toMatch(new RegExp(`^w1: restored\\. Session ${group.ids.w1} is idle`));
+    expect(group.markAtOpen).toEqual([false, false]);
+    expect(group.markOf("w1")).toBeUndefined();
+  });
+});
+
+// session-workspace-idle-stop::US-004/AC-03
+describe("the server's instructions", () => {
+  it("tell a dispatcher session the app started to restore a hibernated worker before sending it any message but a dispatch's text", async () => {
+    const app = (await connect({ dispatcher: true, app: "atlas.d1" })).instructions;
+    const terminal = (await connect({ dispatcher: true })).instructions;
+
+    expect(app).toContain("task_dispatch to a hibernated worker brings it back before it dispatches. Before you send a hibernated worker any other message than a dispatch's text, bring it back with restore naming its slot.");
+    expect(terminal).not.toMatch(/hibernat/);
+  });
+});
+
+// session-workspace-idle-stop::REQ-003/AC-01
+describe("the pool monitor of a dispatcher session the app started", () => {
+  const W1 = "0b6f4c1e-3d2a-4f5b-9c8d-7e6f5a4b3c21";
+  const GONE = "- wa: gone. No live session in the pool directory answers to this name any more.";
+
+  it.each([
+    { what: "with a mark, also once the mark is removed to bring it back", marked: true, reported: false },
+    { what: "without a mark", marked: false, reported: true },
+  ])("reports a worker that was live and has ended $what: $reported", async ({ marked, reported }) => {
+    const pool = await dispatcher(["wa"], { app: "atlas.d1" });
+    await (await pool.worker(W1)).loads();
+    pool.mod.listing.text = JSON.stringify([pool.entry(501, "atlas.d1.wa", W1, "idle")]);
+    await pool.looks();
+    pool.mod.listing.text = "[]";
+    if (marked) writeHibernationMark(pool.stateDirectory, { name: "atlas.d1.wa", folder: pool.real, hibernatedAt: HIBERNATED_AT, afterHours: 1 });
+    await pool.looks(2);
+    removeHibernationMark(pool.stateDirectory, pool.real, "atlas.d1.wa");
+    await pool.looks(2);
+
+    expect(pool.mod.prompts.filter((prompt) => prompt.includes(GONE))).toHaveLength(reported ? 1 : 0);
+    expect(pool.mod.prompts.filter((prompt) => prompt.includes("- wa: "))).toHaveLength(reported ? 1 : 0);
+  });
+
+  it("does not report a worker that a dispatch brings back before any look found it hibernated", async () => {
+    const pool = await dispatcher(["wa"], { app: "atlas.d1" });
+    await (await pool.worker(W1)).loads();
+    pool.mod.listing.text = JSON.stringify([pool.entry(501, "atlas.d1.wa", W1, "idle")]);
+    await pool.looks();
+    // Between two looks the keeper marks and ends the worker, and a dispatch starts bringing it back.
+    pool.mod.listing.text = "[]";
+    writeHibernationMark(pool.stateDirectory, { name: "atlas.d1.wa", folder: pool.real, hibernatedAt: HIBERNATED_AT, afterHours: 1 });
+    const dispatch = await pool.mod.startsCall("mcp__plugin_cc-session-pool_pool__task_dispatch", undefined, { task: 1, slot: "wa" });
+    removeHibernationMark(pool.stateDirectory, pool.real, "atlas.d1.wa");
+    await pool.looks(2);
+    pool.mod.listing.text = JSON.stringify([pool.entry(601, "atlas.d1.wa", W1, "busy")]);
+    await dispatch.returns();
+    // claude-session-pool-monitor::REQ-004/AC-03: its entry is written anew once the dispatch has returned.
+    expect(pool.lookRecord()).toMatchObject({ slots: [{ name: "wa", sessionId: W1, state: "busy", seenAt: new Date(pool.mod.time.now).toISOString() }] });
+    await pool.looks(2);
+
+    expect(pool.mod.prompts.filter((prompt) => prompt.includes("- wa: "))).toEqual([]);
+  });
+
+  // claude-session-pool-monitor::US-001/AC-03
+  it("leaves a hibernated slot out of the line of the first look, and keeps one whose mark is not in its form", async () => {
+    const pool = await dispatcher(["wa", "wb", "wc"], { app: "atlas.d1" });
+    writeHibernationMark(pool.stateDirectory, { name: "atlas.d1.wa", folder: pool.real, hibernatedAt: HIBERNATED_AT, afterHours: 1 });
+    writeHibernationMark(pool.stateDirectory, { name: "atlas.d1.wb", folder: pool.real, hibernatedAt: HIBERNATED_AT, afterHours: 3 });
+    pool.mod.listing.text = "[]";
+
+    await pool.looks(3);
+
+    expect(pool.mod.prompts).toHaveLength(1);
+    expect(pool.mod.prompts[0]).toContain("- No live session in the pool directory answers to these slots of the roster: wb, wc.\n");
   });
 });

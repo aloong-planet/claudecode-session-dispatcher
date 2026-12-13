@@ -1,6 +1,7 @@
 import { realpathSync } from "node:fs";
 import { type LiveSession, type LookEntry, type Resolved, type RestoreJudgement, judgeRestore, resolveSlot, sessionNamed } from "../plugin/hooks/pool-rule.ts";
 import { type SlotAction, TaskBoard, boardPath } from "./board.ts";
+import { type HibernationMark, readHibernationMark, removeHibernationMark } from "./hibernation.ts";
 import { LookRecordStore } from "./look-records.ts";
 import { terminalWorkerBypassEnabled } from "./plugin-options.ts";
 import type { Clock, Processes, SessionEntry, SessionLister, TabRef, Terminal, TranscriptMark, Transcripts } from "./ports.ts";
@@ -96,8 +97,11 @@ export type SlotRestore = {
 
 type SlotStep = (step: () => void | Promise<void>) => Promise<void>;
 
-/** A slot that `restore` takes in its turn, with the reason it only names the slot where it does. */
-type Turn = { name: string; named?: { text: string; reason: RestoreRefusalReason } };
+/**
+ * A slot that `restore` takes in its turn, with the reason it only names the slot where it does; a hibernated slot is
+ * named with no reason of claude-session-pool::US-008/AC-04 (session-workspace-idle-stop::REQ-002/AC-03).
+ */
+type Turn = { name: string; named?: { text: string; reason?: RestoreRefusalReason } };
 
 /** A refusal of `restore` to act on a slot, with its reason. */
 class RestoreRefusal extends Refusal {
@@ -120,6 +124,8 @@ export class Pool {
   private readonly workerSettings: string;
   private readonly host: { window: string; tab: string };
   private readonly opening = new Set<string>();
+  /** The hibernated slots that a dispatch is bringing back at this moment. */
+  private readonly bringingBack = new Set<string>();
   private queue: Promise<unknown> = Promise.resolve();
 
   constructor(deps: PoolDeps) {
@@ -171,8 +177,12 @@ export class Pool {
       return slots
         .map((slot) => {
           const resolved = this.resolveIn(sessions, slot.name);
+          if (resolved.state !== "gone") return `${slot.name}: ${this.describeResolved(resolved)}`;
+          // session-workspace-idle-stop::REQ-003/AC-02, claude-session-pool::US-005/AC-04
+          const mark = this.hibernation(slot.name);
           const entry = looked.get(slot.name);
-          return `${slot.name}: ${resolved.state === "gone" && entry !== undefined ? describeLastSeen(entry) : this.describeResolved(resolved)}`;
+          const hibernated = mark === undefined ? "" : `, hibernated at ${mark.hibernatedAt}`;
+          return `${slot.name}: gone${hibernated}${entry === undefined ? "" : `, ${describeLastSeen(entry)}`}`;
         })
         .join("\n");
     });
@@ -214,7 +224,20 @@ export class Pool {
   }
 
   dispatch(args: { task: number; slot: string }): Promise<Outcome> {
-    return attempt(() => this.exclusive(() => {
+    return attempt(async () => {
+      const broughtBack = await this.bringBackToDispatch(args.task, args.slot);
+      if (broughtBack === undefined) return this.dispatchNow(args);
+      try {
+        return `${broughtBack}\n${await this.dispatchNow(args)}`;
+      } catch (error) {
+        // session-workspace-idle-stop::US-004/AC-05: the worker stays back whatever stopped the dispatch, and the refusal says so.
+        throw new Refusal(`${broughtBack}\n${messageOf(error)}`);
+      }
+    });
+  }
+
+  private dispatchNow(args: { task: number; slot: string }): Promise<string> {
+    return this.exclusive(() => {
       checkSlotName(args.slot);
       const slots = this.roster.read();
       if (!slots.some(({ name }) => name === args.slot)) throw new Refusal(`"${args.slot}" is not a slot in this pool's roster. Nothing was changed.`);
@@ -226,7 +249,62 @@ export class Pool {
       }
       if (failures.length) throw new Refusal(`${dispatch.text} ${failures.join(" ")}`);
       return dispatch.text;
-    }));
+    });
+  }
+
+  /**
+   * Brings back the hibernated slot `slot` before the task `task` is dispatched to it (session-workspace-idle-stop::US-004):
+   * once the board would take the dispatch, as `restore` brings it back, or with a new conversation where it had none
+   * (session-workspace-idle-stop::US-001/AC-06). Says what it did; does nothing for a slot that is not hibernated. Refuses,
+   * starting nothing, a dispatch the board would refuse, and a dispatch for a slot that another dispatch is bringing back
+   * (session-workspace-idle-stop::US-004/AC-04); refuses with the reason when the slot cannot be brought back. The board is
+   * not changed in any of these.
+   */
+  private async bringBackToDispatch(task: number, slot: string): Promise<string | undefined> {
+    checkSlotName(slot);
+    // The mark is removed as the worker is started, so a second dispatch meanwhile would find none and dispatch at once.
+    if (this.bringingBack.has(slot)) {
+      throw new Refusal(`Another call is bringing back the hibernated slot "${slot}", so task #${task} was not dispatched and nothing was changed on the board.`);
+    }
+    const mark = this.hibernation(slot);
+    if (mark === undefined || !this.roster.read().some(({ name }) => name === slot)) return undefined;
+    this.bringingBack.add(slot);
+    try {
+      // A slot that runs under its name is not hibernated (session-workspace-idle-stop::US-001/AC-05).
+      if ((await this.resolve(slot)).state !== "gone") return undefined;
+      this.board.checkDispatch(task, slot);
+      try {
+        return await this.bringBack(slot);
+      } catch (error) {
+        throw new Refusal(
+          `The slot "${slot}" is hibernated and could not be brought back, so task #${task} was not dispatched and nothing was changed on the board: ${messageOf(error)}`,
+        );
+      }
+    } finally {
+      this.bringingBack.delete(slot);
+    }
+  }
+
+  private async bringBack(name: string): Promise<string> {
+    const slot = this.requireSlot(name);
+    const judgement = judgeRestore(slot, await this.deps.sessions.list(), this.directory, canonical, this.lookRecords.read(), this.sessionNameOf(name));
+    // session-workspace-idle-stop::US-001/AC-06: a conversation without work, or whose transcript holds no prompt or response, is none.
+    const none = judgement.verdict === "no work" || (judgement.verdict === "restore" && this.deps.transcripts.conversation(judgement.entry.sessionId) === "none");
+    if (none) {
+      return `The slot "${name}" was hibernated without a conversation and was started anew. ${await this.openSlot({ name })}`;
+    }
+    return `The slot "${name}" was hibernated and was brought back. ${await this.restoreSlot(name, {})}`;
+  }
+
+  /**
+   * The hibernation mark of the slot `name` of a dispatcher session the desktop app started; none where it has none, or
+   * one that cannot be read or is not in its form (docs/specs/session-workspace-idle-stop.md, "Failure modes and
+   * boundaries"). A slot is hibernated while it is `gone` and has a mark.
+   */
+  private hibernation(name: string): HibernationMark | undefined {
+    if (this.deps.app === undefined) return undefined;
+    const mark = readHibernationMark(this.deps.rosterRoot, this.directory, this.sessionNameOf(name));
+    return mark === "unusable" ? undefined : mark;
   }
 
   compact(args: { name: string; timeoutMinutes?: number }): Promise<Outcome> {
@@ -279,7 +357,9 @@ export class Pool {
     const turns: Turn[] = args.names === undefined ? await this.restoreCandidates() : args.names.map((name) => ({ name }));
     for (const { name, named } of turns) {
       if (named !== undefined) {
-        yield { name, outcome: "named", text: named.text, refusal: named.reason };
+        const only: SlotRestore = { name, outcome: "named", text: named.text };
+        if (named.reason !== undefined) only.refusal = named.reason;
+        yield only;
         continue;
       }
       let done: SlotRestore;
@@ -319,6 +399,12 @@ export class Pool {
     return slots.flatMap((slot) => {
       const judgement = judgeRestore(slot, sessions, this.directory, canonical, look, this.sessionNameOf(slot.name));
       if (judgement.verdict === "not gone") return [];
+      // session-workspace-idle-stop::REQ-002/AC-03
+      const mark = this.hibernation(slot.name);
+      if (mark !== undefined) {
+        const text = `The slot "${slot.name}" is hibernated, since ${mark.hibernatedAt}; restore without names leaves it alone. Name it to bring it back; task_dispatch to it brings it back too.`;
+        return [{ name: slot.name, named: { text } }];
+      }
       if (judgement.verdict !== "no entry" && judgement.verdict !== "no work" && judgement.verdict !== "ended by recycle") return [{ name: slot.name }];
       return [{ name: slot.name, named: { text: this.describeRefusal(slot.name, judgement), reason: judgement.verdict } }];
     });
@@ -454,6 +540,14 @@ export class Pool {
     recycling: boolean,
     resumes?: string,
   ): Promise<LiveSession> {
+    if (this.deps.app !== undefined) {
+      // session-workspace-idle-stop::US-001/AC-05: a session started under the slot's name is no longer hibernated.
+      try {
+        removeHibernationMark(this.deps.rosterRoot, this.directory, this.sessionNameOf(name));
+      } catch (error) {
+        throw new Refusal(`The hibernation mark of "${name}" could not be removed, so nothing was opened: ${messageOf(error)}`);
+      }
+    }
     const { windowId } = await this.exclusive(() => this.deps.terminal.open({ directory: this.directory, argv, slot: name }));
     const deadline = this.deps.clock.now() + LIMITS.openReadyMs;
     const started = (session: LiveSession) => resumes === undefined || session.sessionId === resumes;
@@ -921,7 +1015,7 @@ function nameTaken(name: string, session: LiveSession): string {
 
 /** A `gone` slot with an entry in the look record (claude-session-pool::US-005/AC-04): what the last look that found it live found. */
 function describeLastSeen(entry: LookEntry): string {
-  return `gone, last seen ${entry.state} at ${entry.seenAt}, session ${entry.sessionId}, whose conversation had ${entry.worked ? "work" : "no work"} in it`;
+  return `last seen ${entry.state} at ${entry.seenAt}, session ${entry.sessionId}, whose conversation had ${entry.worked ? "work" : "no work"} in it`;
 }
 
 function quoted(text: string): string {

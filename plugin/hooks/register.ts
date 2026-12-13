@@ -44,7 +44,7 @@
 import { callReturned, callStarted, loadActivity, lookAtActivity, newActivity, turnEnded, turnStarted, writeActivity, type Activity } from "./activity.ts";
 import { FLOOR_OPTION, compactionRefusal, floorOf, optionRefusal, type Floor } from "./compaction-limit.ts";
 import { markReported, newNotices, scanNotices, taskReportText } from "./task-notices.ts";
-import { dispatcherPool, entriesWrittenAfter, lookAtPool, newPoolLook, recordPool, slotsActedOn, takePoolDirectory, type PoolEngine, type PoolLook } from "./pool-look.ts";
+import { dispatcherPool, entriesWrittenAfter, lookAtPool, newPoolLook, recordPool, slotBroughtBack, slotsActedOn, takePoolDirectory, type PoolEngine, type PoolLook } from "./pool-look.ts";
 import { actingEnds, actingNow, actingStarts, judgePool, monitorReport, newMonitor, type Monitor, type MonitorEngine } from "./pool-monitor.ts";
 import { lookAtSubagents, reportText, type Watch, type WatchEngine } from "./subagent-watch.ts";
 
@@ -375,14 +375,15 @@ async function startActivity($: Engine, state: State): Promise<void> {
  */
 async function trackCall($: Engine, state: State, e: ToolCall, next: (e: ToolCall) => Promise<unknown>): Promise<unknown> {
   const call = e.agentId === undefined ? callStarted($, state.activity, e.tool) : undefined;
-  const acted = slotsActedOn(e);
+  const broughtBack = await slotBroughtBack($, state.pool, e);
+  const acted = [...slotsActedOn(e), ...broughtBack];
   actingStarts(state.monitor, acted);
   try {
     return await answerCall($, state, e, next);
   } finally {
     if (call !== undefined) callReturned($, state.activity, call);
     actingEnds(state.monitor, acted);
-    const written = entriesWrittenAfter(e);
+    const written = entriesWrittenAfter(e) ?? (broughtBack.length > 0 ? broughtBack : undefined);
     if (written === "every slot") void recordPool($, state.pool);
     else if (written !== undefined) void recordPool($, state.pool, written);
   }

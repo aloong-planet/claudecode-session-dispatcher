@@ -26,6 +26,15 @@ export class FileTranscripts implements Transcripts {
     }
   }
 
+  conversation(sessionId: string): "some" | "none" | "unknown" {
+    try {
+      // A transcript whose content cannot be read gives its modification time, and counts as one with a conversation.
+      return this.lastExchangeAt(sessionId) === undefined ? "none" : "some";
+    } catch {
+      return "unknown";
+    }
+  }
+
   latestInputTokens(mark: TranscriptMark): number | undefined {
     let contents: Buffer;
     try {

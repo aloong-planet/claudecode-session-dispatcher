@@ -457,6 +457,7 @@ describe("the entry of a slot a pool tool acted on", () => {
     ["a call to clear that names no slot of the roster", tool("clear"), undefined, { name: "w9" }],
     ["a call to open whose slot is not live and has no entry", tool("open"), undefined, { name: "w2" }],
     ["a call to status", tool("status"), undefined, {}],
+    ["a call to task_dispatch for a slot that is not hibernated", tool("task_dispatch"), undefined, { task: 1, slot: "w1" }],
   ])("leaves the record as it was after %s", async (_, called, agentId, args) => {
     const { mod, entry, lookRecordText } = await dispatcher(["w1", "w2"]);
     mod.listing.text = JSON.stringify([entry(501, "w1", W1, "busy")]);
@@ -1477,6 +1478,28 @@ describe("a slot a pool tool is acting on (claude-session-pool-monitor, \"A pool
 
     expect(pool.mod.prompts).toEqual([]);
     expect(pool.lookRecord()).toMatchObject({ slots: [{ name: "wa", state: "waiting", seenAt: iso(pool.mod.time.now) }] });
+  });
+
+  it("is not left out for a call to task_dispatch for it while it is not hibernated", async () => {
+    const pool = await waiting();
+    await pool.mod.startsCall(tool("task_dispatch"), undefined, { task: 1, slot: "wa" });
+
+    await pool.looks(2);
+
+    expect(pool.mod.prompts).toEqual([report("- wa: waiting for permission prompt.")]);
+  });
+
+  it("is reported gone when it ends after a call to task_dispatch for it, before a look sees it again", async () => {
+    const pool = await dispatcher(["wa"]);
+    await (await pool.worker(W1)).loads();
+    pool.mod.listing.text = JSON.stringify([pool.entry(501, "wa", W1, "idle")]);
+    await pool.looks();
+    await (await pool.mod.startsCall(tool("task_dispatch"), undefined, { task: 1, slot: "wa" })).returns();
+    pool.mod.listing.text = "[]";
+
+    await pool.looks(2);
+
+    expect(pool.mod.prompts).toEqual([report("- wa: gone. No live session in the pool directory answers to this name any more.")]);
   });
 
   it("is not left out for a call to restore without names", async () => {

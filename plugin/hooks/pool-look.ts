@@ -21,8 +21,10 @@ import {
   SLOT_NAME,
   appVariables,
   groupKey,
+  hibernationMarkFile,
   isRosterSlot,
   judgeRestore,
+  parseHibernationMark,
   parseLookRecord,
   parseSessionListing,
   poolKey,
@@ -64,6 +66,11 @@ export type SlotSight = {
   record: ActivityRecord | undefined;
   /** Whether `restore` would bring back the slot's conversation, judged with the entries that this look wrote. */
   restorable: boolean;
+  /**
+   * Whether the slot is hibernated (docs/specs/session-workspace-idle-stop.md): `gone`, in the pool of a dispatcher session
+   * the desktop app started, with a hibernation mark in its form.
+   */
+  hibernated: boolean;
 };
 /**
  * What a look found: nothing, in a session that is not a dispatcher session; that it judged no slot, and why
@@ -94,12 +101,15 @@ const POOL_TOOLS: readonly string[] = ["clear", "open", "recycle", "restore"].ma
 /** The pool tools that act on the slots they name, which looks leave out of the reports while the call runs (claude-session-pool-monitor, "A pool tool"). */
 const ACTING_TOOLS: readonly string[] = ["init", "open", "recycle", "close", "clear", "compact", "restore"].map((tool) => `${POOL_TOOL}${tool}`);
 
+/** A pool tool's call: its name, and the arguments that name slots, as fields beside it. */
+type PoolCall = { tool: string; name?: unknown; names?: unknown; slot?: unknown };
+
 /**
  * The slots that the call `call` acts on while it runs (claude-session-pool-monitor, "A pool tool of the dispatcher session
  * is acting on the slot"): those it names, under `names` for `init` and `restore`, under `name` for the others. A `restore`
- * without names names none.
+ * without names names none. A `task_dispatch` is judged by `slotBroughtBack`.
  */
-export function slotsActedOn(call: { tool: string; name?: unknown; names?: unknown }): readonly string[] {
+export function slotsActedOn(call: PoolCall): readonly string[] {
   if (!ACTING_TOOLS.includes(call.tool)) return [];
   if (call.tool === `${POOL_TOOL}init` || call.tool === `${POOL_TOOL}restore`)
     return Array.isArray(call.names) ? call.names.filter((name): name is string => typeof name === "string") : [];
@@ -107,11 +117,26 @@ export function slotsActedOn(call: { tool: string; name?: unknown; names?: unkno
 }
 
 /**
+ * The slot that the call `call` brings back: the one a `task_dispatch` names under `slot`, when it is hibernated as the call
+ * starts, before the server removes its mark (session-workspace-idle-stop::REQ-003/AC-01). Such a call acts on the slot as
+ * `restore` does; a dispatch to a slot that is not hibernated acts on none.
+ */
+export async function slotBroughtBack($: PoolEngine, poolLook: PoolLook, call: PoolCall): Promise<readonly string[]> {
+  if (call.tool !== `${POOL_TOOL}task_dispatch` || typeof call.slot !== "string") return [];
+  try {
+    const pool = await dispatcherPool($, poolLook);
+    return pool !== undefined && (await isHibernated($, pool, call.slot)) ? [call.slot] : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
  * Which entries the return of the call `call` has the mod write anew (claude-session-pool-monitor::REQ-004/AC-03): those
  * of the slots it names, every one for a `restore` without names, or none (undefined). The call's arguments are fields
  * beside `tool`, as measured on Claude Code 2.1.327.
  */
-export function entriesWrittenAfter(call: { tool: string; name?: unknown; names?: unknown }): readonly string[] | "every slot" | undefined {
+export function entriesWrittenAfter(call: PoolCall): readonly string[] | "every slot" | undefined {
   if (!POOL_TOOLS.includes(call.tool)) return undefined;
   if (call.tool === `${POOL_TOOL}restore`) {
     if (call.names === undefined) return "every slot";
@@ -212,11 +237,13 @@ async function look($: PoolEngine, poolLook: PoolLook, only: readonly string[] |
       // Nothing is written; the next look writes the record again. What the look found stands.
     }
     if (named !== undefined) return NOTHING;
-    const slots = roster.map((slot): SlotSight => {
+    const slots: SlotSight[] = [];
+    for (const slot of roster) {
       const { resolved, record } = found.get(slot.name)!;
       const restorable = judgeRestore(slot, sessions, pool.directory, canonical, entries, sessionNameOf(pool, slot.name)).verdict === "restore";
-      return { slot, resolved, record, restorable };
-    });
+      const hibernated = resolved.state === "gone" && (await isHibernated($, pool, slot.name));
+      slots.push({ slot, resolved, record, restorable, hibernated });
+    }
     return { seen: "slots", at: now, slots };
   } catch {
     // Nothing is written, and nothing found; the next look looks again.
@@ -303,6 +330,22 @@ async function standingEntries($: PoolEngine, pool: Pool): Promise<LookEntry[]> 
     return parseLookRecord(await $.fs.read(pool.recordPath), pool.directory, pool.dispatcher) ?? [];
   } catch {
     return [];
+  }
+}
+
+/**
+ * Whether the slot `name` has a hibernation mark in its form: only in the pool of a dispatcher session the desktop app
+ * started, whose sessions alone are hibernated. A mark that cannot be read, or is not in its form, is none
+ * (docs/specs/session-workspace-idle-stop.md, "Failure modes and boundaries").
+ */
+async function isHibernated($: PoolEngine, pool: Pool, name: string): Promise<boolean> {
+  if (pool.dispatcher === undefined) return false;
+  const sessionName = sessionNameOf(pool, name);
+  try {
+    const text = await $.fs.read(`${pool.home}/${STATE_DIRECTORY}/${hibernationMarkFile(pool.directory, sessionName)}`);
+    return parseHibernationMark(text, pool.directory, sessionName) !== "unusable";
+  } catch {
+    return false;
   }
 }
 

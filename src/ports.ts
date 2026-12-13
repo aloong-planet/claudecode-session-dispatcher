@@ -78,6 +78,11 @@ export type TranscriptMark = {
 export interface Transcripts {
   /** The current end of the session's transcript, or undefined when it cannot be found or read. */
   mark(sessionId: string): TranscriptMark | undefined;
+  /**
+   * Whether the session has a conversation: "none" when its transcript does not exist or holds no prompt or response
+   * (docs/specs/session-workspace-idle-stop.md, "Prompts and responses"); "unknown" when whether it exists cannot be told.
+   */
+  conversation(sessionId: string): "some" | "none" | "unknown";
   /** Whether a finished compaction was recorded after `mark`. */
   compactedSince(mark: TranscriptMark): boolean;
   /** The texts that were queued for the session after `mark`, oldest first. */

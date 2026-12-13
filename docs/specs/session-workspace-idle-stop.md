@@ -21,7 +21,7 @@ As the owner, I have the sessions I left idle ended on their own, so that they s
 - session-workspace-idle-stop::US-001/AC-03: The keeper looks at the workspace's sessions every 60 seconds, whether the app is open or closed. At a look it hibernates each session that is due: it writes the session's hibernation mark, then ends the session's Claude Code process and its tmux session. A session that Claude Code no longer lists as `idle` when the keeper is about to end it is not ended, and its mark is removed. At a look the keeper ends the due workers before it judges their dispatchers, so that a dispatcher whose workers were all ended at that look is judged by session-workspace-idle-stop::US-001/AC-02 at the same look.
 - session-workspace-idle-stop::US-001/AC-04: Hibernating a worker keeps its slot in the roster with its task name, and keeps its dispatch and its task's status as they were ([task-board::REQ-002/AC-02](task-board.md)). Hibernating any session keeps its conversation.
 - session-workspace-idle-stop::US-001/AC-05: A session stays hibernated while it does not run, also across a restart of the app or of the host. Once a session runs in the app's tmux server under its session name and folder, it is no longer hibernated.
-- session-workspace-idle-stop::US-001/AC-06: A session without a conversation, whose transcript does not exist, is hibernated as any other; bringing it back (session-workspace-idle-stop::US-004, session-workspace-idle-stop::US-005) starts it under its name with a new conversation.
+- session-workspace-idle-stop::US-001/AC-06: A session without a conversation is hibernated as any other. A session is without a conversation when its transcript does not exist or holds no prompt or response ("Prompts and responses"), and a worker also when its pool's look record entry says that its conversation had no work in it ([claude-session-pool::US-008/AC-04](claude-session-pool.md)). Bringing such a session back (session-workspace-idle-stop::US-004, session-workspace-idle-stop::US-005) starts it under its name with a new conversation, a worker with the worker settings ([worker-settings](worker-settings.md)).
 
 ### session-workspace-idle-stop::US-002 See which sessions are hibernated
 
@@ -43,8 +43,10 @@ As the owner, I choose how long a session may stay idle before it is hibernated,
 As a dispatcher session the app started, I dispatch a task to a hibernated worker as to a running one, so that I need not wake it first.
 
 - session-workspace-idle-stop::US-004/AC-01: `task_dispatch` for a hibernated slot whose task and slot meet [task-board::US-002/AC-01](task-board.md) first brings the slot back as `restore` brings back a slot ([claude-session-pool::US-008/AC-01](claude-session-pool.md), [claude-session-pool::US-008/AC-02](claude-session-pool.md)), waiting until its session is idle, and then dispatches the task.
-- session-workspace-idle-stop::US-004/AC-02: When the slot cannot be brought back, for a reason of [claude-session-pool::US-008/AC-04](claude-session-pool.md) or because its session is not idle within the time `restore` allows, `task_dispatch` refuses, changes nothing on the board, and states the reason. A dispatch that [task-board::US-002/AC-02](task-board.md) refuses starts nothing.
+- session-workspace-idle-stop::US-004/AC-02: When the slot cannot be brought back, for a reason of [claude-session-pool::US-008/AC-04](claude-session-pool.md) that session-workspace-idle-stop::US-001/AC-06 does not answer with a new conversation, or because its session is not idle within the time `restore` allows, `task_dispatch` refuses, changes nothing on the board, and states the reason. A dispatch that [task-board::US-002/AC-02](task-board.md) refuses before the slot is brought back starts nothing.
 - session-workspace-idle-stop::US-004/AC-03: The server's instructions to a dispatcher session the app started tell it to `restore` a hibernated worker before it sends that worker any message other than a dispatch's text.
+- session-workspace-idle-stop::US-004/AC-04: While one `task_dispatch` brings a hibernated slot back, a `task_dispatch` for the same slot is refused at once: it starts nothing, changes nothing on the board, and states that another call is bringing the slot back.
+- session-workspace-idle-stop::US-004/AC-05: When [task-board::US-002/AC-02](task-board.md), or the roster, refuses the dispatch after the slot was brought back, the slot's session keeps running, and `task_dispatch` refuses, stating that the slot was brought back and the reason of the refusal.
 
 ### session-workspace-idle-stop::US-005 Start a hibernated dispatcher or standalone session
 
@@ -69,7 +71,7 @@ As the owner, I start a hibernated dispatcher or standalone session when I want 
 
 ### session-workspace-idle-stop::REQ-003 The dispatcher session is not told of hibernation
 
-- session-workspace-idle-stop::REQ-003/AC-01: A hibernated slot is not due for a report under [claude-session-pool-monitor::US-001/AC-02](claude-session-pool-monitor.md) or [claude-session-pool-monitor::US-001/AC-03](claude-session-pool-monitor.md).
+- session-workspace-idle-stop::REQ-003/AC-01: A hibernated slot is not due for a report under [claude-session-pool-monitor::US-001/AC-02](claude-session-pool-monitor.md) or [claude-session-pool-monitor::US-001/AC-03](claude-session-pool-monitor.md). Once a look has found a slot hibernated, the ending of its session stays not due until a look next finds the slot live, also when its mark is later removed or can no longer be read; an ending after the slot was live again is due as usual.
 - session-workspace-idle-stop::REQ-003/AC-02: `status` states for a hibernated slot, besides [claude-session-pool::US-005/AC-04](claude-session-pool.md), that it is hibernated and the time of its hibernation.
 
 ### session-workspace-idle-stop::REQ-004 One keeper
@@ -90,6 +92,7 @@ As the owner, I start a hibernated dispatcher or standalone session when I want 
 | No keeper runs: after a host restart before the app is opened, or after the keeper ended | No session is hibernated until the app starts one (session-workspace-idle-stop::REQ-004/AC-01) |
 | A worker under a hibernated dispatcher ended otherwise, and the owner restores its project or pool | session-workspace-idle-stop::REQ-002/AC-02 |
 | A dispatch is given for a hibernated slot whose dispatcher's pool cannot bring it back | session-workspace-idle-stop::US-004/AC-02 |
+| `task_dispatch` brings back a hibernated slot that no look of the pool monitor saw hibernated: the mark is removed before the slot's new session is listed | While the call runs, the slot is left out of the reports, and once it has returned its look record entry is written anew, as for a call to `restore` that names it ([claude-session-pool-monitor](claude-session-pool-monitor.md), "A pool tool of the dispatcher session is acting on the slot"; [claude-session-pool-monitor::REQ-004/AC-03](claude-session-pool-monitor.md)). A `task_dispatch` for a slot that has no hibernation mark in its form as the call starts acts on no slot |
 | A session is started under the name and folder of a hibernated one | session-workspace-idle-stop::US-001/AC-05 |
 
 ## Implementation Decisions
