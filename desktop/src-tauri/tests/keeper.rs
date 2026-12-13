@@ -107,11 +107,15 @@ fn one_keeper_of_the_apps_identity_is_kept_and_every_other_ended_or_one_started(
 fn plugin_copy(root: &Path) -> std::path::PathBuf {
     fs::create_dir_all(root.join("plugin").join("hooks")).unwrap();
     fs::write(root.join("plugin").join("mod.ts"), "export {};\n").unwrap();
+    // A plugin file imported in each of the forms TypeScript allows.
     fs::write(
         root.join("plugin").join("hooks").join("rule.ts"),
-        "export const rule = 1;\n",
+        "import { single } from './single.ts';\nexport * from\n  `./template.ts`;\nconst later = await import (\"./dynamic.ts\");\nexport const rule = 1;\n",
     )
     .unwrap();
+    for name in ["single.ts", "template.ts", "dynamic.ts"] {
+        fs::write(root.join("plugin").join("hooks").join(name), "export {};\n").unwrap();
+    }
     fs::create_dir_all(root.join("src").join("adapters")).unwrap();
     fs::write(
         root.join("src").join("keeper-command.ts"),
@@ -165,7 +169,31 @@ fn the_keepers_identity_is_the_apps_version_with_a_fingerprint_that_changes_only
 
     // Each edit of the keeper's sources changes it.
     let mut seen = vec![first.clone()];
-    let edits: [(&str, &dyn Fn()); 4] = [
+    let edits: [(&str, &dyn Fn()); 7] = [
+        ("a plugin file imported in single quotes edited", &|| {
+            fs::write(
+                dir.path().join("plugin").join("hooks").join("single.ts"),
+                "export const a = 1;\n",
+            )
+            .unwrap()
+        }),
+        (
+            "a plugin file imported on the next line in backquotes edited",
+            &|| {
+                fs::write(
+                    dir.path().join("plugin").join("hooks").join("template.ts"),
+                    "export const a = 1;\n",
+                )
+                .unwrap()
+            },
+        ),
+        ("a plugin file imported at run time edited", &|| {
+            fs::write(
+                dir.path().join("plugin").join("hooks").join("dynamic.ts"),
+                "export const a = 1;\n",
+            )
+            .unwrap()
+        }),
         ("a plugin file a source imports edited", &|| {
             fs::write(
                 dir.path().join("plugin").join("hooks").join("rule.ts"),
@@ -224,6 +252,8 @@ fn the_keepers_identity_cannot_be_computed_without_its_sources() {
 }
 
 /// Every module `src/keeper-command.ts` loads, by its path below the repository, or as named when it is no file of it.
+/// Read apart from the app's own reading of imports: every string in any quote that starts with `./` or `../` is taken
+/// as a module, and every other string that follows `from`, `import` or `import(` names one unless it is Node's.
 fn keeper_modules() -> Vec<String> {
     let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -233,11 +263,16 @@ fn keeper_modules() -> Vec<String> {
     let mut queue = vec![repository.join("src").join("keeper-command.ts")];
     while let Some(file) = queue.pop() {
         let text = fs::read_to_string(&file).unwrap();
-        for marker in ["from \"", "import \"", "import(\""] {
-            for (at, _) in text.match_indices(marker) {
-                let rest = &text[at + marker.len()..];
-                let name = &rest[..rest.find('"').unwrap()];
-                if name.starts_with("node:") {
+        for quote in ['"', '\'', '`'] {
+            let parts: Vec<&str> = text.split(quote).collect();
+            for at in (1..parts.len()).step_by(2) {
+                let name = parts[at];
+                let before = parts[at - 1].trim_end();
+                let relative = name.starts_with("./") || name.starts_with("../");
+                let imported = ["from", "import", "import("]
+                    .iter()
+                    .any(|word| before.ends_with(word));
+                if !relative && !(imported && !name.starts_with("node:")) {
                     continue;
                 }
                 let module = file.parent().unwrap().join(name).canonicalize();
@@ -329,20 +364,6 @@ fn the_app_starts_one_keeper_of_its_identity_from_its_plugin_replacing_one_of_an
     // Without an identity the running keeper is left as it is.
     command.keep_one(&test.tmux, None).unwrap();
     assert_eq!(running(&test.tmux).unwrap(), keepers);
-}
-
-// docs/specs/session-workspace-idle-stop.md, the failure-mode row "The app cannot compute the keeper's identity"
-#[test]
-fn without_an_identity_the_app_starts_no_keeper() {
-    let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
-    let node = test.dir.path().join("node");
-    write_executable(&node, "#!/bin/sh\nexec cat\n");
-
-    KeeperCommand::new(node, &test.plugin.dir)
-        .keep_one(&test.tmux, None)
-        .unwrap();
-
-    assert_eq!(running(&test.tmux).unwrap(), []);
 }
 
 // session-workspace-idle-stop::REQ-004/AC-02

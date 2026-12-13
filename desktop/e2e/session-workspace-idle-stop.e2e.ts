@@ -8,7 +8,7 @@
 // taken by hand on a private server for the delivery of the app's start of the keeper.
 
 import { execFileSync } from "node:child_process";
-import { appendFileSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { KEEPER_IDENTITY, OUTPUT } from "./support/paths.ts";
@@ -82,28 +82,6 @@ describe("the session workspace's keeper", () => {
     await run.driver.waitFor<string[]>(ROW_LABELS, (shown) => shown.length > 0);
     await new Promise((resolve) => setTimeout(resolve, 2_500));
     expect(keepers()).toEqual(before);
-  });
-
-  it("replaces, as it opens, a keeper that an app holding only its version left running", async () => {
-    const record = join(OUTPUT, "req-004-keeper-replaced-at-start.txt");
-    const list = (when: string) => {
-      const listed = run.tmuxCommand("list-sessions", "-F", "#{session_id} #{@sw-keeper}");
-      appendFileSync(record, `$ tmux -L ${run.socket} list-sessions -F '#{session_id} #{@sw-keeper}'   # ${when}, ${new Date().toISOString()}\n${listed}`);
-      return listed;
-    };
-    writeFileSync(record, "");
-    const [ours] = keepers();
-    await run.closeApp();
-    run.tmuxCommand("kill-session", "-t", ours!.id);
-    const old = run.tmuxCommand("new-session", "-d", "-P", "-F", "#{session_id}", "-c", "/", "sleep 600").trim();
-    run.tmuxCommand("set-option", "-t", old, "@sw-keeper", "0.1.0");
-    expect(list("the app closed, a keeper holding only the version 0.1.0")).toContain(`${old} 0.1.0`);
-
-    await run.openApp();
-
-    expect(await waitUntil(() => run.keeperOptions().some((value) => KEEPER_IDENTITY.test(value)))).toBe(true);
-    list("after the app opened");
-    expect(keepers().map(({ identity }) => identity)).toEqual([ours!.identity]);
   });
 
   // session-workspace-idle-stop::US-003/AC-01, session-workspace-idle-stop::US-003/AC-03

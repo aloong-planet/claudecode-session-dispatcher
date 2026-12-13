@@ -114,17 +114,41 @@ fn collect(
     Ok(())
 }
 
-/// The relative paths a module's text imports from, in `from "…"`, `import "…"` and `import("…")`.
+/// The relative paths a module's text imports from: a string, in any of JavaScript's quotes, after the word `from` or
+/// `import`, or after `import(`, with any whitespace between.
 fn relative_imports(text: &str) -> Vec<&str> {
     let mut found = Vec::new();
-    for marker in ["from \"", "import \"", "import(\""] {
-        for (at, _) in text.match_indices(marker) {
-            let rest = &text[at + marker.len()..];
-            if let Some(end) = rest.find('"') {
-                let name = &rest[..end];
-                if name.starts_with("./") || name.starts_with("../") {
-                    found.push(name);
-                }
+    for keyword in ["from", "import"] {
+        for (at, _) in text.match_indices(keyword) {
+            let before = text[..at].chars().next_back();
+            if before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '$' || c == '.') {
+                continue;
+            }
+            let after = &text[at + keyword.len()..];
+            if after
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '$')
+            {
+                continue;
+            }
+            let mut rest = after.trim_start();
+            if keyword == "import" && rest.starts_with('(') {
+                rest = rest[1..].trim_start();
+            }
+            let Some(quote) = rest
+                .chars()
+                .next()
+                .filter(|c| matches!(c, '"' | '\'' | '`'))
+            else {
+                continue;
+            };
+            let Some(end) = rest[1..].find(quote) else {
+                continue;
+            };
+            let name = &rest[1..1 + end];
+            if name.starts_with("./") || name.starts_with("../") {
+                found.push(name);
             }
         }
     }
