@@ -27,13 +27,14 @@ stateDiagram-v2
   state "待清理 uncleared" as uncleared
 
   [*] --> available: open / recycle
+  [*] --> uncleared: adopt
   available --> on_task: task_dispatch
   on_task --> reported: task_report
   reported --> on_task: the same task sent back
   on_task --> clearing: accepted / status set by hand
   reported --> clearing: accepted / status set / sent elsewhere
   clearing --> available: clear confirmed
-  clearing --> uncleared: not confirmed in 30 s
+  clearing --> uncleared: session ended / not confirmed
   uncleared --> available: clear / recycle
   available --> [*]: close / release
 
