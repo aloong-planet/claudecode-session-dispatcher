@@ -56,16 +56,13 @@ body{margin:0}
 /* The track; it does not clip, so the flash at the fill's end can spread beyond it */
 .tb-bar{flex:0 1 auto;position:relative;width:200px;min-width:60px;height:8px;border-radius:999px;background:var(--pill);box-shadow:inset 0 1px 2px var(--lift)}
 .tb-barfill{position:relative;height:100%;overflow:hidden;border-radius:inherit;background:linear-gradient(90deg,var(--tb-bar-start),var(--green))}
-/* The pool's worker limit: 「worker a/b」 in the completion's type, a/b in ink, then − and + as the kit's 22px ghost icon buttons,
-   drawn 2px apart */
-.tb-pool{flex:none;display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px;line-height:1.5;font-variant-numeric:tabular-nums;white-space:nowrap}
+/* The pool's worker limit: 「worker a/b」 in the completion's type, a/b in ink. In variants A and B the figure is a button that
+   opens the limit's editor under it; in variant C the limit b is that button, and turns into a number field in place */
+.tb-pool{flex:none;display:flex;align-items:center;color:var(--muted);font-size:12px;line-height:1.5;font-variant-numeric:tabular-nums;white-space:nowrap}
 .tb-headrow>.tb-pool{margin-left:auto}
 .tb-headrow>.tb-progress~.tb-pool{margin-left:0}
 .tb-headrow[data-wrap=true][data-pool=title] .tb-pool{margin-left:auto}
 .tb-pool strong{color:var(--ink)}
-.tb-step+.tb-step{margin-left:-4px}
-/* A step that cannot be taken keeps the kit's disabled look but still takes the pointer, so its tooltip can say why */
-.kit-btn[data-v=ghost].tb-step[aria-disabled=true],.kit-btn[data-v=ghost].tb-step[aria-disabled=true]:hover{background:transparent;color:var(--muted-foreground);opacity:.45;cursor:default}
 /* The limit below the title's row: a break after the state, then the completion and the limit */
 .tb-headrow:is([data-pool=beside],[data-pool=own]){flex-wrap:wrap}
 .tb-headrow:is([data-pool=beside],[data-pool=own])::after{content:"";order:1;flex-basis:100%}
@@ -73,14 +70,44 @@ body{margin:0}
 .tb-headrow[data-pool=own] .tb-progress{flex-basis:100%}
 .tb-headrow:is([data-pool=beside],[data-pool=own]) .tb-pool{order:3;margin-left:0}
 .tb-headrow:is([data-pool=beside],[data-pool=own]) .swdesk-pill{margin-left:auto}
-/* The tooltip of − and +, and the confirmation a lowering that closes workers asks for: both are fixed to the window,
-   placed by the page's script from the control's box, so nothing in the drawer clips them */
-/* The tooltip is wide enough for its longest text on one line, so it fits above the title's row and clear of the confirmation below */
-.tb-tip{position:fixed;z-index:70;left:0;top:0;max-width:min(340px,calc(100vw - 16px));padding:4px 8px;border-radius:6px;background:var(--ink);color:var(--card);font:500 11.5px/1.5 var(--sans);white-space:normal;pointer-events:none}
-.tb-confirm{display:grid;gap:10px;min-width:200px;max-width:min(320px,calc(100vw - 16px));padding:10px 12px;white-space:normal}
-.tb-confirmtext{color:var(--ink);overflow-wrap:anywhere}
-.tb-confirmtext strong{font-family:var(--mono);font-weight:600}
-.tb-confirmacts{display:flex;justify-content:flex-end;gap:8px}
+/* The figure's text is one inline run, so the space after worker stays inside the flex boxes around it */
+/* The button keeps its text where plain text would be: its 6px side padding (3px around b alone) is taken back by its margins.
+   Under the pointer it has the kit's accent ground; while its editor is open it keeps that ground and has a ring inside its box */
+.tb-poolbtn{display:inline-flex;align-items:center;height:22px;margin:0 -6px;padding:0 6px;border:0;border-radius:var(--radius-sm);background:transparent;color:var(--muted);cursor:pointer}
+.tb-poolbtn[data-part=limit]{margin:0 -3px;padding:0 3px;color:var(--ink);font-weight:inherit}
+.tb-poolbtn:hover{background:var(--accent)}
+.tb-poolbtn[aria-expanded=true]{background:var(--accent);box-shadow:inset 0 0 0 1px var(--accent-strong)}
+.tb-poolbtn:focus-visible{outline:2px solid var(--ring);outline-offset:-2px}
+/* Variant C's field in b's place: the kit's text field at the row's 22px */
+.kit-input.tb-poolfield{display:inline-block;width:40px;height:22px;margin-left:1px;padding:0 4px;font:600 12px/20px var(--sans);font-variant-numeric:tabular-nums;text-align:center}
+/* The editor, fixed to the window and placed by the page's script from the figure's box, so nothing in the drawer clips it */
+.tb-editor{display:grid;gap:12px;width:280px;max-width:calc(100vw - 16px);padding:12px 14px;white-space:normal;color:var(--ink)}
+.tb-editor[data-variant=C]{width:auto;min-width:200px;max-width:min(320px,calc(100vw - 16px));gap:10px;padding:10px 12px}
+.tb-edithead{display:flex;align-items:center;gap:8px;font-weight:600}
+.kit-input.tb-editfield{width:56px;height:26px;font-variant-numeric:tabular-nums;text-align:center}
+.tb-editvalue{font-variant-numeric:tabular-nums}
+/* The slider: a track from 1 to 10 with its fill up to the value, the floor as an amber bar across the track, the pool's
+   own count as a small mark under it, and a thumb; under the track each value's number */
+.tb-slider{position:relative;padding:8px 8px 0;outline:none;cursor:pointer;touch-action:none}
+.tb-track{position:relative;height:6px;border-radius:999px;background:var(--pill)}
+.tb-trackfill{position:absolute;left:0;top:0;bottom:0;border-radius:inherit;background:var(--primary)}
+.tb-floormark{position:absolute;top:-4px;width:2px;height:14px;margin-left:-1px;border-radius:1px;background:var(--amber-dot)}
+.tb-countmark{position:absolute;top:9px;width:0;height:0;margin-left:-4px;border:4px solid transparent;border-bottom:5px solid var(--muted);border-top:0}
+.tb-thumb{position:absolute;top:50%;width:16px;height:16px;margin:-8px 0 0 -8px;border:2px solid var(--primary);border-radius:50%;background:var(--card);box-shadow:0 1px 3px var(--lift)}
+.tb-slider[data-invalid=true] .tb-thumb{border-color:var(--error-foreground)}
+.tb-slider:focus-visible .tb-thumb{box-shadow:0 0 0 3px var(--band)}
+.tb-ticks{position:relative;height:16px;margin-top:9px;color:var(--faint);font-size:10.5px;line-height:16px;font-variant-numeric:tabular-nums}
+.tb-ticks>span{position:absolute;width:16px;margin-left:-8px;text-align:center}
+.tb-legend{display:flex;flex-wrap:wrap;gap:4px 14px;color:var(--muted);font-size:11.5px}
+.tb-legend>span{display:inline-flex;align-items:center;gap:6px}
+.tb-legend .tb-floormark,.tb-legend .tb-countmark{position:static;margin:0}
+.tb-legend .tb-floormark{height:10px}
+/* What confirming would do, or why it cannot be confirmed */
+.tb-outcome{min-height:18px;color:var(--ink);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.tb-outcome[data-kind=none]{color:var(--muted)}
+.tb-outcome[data-kind=invalid]{color:var(--error-foreground)}
+.tb-outcome strong{font-family:var(--mono);font-weight:600}
+.tb-editacts{display:flex;justify-content:flex-end;gap:8px}
 /* The light that sweeps along the fill while it grows */
 .tb-barsheen{position:absolute;top:0;bottom:0;left:-40%;width:40%;background:linear-gradient(90deg,var(--tb-bar-sheen-end),var(--tb-bar-sheen),var(--tb-bar-sheen-end));opacity:0}
 /* The flash at the fill's end when it takes in the energy */
@@ -157,7 +184,7 @@ body{margin:0}
 </style></head><body><div class="swdesk-app" data-shared-block="app-shell"></div>
 <script src="../_shared/app-shell.js"></script>
 <script>AppShell.mount(document.querySelector('.swdesk-app'),{links:{settings:{goto:'session-workspace/single-window',href:'../session-workspace/prototype-single-window.html'},create:{goto:'session-workspace/single-window',href:'../session-workspace/prototype-single-window.html'}}})</script>
-<div data-demo-harness><span class="dh-tag">Demo ·</span><div class="dh-group"><span class="dh-title">任务板</span><div class="dh-opts" data-demo="load"><button type="button" class="dh-opt" data-v="loaded" aria-pressed="true">已读出</button><button type="button" class="dh-opt" data-v="empty" aria-pressed="false">还没有任务</button><button type="button" class="dh-opt" data-v="error" aria-pressed="false">读取失败</button></div></div><div class="dh-group dh-actions" id="changes"><span class="dh-title">模拟任务变化</span><div class="dh-acts"><button type="button" class="dh-act" data-change="report13">#13 回报完成</button><button type="button" class="dh-act" data-change="accept15">#15 验收通过</button><button type="button" class="dh-act" data-change="accept16">#16 验收通过</button><button type="button" class="dh-act" data-change="redispatch18">#18 重新派工</button><button type="button" class="dh-act" data-change="reset">复位</button></div></div><div class="dh-group" id="poolsamples"><span class="dh-title">worker 上限</span><div class="dh-opts" data-demo="pool"><button type="button" class="dh-opt" data-v="normal" aria-pressed="true">5/7</button><button type="button" class="dh-opt" data-v="max" aria-pressed="false">10/10 到顶</button><button type="button" class="dh-opt" data-v="floor" aria-pressed="false">4/4 减到底</button><button type="button" class="dh-opt" data-v="closing" aria-pressed="false">6/6 改小会关闭</button></div></div><p class="dh-note">这些开关和动作是演示用，App 内没有：抽屉里那个主会话的任务板读出什么，由它的任务板数据库决定——还没有建立任务时为空，数据库被锁住或已损坏时读取失败。卡片换列，是因为任务在任务板数据库里的状态变了（工位交回任务报告、主会话验收或派工），App 在后台重读任务板时随之移动。主会话在线还是已离线，由会话列表里选的是哪一个决定（harbor 的主会话已离线）。worker 上限（只在抽屉显示 atlas / dispatcher 的任务板时出现）换一套 atlas / dispatcher 的池：池里有几个 worker、上限是多少，在 App 里由池的名册和它的上限设置决定；哪些 worker 在干活，由各 worker 的状态（做任务、等验收）决定。</p></div><script src="../demo-harness.js"></script>
+<div data-demo-harness><span class="dh-tag">Demo ·</span><div class="dh-group" id="variants"><span class="dh-title">方案</span><div class="dh-opts"><button type="button" class="dh-opt" data-variant="A" aria-pressed="true">A 滑块和数字</button><button type="button" class="dh-opt" data-variant="B" aria-pressed="false">B 只有滑块</button><button type="button" class="dh-opt" data-variant="C" aria-pressed="false">C 原地输入</button></div></div><div class="dh-group"><span class="dh-title">任务板</span><div class="dh-opts" data-demo="load"><button type="button" class="dh-opt" data-v="loaded" aria-pressed="true">已读出</button><button type="button" class="dh-opt" data-v="empty" aria-pressed="false">还没有任务</button><button type="button" class="dh-opt" data-v="error" aria-pressed="false">读取失败</button></div></div><div class="dh-group dh-actions" id="changes"><span class="dh-title">模拟任务变化</span><div class="dh-acts"><button type="button" class="dh-act" data-change="report13">#13 回报完成</button><button type="button" class="dh-act" data-change="accept15">#15 验收通过</button><button type="button" class="dh-act" data-change="accept16">#16 验收通过</button><button type="button" class="dh-act" data-change="redispatch18">#18 重新派工</button><button type="button" class="dh-act" data-change="reset">复位</button></div></div><div class="dh-group" id="poolsamples"><span class="dh-title">worker 上限</span><div class="dh-opts" data-demo="pool"><button type="button" class="dh-opt" data-v="normal" aria-pressed="true">5/7</button><button type="button" class="dh-opt" data-v="keep" aria-pressed="false">5/7 改为 6</button><button type="button" class="dh-opt" data-v="closing" aria-pressed="false">6/6 改为 4</button><button type="button" class="dh-opt" data-v="floor" aria-pressed="false">4/4 改为 3</button><button type="button" class="dh-opt" data-v="max" aria-pressed="false">10/10 改为 11</button></div></div><p class="dh-note">这些开关和动作是演示用，App 内没有：抽屉里那个主会话的任务板读出什么，由它的任务板数据库决定——还没有建立任务时为空，数据库被锁住或已损坏时读取失败。卡片换列，是因为任务在任务板数据库里的状态变了（工位交回任务报告、主会话验收或派工），App 在后台重读任务板时随之移动。主会话在线还是已离线，由会话列表里选的是哪一个决定（harbor 的主会话已离线）。方案是供挑选的三种改上限的方式，选定后只留一种；←/→ 也能切换（焦点在输入框或滑块上时不切）。worker 上限（只在抽屉显示 atlas / dispatcher 的任务板时出现）换一套 atlas / dispatcher 的池，「改为 n」的几项同时打开改上限的面板并填好 n（B 的滑块最多到 10）：池里有几个 worker、上限是多少，在 App 里由池的名册和它的上限设置决定；哪些 worker 在干活，由各 worker 的状态（做任务、等验收）决定。</p></div><script src="../demo-harness.js"></script>
 <script>
 const $=id=>document.getElementById(id);
 const {stateLabels,offlineLabels}=AppShell;
@@ -172,12 +199,12 @@ const LIMIT_MAX=10;
 const pools=[{limit:7},{limit:4},{limit:5}];
 // The workers atlas / dispatcher's roster can hold besides the four on its board, none of them working
 const SPARE=[['worker-04','#9 锁等待超时后拒绝并报告失败','idle'],['worker-05','#10 每个主会话的任务板各存一个数据库','idle'],['worker-06','#11 status 工具列出每个工位的派工','idle'],['worker-07','#12 为任务板的状态迁移补齐单元测试','idle'],['worker-08','#7 验收后解除依赖它的任务','idle'],['worker-09','#5 决策闸门的提问与记录回答','idle']];
-// The demo bar's samples of atlas / dispatcher's pool: its limit, how many spare workers its roster holds, and a lowering waiting for confirmation
-const POOL_SAMPLES={normal:{limit:7,spare:1},max:{limit:10,spare:6},floor:{limit:4,spare:0},closing:{limit:6,spare:2,pending:5}};
+// The demo bar's samples of atlas / dispatcher's pool: its limit, how many spare workers its roster holds, and a value typed or chosen in an open editor
+const POOL_SAMPLES={normal:{limit:7,spare:1},keep:{limit:7,spare:1,draft:6},closing:{limit:6,spare:2,draft:4},floor:{limit:4,spare:0,draft:3},max:{limit:10,spare:6,draft:11}};
 const BASE_WORKERS=structuredClone(groups[0].workers);
 // Sets atlas / dispatcher's pool to a sample: its roster is the four workers on its board and that many spare ones
 // (the four keep the session states they have now)
-function applyPool(v){const s=POOL_SAMPLES[v],now=groups[0].workers;pools[0].limit=s.limit;pending=s.pending??null;
+function applyPool(v){const s=POOL_SAMPLES[v],now=groups[0].workers;pools[0].limit=s.limit;edit=s.draft===undefined?null:{draft:String(s.draft)};if(edit&&variant==='B')edit.draft=String(sliderValue());
  groups[0].workers=[...BASE_WORKERS.map(b=>structuredClone(now.find(w=>w[0]===b[0])??b)),...structuredClone(SPARE.slice(0,s.spare))];
  if(selected.group===0&&selected.worker!==null&&selected.worker>=groups[0].workers.length)selected.worker=null}
 // Each dispatcher's task board: [number, title, status, waits on, slot, report summary or gate]
@@ -223,14 +250,14 @@ const columnOf=status=>COLUMNS.find(c=>c[2].includes(status))[0];
 const countsOf=tasks=>{const n=Object.fromEntries(Object.keys(STATUS_NAMES).map(k=>[k,0]));for(const t of tasks)n[t[2]]++;return n};
 const demo={load:'loaded',pool:'normal'};
 // `selected` is the session the area shows; `open` the dispatcher whose task board the drawer shows over it, or null;
-// `pending` the lower limit the open board's confirmation asks about, or null while none is open
-let selected={group:0,worker:null},open=0,pending=null;const folded=new Set(),expanded=new Set();
+// `edit` the open board's limit editor, with the value typed or chosen in it, or null while it is closed; `variant` the way of changing the limit shown
+let selected={group:0,worker:null},open=0,edit=null,variant='A';const folded=new Set(),expanded=new Set();
 
 function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n}
 const shownOf=state=>state, labelOf=state=>state==='offline'?offlineLabels.offline:stateLabels[state];
 
 function render(){
- dropEnergy();hideTip();AppShell.setCurrent('workspace');
+ dropEnergy();AppShell.setCurrent('workspace');
  const sessions=groups.flatMap(g=>[g.state,...g.workers.map(w=>w[2])]);
  AppShell.renderSummary($('summary'),{online:sessions.filter(s=>s!=='offline').length,waiting:sessions.filter(s=>s==='waiting').length});
  const tree=$('projects');
@@ -240,16 +267,16 @@ function render(){
    ...g.workers.map(([slot,task,state],wi)=>({path:[project,g.name,slot],name:slot,task,shown:shownOf(state),label:labelOf(state),pressed:selected.group===gi&&selected.worker===wi,onSelect:()=>choose(gi,wi)}))])}))});
  const stage=el('div','tb-stage');stage.append(...session());
  if(open!==null){const g=groups[open],drawer=el('aside','tb-drawer');drawer.setAttribute('role','dialog');drawer.setAttribute('aria-label',`${g.project} / ${g.name} · 任务板`);drawer.append(header(),board());stage.append(drawer)}
- $('detail').replaceChildren(stage);fit();layoutHead();syncChanges()}
+ $('detail').replaceChildren(stage);fit();layoutHead();syncEditor();syncChanges()}
 // Choosing a session's row closes the drawer and shows that session
-function choose(gi,wi){selected={group:gi,worker:wi};open=null;pending=null;render();$('projects').querySelector('.swdesk-rowmain[aria-pressed=true],button.swdesk-row[aria-pressed=true]')?.focus({preventScroll:true})}
+function choose(gi,wi){selected={group:gi,worker:wi};open=null;edit=null;render();$('projects').querySelector('.swdesk-rowmain[aria-pressed=true],button.swdesk-row[aria-pressed=true]')?.focus({preventScroll:true})}
 const boardButton=gi=>$('projects').querySelectorAll('.swdesk-boardbtn')[gi];
 // A dispatcher's board button opens the drawer with its board, or changes the open drawer to it; the button of the board shown closes the drawer.
 // The drawer appears and goes at once, without a transition
-function toggleBoard(gi){if(open===gi)return closeBoard();open=gi;pending=null;expanded.clear();render();boardButton(gi)?.focus({preventScroll:true})}
-function closeBoard(){const was=open;if(was===null)return;open=null;pending=null;render();boardButton(was)?.focus({preventScroll:true})}
-// Escape cancels an open confirmation first, leaving the drawer; otherwise it closes the drawer
-addEventListener('keydown',e=>{if(e.key!=='Escape')return;if(pending!==null){cancelLowering();return}if(open!==null)closeBoard()});
+function toggleBoard(gi){if(open===gi)return closeBoard();open=gi;edit=null;expanded.clear();render();boardButton(gi)?.focus({preventScroll:true})}
+function closeBoard(){const was=open;if(was===null)return;open=null;edit=null;render();boardButton(was)?.focus({preventScroll:true})}
+// Escape discards an open limit editor first, leaving the drawer; otherwise it closes the drawer
+addEventListener('keydown',e=>{if(e.key!=='Escape')return;if(edit){cancelEdit();return}if(open!==null)closeBoard()});
 
 // The selected session, simplified: the workspace prototype draws it in full
 function session(){const g=groups[selected.group],w=selected.worker===null?null:g.workers[selected.worker],state=w?w[2]:g.state;
@@ -296,58 +323,86 @@ function layoutHead(){const row=document.querySelector('.tb-headrow');if(!row)re
  const all=own+gap+completion<=width;row.dataset.wrap=String(!all);
  row.dataset.pool=all||own<=width?'title':completion+gap+w('.tb-pool')<=width?'beside':'own';placeConfirm()}
 
-// ---------- The pool's worker limit: 「worker a/b」 with − and + ----------
+// ---------- The pool's worker limit: 「worker a/b」, and the editor that changes the limit once confirmed ----------
 // A worker is working while its worker state is 做任务 (it holds a task in progress) or 等验收 (its report waits for acceptance, or failed)
 const workingOf=gi=>{const held=new Set(boards[gi].filter(t=>['dispatched','review','failed'].includes(t[2])).map(t=>t[4]));return groups[gi].workers.filter(w=>held.has(w[0])).map(w=>w[0])};
 const slotNumber=slot=>+(slot.match(/(\d+)$/)?.[1]??0);
 // The workers a limit of `to` closes: the ones not working beyond the limit, highest slot number first
 function closedBy(gi,to){const working=new Set(workingOf(gi)),idle=groups[gi].workers.map(w=>w[0]).filter(s=>!working.has(s)).sort((a,b)=>slotNumber(b)-slotNumber(a));
  return idle.slice(0,Math.max(0,groups[gi].workers.length-to))}
-// What − and + can do now: the limit they step from (the one the confirmation asks about while it is open), and why a step cannot be taken
-function steps(gi){const working=workingOf(gi).length,floor=Math.max(1,working),at=pending??pools[gi].limit;
- return {at,minus:at<=floor?(working?`${working} 个 worker 在做任务或等验收，上限不能低于 ${working}`:'上限最少为 1'):null,plus:at>=LIMIT_MAX?`上限最多为 ${LIMIT_MAX}`:null}}
-function pool(){const box=el('div','tb-pool'),fig=el('span','tb-poolfig');box.setAttribute('role','group');box.setAttribute('aria-label','worker 上限');
- const minus=stepButton('minus','上限减 1','<path d="M5 12h14"/>'),plus=stepButton('plus','上限加 1',AppShell.icons.plus);
- box.append(fig,minus,plus);fillPool(box);return box}
-function stepButton(k,label,icon){const b=el('button','kit-btn tb-step');b.type='button';b.dataset.v='ghost';b.dataset.s='icon-sm';b.dataset.step=k;b.dataset.label=label;b.setAttribute('aria-label',label);
- b.innerHTML=icon.startsWith('<svg')?icon:AppShell.lucide(icon,14);b.onclick=()=>step(k);
- b.addEventListener('pointerenter',()=>showTip(b));b.addEventListener('pointerleave',hideTip);b.addEventListener('focus',()=>{if(b.matches(':focus-visible'))showTip(b)});b.addEventListener('blur',hideTip);return b}
-// Writes the figures, the steps' states and the confirmation into the limit's box
-function fillPool(box){const gi=open,s=steps(gi),a=groups[gi].workers.length;
- box.querySelector('.tb-poolfig').replaceChildren('worker ',el('strong','',`${a}/${pools[gi].limit}`));box.querySelector('.tb-poolfig').setAttribute('aria-label',`${a} 个 worker，上限 ${pools[gi].limit}`);
- for(const b of box.querySelectorAll('.tb-step')){const why=s[b.dataset.step];if(why){b.setAttribute('aria-disabled','true');b.dataset.tip=why}else{b.removeAttribute('aria-disabled');b.dataset.tip=b.dataset.label}}
- box.querySelector('.tb-confirm')?.remove();
- if(pending!==null){const closed=closedBy(gi,pending),pop=el('div','kit-popup tb-confirm'),text=el('p','tb-confirmtext'),acts=el('div','tb-confirmacts'),no=el('button','kit-btn','取消'),yes=el('button','kit-btn','确认');
-  pop.setAttribute('role','alertdialog');pop.setAttribute('aria-label','确认改小上限');text.append(`改为 ${pending} 会关闭 `);closed.forEach((c,i)=>{if(i)text.append('、');text.append(el('strong','',c))});
-  no.type=yes.type='button';no.dataset.s=yes.dataset.s='sm';yes.dataset.v='primary';no.onclick=()=>cancelLowering();yes.onclick=confirmLowering;acts.append(no,yes);pop.append(text,acts);box.append(pop)}
- const tipFor=box.querySelector('.tb-step[data-tipping]');if(tipFor)showTip(tipFor,true);
- if(box.isConnected)layoutHead()}
-const refreshPool=()=>{const box=document.querySelector('.tb-pool');if(box)fillPool(box)};
-// A step that closes no worker applies at once; one that would close workers opens the confirmation, and while it is open − and + change the limit it asks about.
-// + back to the pool's own count closes it with nothing changed
-function step(k){const gi=open,s=steps(gi);if(s[k])return;const to=s.at+(k==='plus'?1:-1),a=groups[gi].workers.length;
- if(to>=a){if(pending===null)pools[gi].limit=to;pending=null}else pending=to;refreshPool()}
-// 取消 and Escape give the focus back to −; a click elsewhere leaves it where the click put it
-function cancelLowering(refocus=true){pending=null;refreshPool();if(refocus)document.querySelector('.tb-step[data-step=minus]')?.focus({preventScroll:true})}
+const floorOf=gi=>Math.max(1,workingOf(gi).length);
+// What confirming the typed or chosen value would do: whether it can be confirmed, and the line that says so
+function outcome(gi,draft){const text=String(draft).trim(),n=/^\d+$/.test(text)?+text:NaN,working=workingOf(gi).length,limit=pools[gi].limit;
+ if(Number.isNaN(n))return {ok:false,kind:'invalid',parts:[`上限要填 1 到 ${LIMIT_MAX} 的整数`]};
+ if(n>LIMIT_MAX)return {n,ok:false,kind:'invalid',parts:[`上限最多为 ${LIMIT_MAX}`]};
+ if(n<floorOf(gi))return {n,ok:false,kind:'invalid',parts:[working?`上限不能低于 ${working}：${working} 个 worker 在做任务或等验收`:'上限最少为 1']};
+ if(n===limit)return {n,ok:false,kind:'none',parts:[`上限仍为 ${n}，没有改动`]};
+ const closed=closedBy(gi,n);if(!closed.length)return {n,ok:true,kind:'none',parts:[`改为 ${n}，不会关闭 worker`]};
+ const parts=[`改为 ${n} 会关闭 `];closed.forEach((c,i)=>{if(i)parts.push('、');parts.push(el('strong','',c))});return {n,ok:true,kind:'close',parts}}
+
+function pool(){const gi=open,a=groups[gi].workers.length,b=pools[gi].limit,box=el('div','tb-pool');box.dataset.variant=variant;
+ if(variant==='C'){const fig=el('strong');fig.append(`${a}/`);
+  if(edit){const f=el('input','kit-input tb-poolfield');f.type='text';f.inputMode='numeric';f.value=edit.draft;f.setAttribute('aria-label','worker 上限');wireField(f);fig.append(f)}
+  else{const btn=el('button','tb-poolbtn',String(b));btn.type='button';btn.dataset.part='limit';btn.setAttribute('aria-label',`worker 上限 ${b}，改上限`);btn.setAttribute('aria-haspopup','dialog');btn.onclick=()=>openEditor();fig.append(btn)}
+  const text=el('span','tb-poolfig');text.append('worker ',fig);box.append(text)}
+ else{const btn=el('button','tb-poolbtn');btn.type='button';const text=el('span','tb-poolfig');text.append('worker ',el('strong','',`${a}/${b}`));btn.append(text);btn.setAttribute('aria-label',`${a} 个 worker，上限 ${b}，改上限`);btn.setAttribute('aria-haspopup','dialog');btn.setAttribute('aria-expanded',String(!!edit));btn.onclick=()=>edit?cancelEdit():openEditor();box.append(btn)}
+ if(edit)box.append(editor());
+ return box}
+
+// The editor: in A a number field and a slider kept in step, in B the slider alone, in C only the outcome (the field is in the row)
+function editor(){const gi=open,pop=el('div','kit-popup tb-editor');pop.dataset.variant=variant;pop.setAttribute('role','dialog');pop.setAttribute('aria-label','改 worker 上限');
+ if(variant!=='C'){const head=el('div','tb-edithead');head.append(el('span','','上限'));
+  if(variant==='A'){const f=el('input','kit-input tb-editfield');f.type='text';f.inputMode='numeric';f.value=edit.draft;f.setAttribute('aria-label','worker 上限');wireField(f);head.append(f)}
+  else head.append(el('span','tb-editvalue',edit.draft));
+  pop.append(head,slider(gi),legend(gi))}
+ const line=el('p','tb-outcome');line.setAttribute('aria-live','polite');const acts=el('div','tb-editacts'),no=el('button','kit-btn','取消'),yes=el('button','kit-btn','确认');
+ no.type=yes.type='button';no.dataset.s=yes.dataset.s='sm';yes.dataset.v='primary';yes.dataset.part='confirm';no.onclick=()=>cancelEdit();yes.onclick=confirmEdit;acts.append(no,yes);pop.append(line,acts);return pop}
+const pos=v=>(v-1)/(LIMIT_MAX-1)*100+'%';
+function slider(gi){const s=el('div','tb-slider'),track=el('div','tb-track'),fill=el('div','tb-trackfill'),floor=el('span','tb-floormark'),count=el('span','tb-countmark'),thumb=el('span','tb-thumb'),ticks=el('div','tb-ticks');
+ s.tabIndex=0;s.setAttribute('role','slider');s.setAttribute('aria-label','worker 上限');s.setAttribute('aria-valuemin','1');s.setAttribute('aria-valuemax',String(LIMIT_MAX));
+ floor.style.left=pos(floorOf(gi));count.style.left=pos(Math.min(groups[gi].workers.length,LIMIT_MAX));track.append(fill,floor,count,thumb);
+ for(let v=1;v<=LIMIT_MAX;v++){const t=el('span','',String(v));t.style.left=pos(v);ticks.append(t)}s.append(track,ticks);
+ const fromX=x=>{const r=track.getBoundingClientRect();return Math.round(Math.min(1,Math.max(0,(x-r.left)/r.width))*(LIMIT_MAX-1))+1};
+ s.addEventListener('pointerdown',e=>{s.setPointerCapture(e.pointerId);s.focus({preventScroll:true});setDraft(fromX(e.clientX),s);e.preventDefault()});
+ s.addEventListener('pointermove',e=>{if(s.hasPointerCapture(e.pointerId))setDraft(fromX(e.clientX),s)});
+ // ←/↓ lower by one, →/↑ raise by one, Home and End go to 1 and to 10
+ s.addEventListener('keydown',e=>{const v=sliderValue(),to={ArrowLeft:v-1,ArrowDown:v-1,ArrowRight:v+1,ArrowUp:v+1,Home:1,End:LIMIT_MAX}[e.key];
+  if(e.key==='Enter'){e.preventDefault();confirmEdit();return}if(to===undefined)return;e.preventDefault();setDraft(Math.min(LIMIT_MAX,Math.max(1,to)),s)});
+ return s}
+function legend(gi){const l=el('div','tb-legend'),w=workingOf(gi).length,a=groups[gi].workers.length,f=el('span'),c=el('span');
+ f.append(el('span','tb-floormark'),w?`${w} 个在干活，上限不能更低`:'上限最少为 1');c.append(el('span','tb-countmark'),`现有 ${a} 个 worker`);l.append(f,c);return l}
+// The slider shows the draft when it is a value from 1 to 10, otherwise the nearest of them
+const sliderValue=()=>{const n=parseInt(edit.draft,10);return Number.isNaN(n)?pools[open].limit:Math.min(LIMIT_MAX,Math.max(1,n))};
+// A field takes typing; ↑ and ↓ step it by one, Return confirms
+function wireField(f){f.addEventListener('input',()=>setDraft(f.value,f));
+ f.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();confirmEdit();return}
+  if(e.key==='ArrowUp'||e.key==='ArrowDown'){e.preventDefault();const n=parseInt(f.value,10),v=Number.isNaN(n)?pools[open].limit:n;setDraft(Math.min(LIMIT_MAX,Math.max(1,v+(e.key==='ArrowUp'?1:-1))))}})}
+// `from` is the field being typed in, which keeps its text as typed
+function setDraft(v,from){edit.draft=String(v);syncEditor(from)}
+// Brings every part of the open editor to the draft, leaving the part being used as it is
+function syncEditor(from){const box=document.querySelector('.tb-pool');if(!box||!edit)return;const gi=open,o=outcome(gi,edit.draft);
+ for(const f of box.querySelectorAll('.tb-poolfield,.tb-editfield')){if(f!==from)f.value=edit.draft;f.setAttribute('aria-invalid',String(o.kind==='invalid'))}
+ const val=box.querySelector('.tb-editvalue');if(val)val.textContent=edit.draft;
+ const s=box.querySelector('.tb-slider');if(s){const v=sliderValue();s.querySelector('.tb-trackfill').style.width=pos(v);s.querySelector('.tb-thumb').style.left=pos(v);s.setAttribute('aria-valuenow',String(v));s.setAttribute('aria-valuetext',`上限 ${v}`);s.dataset.invalid=String(o.kind==='invalid')}
+ const line=box.querySelector('.tb-outcome');line.dataset.kind=o.kind;line.replaceChildren(...o.parts);box.querySelector('[data-part=confirm]').disabled=!o.ok;
+ layoutHead()}
+// Opening starts from the limit in force; A and C put the focus in the field with its value selected, B on the slider
+function openEditor(draft){edit={draft:String(draft??pools[open].limit)};if(variant==='B')edit.draft=String(sliderValue());refreshPool();
+ const f=document.querySelector('.tb-poolfield,.tb-editfield');if(f){f.focus({preventScroll:true});f.select()}else document.querySelector('.tb-slider')?.focus({preventScroll:true})}
+function refreshPool(){const old=document.querySelector('.tb-pool');if(!old)return;old.replaceWith(pool());syncEditor();layoutHead()}
+// 取消 and Escape give the focus back to what opened the editor; a click elsewhere leaves it where the click put it
+function cancelEdit(refocus=true){if(!edit)return;edit=null;refreshPool();if(refocus)document.querySelector('.tb-poolbtn')?.focus({preventScroll:true})}
 // Confirming sets the limit and closes the listed workers at once: their rows leave the sidebar
-function confirmLowering(){const gi=open,closed=new Set(closedBy(gi,pending)),g=groups[gi],chosen=selected.group===gi&&selected.worker!==null?g.workers[selected.worker][0]:null;
- pools[gi].limit=pending;pending=null;g.workers=g.workers.filter(w=>!closed.has(w[0]));
+function confirmEdit(){const gi=open,o=outcome(gi,edit.draft);if(!o.ok)return;const closed=new Set(closedBy(gi,o.n)),g=groups[gi],chosen=selected.group===gi&&selected.worker!==null?g.workers[selected.worker][0]:null;
+ pools[gi].limit=o.n;edit=null;g.workers=g.workers.filter(w=>!closed.has(w[0]));
  if(chosen!==null){const at=g.workers.findIndex(w=>w[0]===chosen);selected.worker=at<0?null:at}
- render();document.querySelector('.tb-step[data-step=minus]')?.focus({preventScroll:true})}
-// A click anywhere outside the limit's box cancels the confirmation
-document.addEventListener('pointerdown',e=>{if(pending!==null&&!e.target.closest('.tb-pool'))cancelLowering(false)},true);
-// The confirmation hangs below the limit's box, its right edge under the box's, kept inside the window
-function placeConfirm(){const pop=document.querySelector('.tb-confirm');if(!pop)return;const r=pop.parentElement.getBoundingClientRect(),pw=pop.offsetWidth;
- pop.style.top=r.bottom+6+'px';pop.style.left=Math.max(8,Math.min(r.right-pw,innerWidth-pw-8))+'px'}
-// The steps' tooltip: above the button, centred on it and kept inside the window; below it when there is no room above
-let tip=null,tipTimer=0;
-function showTip(b,now){clearTimeout(tipTimer);const show=()=>{if(!b.isConnected)return;for(const o of document.querySelectorAll('.tb-step[data-tipping]'))if(o!==b){o.removeAttribute('data-tipping');o.removeAttribute('aria-describedby')}
-  if(!tip){tip=el('div','tb-tip');tip.id='tb-tip';tip.setAttribute('role','tooltip')}if(!tip.isConnected)document.querySelector('.swdesk-app').append(tip);
-  tip.textContent=b.dataset.tip;b.dataset.tipping='';b.setAttribute('aria-describedby','tb-tip');
-  const r=b.getBoundingClientRect(),tw=tip.offsetWidth,th=tip.offsetHeight,top=r.top-th-6<4?r.bottom+6:r.top-th-6;
-  tip.style.left=Math.max(8,Math.min(r.left+r.width/2-tw/2,innerWidth-tw-8))+'px';tip.style.top=top+'px'};
- if(now)show();else tipTimer=setTimeout(show,200)}
-function hideTip(){clearTimeout(tipTimer);tip?.remove();for(const o of document.querySelectorAll('.tb-step[data-tipping]')){o.removeAttribute('data-tipping');o.removeAttribute('aria-describedby')}}
+ render();document.querySelector('.tb-poolbtn')?.focus({preventScroll:true})}
+// A click anywhere outside the figure and its editor discards the change
+document.addEventListener('pointerdown',e=>{if(edit&&!e.target.closest('.tb-pool'))cancelEdit(false)},true);
+// The editor hangs 6px below the figure (in C below the field), its right edge under the figure's, kept inside the window;
+// it is measured at the window's left edge, where its width is not cut short by the room left of a previous place
+function placeConfirm(){const pop=document.querySelector('.tb-editor');if(!pop)return;pop.style.left='0px';const anchor=pop.parentElement.querySelector('.tb-poolfield')||pop.parentElement,r=anchor.getBoundingClientRect(),fig=pop.parentElement.getBoundingClientRect(),pw=pop.offsetWidth;
+ pop.style.top=r.bottom+6+'px';pop.style.left=Math.max(8,Math.min(fig.right-pw,innerWidth-pw-8))+'px'}
 
 function board(){
  if(demo.load==='error'){const box=el('section','tb-state'),alert=el('div','kit-alert','无法读取任务板（database is locked）。');box.setAttribute('aria-label','任务板');alert.setAttribute('role','alert');box.append(alert);return box}
@@ -377,8 +432,8 @@ function card([num,title,k,deps=[],slot,extra],g,byNum){const c=el('article','tb
 // The toggle is offered only for a summary longer than its four lines, measured at the width it now has
 function fit(){for(const text of document.querySelectorAll('.tb-summary')){const more=text.nextElementSibling,open=text.dataset.open==='true';
  if(!open){more.hidden=text.scrollHeight<=text.clientHeight+1}else more.hidden=false;more.textContent=open?'收起':'展开全文';more.setAttribute('aria-expanded',String(open))}}
-// A resize keeps an open confirmation, placed again under the limit's box, and drops the tooltip
-addEventListener('resize',()=>{hideTip();fit();layoutHead()});
+// A resize keeps an open limit editor, placed again under the figure
+addEventListener('resize',()=>{fit();layoutHead()});
 
 // The mock changes of a task in atlas / dispatcher's board, as its database would bring them
 const SAMPLE={tasks:structuredClone(boards[0])};
@@ -392,7 +447,7 @@ const CHANGES={
  redispatch18:{num:18,from:'failed',apply(){setTask(18,[18,'在 worktree 里安装桌面端依赖','dispatched',[],'worker-03']);setWorker('worker-03','busy')}}
 };
 const statusOf=num=>boards[0].find(t=>t[0]===num)[2];
-function syncChanges(){$('poolsamples').hidden=open!==0;const box=$('changes');box.hidden=demo.load!=='loaded'||open!==0;let changed=false;
+function syncChanges(){$('variants').hidden=open===null;$('poolsamples').hidden=open!==0;const box=$('changes');box.hidden=demo.load!=='loaded'||open!==0;let changed=false;
  for(const b of box.querySelectorAll('[data-change]')){const c=CHANGES[b.dataset.change];if(c){const done=statusOf(c.num)!==c.from;changed||=done;b.hidden=done}}
  box.querySelector('[data-change=reset]').hidden=!changed}
 $('changes').addEventListener('click',e=>{const b=e.target.closest('[data-change]');if(!b)return;
@@ -478,6 +533,18 @@ function energy(root,card){const p=document.querySelector('.tb-progress');if(!p)
 
 for(const group of document.querySelectorAll('[data-demo]'))group.addEventListener('click',e=>{const b=e.target.closest('.dh-opt');if(!b)return;demo[group.dataset.demo]=b.dataset.v;for(const o of group.children)o.setAttribute('aria-pressed',String(o===b));
  if(group.dataset.demo==='pool')applyPool(b.dataset.v);render()});
+// ---------- The variants of the limit's editor, side by side: the demo bar's 方案, ←/→ outside a field or slider, and the page's hash ----------
+const VARIANTS=['A','B','C'];
+function setVariant(v,write=true){if(!VARIANTS.includes(v))v='A';variant=v;if(edit&&v==='B')edit.draft=String(sliderValue());
+ for(const o of document.querySelectorAll('.dh-opt[data-variant]'))o.setAttribute('aria-pressed',String(o.dataset.variant===v));
+ if(write&&location.hash!=='#'+v)history.replaceState(null,'','#'+v);render()}
+$('variants').addEventListener('click',e=>{const b=e.target.closest('[data-variant]');if(b)setVariant(b.dataset.variant)});
+addEventListener('hashchange',()=>setVariant(location.hash.slice(1),false));
+addEventListener('keydown',e=>{if(e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||(e.key!=='ArrowLeft'&&e.key!=='ArrowRight'))return;
+ if(e.target.closest?.('input,textarea,select,[contenteditable]:not([contenteditable=false]),[role=slider]'))return;
+ const i=VARIANTS.indexOf(variant);e.preventDefault();setVariant(VARIANTS[(i+(e.key==='ArrowRight'?1:-1)+VARIANTS.length)%VARIANTS.length])});
+variant=VARIANTS.includes(location.hash.slice(1))?location.hash.slice(1):'A';
+for(const o of document.querySelectorAll('.dh-opt[data-variant]'))o.setAttribute('aria-pressed',String(o.dataset.variant===variant));
 applyPool(demo.pool);render();
 </script>
 <script>
