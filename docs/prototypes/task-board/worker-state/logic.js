@@ -122,6 +122,7 @@ function reduce(s, a) {
           s.status === 'reported' && `${t} stays on the board as it is and no longer waits on a worker`]) });
     case 'compact':
       if (!s.live) return deny(offline);
+      if (s.busy) return deny('a turn runs: compact waits up to 60 seconds for the worker to be idle, then refuses');
       return ok({ effect: 'compact kept the conversation and its session ID; the state does not change' });
     case 'assign':
       return ok({ effect: "assign changed the slot's task name; the state does not change" });
@@ -131,7 +132,8 @@ function reduce(s, a) {
       if (s.status !== 'on_task' || !s.foreign) return deny("its conversation is the one its dispatch was given in");
       if (!s.live) return deny(`${offline}; restore brings back the conversation ${t} was dispatched in`);
       return ok({ foreign: false, busy: false,
-        effect: `the session restarted under the slot's name, resuming the conversation ${t} was dispatched in; the dispatch stays in force` });
+        effect: join([`the session restarted under the slot's name, resuming the conversation ${t} was dispatched in; the dispatch stays in force`,
+          s.busy && 'the turn that ran in the other conversation ended with the old process']) });
 
     // ---- The task board
     case 'dispatch_new':
@@ -181,6 +183,7 @@ function reduce(s, a) {
     case 'clear_confirmed':
       if (s.status !== 'clearing') return deny("no clear of the plugin's is under way");
       if (!s.delivered) return deny('the clear waits for the worker to be idle and is not delivered yet');
+      if (s.busy) return deny('a turn runs: the clear runs when the turn ends');
       return ok({ status: 'available', ...fresh, effect: "the plugin's clear is confirmed: a new conversation" });
     case 'clear_timeout':
       if (s.status !== 'clearing') return deny("no clear of the plugin's is under way");
@@ -206,6 +209,7 @@ function reduce(s, a) {
         effect: s.status === 'on_task' ? `the session ended; the dispatch of ${t} stays in force` : 'the session ended' });
     case 'owner_clear':
       if (!s.live) return deny(offline);
+      if (s.busy) return deny("a turn runs: the owner's command runs when the turn ends");
       if (s.status === 'on_task') return ok({ foreign: true,
         effect: `the owner cleared it by hand: its conversation is no longer the one ${t} was dispatched in; the plugin reports it, and the dispatcher brings that conversation back or ends the dispatch` });
       return ok({ status: 'available', ...fresh,
@@ -213,6 +217,7 @@ function reduce(s, a) {
           s.status === 'reported' && `${t} no longer waits on it`, s.status === 'clearing' && "this counts as the plugin's clear"]) });
     case 'owner_resume':
       if (!s.live) return deny(offline);
+      if (s.busy) return deny("a turn runs: the owner's command runs when the turn ends");
       if (s.status === 'on_task') return ok({ foreign: true,
         effect: `the owner resumed another conversation in it: no longer the one ${t} was dispatched in; the plugin reports it, and the dispatcher brings that conversation back or ends the dispatch` });
       if (s.status === 'clearing') return ok({ delivered: !s.busy,
