@@ -16,10 +16,10 @@ A Claude Code plugin whose MCP server offers the dispatcher session ten tools th
 
 As a dispatcher session, I open the worker sessions I need myself, so that a run can start and grow without the owner opening windows.
 
-- claude-session-pool::US-001/AC-01: When no live session on this Mac answers to the given name, `open` opens a new Terminal window, starts an interactive Claude Code session in it in the pool directory under that name, waits until that session is idle, adds the name to the roster as a slot, and returns the slot's name and session ID.
+- claude-session-pool::US-001/AC-01: When no live session on this Mac answers to the given name, `open` opens a new Terminal window, starts an interactive Claude Code session in it in the pool directory under that name, waits until that session is idle, adds the name to the roster as a slot, and returns the slot's name and session ID. Exception: [session-workspace-pool-limit::REQ-001/AC-01](session-workspace-pool-limit.md).
 - claude-session-pool::US-001/AC-02: A session opened without a `model`, `effort` or `permissionMode` argument uses the default for that value under claude-session-pool::REQ-009. An argument that is given starts the session with its value instead.
 - claude-session-pool::US-001/AC-03: The Terminal window that was frontmost before `open` was called is the frontmost Terminal window when `open` returns.
-- claude-session-pool::US-001/AC-04: `init` takes a list of names and opens each one in order as `open` does. A name that fails does not stop the names after it, and the result states the outcome for every name.
+- claude-session-pool::US-001/AC-04: `init` takes a list of names and opens each one in order as `open` does. A name that fails does not stop the names after it, and the result states the outcome for every name. Exception: [session-workspace-pool-limit::REQ-001/AC-02](session-workspace-pool-limit.md).
 - claude-session-pool::US-001/AC-05: When a live session on this Mac already answers to the name, in any directory, `open` refuses, opens no window and leaves the roster unchanged.
 - claude-session-pool::US-001/AC-06: When the new session is not idle 60 seconds after its window opened, `open` returns an error that includes the last lines visible in that window, leaves the window open, and does not add the name to the roster.
 
