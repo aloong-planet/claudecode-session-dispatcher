@@ -29,6 +29,7 @@ stateDiagram-v2
   [*] --> available: open / recycle
   [*] --> uncleared: adopt
   available --> on_task: task_dispatch
+  available --> uncleared: a turn before any task
   on_task --> reported: task_report
   reported --> on_task: the same task sent back
   on_task --> clearing: accepted / status set by hand

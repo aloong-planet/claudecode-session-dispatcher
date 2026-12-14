@@ -148,6 +148,11 @@
         any other is uncleared.</li>
       <li>A gate's answer, a change of the task's content, <code class="inl">compact</code> and <code class="inl">assign</code>
         change no worker's state.</li>
+      <li>A turn in a worker that can take a task, on a message or what the owner types, leaves it uncleared: every task
+        starts from a conversation that has had no work.</li>
+      <li>A clear under way is kept on the board. While the dispatcher's session is not live it waits, and the worker
+        stays clearing; when the dispatcher's plugin starts again, it takes up every pending clear of its pool, and a
+        conversation already new and clean counts as cleared.</li>
     </ul>
     <p><b>Drawn here for the owner to confirm:</b></p>
     <ol>
@@ -159,7 +164,8 @@
         <code class="inl">/resume</code> of another conversation in it leaves it uncleared, and a clear under way goes on.</li>
       <li><code class="inl">open</code> on a slot whose session is not live starts it anew, as <code class="inl">recycle</code>
         does: a dispatch it held ends, and a task whose acceptance it awaited no longer waits on it.</li>
-      <li>A turn in a worker, on a message or what the owner types, does not change its state.</li>
+      <li>A turn in a worker on its task or awaiting acceptance, on a message or what the owner types, does not change
+        its state.</li>
       <li>A task that leaves a worker whose session is not live leaves it uncleared.</li>
       <li>The dispatcher's own <code class="inl">clear</code> of a busy worker is refused after 60 seconds, as today;
         <code class="inl">recycle</code> with <code class="inl">force</code> ends the running turn.</li>
@@ -185,6 +191,7 @@
       <div class="st-row"><span class="k">session</span><span id="v-live" class="val nil">—</span></div>
       <div class="st-row"><span class="k">task</span><span id="v-task" class="val nil">—</span></div>
       <div class="st-row"><span class="k">conversation</span><span id="v-conv" class="val nil">—</span></div>
+      <div class="st-row"><span class="k">dispatcher</span><span id="v-disp" class="val nil">—</span></div>
       <div class="st-row"><span class="k">also</span><span id="v-effect" class="val nil">—</span></div>
     </div>
     <div id="v-illegal" class="illegal idle">No event dispatched yet</div>
@@ -211,6 +218,8 @@
       </div>
       <div class="grp"><span class="grp-t">dispatcher</span>
         <button data-act="resume_dispatch">bring back the conversation of its dispatch</button>
+        <button data-act="dispatcher_ends">its session ends</button>
+        <button data-act="dispatcher_starts">its session starts again</button>
       </div>
       <div class="grp"><span class="grp-t">task board</span>
         <button data-act="dispatch_new">task_dispatch: a new task to it</button>
@@ -342,6 +351,7 @@
       live: document.getElementById('v-live'),
       task: document.getElementById('v-task'),
       conv: document.getElementById('v-conv'),
+      disp: document.getElementById('v-disp'),
       effect: document.getElementById('v-effect'),
       illegal: document.getElementById('v-illegal')
     };
@@ -352,7 +362,7 @@
       if (state === null) {                       // empty state: no entity being driven
         els.status.textContent = '—';
         els.status.className = 'badge empty';
-        [els.live, els.task, els.conv, els.effect].forEach(function(e){ e.textContent = '—'; e.className = 'val nil'; });
+        [els.live, els.task, els.conv, els.disp, els.effect].forEach(function(e){ e.textContent = '—'; e.className = 'val nil'; });
         els.illegal.textContent = 'Empty state: click an entry button to start';
         els.illegal.className = 'illegal idle';
         applyReachability();
@@ -366,11 +376,13 @@
       show(els.live, gone ? null : !state.live ? 'not live (offline)' : state.busy ? 'live, a turn runs' : 'live, idle');
       show(els.task, state.task === null ? null : '#' + state.task + (state.gated ? ', with an unanswered gate' : ''));
       show(els.conv, state.status === 'clearing'
-          ? (state.delivered ? "the plugin's clear is delivered and awaits confirmation" : "the plugin's clear waits for the turn to end")
+          ? (state.delivered ? "the plugin's clear is delivered and awaits confirmation"
+            : !state.dispatcherLive ? "the plugin's clear waits for the dispatcher's session" : "the plugin's clear waits for the turn to end")
         : state.status === 'on_task' ? (state.foreign ? 'not the one its dispatch was given in (reported to the dispatcher)' : 'the one its dispatch was given in')
         : state.status === 'reported' ? 'the one that reported'
         : state.status === 'available' ? (state.live ? 'clean: no work in it' : 'none until open')
         : state.status === 'uncleared' ? 'not known to be clean' : null);
+      show(els.disp, gone ? null : state.dispatcherLive ? 'live' : 'not live: its tools and the plugin\'s clear wait');
       show(els.effect, state.effect);
       // Three receipt states: none dispatched / legal (receipt: event → resulting state) / illegal (reason in red)
       if (state.illegal) {

@@ -13,6 +13,8 @@
  * @property {boolean} gated whether that task has an unanswered gate
  * @property {boolean} foreign whether the worker's conversation is no longer the one its dispatch was given in
  * @property {boolean} delivered whether the plugin's clear has been delivered (it waits for the worker to be idle)
+ * @property {boolean} dispatcherLive whether the dispatcher's session, whose plugin runs the clears and whose tools
+ *   are the pool's and the board's, runs
  * @property {number} next the number the next new task dispatched to it gets
  * @property {string|null} effect what else the last event did, on the board or to the session
  * @property {string|null} illegal the last illegal event that was rejected (silently ignored in reality; surfaced in
@@ -34,7 +36,7 @@ const LABELS = {
 };
 
 /** @type {Omit<Worker, 'status'|'effect'>} */
-const BASE = { live: true, busy: false, task: null, gated: false, foreign: false, delivered: false, next: 1, illegal: null };
+const BASE = { live: true, busy: false, task: null, gated: false, foreign: false, delivered: false, dispatcherLive: true, next: 1, illegal: null };
 
 /**
  * Entry: how the slot comes to have a worker. The empty state (no slot) is null in the panel and never enters here.
@@ -74,6 +76,10 @@ function reduce(s, a) {
 
   if (TERMINAL.has(s.status)) return deny('the slot has left the roster');
 
+  // The pool's and the board's tools the dispatcher calls, the dispatcher's decision, and the plugin's clear, which runs
+  // in the dispatcher's plugin, all need the dispatcher's session
+  if (!s.dispatcherLive && DISPATCHER_EVENTS.has(a.type)) return deny("the dispatcher's session is not live");
+
   const t = s.task === null ? '' : `#${s.task}`;
   const offline = "the worker's session is not live";
   const hasTask = s.status === 'on_task' || s.status === 'reported';
@@ -87,7 +93,7 @@ function reduce(s, a) {
   // background, as soon as it is idle. A worker whose session is not live is left uncleared, and is not restored.
   /** @param {string} what */
   const leaves = (what) => s.live
-    ? ok({ status: 'clearing', ...fresh, delivered: !s.busy,
+    ? ok({ status: 'clearing', ...fresh, delivered: !s.busy && s.dispatcherLive,
       effect: `${what}; the call returns at once, and the plugin clears the worker ${s.busy ? 'as soon as its turn ends' : 'now'}` })
     : ok({ status: 'uncleared', ...fresh,
       effect: `${what}; the worker's session is not live, so nothing is cleared, and restore will not bring its conversation back` });
@@ -191,20 +197,35 @@ function reduce(s, a) {
       return ok({ status: 'uncleared', delivered: false,
         effect: "the clear was delivered but not confirmed within 30 seconds; the plugin reports it to the dispatcher, which clears or recycles the worker by hand" });
 
+    // ---- The dispatcher's session
+    case 'dispatcher_ends':
+      if (!s.dispatcherLive) return deny("the dispatcher's session is not live");
+      return ok({ dispatcherLive: false, delivered: false,
+        effect: s.status === 'clearing' ? "the dispatcher's session ended; the worker stays clearing, its clear kept on the board until the dispatcher's plugin starts again"
+          : "the dispatcher's session ended; the worker's state is kept on the board" });
+    case 'dispatcher_starts':
+      if (s.dispatcherLive) return deny("the dispatcher's session is live");
+      if (s.status === 'clearing') return ok({ dispatcherLive: true, delivered: !s.busy,
+        effect: `the dispatcher's plugin started and took up the worker's pending clear${s.busy ? ', which waits for the turn to end' : ''}; a conversation already new and clean counts as cleared` });
+      return ok({ dispatcherLive: true, effect: "the dispatcher's session started again" });
+
     // ---- The worker's session
     case 'turn_starts':
       if (!s.live) return deny(offline);
       if (s.busy) return deny('a turn runs already');
+      if (s.status === 'available') return ok({ status: 'uncleared', busy: true,
+        effect: 'a turn started in its clean conversation, on a message or what the owner typed, so the conversation has had work: it is not clean, and a task waits for a clear or recycle' });
       return ok({ busy: true, effect: 'a turn started, on a message or what the owner typed; the state does not change' });
     case 'turn_ends':
       if (!s.live) return deny(offline);
       if (!s.busy) return deny('no turn runs');
-      if (s.status === 'clearing' && !s.delivered) return ok({ busy: false, delivered: true, effect: "the turn ended; the plugin delivers its clear now" });
+      if (s.status === 'clearing' && !s.delivered && s.dispatcherLive) return ok({ busy: false, delivered: true, effect: "the turn ended; the plugin delivers its clear now" });
+      if (s.status === 'clearing' && !s.delivered) return ok({ busy: false, effect: "the turn ended; the clear waits for the dispatcher's session to start again" });
       return ok({ busy: false, effect: 'the turn ended' });
     case 'session_ends':
       if (!s.live) return deny(offline);
       if (s.status === 'clearing') return ok({ status: 'uncleared', live: false, busy: false, delivered: false,
-        effect: "the session ended before the plugin's clear was done; the plugin reports it to the dispatcher" });
+        effect: `the session ended before the plugin's clear was done; the plugin reports it to the dispatcher${s.dispatcherLive ? '' : " once the dispatcher's session starts again"}` });
       return ok({ live: false, busy: false,
         effect: s.status === 'on_task' ? `the session ended; the dispatch of ${t} stays in force` : 'the session ended' });
     case 'owner_clear':
@@ -220,8 +241,9 @@ function reduce(s, a) {
       if (s.busy) return deny("a turn runs: the owner's command runs when the turn ends");
       if (s.status === 'on_task') return ok({ foreign: true,
         effect: `the owner resumed another conversation in it: no longer the one ${t} was dispatched in; the plugin reports it, and the dispatcher brings that conversation back or ends the dispatch` });
-      if (s.status === 'clearing') return ok({ delivered: !s.busy,
-        effect: "the owner resumed another conversation in it; the plugin's clear goes on, for that conversation" });
+      if (s.status === 'clearing') return ok({ delivered: s.dispatcherLive,
+        effect: s.dispatcherLive ? "the owner resumed another conversation in it; the plugin's clear goes on, for that conversation"
+          : "the owner resumed another conversation in it; the clear, for that conversation, waits for the dispatcher's session" });
       return ok({ status: 'uncleared', ...fresh,
         effect: join(['the owner resumed another conversation in it, one that has had work, so it is not clean',
           s.status === 'reported' && `${t} no longer waits on it`]) });
@@ -231,12 +253,20 @@ function reduce(s, a) {
   }
 }
 
+/** The events that need the dispatcher's session: its tools, its decision and the plugin's clear @type {ReadonlySet<string>} */
+const DISPATCHER_EVENTS = new Set([
+  'open', 'clear', 'recycle', 'recycle_fails', 'restore', 'close', 'compact', 'assign', 'resume_dispatch',
+  'dispatch_new', 'dispatch_back', 'dispatch_elsewhere', 'accept', 'set_status', 'gate_put', 'gate_answer', 'task_update',
+  'clear_confirmed', 'clear_timeout',
+]);
+
 /** One sample per event type, for the reachability query @type {Action[]} */
 const ALL_ACTIONS = [
   'open', 'clear', 'recycle', 'recycle_fails', 'restore', 'close', 'compact', 'assign', 'resume_dispatch',
   'dispatch_new', 'dispatch_back', 'dispatch_elsewhere', 'report_succeeded', 'report_failed', 'accept', 'set_status',
   'gate_put', 'gate_answer', 'task_update',
   'clear_confirmed', 'clear_timeout',
+  'dispatcher_ends', 'dispatcher_starts',
   'turn_starts', 'turn_ends', 'session_ends', 'owner_clear', 'owner_resume',
 ].map((type) => ({ type }));
 
