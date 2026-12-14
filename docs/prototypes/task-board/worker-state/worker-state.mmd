@@ -34,8 +34,7 @@ stateDiagram-v2
   reported --> on_task: the same task sent back
   on_task --> clearing: accepted / status set by hand
   reported --> clearing: accepted / status set / sent elsewhere
-  clearing --> available: clear confirmed
-  clearing --> uncleared: session ended / not confirmed
+  clearing --> available: clear confirmed / open
+  clearing --> uncleared: the owner worked in it
   uncleared --> available: clear / recycle
   available --> [*]: close / release
-

@@ -118,69 +118,79 @@
   <h1>A worker's state <span class="tag">Logic</span></h1>
   <div class="q">
     <p><b>Question.</b> When can a worker of a dispatcher take a task, and what does it go through between two tasks? A worker
-    takes a task only when it is new or its conversation has just been cleared. It keeps its conversation until its task
-    leaves it, so that the task can be sent back to it: the task leaves it when the dispatcher accepts it, sets its status
-    by hand or ends its dispatch, or dispatches it to another worker. The plugin then clears the worker by itself, and once
-    the clear is confirmed the worker can take a task again. This state is the worker's own, apart from its session's state
-    (idle, busy, waiting) and from its task's status. Drive the events below and check that every path leads where it
-    should.</p>
+    takes a task only when its conversation has had no work: it is new, or its conversation has just been cleared. It keeps
+    its conversation until its task leaves it, so that the task can be sent back to it; then the plugin clears it by itself.
+    The state is the worker's own, apart from its session's state (idle, busy, waiting) and from its task's status, and it is
+    not stored: it is read, whenever asked, from what the board keeps and from what the session listing and the activity
+    records show. Drive the events below and check that every path leads where it should.</p>
     <p><b>Settled by the owner:</b></p>
     <ul>
-      <li>A worker has done its task when the task leaves it; the plugin then ends its session by itself, with a clear that
-        keeps the process.</li>
-      <li>The plugin's clear waits for the worker to be idle, with no limit, and the call that made the task leave returns at
-        once. The clear fails only when the session ends before it is done, or when it is delivered and not confirmed within
-        30 seconds; the worker is then uncleared, and the plugin reports it to the dispatcher.</li>
-      <li><code class="inl">status</code> lists every worker's state. The state is kept in the task board's database, in
-        the same transaction as the dispatch, report or status change that sets it, with the conversation each dispatch was
-        given in; the app reads it from there.</li>
-      <li>A worker whose task has left it is not restored; <code class="inl">open</code> starts a new session.</li>
-      <li>A worker awaiting acceptance waits with no time limit; the dispatcher's instructions ask it to settle every report,
-        and the worker's state shows which task it waits on.</li>
-      <li>When a worker's conversation is no longer the one its dispatch was given in (the owner's <code class="inl">/clear</code>
-        or <code class="inl">/resume</code> in it), the plugin reports it, and the dispatcher either brings that conversation
-        back, restarting the session under the slot's name, or ends the dispatch.</li>
-      <li>A conversation counts as clean only when it has had no work in it.</li>
-      <li><code class="inl">adopt</code> gives an uncleared worker; a <code class="inl">recycle</code> whose open step fails
-        leaves a worker that can take a task once <code class="inl">open</code> starts its session.</li>
-      <li>When the plugin that knows these states is first used, an existing worker with a dispatch in force is on its task;
-        one whose latest dispatch ended with its report, the task still awaiting acceptance or failed, awaits acceptance;
-        any other is uncleared.</li>
-      <li>A gate's answer, a change of the task's content, <code class="inl">compact</code> and <code class="inl">assign</code>
-        change no worker's state.</li>
-      <li>A turn in a worker that can take a task, on a message or what the owner types, leaves it uncleared: every task
-        starts from a conversation that has had no work.</li>
-      <li>A clear under way is kept on the board. While the dispatcher's session is not live it waits, and the worker
-        stays clearing; when the dispatcher's plugin starts again, it takes up every pending clear of its pool, and a
-        conversation already new and clean counts as cleared.</li>
+      <li>A worker has done its task when the task leaves it: the dispatcher accepts it, sets its status by hand or ends its
+        dispatch, or dispatches it to another worker. The plugin then clears it by itself, with a clear that keeps the
+        process.</li>
+      <li>The board keeps only what nothing else can tell later: the conversation each dispatch was given in, the
+        conversation that reported, and when, and from which conversation, a task left its worker. The worker's state is
+        read from these, the session listing and the activity records whenever it is asked; <code class="inl">status</code> lists every
+        worker's state, and the app reads it the same way.</li>
+      <li>A worker is idle when no turn runs in it, by its activity record; work in the background does not count. The plugin
+        delivers an owed clear whenever the worker is live and idle and the dispatcher's session runs, and the call that
+        made the task leave returns at once. When the clear is confirmed, the dispatcher is told that the worker can take a
+        task; a clear still owed after 10 minutes is reported to the dispatcher, once.</li>
+      <li>A clear applies only to the conversation it is owed for. The owner's work in that conversation after the task left
+        cancels it, and the worker waits for the dispatcher to clear or recycle it; <code class="inl">release</code> cancels it.</li>
+      <li>A worker whose task has left it is not restored; <code class="inl">open</code> starts a new session. A worker whose conversation has
+        had work but held no task (adopted, or the owner's own work) is restored as today, and waits for a clear before a
+        task.</li>
+      <li>A worker awaiting acceptance waits with no time limit; the dispatcher's instructions ask it to settle every report.</li>
+      <li>When the conversation of a worker on its task or awaiting acceptance is no longer that task's (the owner's
+        <code class="inl">/clear</code> or <code class="inl">/resume</code> in it, or a session the owner started by hand under the slot's name), the plugin
+        tells the dispatcher, which brings that conversation back or lets the task go. The conversation becoming the task's
+        again ends the matter.</li>
+      <li>A conversation counts as clean only when it has had no work in it: a turn in a worker that can take a task leaves
+        it uncleared.</li>
+      <li><code class="inl">adopt</code> gives an uncleared worker; a <code class="inl">recycle</code> whose open step fails leaves a worker that can take a task
+        once <code class="inl">open</code> starts its session; <code class="inl">open</code> on a slot whose session is not live ends its dispatch as
+        <code class="inl">recycle</code> does, and a task whose acceptance it awaited no longer waits on it.</li>
+      <li>A Terminal.app pool's directory has one dispatcher session at a time, and these rules hold for every pool.</li>
+      <li>A gate's answer, a change of the task's content, <code class="inl">compact</code>, <code class="inl">assign</code>, and a turn in a worker on its task
+        or awaiting acceptance change no worker's state.</li>
+    </ul>
+    <p><b>Changed by reading the state instead of storing it, for the owner to know:</b></p>
+    <ul>
+      <li>A clear not confirmed within 30 seconds is delivered again when the worker is next idle, instead of leaving the
+        worker uncleared; the report after 10 minutes takes the place of the report of a first failure.</li>
+      <li>A session that ends while a clear is owed leaves the clear owed, instead of the worker uncleared: the worker is
+        not restored, and <code class="inl">open</code> gives it a new conversation.</li>
+      <li>No rule of its own for rollout: dispatches and reports recorded before the board kept conversations, as the older
+        plugin still records them, are read as they are. A change of conversation cannot be told for them, and the clear is
+        owed for the conversation the slot has when the task leaves.</li>
     </ul>
     <p><b>Drawn here for the owner to confirm:</b></p>
     <ol>
-      <li>A task is dispatched only to a worker whose session is live.</li>
+      <li>A task is dispatched only to a worker whose session is live; a task is sent back only to the conversation that
+        reported it.</li>
       <li>A gate put on a task whose acceptance the worker awaits keeps the worker waiting with it; while the gate is
-        unanswered, the task cannot be sent back, sent elsewhere or settled, as the board's rules already say.</li>
-      <li>The owner's own <code class="inl">/clear</code> in a worker that awaits acceptance, is being cleared or is
-        uncleared gives a worker that can take a task (a task it awaited no longer waits on it); the owner's
-        <code class="inl">/resume</code> of another conversation in it leaves it uncleared, and a clear under way goes on.</li>
-      <li><code class="inl">open</code> on a slot whose session is not live starts it anew, as <code class="inl">recycle</code>
-        does: a dispatch it held ends, and a task whose acceptance it awaited no longer waits on it.</li>
-      <li>A turn in a worker on its task or awaiting acceptance, on a message or what the owner types, does not change
-        its state.</li>
-      <li>A task that leaves a worker whose session is not live leaves it uncleared.</li>
-      <li>The dispatcher's own <code class="inl">clear</code> of a busy worker is refused after 60 seconds, as today;
-        <code class="inl">recycle</code> with <code class="inl">force</code> ends the running turn.</li>
-      <li><code class="inl">restore</code> of a worker on its task resumes the conversation its dispatch was given in, and
-        of a worker awaiting acceptance the conversation that reported.</li>
-      <li>These rules hold for every pool, the Terminal.app pools of the start-up command as well as the app's.</li>
+        unanswered the task cannot be sent back, sent elsewhere or settled, as the board's rules already say.</li>
+      <li>The owner's own <code class="inl">/clear</code> of a worker that has no task, or whose task has left it, gives a worker that can take a
+        task. The owner's <code class="inl">/clear</code> keeps the slot's task name; the plugin's clear drops it, as the pool's clear does.</li>
+      <li>A report given from a conversation other than the task's is accepted, and the worker then awaits acceptance in
+        the conversation that reported.</li>
+      <li>The dispatcher's own <code class="inl">clear</code>, <code class="inl">compact</code> or <code class="inl">close</code> of a busy worker is refused, as today;
+        <code class="inl">recycle</code> with <code class="inl">force</code> ends the running turn, and so does bringing back a task's conversation.</li>
+      <li><code class="inl">restore</code> of a worker on its task resumes the conversation its dispatch was given in, and of a worker awaiting
+        acceptance the conversation that reported. Bringing back a task's conversation is refused while that conversation
+        is open in another live session.</li>
     </ol>
-    <p><b>Not drawn on the diagram:</b> from every state the dispatcher's <code class="inl">clear</code> or
-    <code class="inl">recycle</code> gives a worker that can take a task, and <code class="inl">close</code> or
-    <code class="inl">release</code> removes the slot. A session that ends keeps the worker's state while it is not
-    live. A worker on its task whose conversation changed stays on its task until the dispatcher decides.</p>
-    <p><b>Outside this state machine:</b> after an update of the app, sessions started before it still run the older
-    plugin, which neither checks these states nor clears; the states can be wrong until those sessions start again. Still
-    to check: whether the plugin's reports of a stopped or unrecorded worker should be limited to workers on their task,
-    so that idle workers awaiting acceptance or able to take a task are not reported.</p>
+    <p><b>Not drawn on the diagram:</b> from every state the dispatcher's <code class="inl">clear</code> or <code class="inl">recycle</code> gives a worker that
+    can take a task (a <code class="inl">clear</code> not confirmed leaves an uncleared one), and <code class="inl">close</code> or <code class="inl">release</code> removes the
+    slot. A session that ends keeps the conversation it was last seen with. A worker on its task or awaiting acceptance
+    whose conversation changed stays so until the dispatcher decides.</p>
+    <p><b>Still to check:</b> whether the plugin's reports of a stopped or unrecorded worker should be limited to workers on
+    their task, so that idle workers awaiting acceptance or able to take a task are not reported.</p>
+    <p><b>Outside this machine, for the spec:</b> what <code class="inl">restore</code> brings back changes, so the monitor's
+    first line naming the slots a restore would bring back, and the app's offline reasons and restore buttons, follow its
+    new judgement. An <code class="inl">open</code> or <code class="inl">restore</code> whose session is not idle within 60
+    seconds still leaves that session running; its state is read as for any other.</p>
   </div>
   <div id="dgs"></div>
 
@@ -209,15 +219,19 @@
       <div class="grp"><span class="grp-t">pool tools</span>
         <button data-act="open">open</button>
         <button data-act="clear">clear</button>
+        <button data-act="clear_unconfirmed">clear: not confirmed</button>
         <button data-act="recycle">recycle (with force while a turn runs)</button>
         <button data-act="recycle_fails">recycle: its open step fails</button>
+      </div>
+      <div class="grp"><span class="grp-t"></span>
         <button data-act="restore">restore</button>
-        <button data-act="close">close / release</button>
+        <button data-act="close">close</button>
+        <button data-act="release">release</button>
         <button data-act="compact">compact</button>
         <button data-act="assign">assign</button>
       </div>
       <div class="grp"><span class="grp-t">dispatcher</span>
-        <button data-act="resume_dispatch">bring back the conversation of its dispatch</button>
+        <button data-act="resume_task">bring back the task's conversation</button>
         <button data-act="dispatcher_ends">its session ends</button>
         <button data-act="dispatcher_starts">its session starts again</button>
       </div>
@@ -239,16 +253,19 @@
       </div>
       <div class="grp"><span class="grp-t">plugin's clear</span>
         <button data-act="clear_confirmed">confirmed</button>
-        <button data-act="clear_timeout">delivered, not confirmed in 30 s</button>
+        <button data-act="clear_retry">not confirmed in 30 s</button>
+        <button data-act="ten_minutes">10 minutes pass</button>
       </div>
       <div class="grp"><span class="grp-t">session</span>
         <button data-act="turn_starts">a turn starts</button>
         <button data-act="turn_ends">the turn ends</button>
         <button data-act="session_ends">the session ends</button>
+        <button data-act="owner_starts">the owner starts a session by hand</button>
       </div>
       <div class="grp"><span class="grp-t"></span>
         <button data-act="owner_clear">the owner types /clear</button>
-        <button data-act="owner_resume">the owner resumes another conversation</button>
+        <button data-act="owner_resume_other">the owner resumes another conversation</button>
+        <button data-act="owner_resume_task">the owner resumes the task's conversation</button>
       </div>
     </div>
     <label class="stress"><input type="checkbox" id="stress"><span>Stress mode: lift the greying and allow forcing illegal events (to verify that the reducer's defence really holds)</span></label>
@@ -369,34 +386,34 @@
         highlight(null);
         return;
       }
-      els.status.textContent = SM.LABELS[state.status];
-      els.status.className = 'badge ' + state.status;
-      // A field that is empty shows 'null' (distinct from the empty state's '—'; the meanings differ)
-      var gone = state.status === 'removed';
-      show(els.live, gone ? null : !state.live ? 'not live (offline)' : state.busy ? 'live, a turn runs' : 'live, idle');
-      show(els.task, state.task === null ? null : '#' + state.task + (state.gated ? ', with an unanswered gate' : ''));
-      show(els.conv, state.status === 'clearing'
-          ? (state.delivered ? "the plugin's clear is delivered and awaits confirmation"
-            : !state.dispatcherLive ? "the plugin's clear waits for the dispatcher's session" : "the plugin's clear waits for the turn to end")
-        : state.status === 'on_task' ? (state.foreign ? 'not the one its dispatch was given in (reported to the dispatcher)' : 'the one its dispatch was given in')
-        : state.status === 'reported' ? 'the one that reported'
-        : state.status === 'available' ? (state.live ? 'clean: no work in it' : 'none until open')
-        : state.status === 'uncleared' ? 'not known to be clean' : null);
-      show(els.disp, gone ? null : state.dispatcherLive ? 'live' : 'not live: its tools and the plugin\'s clear wait');
-      show(els.effect, state.effect);
+      // The state is read from the facts; a field that is empty shows 'null' (distinct from the empty state's '—')
+      var d = SM.derive(state), gone = d.status === 'removed', s = state;
+      els.status.textContent = SM.LABELS[d.status];
+      els.status.className = 'badge ' + d.status;
+      var cur = s.live ? s.conv : s.seenConv;
+      show(els.live, gone ? null : !s.live ? 'not live (offline)' : s.busy ? 'live, a turn runs' : 'live, idle');
+      var task = s.inForce ? '#' + s.inForce.task + ' (dispatched)' : d.status === 'reported' ? '#' + s.last.task + ' (awaiting acceptance)'
+        : d.status === 'clearing' ? '#' + s.last.task + ' (left it; a clear is owed)' : null;
+      show(els.task, task && (task + (s.gated ? ', with an unanswered gate' : '')));
+      show(els.conv, gone || cur === null ? null : 'c' + cur + (s.convs[cur] && s.convs[cur].worked ? ', has had work' : ', no work in it')
+        + ((d.status === 'on_task' || d.status === 'reported') && d.taskConv !== null ? (d.foreign ? "; not the task's (c" + d.taskConv + '): the dispatcher is told' : "; the task's") : '')
+        + (d.status === 'clearing' ? (s.live && !s.busy && s.dispatcherLive ? '; the clear is delivered' : '; the clear waits for an idle worker and a live dispatcher') + (s.stuck ? ' (reported after 10 minutes)' : '') : ''));
+      show(els.disp, gone ? null : s.dispatcherLive ? 'live' : "not live: its tools and the plugin's clears wait");
+      show(els.effect, s.effect);
       // Three receipt states: none dispatched / legal (receipt: event → resulting state) / illegal (reason in red)
+      var dd = SM.derive(state);
       if (state.illegal) {
         els.illegal.textContent = '⚠ ' + state.illegal;
         els.illegal.className = 'illegal bad';
       } else if (lastEvent) {
-        els.illegal.innerHTML = 'Dispatched <span class="ev">' + lastEvent + '</span> → ' + SM.LABELS[state.status] + (state.live || state.status === 'removed' ? '' : ' (offline)');
+        els.illegal.innerHTML = 'Dispatched <span class="ev">' + lastEvent + '</span> → ' + SM.LABELS[dd.status] + (state.live || dd.status === 'removed' ? '' : ' (offline)');
         els.illegal.className = 'illegal ok';
       } else {
         els.illegal.textContent = 'No event dispatched yet';
         els.illegal.className = 'illegal idle';
       }
       applyReachability();
-      highlight(state.status === 'removed' ? null : SM.LABELS[state.status]);
+      highlight(dd.status === 'removed' ? null : SM.LABELS[dd.status]);
     }
 
     // Button availability is derived from the model: grey out whatever legal(state) calls illegal, and give the reason on hover
@@ -452,7 +469,7 @@
     // Highlight once more after the diagram finishes rendering asynchronously
     var tries = 0;
     var t = setInterval(function(){
-      if (document.querySelector('.dg svg') || ++tries > 40) { clearInterval(t); highlight(state && state.status !== 'removed' ? SM.LABELS[state.status] : null); }
+      if (document.querySelector('.dg svg') || ++tries > 40) { clearInterval(t); var d = state && SM.derive(state); highlight(d && d.status !== 'removed' ? SM.LABELS[d.status] : null); }
     }, 100);
   })();
 </script>
