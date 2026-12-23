@@ -32,9 +32,10 @@ stateDiagram-v2
   available --> uncleared: a turn before any task
   on_task --> reported: task_report
   reported --> on_task: the same task sent back
-  on_task --> clearing: accepted / status set by hand
+  on_task --> clearing: accepted / dispatch ended by hand
   reported --> clearing: accepted / status set / sent elsewhere
-  clearing --> available: clear confirmed / open
-  clearing --> uncleared: the owner worked in it
+  clearing --> available: cleared by its plugin / open
+  clearing --> uncleared: the owner works in it
+  reported --> uncleared: it leaves after the owner worked in it
   uncleared --> available: clear / recycle
   available --> [*]: close / release
