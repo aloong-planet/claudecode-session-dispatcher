@@ -1,67 +1,71 @@
-// The app window's shell as the app draws it: the navigation rail, the sidebar and the area beside them, for every
-// prototype page that embeds the window. Needs tokens.css, ui-kit.css and app-shell.css; the page then draws inside the
-// area (#detail) and adds no rules for the shell's classes.
+// The app window's shell: the sidebar and the area beside it, for every prototype page that embeds the window. Needs
+// tokens.css, ui-kit.css and app-shell.css; the page then draws inside the area (#detail) and adds no rules for the
+// shell's classes.
 //
 //   <div class="swdesk-app" data-shared-block="app-shell"></div>
 //   <script src="../_shared/app-shell.js"></script>
 //   <script>AppShell.mount(document.querySelector('.swdesk-app'), { links: { settings: { goto, href } } })</script>
 //
-// mount() builds the rail (#rail-workspace, #rail-settings), the sidebar header (#create, #summary), the
-// sidebar's list (#projects) and the area (#detail). A rail entry or the new-dispatcher button given a link in `links`
-// carries data-goto and data-goto-href, so the page must also carry the cross-prototype navigation helper; one without
-// a link is left to the page's own click handler; so is the create button of a project's band (onCreate). The page marks the current destination with setCurrent() and fills
-// the sidebar with renderSummary() and renderSidebar(). After a change of the shell, run
-// `node docs/prototypes/_shared/check-app-shell.mjs`.
+// mount() builds the sidebar (#sidebar) and the area (#detail). The sidebar has, from top to bottom, its header with the
+// button that collapses every project and the new-dispatcher button (#create), what waits for the owner, the list of
+// projects, and its foot with the settings button (#open-settings) and the count of online sessions. The new-dispatcher
+// button or the settings button given a link in `links` carries data-goto and data-goto-href, so the page must also carry
+// the cross-prototype navigation helper; one without a link is left to the page's own click handler. The page fills the
+// sidebar with renderSidebar(). After a change of the shell, run `node docs/prototypes/_shared/check-app-shell.mjs`.
 window.AppShell = (() => {
   const svg = (box, size, width, body) => `<svg viewBox="${box}" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`
-  const lucide = (body, size = 17) => svg('0 0 24 24', size, 2, body)
+  const lucide = (body, size = 14) => svg('0 0 24 24', size, 2, body)
   const icons = {
-    // The app's own drawing: a terminal window with a prompt
-    workspace: svg('0 0 20 20', 20, 1.6, '<rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><path d="M6 8l2.5 2L6 12M10.5 12.5h3.5"/>'),
     // Lucide square-kanban, for the task-board button of a dispatcher's row
-    board: lucide('<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M8 7v7"/><path d="M12 7v4"/><path d="M16 7v9"/>', 14),
-    // Lucide folder
-    projects: lucide('<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>'),
-    // Lucide search
-    search: lucide('<path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/>'),
+    board: lucide('<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M8 7v7"/><path d="M12 7v4"/><path d="M16 7v9"/>', 13),
     // Lucide settings
     settings: lucide('<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/>'),
     // Lucide chevrons-down-up and chevrons-up-down
-    fold: lucide('<path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/>', 14),
-    unfold: lucide('<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>', 14),
-    // Lucide folder, for a project's band
-    project: lucide('<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>', 14),
+    fold: lucide('<path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/>'),
+    unfold: lucide('<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>'),
+    // Lucide folder, for a project
+    project: lucide('<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>'),
+    // Lucide chevron-right, after a project's name; turned down while the project is open
+    chevron: lucide('<path d="m9 18 6-6-6-6"/>', 12),
     // Lucide network, for a dispatcher's row
-    dispatcher: lucide('<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/>', 14),
+    dispatcher: lucide('<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/>'),
     // Lucide message-square, for a standalone session's row
-    session: lucide('<path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/>', 14),
-    // Lucide waypoints, for the topology button of a project's band
-    topology: lucide('<circle cx="12" cy="4.5" r="2.5"/><path d="m10.2 6.3-3.9 3.9"/><circle cx="4.5" cy="12" r="2.5"/><path d="M7 12h10"/><circle cx="19.5" cy="12" r="2.5"/><path d="m13.8 17.7 3.9-3.9"/><circle cx="12" cy="19.5" r="2.5"/>', 14),
+    session: lucide('<path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/>'),
+    // Lucide waypoints, for the topology button of a project
+    topology: lucide('<circle cx="12" cy="4.5" r="2.5"/><path d="m10.2 6.3-3.9 3.9"/><circle cx="4.5" cy="12" r="2.5"/><path d="M7 12h10"/><circle cx="19.5" cy="12" r="2.5"/><path d="m13.8 17.7 3.9-3.9"/><circle cx="12" cy="19.5" r="2.5"/>'),
     // Lucide plus
-    plus: lucide('<path d="M5 12h14"/><path d="M12 5v14"/>', 14),
-    // Lucide rotate-ccw, for the restore button of a project's band and of a dispatcher's or standalone session's row
-    restore: lucide('<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>', 14),
-    // Lucide loader-circle, for a session that is starting: in an icon's place, and in a worker's dot's
-    loader: lucide('<path d="M21 12a9 9 0 1 1-6.219-8.56"/>', 14),
+    plus: lucide('<path d="M5 12h14"/><path d="M12 5v14"/>'),
+    // Lucide rotate-ccw, for a restore button; x while its restore waits
+    restore: lucide('<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>'),
+    close: lucide('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>'),
+    // Lucide loader-circle, for a session that is starting, in an icon's place or in a worker's dot's, and a restore that runs
+    loader: lucide('<path d="M21 12a9 9 0 1 1-6.219-8.56"/>'),
     loaderDot: lucide('<path d="M21 12a9 9 0 1 1-6.219-8.56"/>', 10),
   }
   // The shell's interface text
   const text = {
-    rail: '主导航', workspace: '会话工作区', board: '任务板', projects: '项目', projectsTip: '项目（占位）', search: '搜索', searchTip: '搜索（占位）', settings: '设置',
-    sidebar: '会话', title: '会话工作区', topology: '拓扑', create: '新建会话池', createAny: '新建会话', createIn: name => `在 ${name} 新建会话`, fold: '折叠所有项目', unfold: '展开所有项目', online: ' 在线', waiting: ' 等待处理',
+    sidebar: '会话', title: '会话工作区', create: '新建会话池', fold: '折叠所有项目', unfold: '展开所有项目',
+    asks: '等你处理', askNext: '跳到下一件', askMore: n => `还有 ${n} 件`, askFewer: '收起', prompt: '终端', gate: num => `闸门 #${num}`,
+    sum: (asks, busy) => [asks && `${asks} 件等你处理`, busy && `${busy} 个工作中`].filter(Boolean).join('，'),
+    topology: '拓扑', createAny: '新建会话', createIn: name => `在 ${name} 新建会话`, board: '任务板', done: (done, total) => `${done}/${total} 已完成`,
+    restoreProject: '恢复项目', restorePool: '恢复会话池', restoreSession: '恢复会话', restoreRuns: '正在恢复', restoreWaits: '取消等待',
+    starting: '启动中', unread: '任务板读不出来', settings: '设置', online: n => `${n} 在线`,
     noTmux: '找不到 tmux', noTmuxHint: '无法列出会话。', noProjects: '还没有项目', noProjectsHint: '新建的会话会按项目列在这里。',
-    restoreProject: '恢复项目', restorePool: '恢复会话池', restoreSession: '恢复会话',
   }
+  // What a prompt in a session's terminal asks of the owner, as far as Claude Code says it
+  const askTexts = { permission: '要你批准一个操作', question: '有一个问题要你回答' }, askOther = '终端里有提示等你'
   const stateLabels = { idle: '空闲', busy: '工作中', waiting: '等你处理' }
-  const offlineLabels = { offline: '已离线', hibernated: '已休眠', skipped: '已跳过', failed: '恢复失败' }
+  const offlineLabels = { offline: '已离线', hibernated: '已休眠', restoring: '恢复中', queued: '等待恢复', skipped: '已跳过', failed: '恢复失败' }
   // What a worker that runs no turn shows of the task it holds: it has stopped on it without a report, or it waits with it
   const taskLabels = { task: '已停下', review: '待验收', failed: '失败', gate: '闸门', back: '待派工' }
-  const DESTS = ['workspace', 'settings']
+  // How many of the things that wait for the owner are listed before the owner asks for all
+  const ASKS_SHOWN = 3
 
   // ---------- What is shown of a session ----------
-  // A view is { s, t, label, hint }. `s` is the session's own state: idle, busy, waiting, starting or offline. `t` is there
-  // when something else than that state is to be said: for a worker, what its task adds (a key of taskLabels); for a
-  // dispatcher, `gates`. A starting session has no label. `hint` says the label in a sentence.
+  // A view is { s, t, label, hint, asleep }. `s` is the session's own state: idle, busy, waiting, starting or offline. `t` is
+  // there when something else than that state is to be said: for a worker, what its task adds (a key of taskLabels); for a
+  // dispatcher, `gates`. A starting session has no label. `hint` says the label in a sentence. `asleep` says how the
+  // session ended where the label does not.
   // A session is given as a key of stateLabels or offlineLabels, or as 'starting'.
   //
   // A worker shows one label, by what matters most. A prompt that waits for the owner comes first, then a turn that runs.
@@ -75,7 +79,7 @@ window.AppShell = (() => {
     if (!off && session !== 'idle') return { s, label: stateLabels[session] }
     const t = { dispatched: 'task', review: 'review', failed: 'failed', gate: 'gate', ready: 'back', pending: 'back' }[held], asleep = off ? `，会话${off}` : ''
     if (t === 'task') return { s, t, label: off || taskLabels.task, hint: off ? `${off}，任务还没有交报告` : '没有在运行，任务还没有交报告' }
-    if (t) return { s, t, label: taskLabels[t], hint: { review: '已交报告，等验收', failed: '报告没能做完，等处理', gate: '任务有一个闸门没有答复', back: '闸门已答复，等任务派回来' }[t] + asleep }
+    if (t) return { s, t, label: taskLabels[t], asleep: off, hint: { review: '已交报告，等验收', failed: '报告没能做完，等处理', gate: '任务有一个闸门没有答复', back: '闸门已答复，等任务派回来' }[t] + asleep }
     if (held === null && !off) return { s, hint: '任务板读不出来，不知道它手上有没有任务' }
     return { s, label: off || stateLabels.idle }
   }
@@ -98,137 +102,193 @@ window.AppShell = (() => {
   function mark(n, v) { n.dataset.s = v.s; if (v.t) n.dataset.t = v.t }
 
   function el(tag, cls, content) { const n = document.createElement(tag); if (cls) n.className = cls; if (content != null) n.textContent = content; return n }
+  function button(cls, onclick) { const b = el('button', cls); b.type = 'button'; if (onclick) b.onclick = onclick; return b }
+  function named(b, title, path) { b.title = title; b.setAttribute('aria-label', path ? `${title} · ${path}` : title); return b }
+  function iconButton(cls, picture, onclick) { const b = button(`swdesk-iconbtn ${cls}`, onclick); b.innerHTML = picture; return b }
   function link(node, to) { if (to) { node.dataset.goto = to.goto; node.dataset.gotoHref = to.href } }
 
-  // The rail. `ids: false` leaves the ids out, for a page that draws more than one rail (a candidates page's cells);
-  // `icons` replaces a rail entry's icon there.
-  function rail({ links = {}, ids = true, icons: own = {} } = {}) {
-    const nav = el('nav', 'swdesk-rail'), entry = (key, label, tip) => {
-      const b = el('button', 'swdesk-railbtn'); b.type = 'button'; if (ids && DESTS.includes(key)) b.id = 'rail-' + key
-      b.dataset.dest = key; b.setAttribute('aria-label', label); b.title = tip || label; b.innerHTML = own[key] || icons[key]; link(b, links[key]); return b
-    }
-    const mark = el('span', 'swdesk-mark'); mark.title = 'Session Dispatcher'; mark.setAttribute('aria-hidden', 'true')
-    nav.setAttribute('aria-label', text.rail)
-    nav.append(mark, entry('workspace', text.workspace), entry('projects', text.projects, text.projectsTip), entry('search', text.search, text.searchTip), el('span', 'swdesk-railgap'), entry('settings', text.settings))
-    return nav
-  }
-  // Marks `dest` (workspace or settings) as the current destination of every rail in `scope`
-  function setCurrent(dest, scope = document) {
-    for (const b of scope.querySelectorAll('.swdesk-railbtn')) if (b.dataset.dest === dest) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current')
-  }
-
-  // The sidebar column: its header and its list. `ids: false` leaves the ids out, for a page that draws more than one
-  // sidebar (a candidates page's cells); the page then takes the summary and the list from what this returns.
+  // ---------- The sidebar's frame ----------
+  // `ids: false` leaves the ids out, for a page that draws more than one sidebar (a candidates page's cells)
   function sidebar({ links = {}, ids = true } = {}) {
-    const nav = el('nav', 'swdesk-nav'), top = el('header', 'swdesk-top'), brand = el('div', 'swdesk-brandrow'), add = el('button', 'kit-btn swdesk-add')
-    nav.setAttribute('aria-label', text.sidebar)
-    add.type = 'button'; add.dataset.v = 'ghost'; add.dataset.s = 'icon-sm'; add.setAttribute('aria-label', text.create); add.title = text.create; add.setAttribute('aria-expanded', 'false'); add.innerHTML = icons.plus; link(add, links.create)
-    const fold = el('button', 'kit-btn swdesk-foldall'); fold.type = 'button'; fold.dataset.v = 'ghost'; fold.dataset.s = 'icon-sm'; fold.hidden = true
-    fold.onclick = () => { const all = [...projects.querySelectorAll('details')], open = !all.some(d => d.open); for (const d of all) d.open = open; syncFold(projects) }
-    brand.append(el('h1', '', text.title), fold, add)
-    const summary = el('span', 'swdesk-summary'), projects = el('div', 'swdesk-projects')
-    if (ids) { add.id = 'create'; summary.id = 'summary'; projects.id = 'projects' }
-    top.append(brand, summary)
-    nav.append(top, projects)
-    return { nav, summary, projects }
+    const nav = el('nav', 'swdesk-nav'), top = el('header', 'swdesk-top'), logo = el('span', 'swdesk-mark'), foot = el('footer', 'swdesk-foot')
+    const fold = iconButton('swdesk-foldall', '', () => foldAll(nav)), add = named(iconButton('swdesk-add', icons.plus), text.create), settings = button('swdesk-settingsbtn')
+    nav.setAttribute('aria-label', text.sidebar); logo.title = 'Session Dispatcher'; logo.setAttribute('aria-hidden', 'true')
+    settings.innerHTML = icons.settings; settings.append(el('span', '', text.settings))
+    link(add, links.create); link(settings, links.settings)
+    if (ids) { nav.id = 'sidebar'; add.id = 'create'; settings.id = 'open-settings' }
+    top.append(logo, el('h1', '', text.title), fold, add); foot.append(settings, el('span', 'swdesk-online'))
+    nav.append(top, el('section', 'swdesk-asks'), el('div', 'swdesk-projects'), foot)
+    return nav
   }
   function mount(app, { links = {} } = {}) {
     const main = el('main', 'swdesk-content'); main.id = 'detail'
-    app.prepend(rail({ links }), sidebar({ links }).nav, main)
+    app.prepend(sidebar({ links }), main)
   }
+
+  // ---------- What the sidebar holds ----------
+  // Between two renderings a sidebar keeps its projects with the functions that open them, the path of the chosen session,
+  // and whether all that waits for the owner is listed
+  const kept = new WeakMap(), of = nav => kept.get(nav) ?? kept.set(nav, { sections: [], shown: null, allAsks: false }).get(nav)
+  const part = (nav, name) => nav.querySelector('.swdesk-' + name)
+
+  // Fills the sidebar. `listable` false: tmux is missing and nothing is listed. `online` is the count in the foot; left out,
+  // none is shown. `creating` marks the new-dispatcher button while the creation card is shown, `settings` the settings
+  // button while the settings are. `projects` is
+  // [{ name, open, onToggle(open), restore, onRestore, topology, onCreate(button), dispatchers: [[row, ...worker rows]], sessions: [row] }],
+  // `sessions` being the project's standalone sessions, listed after its dispatchers. A project given
+  // `topology: { pressed, onOpen(button), link }` has the topology button, pressed while the drawer shows that project's
+  // topology; `link` makes it a cross-prototype link instead of calling onOpen. One given onCreate has the create button,
+  // which calls it with the button.
+  //
+  // A row is { path: [project, dispatcher, worker?], name, view, pressed, onSelect, ask } and, for a dispatcher or a
+  // standalone session, `task`, its latest prompt, which its tooltip gives, `restore` and `onRestore`. A dispatcher's may
+  // have `gates`, its board's unanswered ones, each { num, question }, and `board: { pressed, onOpen, link, done, total }`,
+  // which gives it the task-board button: pressed while the drawer shows its board, with the completion when the board has
+  // tasks; `link` as the topology button's. A worker's has `num` and `title`, the task it holds, or `title` alone, the
+  // latest prompt of one at work without a task. `view` is null while nothing is known of the session's state. `ask` says
+  // what a waiting session asks, a key of askTexts. `restore` is true while there is something to restore, 'running' or
+  // 'waiting' while that restore runs or waits
+  function renderSidebar(nav, { listable = true, online = null, creating = false, settings = false, projects }) {
+    const keep = of(nav), list = part(nav, 'projects'), at = list.scrollTop, above = list.getBoundingClientRect().top, listed = listable ? projects : []
+    part(nav, 'add').setAttribute('aria-expanded', String(creating))
+    if (settings) part(nav, 'settingsbtn').setAttribute('aria-current', 'page'); else part(nav, 'settingsbtn').removeAttribute('aria-current')
+    part(nav, 'online').textContent = online == null || !listed.length ? '' : text.online(online)
+    renderAsks(nav, listed)
+    keep.sections = listed.map(p => projectSection(nav, p))
+    list.replaceChildren(...keep.sections.map(s => s.section))
+    if (!listed.length) list.append(emptyNote(...listable ? [text.noProjects, text.noProjectsHint] : [text.noTmux, text.noTmuxHint]))
+    syncFold(nav)
+    // Once the owner has scrolled, the rows stay where they are when what waits for the owner takes more or less room
+    list.scrollTop = at && at + list.getBoundingClientRect().top - above
+    // A session chosen anywhere, also from what waits for the owner, has its row in view
+    const chosen = rowsOf(listed).find(r => r.pressed)?.path.join('/') ?? null
+    if (chosen !== keep.shown) { keep.shown = chosen; reveal(nav) }
+  }
+  const rowsOf = projects => projects.flatMap(p => [...p.dispatchers.flat(), ...p.sessions || []])
+  const chosenRow = nav => part(nav, 'projects').querySelector(':is(.swdesk-row,.swdesk-worker,.swdesk-freeworker)[aria-pressed=true]')
+  function reveal(nav) { chosenRow(nav)?.scrollIntoView({ block: 'nearest' }) }
+  // For a page that has drawn the sidebar again after a session was chosen: the focus goes to the session's row
+  function focusChosen(nav) { chosenRow(nav)?.focus({ preventScroll: true }) }
+  function emptyNote(title, hint) { const e = el('div', 'swdesk-emptysidebar'); e.append(el('strong', '', title), el('span', '', hint)); return e }
 
   // The header's button collapses every project while one is open and expands them all while none is; without a
   // project it is not shown
-  function syncFold(tree) {
-    const nav = tree.closest('.swdesk-nav'), b = nav.querySelector('.swdesk-foldall'), all = [...tree.querySelectorAll('details')], open = all.some(d => d.open)
-    b.hidden = !all.length; b.innerHTML = icons[open ? 'fold' : 'unfold']; b.title = text[open ? 'fold' : 'unfold']; b.setAttribute('aria-label', b.title)
+  function syncFold(nav) {
+    const b = part(nav, 'foldall'), all = of(nav).sections, open = all.some(s => s.project.open)
+    b.hidden = !all.length; b.innerHTML = icons[open ? 'fold' : 'unfold']; named(b, text[open ? 'fold' : 'unfold'])
+  }
+  function foldAll(nav) { const all = of(nav).sections, open = !all.some(s => s.project.open); for (const s of all) if (s.project.open !== open) s.setOpen(open); syncFold(nav) }
+
+  // ---------- What waits for the owner ----------
+  // In the order of the list: a session with a prompt in its terminal, then each unanswered gate of a dispatcher that runs
+  function asksOf(p) {
+    return rowsOf([p]).flatMap(row => [
+      ...row.view?.s === 'waiting' ? [{ project: p, row, question: askTexts[row.ask] ?? askOther, kind: text.prompt }] : [],
+      ...row.view?.s === 'offline' ? [] : (row.gates || []).map(g => ({ project: p, row, question: g.question, kind: text.gate(g.num) }))])
+  }
+  // The first few, each with its question; the last line lists them all. The heading steps through the sessions that
+  // wait, from the chosen one to the next. Choosing either shows the session, where the owner answers, and leaves the focus
+  function renderAsks(nav, projects) {
+    const box = part(nav, 'asks'), keep = of(nav), asks = projects.flatMap(asksOf), few = asks.length <= ASKS_SHOWN
+    box.hidden = !asks.length; box.setAttribute('aria-label', text.asks); box.replaceChildren(); if (few) keep.allAsks = false
+    if (!asks.length) return
+    const choose = (ask, at) => { if (!ask.project.open) ask.project.onToggle(true); ask.row.onSelect(); reveal(nav); [part(nav, 'askhead'), ...box.querySelectorAll('.swdesk-ask')][at]?.focus({ preventScroll: true }) }
+    const head = button('swdesk-askhead', () => choose(asks[(asks.findLastIndex(a => a.row.pressed) + 1) % asks.length], 0)), body = el('div', 'swdesk-asklist')
+    head.title = text.askNext; head.append(dot({ s: 'waiting' }), text.asks, el('span', 'swdesk-askcount', asks.length))
+    asks.slice(0, keep.allAsks ? undefined : ASKS_SHOWN).forEach((ask, i) => {
+      const b = button('swdesk-ask', () => choose(ask, i + 1)), line = el('span', 'swdesk-askline'), { row } = ask
+      line.append(el('span', 'swdesk-askwhere', [ask.project.name, row.name, row.title].filter(Boolean).join(' · ')), el('span', '', ask.kind))
+      b.title = [ask.question, row.path.join(' / '), taskOf(row)].filter(Boolean).join(' · '); b.append(el('span', 'swdesk-asktext', ask.question), line); body.append(b)
+    })
+    if (!few) { const more = button('swdesk-asksmore', () => { keep.allAsks = !keep.allAsks; renderAsks(nav, projects); part(nav, 'asksmore').focus({ preventScroll: true }) }); more.textContent = keep.allAsks ? text.askFewer : text.askMore(asks.length - ASKS_SHOWN); body.append(more) }
+    body.dataset.all = String(keep.allAsks); box.append(head, body)
   }
 
-  // The sidebar header's counts; a count left out is not shown
-  function renderSummary(box, { online, waiting } = {}) {
-    box.replaceChildren()
-    if (online != null) { const s = el('span'); s.dataset.alert = 'false'; s.append(el('b', '', online), text.online); box.append(s) }
-    if (waiting != null) { const s = el('span'); s.dataset.alert = String(waiting > 0); s.append(el('b', '', waiting), text.waiting); box.append(s) }
-  }
-
-  // The sidebar's list. `listable` false: tmux is missing and nothing is listed. Otherwise `projects` is
-  // [{ name, open, onToggle(open), onCreate(button), dispatchers: [[dispatcher row, ...worker rows]], sessions: [row] }],
-  // `sessions` being the project's standalone sessions, listed after its dispatchers, and a row being
-  // { path: [project, dispatcher, worker?], name, task, view, pressed, onSelect }. `task` is a worker's subtitle, empty
-  // for none; instead of `view` a row may give shown (a state, 'offline' or null) and label.
-  // A dispatcher's row given `board: { pressed, onOpen, link }` has the task-board button: pressed while the drawer shows
-  // that dispatcher's board; `link` makes it a cross-prototype link instead of calling onOpen. A project given onCreate
-  // has the create button on its band, which calls it with the button. A project given
-  // `topology: { pressed, onOpen, icon }` has the topology button on its band, before the create button: pressed while
-  // the drawer shows that project's topology; `icon` replaces its icon, for a candidates page's cells. A project, a
-  // dispatcher's row or a standalone session's row with `restore: true` has the restore button, before the others.
-  function renderSidebar(tree, { listable = true, projects }) {
-    tree.replaceChildren(); syncFold(tree)
-    const empty = (title, hint) => { const e = el('div', 'swdesk-emptysidebar'); e.append(el('strong', '', title), el('span', '', hint)); tree.append(e) }
-    if (!listable) return empty(text.noTmux, text.noTmuxHint)
-    if (!projects.length) return empty(text.noProjects, text.noProjectsHint)
-    for (const p of projects) {
-      const section = el('details', 'swdesk-project'); section.open = p.open; section.ontoggle = () => { if (section.isConnected) { p.onToggle(section.open); syncFold(tree) } }
-      const head = el('summary'), mark = el('span', 'swdesk-projecticon'); head.title = p.name; mark.setAttribute('aria-hidden', 'true'); mark.innerHTML = icons.project; head.append(mark, el('span', 'swdesk-projectname', p.name))
-      if (p.restore) head.append(restoreButton('swdesk-projectadd', text.restoreProject, p.name))
-      if (p.topology) {
-        const open = el('button', 'swdesk-projecttopo'); open.type = 'button'; open.innerHTML = p.topology.icon || icons.topology; open.title = text.topology; open.setAttribute('aria-label', `${p.name} · ${text.topology}`); open.setAttribute('aria-pressed', String(!!p.topology.pressed))
-        // As the create button: it does not collapse the project
-        open.onclick = e => { e.preventDefault(); e.stopPropagation(); p.topology.onOpen?.(open) }
-        head.append(open)
-      }
-      if (p.onCreate) {
-        const add = el('button', 'swdesk-projectadd'); add.type = 'button'; add.innerHTML = icons.plus; add.title = text.createAny; add.setAttribute('aria-label', text.createIn(p.name)); add.setAttribute('aria-haspopup', 'menu'); add.setAttribute('aria-expanded', 'false')
-        // The band is the project's collapse control; its create button does not collapse it
-        add.onclick = e => { e.preventDefault(); e.stopPropagation(); p.onCreate(add) }
-        head.append(add)
-      }
-      section.append(head)
-      for (const rows of p.dispatchers) {
-        const branch = el('div', 'swdesk-branch'), children = el('div', 'swdesk-rows swdesk-children')
-        rows.forEach((r, i) => (i === 0 ? branch : children).append(row(r, i > 0)))
-        if (children.childElementCount) branch.append(children)
-        section.append(branch)
-      }
-      for (const r of p.sessions || []) { const branch = el('div', 'swdesk-branch'); branch.append(row(r, false, 'session')); section.append(branch) }
-      tree.append(section)
+  // ---------- A project ----------
+  function projectSection(nav, p) {
+    const section = el('section', 'swdesk-project'), head = el('div', 'swdesk-projecthead'), toggle = button('swdesk-projecttoggle'), body = el('div', 'swdesk-projectbody'), sum = el('span', 'swdesk-projectsum')
+    const folder = el('span', 'swdesk-projecticon'), chevron = el('span', 'swdesk-chevron'), asks = asksOf(p).length, busy = rowsOf([p]).filter(r => r.view?.s === 'busy').length
+    section.setAttribute('aria-label', p.name); folder.innerHTML = icons.project; chevron.innerHTML = icons.chevron; toggle.title = p.name
+    toggle.append(folder, el('span', 'swdesk-projectname', p.name), chevron)
+    sum.title = text.sum(asks, busy); sum.setAttribute('aria-hidden', 'true')
+    for (const [n, s] of [[asks, 'waiting'], [busy, 'busy']]) if (n) { const count = el('span'); count.append(dot({ s }), String(n)); sum.append(count) }
+    const draw = () => {
+      section.dataset.open = String(p.open); body.hidden = !p.open; sum.hidden = p.open || !(asks || busy)
+      toggle.setAttribute('aria-expanded', String(p.open)); toggle.setAttribute('aria-label', [p.name, !p.open && text.sum(asks, busy)].filter(Boolean).join(' · '))
     }
-    syncFold(tree)
+    const setOpen = open => { p.open = open; draw(); p.onToggle(open) }
+    toggle.onclick = () => {
+      setOpen(!p.open); syncFold(nav)
+      // A project collapsed by its name at the list's top stays there, under the pointer
+      const list = part(nav, 'projects'), off = section.getBoundingClientRect().top - list.getBoundingClientRect().top
+      if (off < 0) list.scrollTop += off
+    }
+    head.append(toggle, sum); if (p.restore) head.append(restoreButton(p, text.restoreProject, p.name))
+    if (p.topology) { const { pressed, onOpen, link: to } = p.topology, b = named(iconButton('swdesk-projecttopo', icons.topology, to ? null : () => onOpen(b)), text.topology); b.setAttribute('aria-label', `${p.name} · ${text.topology}`); b.setAttribute('aria-pressed', String(!!pressed)); link(b, to); head.append(b) }
+    if (p.onCreate) { const b = named(iconButton('swdesk-projectadd', icons.plus, () => p.onCreate(b)), text.createAny); b.setAttribute('aria-label', text.createIn(p.name)); b.setAttribute('aria-haspopup', 'menu'); b.setAttribute('aria-expanded', 'false'); head.append(b) }
+    for (const [d, ...workers] of p.dispatchers) body.append(pool(d, workers))
+    for (const s of p.sessions || []) { const box = el('div', 'swdesk-pool'); box.append(sessionRow(s, 'session')); body.append(box) }
+    section.append(head, body); draw()
+    return { section, project: p, setOpen }
   }
-  // The pages do not restore anything: the button is drawn where the app has it
-  function restoreButton(cls, name, path) {
-    const b = el('button', cls); b.type = 'button'; b.innerHTML = icons.restore; b.title = name; b.setAttribute('aria-label', `${name} · ${path}`)
-    b.onclick = e => { e.preventDefault(); e.stopPropagation() }
+  function restoreButton(x, name, path) {
+    const b = iconButton('swdesk-restorebtn', icons[{ running: 'loader', waiting: 'close' }[x.restore] ?? 'restore'], x.onRestore)
+    if (x.restore !== true) b.dataset.restore = x.restore; b.disabled = x.restore === 'running'
+    return named(b, { running: text.restoreRuns, waiting: text.restoreWaits }[x.restore] ?? name, path)
+  }
+
+  // ---------- A pool's rows ----------
+  const taskOf = r => r.num ? `#${r.num} ${r.title}` : r.title || r.task
+  // What a row's button says of its session, in its tooltip and to a screen reader
+  function describe(b, r) {
+    b.title = [r.name, taskOf(r), r.view?.hint].filter(Boolean).join(' · ')
+    b.setAttribute('aria-pressed', String(r.pressed)); b.setAttribute('aria-label', [r.path.join(' / '), taskOf(r), r.view?.label].filter(Boolean).join(' · '))
+    if (r.view) mark(b, r.view)
     return b
   }
-  // A row is one line: a dispatcher's or a standalone session's icon or a worker's dot, in the state's colour, the
-  // name, for a worker its subtitle, and the state's label
-  function row(r, worker, kind = 'dispatcher') {
-    const v = r.view || (r.shown ? { s: r.shown, label: r.label } : null), path = r.path.join(' / ')
-    const b = el('button', 'swdesk-row'); b.type = 'button'; if (v) b.dataset.s = v.s
-    b.title = [r.name, r.task, v?.hint].filter(Boolean).join(' · ')
-    b.setAttribute('aria-pressed', String(r.pressed)); b.setAttribute('aria-label', [path, r.task, v?.label].filter(Boolean).join(' · '))
-    // Without a state a dispatcher's icon is grey; a worker's dot is left out and its column stays, so that the names
-    // line up with those of rows that have one
-    if (!worker) b.append(icon(v, kind))
-    else if (v) b.append(dot(v))
-    else { const gap = el('span'); gap.setAttribute('aria-hidden', 'true'); b.append(gap) }
-    b.append(el('strong', '', r.name)); if (worker && r.task) b.append(el('small', '', r.task))
-    if (v?.label) b.append(label(v))
-    b.onclick = r.onSelect
-    if (worker) return b
+  // A worker has a row of its own while it holds a task, works or waits for the owner; the others are free and share a line
+  const isFree = r => !r.num && !['busy', 'waiting'].includes(r.view?.s)
+  function pool(d, workers) {
+    const box = el('div', 'swdesk-pool'), line = sessionRow(d, 'dispatcher'), free = workers.filter(isFree)
+    line.dataset.led = String(workers.length > 0)
+    box.append(line, ...workers.filter(r => !isFree(r)).map(workerRow)); if (free.length) box.append(freeLine(free))
+    return box
+  }
+  function sessionRow(r, kind) {
+    const line = el('div', 'swdesk-rowline'), row = describe(button('swdesk-row', r.onSelect), r), path = r.path.join(' / ')
+    row.append(icon(r.view, kind), el('span', 'swdesk-rowname', r.name)); if (r.view?.label) row.append(label(r.view))
     // The buttons are the row's siblings on its line, between the name and the label
-    const line = el('div', 'swdesk-rowline'); line.append(b)
-    if (r.restore) line.append(kitButton(restoreButton('kit-btn swdesk-restorebtn', kind === 'session' ? text.restoreSession : text.restorePool, path)))
+    line.append(row); if (r.restore) line.append(restoreButton(r, kind === 'session' ? text.restoreSession : text.restorePool, path))
     if (r.board) {
-      const open = kitButton(el('button', 'kit-btn swdesk-boardbtn')); open.type = 'button'; open.innerHTML = icons.board; open.title = text.board
-      open.setAttribute('aria-label', `${text.board} · ${path}`); open.setAttribute('aria-pressed', String(!!r.board.pressed))
-      if (r.board.link) link(open, r.board.link); else open.onclick = r.board.onOpen
-      line.append(open)
+      const { pressed, onOpen, link: to, done, total } = r.board, b = button('swdesk-boardbtn', to ? null : onOpen), share = total ? text.done(done, total) : null
+      b.innerHTML = icons.board; if (total) b.append(el('span', 'swdesk-boardcount', `${done}/${total}`)); link(b, to)
+      b.title = [text.board, share].filter(Boolean).join(' · '); b.setAttribute('aria-label', [text.board, path, share].filter(Boolean).join(' · ')); b.setAttribute('aria-pressed', String(!!pressed))
+      line.append(b)
     }
     return line
   }
-  function kitButton(b) { b.dataset.v = 'ghost'; b.dataset.s = 'icon-sm'; return b }
+  // Two lines: the task, or the latest prompt of a worker at work without one; then the worker's name, the task's number
+  // and, where the label does not say it, how the session ended. A worker with neither has its name alone on the first
+  function workerRow(r) {
+    const b = describe(button('swdesk-worker', r.onSelect), r), box = el('span', 'swdesk-workertext'), line = el('span', 'swdesk-workerline'), who = el('span', 'swdesk-workerwho')
+    if (r.title) who.append(el('span', 'swdesk-workername', r.name), el('span', 'swdesk-workermore', [r.num && ` · #${r.num}`, r.view?.asleep && ` · ${r.view.asleep}`].filter(Boolean).join('')))
+    line.append(who); if (r.view?.label) line.append(label(r.view))
+    box.append(el('span', 'swdesk-workertitle', r.title || r.name), line); b.append(lead(r.view), box)
+    return b
+  }
+  // The column with a worker's dot, which stays without one where nothing is known of the session's state
+  function lead(v) { const n = el('span', 'swdesk-lead'); if (v) n.append(dot(v)); return n }
+  // The free workers' names under the word of their state, the idle ones first; one dot for them all
+  function freeLine(rows) {
+    const line = el('div', 'swdesk-free'), box = el('div', 'swdesk-freegroups'), groups = new Map(), first = rows.find(r => r.view?.s === 'idle') ?? rows.find(r => r.view?.s === 'starting') ?? rows[0]
+    for (const r of [...rows].sort((a, b) => (b.view?.s === 'idle') - (a.view?.s === 'idle'))) { const word = r.view ? r.view.label ?? (r.view.s === 'starting' ? text.starting : text.unread) : ''; groups.set(word, [...groups.get(word) ?? [], r]) }
+    for (const [word, members] of groups) {
+      const group = el('span', 'swdesk-freegroup'); if (word) group.append(el('span', 'swdesk-freeword', word))
+      group.append(...members.map(r => { const b = describe(button('swdesk-freeworker', r.onSelect), r); b.textContent = r.name; return b })); box.append(group)
+    }
+    line.append(lead(first.view && { s: first.view.s }), box)
+    return line
+  }
 
-  return { mount, rail, sidebar, setCurrent, renderSummary, renderSidebar, workerView, dispatcherView, dot, icon, label, stateLabels, offlineLabels, icons, lucide }
+  return { mount, sidebar, renderSidebar, focusChosen, workerView, dispatcherView, dot, icon, label, stateLabels, offlineLabels, icons, lucide }
 })()

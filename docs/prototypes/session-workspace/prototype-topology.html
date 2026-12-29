@@ -15,14 +15,14 @@ body{margin:0}
 .tp-sessionhead .swdesk-pill{flex:none;margin-bottom:3px}
 .tp-term{flex:1;min-height:0;padding:16px 18px;border:1px solid var(--edge);border-radius:12px;background:var(--term);color:var(--output);font:12.5px/1.6 var(--mono);box-shadow:0 10px 30px -18px var(--term-shadow)}
 .tp-term[data-offline=true]{border:1px dashed var(--dash);background:var(--side);color:var(--muted);box-shadow:none;display:grid;place-content:center;font-family:var(--sans)}
-/* The drawer covers the whole area, out to its edges across the area's padding, and repeats that padding inside, as the
-   task board's drawer does; the sidebar and the rail stay beside it. Its width is what the lanes' graphs answer to */
-.tp-drawer{position:absolute;z-index:3;inset:-16px calc(-1*clamp(12px,2vw,26px)) -18px;padding:16px clamp(12px,2vw,26px) 18px;display:flex;flex-direction:column;gap:12px;min-width:0;background:var(--paper);border-left:1px solid var(--line);box-shadow:-14px 0 30px -18px var(--lift-deep);container-type:inline-size}
+/* The drawer covers the whole area, out to its edges across the area's padding, and has that padding inside, as the
+   task board's drawer does; the sidebar stays beside it. Its width is what the lanes' graphs answer to */
+.tp-drawer{position:absolute;z-index:3;inset:-16px calc(-1*clamp(12px,2vw,26px)) -18px -16px;padding:16px clamp(12px,2vw,26px) 18px;display:flex;flex-direction:column;gap:12px;min-width:0;background:var(--paper);border-left:1px solid var(--line);box-shadow:-14px 0 30px -18px var(--lift-deep);container-type:inline-size}
 .tp-close{position:absolute;top:0;right:0}
 
 /* ---------- Drawer header ---------- */
 .tp-head{flex:none;min-width:0;position:relative}
-.tp-kicker{font:11.5px/1.5 var(--mono);color:var(--faint);overflow-wrap:anywhere}
+.tp-kicker{font:11.5px/1.5 var(--mono);color:var(--muted);overflow-wrap:anywhere}
 .tp-head>.tp-kicker{padding-right:30px;min-height:22px}
 .tp-headrow{margin-top:1px;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 14px;min-width:0}
 .tp-title{flex:none;margin:0;font:650 21px/1.3 var(--sans);letter-spacing:-.01em}
@@ -134,14 +134,16 @@ body{margin:0}
 <script>
 const $=id=>document.getElementById(id);
 const {offlineLabels,lucide}=AppShell;
-// Each project: its dispatchers with their workers [slot, session's state, latest prompt where it is shown] and every task
-// of their boards [number, title, status, depends on, slot of its dispatch or latest report, and for a completed task the
-// session ID of its accepted report where the board recorded one, and true for a reported task that no longer waits on its
-// slot's worker], and its standalone sessions [name, latest prompt, state]
+// Each project: its dispatchers with their workers [slot, session's state, latest prompt where it is shown, what a prompt in
+// its terminal asks when it waits on one], every task of their boards [number, title, status, depends on, slot of its
+// dispatch or latest report, and for a completed task the session ID of its accepted report where the board recorded one,
+// and true for a reported task that no longer waits on its slot's worker] and the questions of their gates by number, and
+// its standalone sessions [name, latest prompt, state]
 const projects=[
  {name:'atlas',dispatchers:[
   {name:'dispatcher',task:'任务板接入桌面端',state:'idle',
-   workers:[['worker-01','busy'],['worker-02','idle'],['worker-03','idle'],['worker-04','hibernated'],['worker-search-regression-archive-2','waiting'],['worker-05','idle'],['worker-06','hibernated']],
+   workers:[['worker-01','busy',null,'question'],['worker-02','idle'],['worker-03','idle'],['worker-04','hibernated'],['worker-search-regression-archive-2','waiting',null,'permission'],['worker-05','idle'],['worker-06','hibernated']],
+   gates:{17:'任务报告的摘要要不要设长度上限？'},
    tasks:[
     [1,'建立任务板的数据库表结构','done',[],null,'c41e7a0b-5d2f-4b8e-9a31-0f6d2c8e1b47'],[2,'派工前检查任务的依赖是否都已完成','done',[1],null,'8f2b6d13-a7c4-4e09-b5d8-3e1a9c7f2d60'],[3,'只接受当前派工所在工位的任务报告','done',[1],null,'1d9a4c7e-36b2-4f15-8c0e-b7a2d5f9e314'],
     [4,'主会话清空工位时结束派工，任务回到可开工','done',[3],null,'e7b3f05a-2c91-48d6-a4e7-5b0c3d8f1a29'],[5,'决策闸门的提问与记录回答','done',[1],null,'5a0c8e2f-b4d7-4193-9e6a-c2f1d07b8e53'],[6,'任务报告的摘要按原文保存','done',[3],null,'9e4d1b7c-0a3f-4c82-b6e5-7d9a2f4c0b18'],
@@ -156,13 +158,13 @@ const projects=[
     [19,'在任务板每一列的标题旁显示任务数','pending',[13,15,17]],
     [20,'把会话工作区离线原因的全部文案迁到共享的 offline 模块，补齐电脑重启后恢复失败时每一种原因的文案，并为每一种原因各写一条端到端用例','pending',[19]],
     [21,'在发布说明里介绍任务板','pending',[16]]]},
-  {name:'dispatcher-qa',task:'验收调度',state:'busy',
+  {name:'dispatcher-qa',task:'验收调度',state:'busy',gates:{3:'验收报告里要不要附上闸门卡片的截图？'},
    workers:[['worker-01','busy'],['worker-02','busy','核对导航栏的焦点顺序']],
    tasks:[[1,'验收会话列表的筛选','dispatched',[],'worker-01'],[2,'验收任务板在窄窗口下的横向滚动','ready',[]],[3,'验收闸门问题的展示','gate',[]],[4,'汇总验收结论','pending',[1,2,3]]]},
   {name:'dispatcher-release',task:'发布调度',state:'offline',workers:[['worker-01','offline']],tasks:[]}],
   sessions:[['session','记要点','idle'],['notes','整理发布说明的草稿','busy']]},
  {name:'harbor',dispatchers:[
-  {name:'dispatcher',task:'离线安装包',state:'offline',workers:[['worker-01','offline'],['worker-02','offline']],
+  {name:'dispatcher',task:'离线安装包',state:'offline',workers:[['worker-01','offline'],['worker-02','offline']],gates:{4:'离线安装包要不要带上 Node？'},
    tasks:[[1,'准备离线安装包的字体','done',[],null,'4c9b2e6d-f0a8-4315-8e7b-a1d6c3f9e027'],[2,'核对离线安装包的语言资源','done',[],null,'7e3a0d5c-9b6f-4a28-b1e4-f8c2d7a0b569'],[3,'打离线安装包','dispatched',[1,2],'worker-01'],[4,'离线安装包要不要带 Node','gate',[]]]}],
   sessions:[]}
 ];
@@ -180,24 +182,25 @@ function boardOf(pi,di){const d=projects[pi].dispatchers[di];if(demo.load==='emp
 const heldBy=(tasks,slot)=>Array.isArray(tasks)?tasks.find(t=>t[4]===slot&&t[2]!=='done'&&!t[6]):undefined;
 const taskLine=t=>`#${t[0]} ${t[1]}`;
 // How a session is shown: a dispatcher (i<0), one of its workers, or a standalone session (di<0)
-const gatesOf=(pi,di)=>{const tasks=boardOf(pi,di);return Array.isArray(tasks)?tasks.filter(t=>t[2]==='gate').length:0};
-function viewOf([pi,di,i]){const p=projects[pi],d=p.dispatchers[di];if(!d)return AppShell.dispatcherView(p.sessions[i][2]);if(i<0)return AppShell.dispatcherView(d.state,gatesOf(pi,di));
+const gatesOf=(pi,di)=>{const tasks=boardOf(pi,di);return Array.isArray(tasks)?tasks.filter(t=>t[2]==='gate'):[]};
+function viewOf([pi,di,i]){const p=projects[pi],d=p.dispatchers[di];if(!d)return AppShell.dispatcherView(p.sessions[i][2]);if(i<0)return AppShell.dispatcherView(d.state,gatesOf(pi,di).length);
  const w=d.workers[i],tasks=boardOf(pi,di);return AppShell.workerView(w[1],tasks==='error'?null:heldBy(tasks,w[0])?.[2])}
 const statesOf=p=>[...p.dispatchers.flatMap(d=>[d.state,...d.workers.map(w=>w[1])]),...p.sessions.map(s=>s[2])],running=s=>!(s in offlineLabels);
 // What waits for the owner in a project: the sessions with a prompt, and the unanswered gates of the running dispatchers
-const waitingOf=pi=>statesOf(projects[pi]).filter(s=>s==='waiting').length+projects[pi].dispatchers.reduce((a,d,di)=>a+(running(d.state)?gatesOf(pi,di):0),0);
+const waitingOf=pi=>statesOf(projects[pi]).filter(s=>s==='waiting').length+projects[pi].dispatchers.reduce((a,d,di)=>a+(running(d.state)?gatesOf(pi,di).length:0),0);
+
+// What a worker is doing: its task; without one, the latest prompt while its session is at work, and nothing otherwise
+const doingOf=(pi,di,w)=>{const t=heldBy(boardOf(pi,di),w[0]);return t?{num:t[0],title:t[1]}:{title:['busy','waiting'].includes(w[1])?w[2]??'':''}};
+const completionOf=(pi,di)=>{const tasks=boardOf(pi,di);return Array.isArray(tasks)?{done:tasks.filter(t=>t[2]==='done').length,total:tasks.length}:{}};
 
 function render(){
- AppShell.setCurrent('workspace');
- AppShell.renderSummary($('summary'),{online:projects.flatMap(statesOf).filter(running).length,waiting:projects.reduce((a,p,pi)=>a+waitingOf(pi),0)});
- const row=(id,path,name,task,more)=>({path,name,task,view:viewOf(id),pressed:same(selected,id),onSelect:()=>choose(id),...more});
- AppShell.renderSidebar($('projects'),{projects:projects.map((p,pi)=>({name:p.name,open:!folded.has(pi),onToggle:o=>o?folded.delete(pi):folded.add(pi),onCreate(){},restore:statesOf(p).includes('offline'),
+ const row=(id,path,more)=>({path,name:path.at(-1),view:viewOf(id),pressed:same(selected,id),onSelect:()=>choose(id),...more});
+ AppShell.renderSidebar($('sidebar'),{online:projects.flatMap(statesOf).filter(running).length,projects:projects.map((p,pi)=>({name:p.name,open:!folded.has(pi),onToggle:o=>o?folded.delete(pi):folded.add(pi),onCreate(){},restore:statesOf(p).includes('offline'),
   topology:{pressed:open===pi,onOpen:()=>toggle(pi)},
   dispatchers:p.dispatchers.map((d,di)=>[
-   row([pi,di,-1],[p.name,d.name],d.name,d.task,{board:{link:{goto:'task-board/board',href:'../task-board/prototype-board.html'}},restore:[d.state,...d.workers.map(w=>w[1])].includes('offline')}),
-   // A worker's subtitle: its task; without one, the latest prompt while its session is at work, and nothing otherwise
-   ...d.workers.map((w,wi)=>{const t=heldBy(boardOf(pi,di),w[0]);return row([pi,di,wi],[p.name,d.name,w[0]],w[0],t?taskLine(t):['busy','waiting'].includes(w[1])?w[2]??'':'')})]),
-  sessions:p.sessions.map(([name,title],si)=>row([pi,-1,si],[p.name,name],name,title))}))});
+   row([pi,di,-1],[p.name,d.name],{task:d.task,gates:gatesOf(pi,di).map(t=>({num:t[0],question:d.gates[t[0]]})),board:{link:{goto:'task-board/board',href:'../task-board/prototype-board.html'},...completionOf(pi,di)},restore:[d.state,...d.workers.map(w=>w[1])].includes('offline')}),
+   ...d.workers.map((w,wi)=>row([pi,di,wi],[p.name,d.name,w[0]],{...doingOf(pi,di,w),ask:w[3]}))]),
+  sessions:p.sessions.map(([name,task],si)=>row([pi,-1,si],[p.name,name],{task}))}))});
  // A drawer drawn again for the project it already shows keeps its scroll
  const was=document.querySelector('.tp-body'),keep=was&&shown===open?was.scrollTop:0;shown=open;
  const stage=el('div','tp-stage');stage.append(...session());
@@ -206,8 +209,8 @@ function render(){
  $('detail').replaceChildren(stage);const body=document.querySelector('.tp-body');if(body)body.scrollTop=keep;drawEdges();
  for(const group of document.querySelectorAll('[data-demo]'))for(const o of group.children)o.setAttribute('aria-pressed',String(o.dataset.v===demo[group.dataset.demo]))}
 // Choosing a session, in the sidebar or in the topology, closes the drawer and shows that session
-function choose(id){selected=id;open=null;render();$('projects').querySelector('.swdesk-row[aria-pressed=true]')?.focus({preventScroll:true})}
-const topoButton=pi=>$('projects').querySelectorAll('.swdesk-projecttopo')[pi];
+function choose(id){selected=id;open=null;render();AppShell.focusChosen($('sidebar'))}
+const topoButton=pi=>$('sidebar').querySelectorAll('.swdesk-projecttopo')[pi];
 // A project's topology button opens the drawer with its topology, or changes the open drawer to it; the button of the
 // topology shown closes the drawer. The drawer appears and goes at once, as the task board's
 function toggle(pi){if(open===pi)return closeTopology();open=pi;render();topoButton(pi)?.focus({preventScroll:true})}
@@ -224,7 +227,7 @@ function session(){const [pi,di,i]=selected,p=projects[pi],d=di<0?null:p.dispatc
 function header(){const p=projects[open],head=el('header','tp-head'),kicker=el('div','tp-kicker',p.name),row=el('div','tp-headrow'),counts=el('div','tp-counts');
  kicker.setAttribute('aria-label','项目');
  const waiting=waitingOf(open),count=(n,text,alert)=>{const s=el('span');s.dataset.alert=String(!!alert);s.append(el('b','',n),text);counts.append(s)};
- count(statesOf(p).filter(running).length,' 在线');count(waiting,' 等待处理',waiting>0);
+ count(statesOf(p).filter(running).length,' 在线');count(waiting,' 等你处理',waiting>0);
  const boards=p.dispatchers.map((d,di)=>[d,boardOf(open,di)]).filter(([,t])=>Array.isArray(t)&&t.length);
  if(boards.length){const done=boards.reduce((a,[,t])=>a+t.filter(x=>x[2]==='done').length,0),total=boards.reduce((a,[,t])=>a+t.length,0);count(`${done}/${total}`,' 任务已完成')}
  const close=el('button','kit-btn tp-close');close.type='button';close.dataset.v='ghost';close.dataset.s='icon-sm';close.title='关闭拓扑';close.setAttribute('aria-label','关闭拓扑');close.innerHTML=lucide('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',14);close.onclick=closeTopology;

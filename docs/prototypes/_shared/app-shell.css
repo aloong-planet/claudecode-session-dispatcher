@@ -1,100 +1,154 @@
-/* The app window's shell as the app draws it: the window box, the navigation rail, the sidebar and the area beside them.
-   Needs tokens.css and ui-kit.css; app-shell.js builds the markup. Pages draw what goes inside the area and add no rules
-   for the shell's classes. */
+/* The app window's shell: the window's ground, the sidebar on it and the area beside them. Needs tokens.css and ui-kit.css;
+   app-shell.js builds the markup. Pages draw what goes inside the area and add no rules for the shell's classes. */
 
 /* Inherited properties and the background also reach a candidates page's cells, which draw a part of the window
    outside it; the box, its layout and its height are the window's alone */
-.swdesk-app,.proto-cell{background:var(--paper);color:var(--ink);font:14px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
-.swdesk-app{height:100dvh;min-height:420px;display:grid;grid-template-columns:52px 272px minmax(0,1fr)}
+.swdesk-app,.proto-cell{background:var(--ground-light) no-repeat,var(--ground);color:var(--ink);font:14px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+.swdesk-app{height:100dvh;min-height:420px;display:grid;grid-template-columns:324px minmax(0,1fr)}
 .swdesk-app :not(input):focus-visible{outline:2px solid var(--purple);outline-offset:1px}
 
-/* ---------- Rail ---------- */
-.swdesk-rail{display:flex;flex-direction:column;align-items:center;gap:4px;padding:12px 0;background:var(--rail);border-right:1px solid var(--line)}
-.swdesk-mark{flex:none;width:26px;height:26px;margin-bottom:12px;border-radius:7px;background:var(--purple);display:grid;place-items:center}
-.swdesk-mark::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--mark-dot);box-shadow:0 0 0 3px var(--mark-halo)}
-.swdesk-railgap{flex:1}
-.swdesk-railbtn{position:relative;width:36px;height:36px;display:grid;place-items:center;border:0;border-radius:9px;background:transparent;color:var(--muted);cursor:pointer}
-.swdesk-railbtn:hover{background:var(--rail-hover);color:var(--ink)}
-.swdesk-railbtn[aria-current=page]{background:var(--card);color:var(--purple);box-shadow:0 0 0 1px var(--line),0 1px 2px var(--lift)}
-.swdesk-railbtn[aria-current=page]::before{content:"";position:absolute;left:-8px;top:9px;bottom:9px;width:3px;border-radius:0 3px 3px 0;background:var(--purple)}
-
 /* ---------- Sidebar ---------- */
-.swdesk-nav{min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--card);border-right:1px solid var(--line)}
-.swdesk-top{flex:none;padding:16px 16px 14px;border-bottom:1px solid var(--line)}
-.swdesk-brandrow{display:flex;align-items:center;gap:9px;margin-bottom:5px}
-.swdesk-brandrow h1{flex:1;font-size:15px;font-weight:650;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-/* The button that collapses or expands every project stands 4 px before the new-dispatcher button */
-.swdesk-foldall{margin-right:-5px}
-.swdesk-app .swdesk-add[aria-expanded=true]{background:var(--card);color:var(--purple);box-shadow:inset 0 0 0 1px var(--line)}
-.swdesk-summary{display:flex;gap:10px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
-.swdesk-summary b{color:var(--ink);font-weight:650}
-.swdesk-summary [data-alert=true],.swdesk-summary [data-alert=true] b{color:var(--amber)}
-.swdesk-projects{flex:1;min-height:0;overflow-y:auto;padding:0 0 16px}
-.swdesk-emptysidebar{margin:28px 12px;display:grid;gap:4px;text-align:center;color:var(--muted);font-size:12.5px}
-.swdesk-emptysidebar strong{color:var(--ink);font-size:13px;font-weight:600}
-/* A project runs from edge to edge of the sidebar: its name on a purple glass band, which stays at the top of the list
-   while the project's rows pass under it, and its sessions as single-line items under the band. The band's text and a
-   dispatcher's dot start 16 px in, under the sidebar's title; a project's name and a dispatcher's name start 22 px further, after their icons, and a
-   worker's dot stands under them */
-.swdesk-projecticon{flex:none;display:grid}
-.swdesk-project summary{position:sticky;top:0;z-index:1;list-style:none;display:flex;align-items:center;gap:8px;padding:6px 15px 6px 16px;background:var(--band);-webkit-backdrop-filter:blur(18px) saturate(1.7);backdrop-filter:blur(18px) saturate(1.7);box-shadow:inset 0 1px 0 var(--band-shine);border-bottom:1px solid var(--band-line);cursor:pointer;font-size:12px;font-weight:650;color:var(--band-ink);user-select:none}
-/* The band reaches the sidebar's edges, so its focus ring is drawn inside it */
-.swdesk-app .swdesk-project summary:focus-visible{outline-offset:-2px}
-.swdesk-project summary::-webkit-details-marker{display:none}
-.swdesk-projectname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-/* The band's buttons stand after the name, before the collapse mark: the restore button, a create button's twin, the topology
-   button, then the create button */
-.swdesk-projectadd,.swdesk-projecttopo{flex:none;width:20px;height:20px;margin:-1px 0;display:grid;place-items:center;padding:0;border:0;border-radius:var(--radius-sm);background:transparent;color:inherit;cursor:pointer}
-.swdesk-projecttopo+.swdesk-projectadd,.swdesk-projectadd+.swdesk-projecttopo{margin-left:-4px}
-.swdesk-projectadd:hover,.swdesk-projecttopo:hover{background:var(--card);color:var(--purple)}
-.swdesk-projectadd[aria-expanded=true],.swdesk-projecttopo[aria-pressed=true]{background:var(--card);color:var(--purple);box-shadow:inset 0 0 0 1px var(--line)}
-.swdesk-project summary::after{content:"";flex:none;width:5px;height:5px;margin:0 3px 0 0;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform .15s}
-.swdesk-project[open] summary::after{transform:rotate(45deg) translate(-1px,-1px)}
-.swdesk-project summary:hover{background:var(--band-hover)}
-.swdesk-branch{margin:4px 8px 0}
-.swdesk-branch:last-child{margin-bottom:6px}
-.swdesk-branch+.swdesk-branch{margin-top:8px}
-.swdesk-rows{display:grid;gap:1px}
-.swdesk-children{margin-top:1px;padding-left:22px}
-.swdesk-row{width:100%;min-width:0;display:flex;align-items:center;gap:8px;padding:7px 8px;border:0;border-radius:7px;background:transparent;color:var(--ink);text-align:left;cursor:pointer}
-.swdesk-row>:first-child{flex:none;width:8px}
-/* A dispatcher's row and a standalone session's have an icon where a worker's has its dot, coloured by the state */
-.swdesk-rowicon,.swdesk-row>.swdesk-rowicon{flex:none;display:grid;place-items:center;width:14px;height:14px;color:var(--muted)}
-.swdesk-app .swdesk-rowicon[data-s=busy]{color:var(--green)}
-.swdesk-app .swdesk-rowicon:is([data-s=waiting],[data-s=idle][data-t=gates]){color:var(--amber)}
-.swdesk-app .swdesk-rowicon[data-s=offline]{color:var(--faint)}
-.swdesk-app .swdesk-rowicon[data-s=starting]{color:var(--purple)}
-.swdesk-row:hover{background:var(--accent)}
-/* The selected row keeps its ground under the pointer: this rule comes after the hover rule, with the same specificity */
-.swdesk-row[aria-pressed=true]{background:var(--accent-strong)}
-.swdesk-row[data-s=offline] strong{color:var(--muted)}
-.swdesk-row[data-s=offline] small{color:var(--faint)}
-.swdesk-row strong{flex:0 1 auto;min-width:0;font:500 12.5px/1.45 var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.swdesk-branch>.swdesk-rowline strong{font-weight:650}
-/* A worker's task name takes what the name leaves, and at least a few characters while there is any room */
-.swdesk-row small{flex:1 1 0;min-width:0;font-size:11.5px;line-height:1.4;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.swdesk-row strong:has(+small){max-width:70%}
-/* A dispatcher's row shares its line with its restore button and its task-board button, a standalone session's with its
-   restore button. The line is a grid of icon, name, restore button, task-board button and label; the row spans it and
-   lays its own parts on the same columns, so that the buttons stand between the name and the label. The spaces between
-   are margins, so that a row without a label ends 8 px after its last button */
-.swdesk-rowline{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto auto;align-items:center;border-radius:7px}
-.swdesk-rowline>.swdesk-row{grid-area:1/1/2/-1;display:grid;grid-template-columns:subgrid;gap:0}
-.swdesk-rowline>.swdesk-row>.swdesk-rowicon{margin-right:8px}
-.swdesk-rowline>.swdesk-row>.swdesk-pill{grid-column:5;margin-left:8px}
-.swdesk-rowline>.swdesk-row>strong{justify-self:start;max-width:100%}
-/* The row keeps its hover ground while the pointer is on its button, and the selected row its own, as above */
-.swdesk-rowline:hover>.swdesk-row{background:var(--accent)}
-.swdesk-rowline>.swdesk-row[aria-pressed=true]{background:var(--accent-strong)}
-/* The kit's 22 px ghost icon button; on the row's grounds it is marked by the card colour, and the task-board button by a
-   ring inside its box too while the drawer shows its dispatcher's board */
-.swdesk-rowline>.kit-btn{z-index:1;margin-left:8px;color:var(--muted)}
-.swdesk-rowline>.kit-btn:hover{background:var(--card);color:var(--purple)}
-.swdesk-boardbtn{grid-area:1/4}
-.swdesk-rowline>.swdesk-boardbtn[aria-pressed=true]{background:var(--card);color:var(--purple);box-shadow:inset 0 0 0 1px var(--line)}
-.swdesk-restorebtn{grid-area:1/3}
-/* On a standalone session's row the restore button keeps the place it has beside a task-board button */
-.swdesk-rowline:not(:has(>.swdesk-boardbtn))>.swdesk-restorebtn{margin-right:30px}
+/* It has no ground of its own: its cards stand on the window's, which takes more of the tint behind them. --gap is what is
+   left free at the sidebar's sides */
+.swdesk-nav{--gap:10px;min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--nav-light);font-size:var(--text-base)}
+/* Rings are drawn inside the box they belong to, as the cards and the list cut off what is outside */
+.swdesk-nav button:focus-visible{outline:2px solid var(--ring);outline-offset:-2px;box-shadow:var(--focus-glow)}
+.swdesk-nav button{cursor:pointer}
+/* The kit's small ghost icon button in its glass look: in the header, on a row, and smaller on a project's strip */
+.swdesk-iconbtn{flex:none;display:grid;place-items:center;width:24px;height:24px;padding:0;border:0;border-radius:9px;background:transparent;color:var(--muted)}
+.swdesk-iconbtn:hover{background:var(--ghost-hover);color:var(--purple)}
+/* A restore button while its restore waits, and while it runs, when it cannot be chosen */
+.swdesk-iconbtn[data-restore=waiting],.swdesk-add[aria-expanded=true]{background:var(--card);color:var(--purple);box-shadow:inset 0 0 0 1px var(--count-edge)}
+.swdesk-iconbtn[data-restore=running]{color:var(--purple)}
+
+/* The header: the app's mark, the workspace's name, the button that collapses or expands every project, and the
+   new-dispatcher button */
+.swdesk-top{flex:none;display:flex;align-items:center;gap:2px;height:54px;padding:4px 14px 0 18px}
+.swdesk-top h1{flex:1;min-width:0;margin-left:8px;font-size:var(--text-base);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.swdesk-mark{flex:none;width:22px;height:22px;border-radius:7px;background:linear-gradient(var(--mark-top),var(--mark-foot));box-shadow:var(--mark-shadow);display:grid;place-items:center}
+.swdesk-mark::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--mark-dot);box-shadow:0 0 0 2.5px var(--mark-halo)}
+
+/* What waits for the owner, over the projects: a heading with the count, which steps to the next of them, and each with
+   its question, where it is and whether it is a prompt in a terminal or a gate */
+.swdesk-asks{flex:none;margin:0 var(--gap) 8px;padding:4px;border:1px solid var(--ask-edge);border-radius:var(--radius-card);background:var(--ask);box-shadow:var(--glass-shadow)}
+.swdesk-askhead,.swdesk-ask,.swdesk-asksmore{width:100%;min-width:0;border:0;border-radius:var(--radius-inner);background:transparent;text-align:left}
+.swdesk-askhead{display:flex;align-items:center;gap:8px;padding:4px 8px 3px 7px;font-size:var(--text-xs);line-height:16px;font-weight:600;color:var(--amber-ink)}
+.swdesk-askcount{margin-left:auto;font-variant-numeric:tabular-nums}
+.swdesk-ask{display:block;padding:3px 8px 4px 23px}
+.swdesk-asktext{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--text-sm);line-height:18px;font-weight:500}
+.swdesk-askline{display:flex;gap:8px;font-size:var(--text-xs);line-height:16px;color:var(--ask-muted)}
+.swdesk-askwhere{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.swdesk-asksmore{height:24px;padding:0 8px 0 23px;font-size:var(--text-xs);font-weight:600;color:var(--amber-ink)}
+.swdesk-askhead:hover,.swdesk-ask:hover,.swdesk-asksmore:hover{background:var(--ask-hover)}
+/* All of them, once the owner has asked for more than the first three: they take at most two fifths of the window's height
+   and scroll, so that the projects keep their room */
+.swdesk-asklist[data-all=true]{max-height:40dvh;overflow-y:auto;border-radius:var(--radius-inner)}
+
+/* The list of projects. The scrollbar has its 6 px whether there is something to scroll or not, so that the cards end where
+   the block above them does; WebKit keeps no room for it under scrollbar-gutter. The mask rounds the two corners at which the cards leave the list, so that a name that stays at the top
+   still looks like the top of a card, and lets the cards fade over the list's last 18 px */
+.swdesk-projects{--r:var(--radius-card);flex:1;min-height:0;overflow-y:scroll;padding:0 calc(var(--gap) - 6px) 18px var(--gap);
+  mask:radial-gradient(circle at 100% 100%,#000 calc(var(--r) - .5px),transparent var(--r)) var(--gap) 0/var(--r) var(--r) no-repeat,
+    radial-gradient(circle at 0 100%,#000 calc(var(--r) - .5px),transparent var(--r)) calc(100% - var(--gap)) 0/var(--r) var(--r) no-repeat,
+    linear-gradient(#000,#000) calc(var(--gap) + var(--r)) 0/calc(100% - 2*var(--gap) - 2*var(--r)) var(--r) no-repeat,
+    linear-gradient(#000 calc(100% - 18px),transparent) 0 var(--r)/100% calc(100% - var(--r)) no-repeat,
+    linear-gradient(#000,#000) 100% 0/6px 100% no-repeat}
+:is(.swdesk-projects,.swdesk-asklist)::-webkit-scrollbar{width:6px}
+:is(.swdesk-projects,.swdesk-asklist)::-webkit-scrollbar-thumb{border-radius:3px;background:var(--scroll-thumb)}
+.swdesk-emptysidebar{display:grid;gap:3px;margin:40px 10px;text-align:center;font-size:var(--text-sm);color:var(--muted)}
+.swdesk-emptysidebar strong{font-size:var(--text-base);font-weight:600;color:var(--ink)}
+
+/* A project is one card of flat glass: its name on a light purple strip, which stays at the top of the list while the
+   project's rows pass under it, and all its sessions. The strip's ground is solid, as a blur of what is under it does
+   not work inside a mask. A collapsed project is its strip alone */
+.swdesk-project+.swdesk-project{margin-top:8px}
+.swdesk-projecthead{position:sticky;top:0;z-index:2;display:flex;align-items:center;height:35px;padding-right:6px;border:1px solid var(--glass-edge);border-radius:var(--radius-card);background:var(--strip);box-shadow:var(--glass-shadow);color:var(--strip-ink)}
+.swdesk-project[data-open=true]>.swdesk-projecthead{border-radius:var(--radius-card) var(--radius-card) 0 0;border-bottom-color:var(--strip-line);box-shadow:none}
+.swdesk-projecthead:has(>.swdesk-projecttoggle:hover){background:var(--strip-hover)}
+.swdesk-projectbody{padding:4px;border:1px solid var(--glass-edge);border-top:0;border-radius:0 0 var(--radius-card) var(--radius-card);background:var(--glass);box-shadow:var(--glass-shadow)}
+/* The name collapses and expands the project; it takes the strip up to the buttons */
+.swdesk-projecttoggle{flex:1;min-width:0;align-self:stretch;display:flex;align-items:center;gap:8px;margin:3px 0 3px 3px;padding:0 8px 0 9px;border:0;border-radius:var(--radius-inner);background:transparent;color:inherit;font-weight:600;text-align:left}
+.swdesk-projecticon{flex:none;display:grid;place-items:center;width:14px}
+.swdesk-projectname{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.swdesk-chevron{flex:none;display:grid;margin-left:-4px;opacity:.6;transition:transform .15s}
+.swdesk-project[data-open=true] .swdesk-chevron{transform:rotate(90deg)}
+/* What a collapsed project holds: how many wait for the owner, and how many work */
+.swdesk-projectsum{flex:none;display:flex;gap:8px;margin-right:6px;font-size:var(--text-xs);font-weight:600;font-variant-numeric:tabular-nums}
+.swdesk-projectsum>span{display:flex;align-items:center;gap:4px}
+.swdesk-projectsum .swdesk-dot{width:7px;height:7px;animation:none;box-shadow:0 0 0 1.5px var(--strip-lit)}
+/* The strip's buttons, on the strip's colours: restore, topology, create */
+.swdesk-projecthead>.swdesk-iconbtn{width:22px;height:22px;border-radius:var(--radius-small);color:inherit}
+.swdesk-projecthead>.swdesk-iconbtn:hover{background:var(--strip-lit)}
+.swdesk-projecthead>.swdesk-iconbtn[data-restore=waiting]{background:var(--card)}
+.swdesk-nav .swdesk-iconbtn[data-restore=running]{cursor:default;background:transparent}
+.swdesk-projecthead>.swdesk-iconbtn:is([aria-pressed=true],[aria-expanded=true]){background:var(--card);color:var(--purple);box-shadow:inset 0 0 0 1px var(--chosen-edge)}
+
+/* What is brought into view, by a choice or by the keyboard, stops clear of the strip at the list's top and of its fade at
+   the foot; a strip with its whole height */
+.swdesk-projectbody button{scroll-margin:40px 0 22px}
+.swdesk-projecthead button{scroll-margin:6px 0 26px}
+
+/* A pool, its dispatcher over its workers, or a standalone session */
+.swdesk-pool+.swdesk-pool{margin-top:6px}
+.swdesk-row,.swdesk-worker{position:relative;width:100%;min-width:0;border:1px solid transparent;border-radius:var(--radius-inner);background:transparent;text-align:left}
+.swdesk-row:hover,.swdesk-worker:hover,.swdesk-rowline:hover>.swdesk-row{background:var(--ghost-hover)}
+/* The chosen row keeps its ground and its edge under the pointer */
+.swdesk-nav :is(.swdesk-row,.swdesk-worker,.swdesk-freeworker)[aria-pressed=true]{border-color:var(--chosen-edge);background:var(--chosen)}
+.swdesk-row[aria-pressed=true] .swdesk-rowname{color:var(--purple)}
+/* A dispatcher's or a standalone session's row shares its line with its restore button and its task-board button. The line
+   is a grid of icon, name, restore button, task-board button and label; the row spans it and lays its own parts on the
+   same columns, so that the buttons stand between the name and the label */
+.swdesk-rowline{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr) auto auto auto;align-items:center}
+.swdesk-rowline>.swdesk-row{grid-area:1/1/2/-1;display:grid;grid-template-columns:subgrid;align-items:center;min-height:32px;padding:0 8px 0 7px}
+.swdesk-row>.swdesk-rowicon{margin-right:8px}
+.swdesk-rowname{justify-self:start;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.swdesk-row[data-s=offline] .swdesk-rowname{color:var(--muted);font-weight:500}
+.swdesk-row>.swdesk-small{grid-column:5;margin-left:8px}
+.swdesk-rowline>.swdesk-restorebtn{grid-area:1/3;z-index:1;margin-left:6px}
+/* The way to the dispatcher's task board, with the board's completion once it has tasks */
+.swdesk-boardbtn{grid-area:1/4;z-index:1;display:flex;align-items:center;gap:5px;height:22px;margin-left:6px;padding:0 8px 0 7px;border:1px solid var(--count-edge);border-radius:999px;background:var(--count);color:var(--muted);font-size:var(--text-xs);line-height:16px;font-weight:500;font-variant-numeric:tabular-nums}
+.swdesk-boardbtn:hover{border-color:var(--count-hover-edge);background:var(--count-hover);color:var(--purple)}
+.swdesk-boardbtn[aria-pressed=true]{border-color:var(--chosen-edge);background:var(--chosen);color:var(--purple)}
+/* A dispatcher's or a standalone session's icon, coloured by the state */
+.swdesk-rowicon{flex:none;display:grid;place-items:center;width:14px;height:14px;color:var(--muted)}
+.swdesk-rowicon[data-s=busy]{color:var(--green)}
+.swdesk-rowicon:is([data-s=waiting],[data-s=idle][data-t=gates]){color:var(--amber-dot)}
+.swdesk-rowicon[data-s=offline]{color:var(--faint)}
+.swdesk-rowicon[data-s=starting]{color:var(--purple)}
+
+/* A worker with something to do has two lines: its task, then its name and the task's number, with the state at the end.
+   A line runs from the dispatcher's icon through the dots of its workers, down to the last */
+.swdesk-worker{display:grid;grid-template-columns:14px minmax(0,1fr);column-gap:8px;padding:3px 8px 4px 7px}
+.swdesk-lead{position:relative;display:grid;justify-items:center;align-content:start;padding-top:5px}
+.swdesk-lead::before,.swdesk-lead::after,.swdesk-rowline[data-led=true]::after{content:"";position:absolute;left:6.5px;width:1px;background:var(--line)}
+.swdesk-lead::before{top:-4px;height:6px}
+.swdesk-lead::after{top:16px;bottom:-5px}
+.swdesk-rowline[data-led=true]::after{left:14.5px;bottom:0;height:6px}
+.swdesk-pool>.swdesk-worker:last-child .swdesk-lead::after,.swdesk-worker[aria-pressed=true] .swdesk-lead::before,.swdesk-worker[aria-pressed=true] .swdesk-lead::after{display:none}
+.swdesk-workertext{min-width:0}
+.swdesk-workertitle{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--text-sm);line-height:18px}
+.swdesk-worker[data-s=offline] .swdesk-workertitle{color:var(--muted)}
+.swdesk-workerline{display:flex;align-items:center;gap:6px;height:16px;font-size:var(--text-xs);line-height:16px;color:var(--muted)}
+.swdesk-workerwho{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.swdesk-workername{font-family:var(--mono)}
+/* The workers without a task share a line, their names after the word of their state. The word has the padding of a name,
+   so that a name that wraps stands under it */
+.swdesk-free{display:grid;grid-template-columns:14px minmax(0,1fr);column-gap:8px;padding:0 9px 0 8px}
+.swdesk-free>.swdesk-lead{padding-top:10px}
+.swdesk-free>.swdesk-lead::before{top:0;height:7px}
+.swdesk-free>.swdesk-lead::after{display:none}
+.swdesk-freegroups{display:flex;flex-wrap:wrap;align-items:center;gap:0 4px;min-width:0;margin-left:-6px;padding:3px 0;font-size:var(--text-xs);line-height:16px;color:var(--muted)}
+.swdesk-freegroup{min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:0 1px}
+.swdesk-freeword{padding:0 3px 0 6px}
+.swdesk-freeworker{max-width:150px;height:22px;padding:0 5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:1px solid transparent;border-radius:var(--radius-small);background:transparent;color:var(--ink);font:var(--text-xs)/16px var(--mono)}
+.swdesk-freeworker[data-s=offline]{color:var(--muted)}
+.swdesk-freeworker:hover{background:var(--ghost-hover)}
+
+/* The foot: the way to the settings, marked while they are shown, and how many sessions run */
+.swdesk-foot{flex:none;display:flex;align-items:center;gap:8px;height:42px;margin:0 var(--gap);padding-right:6px;font-size:var(--text-xs);color:var(--muted);font-variant-numeric:tabular-nums}
+.swdesk-settingsbtn{display:flex;align-items:center;gap:8px;height:28px;margin-right:auto;padding:0 10px 0 6px;border:1px solid transparent;border-radius:999px;background:transparent;font-size:var(--text-sm)}
+.swdesk-settingsbtn:hover{background:var(--ghost-hover)}
+.swdesk-settingsbtn[aria-current=page]{border-color:var(--chosen-edge);background:var(--chosen);color:var(--purple)}
 
 /* ---------- A session's state, in the sidebar's rows and wherever else it is shown ---------- */
 /* The dot. Its colour is the task board's for the status of the task a worker holds, and grey without one; it is filled
@@ -114,44 +168,44 @@
    overflows the 8 px box by 1 px on each side, and its margin brings it back to the box's centre */
 .swdesk-starting{flex:none;display:grid;place-items:center;width:8px;height:8px;color:var(--purple)}
 .swdesk-starting svg{margin:-1px}
-.swdesk-rowicon[data-s=starting] svg,.swdesk-starting svg{animation:swdesk-spin 1s linear infinite}
+.swdesk-rowicon[data-s=starting] svg,.swdesk-starting svg,.swdesk-iconbtn[data-restore=running] svg{animation:swdesk-spin 1s linear infinite}
 @keyframes swdesk-spin{to{transform:rotate(360deg)}}
-@media(prefers-reduced-motion:reduce){.swdesk-dot,.swdesk-rowicon[data-s=starting] svg,.swdesk-starting svg{animation:none!important}}
+@media(prefers-reduced-motion:reduce){
+  .swdesk-dot,.swdesk-rowicon[data-s=starting] svg,.swdesk-starting svg,.swdesk-iconbtn[data-restore=running] svg{animation:none!important}
+  .swdesk-chevron{transition:none}
+}
 /* The label, on a ground in a header */
 .swdesk-pill{display:inline-flex;align-items:center;gap:6px;font:600 11px/1.6 var(--sans);border-radius:999px;padding:1px 8px;background:var(--pill);color:var(--pill-ink);white-space:nowrap}
 .swdesk-pill[data-s=busy]{background:var(--green-wash);color:var(--green-ink)}
 .swdesk-pill[data-s=waiting],.swdesk-pill:is([data-t=gate],[data-t=gates]){background:var(--amber-wash);color:var(--amber-ink)}
 .swdesk-pill[data-t=review]{background:var(--wash);color:var(--purple)}
 .swdesk-pill[data-t=failed]{background:var(--error);color:var(--error-foreground)}
-/* The label in a row, on a task's card and on a node of the topology. What goes its way is plain text: 空闲, 工作中 and the
-   status of a reported task, in the task board's colours. What the owner has to see to (等你处理, a dispatcher's 闸门) and a
-   worker or session that does not go on (已停下, 已离线, 已休眠) keep the ground */
-.swdesk-small{flex:none;font-size:10.5px;padding:0 7px}
-.swdesk-row>.swdesk-small{margin-left:auto}
-.swdesk-small:is([data-s=idle],[data-s=busy]):not([data-t]),.swdesk-small:is([data-t=review],[data-t=failed],[data-t=gate],[data-t=back]){padding:0;background:transparent;font-weight:500}
-.swdesk-small[data-s=idle]:not([data-t]),.swdesk-small[data-t=back]{color:var(--muted)}
-/* Grey text is a step darker on the selected ground */
-.swdesk-row[aria-pressed=true] small,.swdesk-row[aria-pressed=true] .swdesk-small:is([data-s=idle]:not([data-t]),[data-t=back]){color:var(--pill-ink)}
+/* The label in a row, on a task's card and on a node of the topology: plain text, in the task board's colours for a
+   reported task. Only what waits for the owner, a prompt or a gate, has a ground */
+.swdesk-small{flex:none;font-size:var(--text-xs);line-height:16px;font-weight:500}
+.swdesk-small:not([data-s=waiting],[data-t=gate],[data-t=gates]){padding:0;background:transparent}
+.swdesk-small:is([data-s=idle],[data-s=offline]):not([data-t]),.swdesk-small:is([data-t=task],[data-t=back]){color:var(--muted)}
+.swdesk-small:is([data-s=waiting],[data-t=gate],[data-t=gates]){padding:0 7px;border-radius:var(--radius-small);font-weight:600}
 
 /* ---------- The area beside the sidebar ---------- */
-.swdesk-content{min-width:0;min-height:0;display:flex;flex-direction:column;gap:12px;padding:16px clamp(12px,2vw,26px) 18px}
+/* Its left side is the narrower one, as the sidebar leaves its own gap beside it */
+.swdesk-content{min-width:0;min-height:0;display:flex;flex-direction:column;gap:12px;padding:16px clamp(12px,2vw,26px) 18px 16px}
 
 /* ---------- Narrow windows ---------- */
 @media(max-width:760px){
-  .swdesk-app{grid-template-columns:44px minmax(150px,34%) minmax(0,1fr)}
-  .swdesk-railbtn{width:32px;height:32px}
-  .swdesk-top{padding:10px 10px 8px}
-  .swdesk-project summary{padding:6px 9px 6px 10px}
-  .swdesk-branch{margin:4px 4px 0}
-  .swdesk-row{gap:7px;padding:7px 6px}
-  .swdesk-rowline>.swdesk-row>.swdesk-rowicon{margin-right:7px}
-  .swdesk-rowline>.swdesk-row>.swdesk-pill,.swdesk-rowline>.kit-btn{margin-left:7px}
-  .swdesk-rowline:not(:has(>.swdesk-boardbtn))>.swdesk-restorebtn{margin-right:29px}
-  .swdesk-row .swdesk-pill:is([data-s=busy],[data-s=idle]):not([data-t]){display:none}
-  .swdesk-children{padding-left:10px}
+  .swdesk-app{grid-template-columns:260px minmax(0,1fr)}
+  /* The task-board button without the completion, which its tooltip and the board itself still give */
+  .swdesk-boardcount{display:none}
+  .swdesk-boardbtn{width:24px;padding:0;justify-content:center}
   .swdesk-content{padding:12px 10px;gap:10px}
 }
 @media(max-width:480px){
-  .swdesk-row small{display:none}
-  .swdesk-row .swdesk-pill{display:none}
+  .swdesk-app{grid-template-columns:166px minmax(0,1fr)}
+  .swdesk-nav{--gap:7px}
+  .swdesk-top{padding:4px 6px 0 14px}
+  .swdesk-top h1{margin-left:0}
+  /* What waits for the owner is its heading alone, which steps through it. A dispatcher's and a standalone session's row
+     leaves its label to the icon's colour, so that the name keeps some room beside the buttons, which stay at every width */
+  .swdesk-mark,.swdesk-asklist,.swdesk-chevron,.swdesk-projectsum,.swdesk-row>.swdesk-small,.swdesk-workermore,.swdesk-online{display:none}
+  .swdesk-projecttoggle{padding-right:2px}
 }

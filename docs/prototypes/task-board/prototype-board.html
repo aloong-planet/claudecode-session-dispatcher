@@ -26,15 +26,15 @@ body{margin:0}
 .tb-sessionhead .swdesk-pill{flex:none;margin-bottom:3px}
 .tb-term{flex:1;min-height:0;padding:16px 18px;border:1px solid var(--edge);border-radius:12px;background:var(--term);color:var(--output);font:12.5px/1.6 var(--mono);box-shadow:0 10px 30px -18px var(--term-shadow)}
 .tb-term[data-offline=true]{border:1px dashed var(--dash);background:var(--side);color:var(--muted);box-shadow:none;display:grid;place-content:center;font-family:var(--sans)}
-/* The drawer covers the whole area, out to its edges across the area's padding (16px, sides clamp(12px,2vw,26px), 18px;
-   12px 10px in a narrow window), and repeats that padding inside; the sidebar and the rail stay beside it. The header and the
-   board are 14px apart at every width */
-.tb-drawer{position:absolute;z-index:3;inset:-16px calc(-1*clamp(12px,2vw,26px)) -18px;padding:16px clamp(12px,2vw,26px) 18px;display:flex;flex-direction:column;gap:14px;min-width:0;background:var(--paper);border-left:1px solid var(--line);box-shadow:-14px 0 30px -18px var(--lift-deep)}
+/* The drawer covers the whole area, out to its edges across the area's padding (16px clamp(12px,2vw,26px) 18px 16px;
+   12px 10px in a narrow window), and has that padding inside, at its left as wide as at its right; the sidebar stays
+   beside it. The header and the board are 14px apart at every width */
+.tb-drawer{position:absolute;z-index:3;inset:-16px calc(-1*clamp(12px,2vw,26px)) -18px -16px;padding:16px clamp(12px,2vw,26px) 18px;display:flex;flex-direction:column;gap:14px;min-width:0;background:var(--paper);border-left:1px solid var(--line);box-shadow:-14px 0 30px -18px var(--lift-deep)}
 .tb-close{position:absolute;top:0;right:0}
 
 /* ---------- Board header ---------- */
 .tb-head{flex:none;min-width:0;position:relative}
-.tb-kicker{font:11.5px/1.5 var(--mono);color:var(--faint);overflow-wrap:anywhere}
+.tb-kicker{font:11.5px/1.5 var(--mono);color:var(--muted);overflow-wrap:anywhere}
 /* The kicker's line leaves room for the close button at its right */
 .tb-head>.tb-kicker{padding-right:30px;min-height:22px}
 /* The title's row: the title, then at the right the completion, the pool's worker limit and the dispatcher's state, in that
@@ -89,7 +89,7 @@ body{margin:0}
 /* The floor stays in sight over a thumb that stopped on it */
 .tb-track>.tb-floormark{z-index:1}
 .tb-thumb{position:absolute;top:50%;width:16px;height:16px;margin:-8px 0 0 -8px;border:2px solid var(--primary);border-radius:50%;background:var(--card);box-shadow:0 1px 3px var(--lift)}
-.tb-slider:focus-visible .tb-thumb{box-shadow:0 0 0 3px var(--band)}
+.tb-slider:focus-visible .tb-thumb{box-shadow:0 0 0 3px var(--chosen-edge)}
 .tb-ticks{position:relative;height:16px;margin-top:9px;color:var(--faint);font-size:10.5px;line-height:16px;font-variant-numeric:tabular-nums}
 .tb-ticks>span{position:absolute;width:16px;margin-left:-8px;text-align:center}
 .tb-legend{display:flex;flex-wrap:wrap;gap:4px 14px;color:var(--muted);font-size:11.5px}
@@ -179,10 +179,11 @@ body{margin:0}
 <script>
 const $=id=>document.getElementById(id);
 const {offlineLabels}=AppShell;
-// Each dispatcher with its session's state and its workers: slot, the state of its session, and the latest prompt of its
-// conversation where that is shown. The task a worker holds comes from its dispatcher's board, below
+// Each dispatcher with its session's state and its workers: slot, the state of its session, the latest prompt of its
+// conversation where that is shown, and what a prompt in its terminal asks when it waits on one. The task a worker holds
+// comes from its dispatcher's board, below
 const groups=[
- {project:'atlas',name:'dispatcher',task:'任务板接入桌面端',state:'idle',workers:[['worker-01','busy'],['worker-02','idle'],['worker-03','idle'],['worker-04','hibernated'],['worker-search-regression-archive-2','waiting']]},
+ {project:'atlas',name:'dispatcher',task:'任务板接入桌面端',state:'idle',workers:[['worker-01','busy',null,'question'],['worker-02','idle'],['worker-03','idle'],['worker-04','hibernated'],['worker-search-regression-archive-2','waiting',null,'permission']]},
  {project:'atlas',name:'dispatcher-qa',task:'验收调度',state:'busy',workers:[['worker-01','busy'],['worker-02','busy','核对导航栏的焦点顺序']]},
  {project:'harbor',name:'dispatcher',task:'发布调度',state:'offline',workers:[['worker-01','offline'],['worker-02','offline']]}
 ];
@@ -252,29 +253,27 @@ function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className
 const tasksOf=gi=>gi===open&&demo.load!=='loaded'?[]:boards[gi];
 // The task a worker holds: the one dispatched to it, or the one it reported, until that is accepted or leaves it otherwise
 const taskOf=(gi,slot)=>tasksOf(gi).find(t=>t[4]===slot&&t[2]!=='done');
-const gatesOf=gi=>tasksOf(gi).filter(t=>t[2]==='gate').length;
-const viewOf=(gi,w)=>w?AppShell.workerView(w[1],gi===open&&demo.load==='error'?null:taskOf(gi,w[0])?.[2]):AppShell.dispatcherView(groups[gi].state,gatesOf(gi));
-// A worker's subtitle: its task; without one, the latest prompt while its session is at work, and nothing otherwise
-const subtitleOf=(gi,w)=>{const t=taskOf(gi,w[0]);return t?`#${t[0]} ${t[1]}`:['busy','waiting'].includes(w[1])?w[2]??'':''};
+const gatesOf=gi=>tasksOf(gi).filter(t=>t[2]==='gate').map(t=>({num:t[0],question:t[5].question}));
+const viewOf=(gi,w)=>w?AppShell.workerView(w[1],gi===open&&demo.load==='error'?null:taskOf(gi,w[0])?.[2]):AppShell.dispatcherView(groups[gi].state,gatesOf(gi).length);
+// What a worker is doing: its task; without one, the latest prompt while its session is at work, and nothing otherwise
+const doingOf=(gi,w)=>{const t=taskOf(gi,w[0]);return t?{num:t[0],title:t[1]}:{title:['busy','waiting'].includes(w[1])?w[2]??'':''}};
 // A header's label, with the dot in it; a starting session has none
 function headerLabel(v){if(!v.label)return [];const pill=AppShell.label(v,false);pill.prepend(AppShell.dot(v));return [pill]}
 
 function render(){
- dropEnergy();AppShell.setCurrent('workspace');
- const sessions=groups.flatMap(g=>[g.state,...g.workers.map(w=>w[1])]),running=s=>!(s in offlineLabels);
- // What waits for the owner: the sessions with a prompt, and the unanswered gates of the running dispatchers
- AppShell.renderSummary($('summary'),{online:sessions.filter(running).length,waiting:sessions.filter(s=>s==='waiting').length+groups.reduce((a,g,gi)=>a+(running(g.state)?gatesOf(gi):0),0)});
- const tree=$('projects'),offline=project=>groups.some(g=>g.project===project&&[g.state,...g.workers.map(w=>w[1])].includes('offline'));
- AppShell.renderSidebar(tree,{projects:[...new Set(groups.map(g=>g.project))].map(project=>({name:project,open:!folded.has(project),onToggle:open=>open?folded.delete(project):folded.add(project),onCreate(){},restore:offline(project),
+ dropEnergy();
+ const online=groups.flatMap(g=>[g.state,...g.workers.map(w=>w[1])]).filter(s=>!(s in offlineLabels)).length;
+ const offline=g=>[g.state,...g.workers.map(w=>w[1])].includes('offline'),completion=tasks=>({done:countsOf(tasks).done,total:tasks.length});
+ AppShell.renderSidebar($('sidebar'),{online,projects:[...new Set(groups.map(g=>g.project))].map(project=>({name:project,open:!folded.has(project),onToggle:open=>open?folded.delete(project):folded.add(project),onCreate(){},topology:{link:{goto:'session-workspace/topology',href:'../session-workspace/prototype-topology.html'}},restore:groups.some(g=>g.project===project&&offline(g)),
   dispatchers:groups.map((g,gi)=>[g,gi]).filter(([g])=>g.project===project).map(([g,gi])=>[
-   {path:[project,g.name],name:g.name,task:g.task,view:viewOf(gi),pressed:selected.group===gi&&selected.worker===null,onSelect:()=>choose(gi,null),board:{pressed:open===gi,onOpen:()=>toggleBoard(gi)},restore:[g.state,...g.workers.map(w=>w[1])].includes('offline')},
-   ...g.workers.map((w,wi)=>({path:[project,g.name,w[0]],name:w[0],task:subtitleOf(gi,w),view:viewOf(gi,w),pressed:selected.group===gi&&selected.worker===wi,onSelect:()=>choose(gi,wi)}))])}))});
+   {path:[project,g.name],name:g.name,task:g.task,view:viewOf(gi),gates:gatesOf(gi),pressed:selected.group===gi&&selected.worker===null,onSelect:()=>choose(gi,null),board:{pressed:open===gi,onOpen:()=>toggleBoard(gi),...completion(tasksOf(gi))},restore:offline(g)},
+   ...g.workers.map((w,wi)=>({path:[project,g.name,w[0]],name:w[0],...doingOf(gi,w),view:viewOf(gi,w),ask:w[3],pressed:selected.group===gi&&selected.worker===wi,onSelect:()=>choose(gi,wi)}))])}))});
  const stage=el('div','tb-stage');stage.append(...session());
  if(open!==null){const g=groups[open],drawer=el('aside','tb-drawer');drawer.setAttribute('role','dialog');drawer.setAttribute('aria-label',`${g.project} / ${g.name} · 任务板`);drawer.append(header(),board());stage.append(drawer)}
  $('detail').replaceChildren(stage);fit();layoutHead();syncEditor();syncChanges()}
 // Choosing a session's row closes the drawer and shows that session
-function choose(gi,wi){selected={group:gi,worker:wi};open=null;edit=null;render();$('projects').querySelector('.swdesk-row[aria-pressed=true]')?.focus({preventScroll:true})}
-const boardButton=gi=>$('projects').querySelectorAll('.swdesk-boardbtn')[gi];
+function choose(gi,wi){selected={group:gi,worker:wi};open=null;edit=null;render();AppShell.focusChosen($('sidebar'))}
+const boardButton=gi=>$('sidebar').querySelectorAll('.swdesk-boardbtn')[gi];
 // A dispatcher's board button opens the drawer with its board, or changes the open drawer to it; the button of the board shown closes the drawer.
 // The drawer appears and goes at once, without a transition
 function toggleBoard(gi){if(open===gi)return closeBoard();open=gi;edit=null;expanded.clear();render();boardButton(gi)?.focus({preventScroll:true})}
