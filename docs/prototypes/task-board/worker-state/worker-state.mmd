@@ -22,20 +22,12 @@ stateDiagram-v2
   direction TB
   state "可接任务 available" as available
   state "做任务 on_task" as on_task
-  state "等验收 reported" as reported
-  state "清理中 clearing" as clearing
-  state "待清理 uncleared" as uncleared
+  state "待验收 reported" as reported
 
-  [*] --> available: open / recycle
-  [*] --> uncleared: adopt
-  available --> on_task: task_dispatch
-  available --> uncleared: a turn before any task
+  [*] --> available: open / adopt
+  available --> on_task: a new task, in a new conversation
   on_task --> reported: task_report
-  reported --> on_task: the same task sent back
-  on_task --> clearing: accepted / dispatch ended by hand
-  reported --> clearing: accepted / status set / sent elsewhere
-  clearing --> available: cleared by its plugin / open
-  clearing --> uncleared: the owner works in it
-  reported --> uncleared: it leaves after the owner worked in it
-  uncleared --> available: clear / recycle
+  reported --> on_task: the same task sent back, in the same conversation
+  on_task --> available: accepted / dispatch ended by hand
+  reported --> available: accepted / status set / sent elsewhere
   available --> [*]: close / release
