@@ -4,15 +4,6 @@ Can someone find a worker that needs input in a compact multi-project sidebar an
 
 Is the sidebar clear when it puts the tasks first? What waits for the owner stands at its top with its question; each project is a card with its name on a strip; a worker with something to do is its task over its own name, and the free ones share a line. Can the owner tell projects, dispatchers and workers apart at a glance, the selected row from the one under the pointer, and what each worker is on? Does one step from 等你处理 bring them to the right session? Do the settings, the count of online sessions and the app's mark find their place in the sidebar, without a rail beside it?
 
-These parts are readings drawn for the owner to confirm, not decisions taken with the owner:
-
-- The words of a prompt that waits, from what Claude Code says of it: 要你批准一个操作, 有一个问题要你回答, and otherwise 终端里有提示等你.
-- Choosing a gate in 等你处理 shows its dispatcher's session, where the owner answers.
-- 等你处理 lists three and folds the rest, in the order of the list below it.
-- 设置, chosen again while the settings are shown, leaves them, as nothing else in the sidebar's header or foot leads back to the session.
-- 启动中 for a worker that is starting without a task, and 任务板读不出来 for one that runs no turn while its dispatcher's board cannot be read.
-- What a window of 480 px or less leaves out, below.
-
 Where does the owner set the model, effort and permission mode with which worker sessions start when their dispatcher passes none, and can they tell what is saved, what an unusable settings file means and what saving changes?
 
 When the owner starts a dispatcher, can they choose one of the projects that Claude Code and Codex list instead of choosing a folder each time, find one among a hundred, tell a project of the workspace from the list's projects, and still choose another folder?

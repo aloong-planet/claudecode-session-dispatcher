@@ -1159,7 +1159,7 @@ describe("the sidebar", () => {
     expect(bands).toEqual(["harbor", "atlas"]);
   });
 
-  // session-workspace::US-002/AC-02
+  // session-workspace::US-002/AC-17
   test.each([
     { width: 1200, plainStates: true, labelsAndTasks: true },
     { width: 720, plainStates: false, labelsAndTasks: true },
@@ -2381,7 +2381,7 @@ describe("the task-board drawer", () => {
     expect(drawer(screen).query()).toBeNull();
   });
 
-  // session-workspace-task-board::US-005/AC-01; the labels each width shows are session-workspace::US-002/AC-02's.
+  // session-workspace-task-board::US-005/AC-01; the labels each width shows are session-workspace::US-002/AC-17's.
   test.each([
     { width: 1200, idleLabel: true, waitingLabel: true },
     { width: 720, idleLabel: false, waitingLabel: true },

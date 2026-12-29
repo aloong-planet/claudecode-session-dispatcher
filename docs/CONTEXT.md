@@ -5,7 +5,7 @@ A Claude Code plugin whose MCP server lets one Claude Code session open, reset, 
 ## Contents
 
 - Sessions and pools: Dispatcher session, Attached session, Worker session, Slot, Pool, Roster, Typed command, Clear order, Wake request, Hook record, Activity record, Mod, Look, Look record
-- Tasks: Task name, Task, Task board, Dispatch, Task report, Decision gate
+- Tasks: Task name, Task, Task board, Dispatch, Held task, Task report, Decision gate
 - Settings: Worker settings, Model gateway
 - Desktop app: Workspace, Sidebar, Project, Known project, Standalone session, Keeper, Hibernated session
 
@@ -54,6 +54,10 @@ _Avoid_: backlog, run, queue
 **Dispatch**:
 One handing of a task to one slot, from the dispatcher session's call that hands it until a task report settles it or the dispatch ends. It is not the cross-session message that carries the work to the slot's session.
 _Avoid_: assignment (`assign` names work but records no dispatch), attempt
+
+**Held task**:
+The task that a slot's latest dispatch gave it, until the task leaves the slot. It is not only the task of a dispatch in force: a slot still holds the task it has reported, until the dispatcher session accepts it, settles it by hand or dispatches it again.
+_Avoid_: current task (a slot can hold a task on which it no longer works), assigned task (`assign` names work without a task)
 
 **Task report**:
 What a worker session gives through the server's tool to settle the dispatch it holds: an outcome, succeeded or failed, and a summary. It is neither a report of the plugin's mod, which the mod gives the dispatcher session, nor a cross-session message.
@@ -104,7 +108,7 @@ The projects, with the dispatcher sessions, slots and standalone sessions under 
 _Avoid_: pool (the plugin's sessions of one directory), session list
 
 **Sidebar**:
-The column of the desktop window that lists the workspace's projects with their dispatcher sessions, slots and standalone sessions, between the rail and the terminal area. It is not the rail, the leftmost column of the window, whose buttons choose the destination.
+The column of the desktop window, left of the terminal area, that lists the workspace's projects with their dispatcher sessions, slots and standalone sessions.
 _Avoid_: roster (the persisted list of a pool's slots), session list (too close to Claude Code's session listing)
 
 **Project**:

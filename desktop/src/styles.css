@@ -312,7 +312,7 @@
 /* The window's own box stands alone in the window (session-workspace-part-failures::REQ-005/AC-06). */
 .swdesk-whole { grid-template-columns: minmax(0, 1fr); }
 
-/* ---------- Narrow windows (session-workspace::US-002/AC-02) ---------- */
+/* ---------- Narrow windows (session-workspace::US-002/AC-17) ---------- */
 @media (max-width: 760px) {
   .swdesk-app { grid-template-columns: 44px minmax(150px, 34%) minmax(0, 1fr); }
   .swdesk-railbtn { width: 32px; height: 32px; }

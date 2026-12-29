@@ -6,7 +6,7 @@ A spec states product behaviour, facts about the external systems the feature re
 
 | Spec | In one line |
 |---|---|
-| [session-workspace](session-workspace.md) | A macOS workspace that lists the owner's projects with their dispatcher, worker and standalone sessions beside an interactive terminal, and recovers their conversations. |
+| [session-workspace](session-workspace.md) | A macOS workspace that lists the owner's projects with their dispatcher, worker and standalone sessions, and what waits for the owner, beside an interactive terminal, and recovers their conversations. |
 | [session-workspace-creation](session-workspace-creation.md) | The workspace's creation card, which starts a dispatcher or a standalone session in a chosen folder or known project and shows what to install while a tool is missing. |
 | [session-workspace-task-board](session-workspace-task-board.md) | The workspace's drawer that shows a dispatcher's task board and follows it as tasks change status. |
 | [session-workspace-part-failures](session-workspace-part-failures.md) | What the workspace's window does when a part of it throws an error: a failure box in that part's place, and the front-end error log. |
