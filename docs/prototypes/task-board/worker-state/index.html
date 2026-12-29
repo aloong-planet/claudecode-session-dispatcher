@@ -155,7 +155,8 @@
     <p><b>Coming back, starting anew, and older records</b></p>
     <ul>
       <li><code class="inl">restore</code> brings a worker on its task back to the conversation of its dispatch, one that awaits acceptance to the
-        conversation that reported, and any other to its last one.</li>
+        conversation that reported, and any other to its last one. A conversation that has had no work in it cannot be
+        resumed: a task whose message never reached the worker is dispatched again.</li>
       <li>The dispatcher's own <code class="inl">clear</code>, <code class="inl">recycle</code> and, on a slot whose session does not run,
         <code class="inl">open</code> give a worker that can take a task: a dispatch in force ends, and a reported task no longer waits on this
         worker. <code class="inl">clear</code>, <code class="inl">compact</code> and <code class="inl">close</code> refuse a busy worker; <code class="inl">recycle</code> with
