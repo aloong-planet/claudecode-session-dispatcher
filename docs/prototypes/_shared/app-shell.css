@@ -42,9 +42,10 @@
 .swdesk-app .swdesk-project summary:focus-visible{outline-offset:-2px}
 .swdesk-project summary::-webkit-details-marker{display:none}
 .swdesk-projectname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-/* The band's buttons stand after the name, before the collapse mark: the topology button, then the create button */
+/* The band's buttons stand after the name, before the collapse mark: the restore button, a create button's twin, the topology
+   button, then the create button */
 .swdesk-projectadd,.swdesk-projecttopo{flex:none;width:20px;height:20px;margin:-1px 0;display:grid;place-items:center;padding:0;border:0;border-radius:var(--radius-sm);background:transparent;color:inherit;cursor:pointer}
-.swdesk-projecttopo+.swdesk-projectadd{margin-left:-4px}
+.swdesk-projecttopo+.swdesk-projectadd,.swdesk-projectadd+.swdesk-projecttopo{margin-left:-4px}
 .swdesk-projectadd:hover,.swdesk-projecttopo:hover{background:var(--card);color:var(--purple)}
 .swdesk-projectadd[aria-expanded=true],.swdesk-projecttopo[aria-pressed=true]{background:var(--card);color:var(--purple);box-shadow:inset 0 0 0 1px var(--line)}
 .swdesk-project summary::after{content:"";flex:none;width:5px;height:5px;margin:0 3px 0 0;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform .15s}
@@ -58,51 +59,79 @@
 .swdesk-row{width:100%;min-width:0;display:flex;align-items:center;gap:8px;padding:7px 8px;border:0;border-radius:7px;background:transparent;color:var(--ink);text-align:left;cursor:pointer}
 .swdesk-row>:first-child{flex:none;width:8px}
 /* A dispatcher's row and a standalone session's have an icon where a worker's has its dot, coloured by the state */
-.swdesk-row>.swdesk-rowicon{display:grid;place-items:center;width:14px;height:14px;color:var(--muted)}
-.swdesk-rowicon[data-s=busy]{color:var(--green)}
-.swdesk-rowicon[data-s=waiting]{color:var(--amber)}
-.swdesk-rowicon[data-s=offline]{color:var(--faint)}
+.swdesk-rowicon,.swdesk-row>.swdesk-rowicon{flex:none;display:grid;place-items:center;width:14px;height:14px;color:var(--muted)}
+.swdesk-app .swdesk-rowicon[data-s=busy]{color:var(--green)}
+.swdesk-app .swdesk-rowicon:is([data-s=waiting],[data-s=idle][data-t=gates]){color:var(--amber)}
+.swdesk-app .swdesk-rowicon[data-s=offline]{color:var(--faint)}
+.swdesk-app .swdesk-rowicon[data-s=starting]{color:var(--purple)}
 .swdesk-row:hover{background:var(--accent)}
 /* The selected row keeps its ground under the pointer: this rule comes after the hover rule, with the same specificity */
 .swdesk-row[aria-pressed=true]{background:var(--accent-strong)}
-/* Grey text is a step darker on the selected ground */
-.swdesk-row[aria-pressed=true] small,.swdesk-row[aria-pressed=true] .swdesk-pill[data-s=idle]{color:var(--pill-ink)}
-/* A dispatcher's row with the task-board button: the row's own button is its name, stretched over the whole row by its
-   ::after, so a click anywhere but the board button selects the session; the board button stands above it, before the
-   state's label, and is pressed while the drawer shows that dispatcher's board */
-.swdesk-rowhost{position:relative}
-.swdesk-rowhost:has(>.swdesk-rowmain[aria-pressed=true]){background:var(--accent-strong)}
-.swdesk-rowhost:has(>.swdesk-rowmain[aria-pressed=true]) .swdesk-pill[data-s=idle]{color:var(--pill-ink)}
-.swdesk-rowmain{flex:0 1 auto;min-width:0;display:flex;padding:0;border:0;background:transparent;color:inherit;text-align:left;cursor:pointer}
-.swdesk-rowmain::after{content:"";position:absolute;inset:0;border-radius:7px}
-.swdesk-app .swdesk-rowmain:focus-visible{outline:0}
-.swdesk-rowmain:focus-visible::after{outline:2px solid var(--purple);outline-offset:1px}
-.swdesk-boardbtn{position:relative;z-index:1;flex:none;width:22px;height:22px;margin:-2px 0 -2px auto;display:grid;place-items:center;padding:0;border:0;border-radius:var(--radius-sm);background:transparent;color:var(--muted);cursor:pointer}
-.swdesk-boardbtn:hover{background:var(--card);color:var(--purple)}
-.swdesk-boardbtn[aria-pressed=true]{background:var(--card);color:var(--purple);box-shadow:inset 0 0 0 1px var(--line)}
-.swdesk-row .swdesk-boardbtn+.swdesk-pill{margin-left:0}
 .swdesk-row[data-s=offline] strong{color:var(--muted)}
 .swdesk-row[data-s=offline] small{color:var(--faint)}
 .swdesk-row strong{flex:0 1 auto;min-width:0;font:500 12.5px/1.45 var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.swdesk-branch>.swdesk-row strong{font-weight:650}
+.swdesk-branch>.swdesk-rowline strong{font-weight:650}
 /* A worker's task name takes what the name leaves, and at least a few characters while there is any room */
 .swdesk-row small{flex:1 1 0;min-width:0;font-size:11.5px;line-height:1.4;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .swdesk-row strong:has(+small){max-width:70%}
-.swdesk-row .swdesk-pill{flex:none;margin-left:auto}
-/* A session's state: the dot and the labelled pill, in the sidebar's rows and wherever else a session's state is shown */
-.swdesk-dot{width:8px;height:8px;border-radius:50%;border:1.5px solid var(--idle-ring);background:transparent}
+/* A dispatcher's row shares its line with its restore button and its task-board button, a standalone session's with its
+   restore button. The line is a grid of icon, name, restore button, task-board button and label; the row spans it and
+   lays its own parts on the same columns, so that the buttons stand between the name and the label. The spaces between
+   are margins, so that a row without a label ends 8 px after its last button */
+.swdesk-rowline{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto auto;align-items:center;border-radius:7px}
+.swdesk-rowline>.swdesk-row{grid-area:1/1/2/-1;display:grid;grid-template-columns:subgrid;gap:0}
+.swdesk-rowline>.swdesk-row>.swdesk-rowicon{margin-right:8px}
+.swdesk-rowline>.swdesk-row>.swdesk-pill{grid-column:5;margin-left:8px}
+.swdesk-rowline>.swdesk-row>strong{justify-self:start;max-width:100%}
+/* The row keeps its hover ground while the pointer is on its button, and the selected row its own, as above */
+.swdesk-rowline:hover>.swdesk-row{background:var(--accent)}
+.swdesk-rowline>.swdesk-row[aria-pressed=true]{background:var(--accent-strong)}
+/* The kit's 22 px ghost icon button; on the row's grounds it is marked by the card colour, and the task-board button by a
+   ring inside its box too while the drawer shows its dispatcher's board */
+.swdesk-rowline>.kit-btn{z-index:1;margin-left:8px;color:var(--muted)}
+.swdesk-rowline>.kit-btn:hover{background:var(--card);color:var(--purple)}
+.swdesk-boardbtn{grid-area:1/4}
+.swdesk-rowline>.swdesk-boardbtn[aria-pressed=true]{background:var(--card);color:var(--purple);box-shadow:inset 0 0 0 1px var(--line)}
+.swdesk-restorebtn{grid-area:1/3}
+/* On a standalone session's row the restore button keeps the place it has beside a task-board button */
+.swdesk-rowline:not(:has(>.swdesk-boardbtn))>.swdesk-restorebtn{margin-right:30px}
+
+/* ---------- A session's state, in the sidebar's rows and wherever else it is shown ---------- */
+/* The dot. Its colour is the task board's for the status of the task a worker holds, and grey without one; it is filled
+   while the worker runs, waits on a prompt or has reported, hollow while it has stopped on a task or has none, and dotted
+   while its session does not run */
+.swdesk-dot{flex:none;width:8px;height:8px;border-radius:50%;border:1.5px solid var(--idle-ring);background:transparent}
 .swdesk-dot[data-s=busy]{border-color:var(--green);background:var(--green);animation:swdesk-pulse 1.8s ease-out infinite}
 .swdesk-dot[data-s=waiting]{border-color:var(--amber-dot);background:var(--amber-dot)}
-.swdesk-dot[data-s=offline]{border-style:dotted;border-color:var(--offline-ring)}
+.swdesk-dot[data-t=task]{border-color:var(--green)}
+.swdesk-dot[data-t=review]{border-color:var(--tb-review-mark);background:var(--tb-review-mark)}
+.swdesk-dot[data-t=failed]{border-color:var(--tb-fail-mark);background:var(--tb-fail-mark)}
+.swdesk-dot:is([data-t=gate],[data-t=gates]){border-color:var(--amber-dot);background:var(--amber-dot)}
+.swdesk-dot[data-s=offline]{border-style:dotted;background:transparent}
+.swdesk-dot[data-s=offline]:not([data-t]){border-color:var(--offline-ring)}
 @keyframes swdesk-pulse{0%{box-shadow:0 0 0 0 var(--green-pulse)}100%{box-shadow:0 0 0 6px var(--green-pulse-end)}}
-@media(prefers-reduced-motion:reduce){.swdesk-dot{animation:none!important}}
+/* A starting session's loader stands in for its icon, or for a worker's dot in the dot's 8 px column. The 10 px loader
+   overflows the 8 px box by 1 px on each side, and its margin brings it back to the box's centre */
+.swdesk-starting{flex:none;display:grid;place-items:center;width:8px;height:8px;color:var(--purple)}
+.swdesk-starting svg{margin:-1px}
+.swdesk-rowicon[data-s=starting] svg,.swdesk-starting svg{animation:swdesk-spin 1s linear infinite}
+@keyframes swdesk-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.swdesk-dot,.swdesk-rowicon[data-s=starting] svg,.swdesk-starting svg{animation:none!important}}
+/* The label, on a ground in a header */
 .swdesk-pill{display:inline-flex;align-items:center;gap:6px;font:600 11px/1.6 var(--sans);border-radius:999px;padding:1px 8px;background:var(--pill);color:var(--pill-ink);white-space:nowrap}
 .swdesk-pill[data-s=busy]{background:var(--green-wash);color:var(--green-ink)}
-.swdesk-pill[data-s=waiting]{background:var(--amber-wash);color:var(--amber-ink)}
-.swdesk-row .swdesk-pill{font-size:10.5px;padding:0 7px}
-/* Idle and busy are plain text beside their dots; waiting and offline keep the pill's ground */
-.swdesk-row .swdesk-pill[data-s=idle]{background:transparent;padding:0;color:var(--muted);font-weight:500}
-.swdesk-row .swdesk-pill[data-s=busy]{background:transparent;padding:0;color:var(--green-ink);font-weight:500}
+.swdesk-pill[data-s=waiting],.swdesk-pill:is([data-t=gate],[data-t=gates]){background:var(--amber-wash);color:var(--amber-ink)}
+.swdesk-pill[data-t=review]{background:var(--wash);color:var(--purple)}
+.swdesk-pill[data-t=failed]{background:var(--error);color:var(--error-foreground)}
+/* The label in a row, on a task's card and on a node of the topology. What goes its way is plain text: 空闲, 工作中 and the
+   status of a reported task, in the task board's colours. What the owner has to see to (等你处理, a dispatcher's 闸门) and a
+   worker or session that does not go on (已停下, 已离线, 已休眠) keep the ground */
+.swdesk-small{flex:none;font-size:10.5px;padding:0 7px}
+.swdesk-row>.swdesk-small{margin-left:auto}
+.swdesk-small:is([data-s=idle],[data-s=busy]):not([data-t]),.swdesk-small:is([data-t=review],[data-t=failed],[data-t=gate],[data-t=back]){padding:0;background:transparent;font-weight:500}
+.swdesk-small[data-s=idle]:not([data-t]),.swdesk-small[data-t=back]{color:var(--muted)}
+/* Grey text is a step darker on the selected ground */
+.swdesk-row[aria-pressed=true] small,.swdesk-row[aria-pressed=true] .swdesk-small:is([data-s=idle]:not([data-t]),[data-t=back]){color:var(--pill-ink)}
 
 /* ---------- The area beside the sidebar ---------- */
 .swdesk-content{min-width:0;min-height:0;display:flex;flex-direction:column;gap:12px;padding:16px clamp(12px,2vw,26px) 18px}
@@ -115,7 +144,10 @@
   .swdesk-project summary{padding:6px 9px 6px 10px}
   .swdesk-branch{margin:4px 4px 0}
   .swdesk-row{gap:7px;padding:7px 6px}
-  .swdesk-row .swdesk-pill[data-s=busy],.swdesk-row .swdesk-pill[data-s=idle]{display:none}
+  .swdesk-rowline>.swdesk-row>.swdesk-rowicon{margin-right:7px}
+  .swdesk-rowline>.swdesk-row>.swdesk-pill,.swdesk-rowline>.kit-btn{margin-left:7px}
+  .swdesk-rowline:not(:has(>.swdesk-boardbtn))>.swdesk-restorebtn{margin-right:29px}
+  .swdesk-row .swdesk-pill:is([data-s=busy],[data-s=idle]):not([data-t]){display:none}
   .swdesk-children{padding-left:10px}
   .swdesk-content{padding:12px 10px;gap:10px}
 }
