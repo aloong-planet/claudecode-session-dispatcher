@@ -1125,7 +1125,7 @@ describe("a dispatch that is refused", () => {
     expect(w.state().launched).toHaveLength(1);
   });
 
-  // docs/specs/claude-session-pool.md, "While a call waits for the session that it has started"
+  // docs/specs/claude-session-pool.md, "While a call waits for the session that it started"
   it.each<{ what: string; app?: string; comes: (w: Workers) => unknown; recorded: (w: Workers) => object }>([
     // That call has recorded the session that it started.
     { what: "the desktop app's restore has brought the last conversation back", app: APP, comes: (w) => w.appRestores(), recorded: (w) => ({ pid: w.worker().pid, task: "#1 Ship" }) },
