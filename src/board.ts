@@ -5,7 +5,7 @@ import { randomBytes } from "node:crypto";
 import { linkSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, unlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { SLOT_NAME, groupKey, poolKey } from "../plugin/hooks/pool-rule.ts";
+import { SESSION_ID_FORM, SLOT_NAME, groupKey, poolKey } from "../plugin/hooks/pool-rule.ts";
 import { sendBoardMessage } from "./board-messages.ts";
 import { writeJsonFile } from "./json-file.ts";
 import { Refusal } from "./validate.ts";
@@ -22,13 +22,17 @@ class BoardBusy extends Refusal {}
 
 export type SlotAction = "clear" | "close" | "release" | "recycle";
 
+/** The task `task` that the slot `slot` holds, given to it by `dispatch`: it is on the task, or has `reported` it (task-board::REQ-007/AC-01). */
+export type HeldTask = { slot: string; task: number; dispatch: string; reported: boolean };
+
 const VERSION = 1;
 const STATUSES = ["pending", "ready", "dispatched", "awaiting_acceptance", "gated", "failed", "completed"] as const;
 type Status = (typeof STATUSES)[number];
 const TIERS = ["light", "standard", "core"] as const;
 type Tier = (typeof TIERS)[number];
 
-const SCHEMA = `
+/** The tables as the plugin's first version created them. `ADDED` has the columns that came later. */
+const TABLES = `
 CREATE TABLE board (directory TEXT NOT NULL, dispatcher TEXT, next_number INTEGER NOT NULL);
 CREATE TABLE tasks (
   number INTEGER PRIMARY KEY,
@@ -67,6 +71,13 @@ CREATE TABLE gates (
   answered_at TEXT
 );
 `;
+
+/**
+ * The columns that a file which an earlier version of the plugin created lacks, each a text or null, by their table. A
+ * server adds them with its first change to the file, and until then they are read as null (task-board, "Board file").
+ */
+const ADDED = { dispatches: ["session_id", "left_at"], reports: ["session_id", "status_set_at"] } as const;
+type Extended = keyof typeof ADDED;
 
 type Row = Record<string, unknown>;
 
@@ -139,8 +150,13 @@ export class TaskBoard {
     }, args.task);
   }
 
-  report(args: { dispatch: string; outcome: string; summary: string }, slot: string, sessionId: string | null): string {
+  /**
+   * task-board::US-003. `slot` is the slot of the session that reports, and `listedId` the session ID the session listing
+   * gives that session, if any.
+   */
+  report(args: { dispatch: string; outcome: string; summary: string }, slot: string, listedId: string | null | undefined): string {
     const { dispatch, outcome, summary } = args;
+    const sessionId = conversation(listedId);
     if (outcome !== "succeeded" && outcome !== "failed") throw new Refusal("The outcome must be succeeded or failed.");
     if (!summary.trim() || [...summary].length > 2000) throw new Refusal("The summary must be nonempty and at most 2,000 characters.");
     checkUnicode(summary, "summary");
@@ -154,7 +170,7 @@ export class TaskBoard {
       if (row.slot !== slot) throw new Refusal(`This session does not hold the dispatched slot ${String(row.slot)}. Nothing was changed.`);
       const reportedAt = new Date().toISOString();
       db.prepare("UPDATE dispatches SET ended_at = ?, ended_by = 'report' WHERE id = ?").run(reportedAt, dispatch);
-      db.prepare("INSERT INTO reports (dispatch, outcome, summary, reported_at) VALUES (?, ?, ?, ?)").run(dispatch, outcome, summary, reportedAt);
+      db.prepare("INSERT INTO reports (dispatch, outcome, summary, reported_at, session_id) VALUES (?, ?, ?, ?, ?)").run(dispatch, outcome, summary, reportedAt, sessionId);
       db.prepare("UPDATE tasks SET status = ? WHERE number = ?").run(outcome === "succeeded" ? "awaiting_acceptance" : "failed", row.task!);
       // Stage under the board lock. A later dispatcher change can cancel publication even
       // if it runs between this commit and the rename that makes the notice visible.
@@ -171,21 +187,28 @@ export class TaskBoard {
     return `${result} The notice could not be written; the dispatcher session will not be told of it.`;
   }
 
-  /** Reserve the write before acting on a slot. A failed step rolls back; later cleanup cannot undo the commit. */
-  async changeSlot(slot: string, reason: SlotAction, step: () => void | Promise<void>, boardFailed: (error: unknown) => void): Promise<void> {
+  /**
+   * Takes `step` of a pool tool on `slot` and returns what it returned. A task the slot holds leaves it with the step: its
+   * dispatch in force ends by `reason` (task-board::REQ-002/AC-01), and a reported task keeps its status
+   * (task-board::REQ-007/AC-02). The write is reserved before the step; a failed step rolls it back, and later cleanup
+   * cannot undo the commit. With a board that cannot be used, tells `boardFailed` why and takes the step without it.
+   */
+  async changeSlot<T>(slot: string, reason: SlotAction, step: () => T | Promise<T>, boardFailed: (error: unknown) => void): Promise<T> {
     let db: DatabaseSync | undefined;
     try {
-      const active = this.read(reader => reader?.prepare("SELECT 1 FROM dispatches WHERE slot = ? AND ended_at IS NULL").get(slot));
-      if (!active) return Promise.resolve().then(step);
+      const holds = this.read((reader) => reader !== undefined && this.heldBySlots(reader).some((held) => held.slot === slot));
+      if (!holds) return Promise.resolve().then(step);
       db = this.guarded(() => new DatabaseSync(this.path, { timeout: LOCK_WAIT_MS }));
       const writer = db;
       this.guarded(() => {
         writer.exec("BEGIN IMMEDIATE");
         this.inspect(writer);
-        const active = writer.prepare("SELECT task FROM dispatches WHERE slot = ? AND ended_at IS NULL").get(slot);
-        if (!active) return;
-        const task = this.task(writer, Number(active.task))!;
-        writer.prepare("UPDATE dispatches SET ended_at = ?, ended_by = ? WHERE task = ? AND ended_at IS NULL").run(new Date().toISOString(), reason, task.number);
+        const held = this.heldBySlots(writer).find((each) => each.slot === slot);
+        if (held === undefined) return;
+        addColumns(writer);
+        if (held.reported) return this.leave(writer, [held]);
+        const task = this.task(writer, held.task)!;
+        writer.prepare("UPDATE dispatches SET ended_at = ?, ended_by = ? WHERE id = ?").run(new Date().toISOString(), reason, held.dispatch);
         writer.prepare("UPDATE tasks SET status = ? WHERE number = ?").run(this.allCompleted(writer, task.dependsOn) ? "ready" : "pending", task.number);
       });
     } catch (error) {
@@ -195,9 +218,10 @@ export class TaskBoard {
       return step();
     }
     try {
-      await step();
+      const done = await step();
       try { db.exec("COMMIT"); this.committed(); }
       catch (error) { boardFailed(error); }
+      return done;
     } finally { db.close(); }
   }
 
@@ -221,11 +245,17 @@ export class TaskBoard {
     return task;
   }
 
-  dispatch(number: number, slot: string) {
+  /**
+   * task-board::US-002. `listedId` is the session ID the session listing gives the slot's session, if any: that of the
+   * conversation the dispatch gives its task.
+   */
+  dispatch(number: number, slot: string, listedId?: string | null) {
     const { result, cleanupFailure } = this.changeAndClearNotices(number, (db) => {
       const task = this.dispatchable(db, number, slot);
+      // A reported task leaves its slot when it is dispatched again, and when the slot is given another.
+      this.leave(db, this.heldBySlots(db).filter((held) => held.task === number || held.slot === slot));
       const id = randomBytes(6).toString("hex");
-      db.prepare("INSERT INTO dispatches (id, task, slot, dispatched_at) VALUES (?, ?, ?, ?)").run(id, number, slot, new Date().toISOString());
+      db.prepare("INSERT INTO dispatches (id, task, slot, dispatched_at, session_id) VALUES (?, ?, ?, ?, ?)").run(id, number, slot, new Date().toISOString(), conversation(listedId));
       db.prepare("UPDATE tasks SET status = 'dispatched' WHERE number = ?").run(number);
       const taskName = `#${number} ${task.title}`;
       return { id, taskName, text: `Dispatch ${id}. Pass this text to ${slot}: ${taskName}. End the task with task_report naming dispatch ${id}.` };
@@ -244,7 +274,12 @@ export class TaskBoard {
       if (task === undefined) throw notOnTheBoard(args.task);
       if (task.status === "gated") throw new Refusal(`Task #${task.number} is gated. Answer its gate first. Nothing was changed.`);
       const status: Status = requested === "ready" ? (this.allCompleted(db, task.dependsOn) ? "ready" : "pending") : requested;
-      if (task.status === "dispatched") db.prepare("UPDATE dispatches SET ended_at = ?, ended_by = 'status' WHERE task = ? AND ended_at IS NULL").run(new Date().toISOString(), task.number);
+      const now = new Date().toISOString();
+      if (task.status === "dispatched") db.prepare("UPDATE dispatches SET ended_at = ?, ended_by = 'status' WHERE task = ? AND ended_at IS NULL").run(now, task.number);
+      // It leaves its slot, or had left it under an earlier version.
+      this.recordLeft(db, task.number, now);
+      db.prepare(`UPDATE reports SET status_set_at = ? WHERE status_set_at IS NULL AND rowid =
+        (SELECT max(reports.rowid) FROM reports JOIN dispatches ON dispatches.id = dispatch WHERE task = ?)`).run(now, task.number);
       db.prepare("UPDATE tasks SET status = ? WHERE number = ?").run(status, task.number);
       const dependents = this.tasks(db).filter((other) => other.dependsOn.includes(task.number));
       const moved: string[] = [];
@@ -275,7 +310,10 @@ export class TaskBoard {
       const question = gateText(args.question, "question");
       if (args.options !== undefined && args.options.length < 2) throw new Refusal("Give at least two options or omit them. Nothing was changed.");
       const options = args.options?.map((option) => gateText(option, "option"));
-      db.prepare("INSERT INTO gates (task, question, options, put_at) VALUES (?, ?, ?, ?)").run(task.number, question, options === undefined ? null : JSON.stringify(options), new Date().toISOString());
+      const now = new Date().toISOString();
+      // A gate takes no reported task from its slot, nor gives one back that had left it under an earlier version.
+      if (!this.heldBySlots(db).some((held) => held.task === task.number)) this.recordLeft(db, task.number, now);
+      db.prepare("INSERT INTO gates (task, question, options, put_at) VALUES (?, ?, ?, ?)").run(task.number, question, options === undefined ? null : JSON.stringify(options), now);
       db.prepare("UPDATE tasks SET status = 'gated' WHERE number = ?").run(task.number);
       return `Task #${task.number} is now gated.`;
     });
@@ -315,14 +353,19 @@ export class TaskBoard {
         lines.push(`    answer: ${row.answer === null ? "(unanswered)" : JSON.stringify(row.answer)}`);
         gates.set(number, lines);
       }
-      const active = db.prepare("SELECT slot FROM dispatches WHERE task = ? AND ended_at IS NULL");
+      const held = new Map(this.heldBySlots(db).map((each) => [each.task, each]));
       const latest = db.prepare("SELECT slot, outcome, summary, reported_at FROM dispatches d JOIN reports r ON r.dispatch = d.id WHERE d.task = ? ORDER BY r.rowid DESC LIMIT 1");
       return tasks.map((task) => {
-        const dispatch = active.get(task.number);
+        const holder = held.get(task.number);
         const report = latest.get(task.number);
-        return [describeTask(task), ...(gates.get(task.number) ?? [])].join("\n") + (dispatch ? `\n  slot: ${String(dispatch.slot)}` : "") + (report ? `\n  latest report: ${String(report.outcome)} from ${String(report.slot)} at ${String(report.reported_at)}: ${String(report.summary)}` : "");
+        return [describeTask(task), ...(gates.get(task.number) ?? [])].join("\n") + (holder ? `\n  slot: ${holder.slot} (${holder.reported ? "has reported it" : "on it"})` : "") + (report ? `\n  latest report: ${String(report.outcome)} from ${String(report.slot)} at ${String(report.reported_at)}: ${String(report.summary)}` : "");
       }).join("\n\n");
     });
+  }
+
+  /** The task each slot holds, by the slot's name (task-board::REQ-007); a slot that holds none is not in it. */
+  held(): Map<string, HeldTask> {
+    return this.read((db) => new Map(db === undefined ? [] : this.heldBySlots(db).map((held) => [held.slot, held])));
   }
 
   // --- reading and changing the file ---
@@ -400,7 +443,11 @@ export class TaskBoard {
     try {
       if (fresh) db.exec("PRAGMA journal_mode=WAL");
       db.exec("BEGIN IMMEDIATE");
-      if (fresh) this.initialize(db); else this.inspect(db);
+      if (fresh) this.initialize(db);
+      else {
+        this.inspect(db);
+        addColumns(db);
+      }
       const result = action(db);
       db.exec("COMMIT");
       return result;
@@ -456,14 +503,16 @@ export class TaskBoard {
     for (const row of db.prepare("SELECT created_at FROM tasks").iterate()) {
       if (!timestamp(row.created_at)) throw this.unusable("a creation time is not a UTC timestamp");
     }
-    for (const row of db.prepare("SELECT id,task,slot,dispatched_at,ended_at,ended_by FROM dispatches").iterate()) {
+    for (const row of db.prepare(`SELECT id, task, slot, dispatched_at, ended_at, ended_by, ${added(db, "dispatches")} FROM dispatches`).iterate()) {
       if (typeof row.task !== "number" || !taskNumbers.has(row.task)) throw this.unusable("a dispatch references a missing task");
       if (typeof row.id !== "string" || !/^[0-9a-f]{12}$/.test(row.id) || typeof row.slot !== "string" || !SLOT_NAME.test(row.slot) || !timestamp(row.dispatched_at) ||
-          !(row.ended_at === null && row.ended_by === null || timestamp(row.ended_at) && ["report", "status", "dispatch", "clear", "recycle", "close", "release"].includes(String(row.ended_by)))) throw this.unusable("a dispatch is not in the expected form");
+          !(row.ended_at === null && row.ended_by === null || timestamp(row.ended_at) && ["report", "status", "dispatch", "clear", "recycle", "close", "release"].includes(String(row.ended_by))) ||
+          !(row.session_id === null || isSessionId(row.session_id)) || !(row.left_at === null || row.ended_by === "report" && timestamp(row.left_at))) throw this.unusable("a dispatch is not in the expected form");
     }
     if (db.prepare("SELECT task FROM dispatches WHERE ended_at IS NULL GROUP BY task HAVING count(*) > 1").get()) throw this.unusable("a task has more than one dispatch in force");
-    for (const row of db.prepare("SELECT outcome,summary,reported_at,ended_by FROM reports LEFT JOIN dispatches ON dispatches.id = reports.dispatch").iterate()) {
-      if (row.ended_by !== "report" || !(row.outcome === "succeeded" || row.outcome === "failed") || typeof row.summary !== "string" || !row.summary.trim() || [...row.summary].length > 2000 || !timestamp(row.reported_at)) throw this.unusable("a report is not in the expected form");
+    for (const row of db.prepare(`SELECT outcome, summary, reported_at, ended_by, ${added(db, "reports")} FROM reports LEFT JOIN dispatches ON dispatches.id = reports.dispatch`).iterate()) {
+      if (row.ended_by !== "report" || !(row.outcome === "succeeded" || row.outcome === "failed") || typeof row.summary !== "string" || !row.summary.trim() || [...row.summary].length > 2000 || !timestamp(row.reported_at) ||
+          !(row.session_id === null || isSessionId(row.session_id)) || !(row.status_set_at === null || timestamp(row.status_set_at))) throw this.unusable("a report is not in the expected form");
     }
     if (db.prepare(`SELECT number FROM tasks WHERE (status = 'gated') !=
       (number IN (SELECT task FROM gates WHERE answer IS NULL))`).get()) throw this.unusable("a task's status and its unanswered gate disagree");
@@ -481,7 +530,8 @@ export class TaskBoard {
   }
 
   private initialize(db: DatabaseSync): void {
-    db.exec(SCHEMA);
+    db.exec(TABLES);
+    addColumns(db);
     db.prepare("INSERT INTO board (directory, dispatcher, next_number) VALUES (?, ?, 1)").run(this.directory, this.dispatcher ?? null);
     db.exec(`PRAGMA user_version = ${VERSION}`);
   }
@@ -521,6 +571,49 @@ export class TaskBoard {
     return { number, title, description, tier: tier as Tier | null, status: status as Status, dependsOn };
   }
 
+  /**
+   * The slots that hold a task, each with that task, by the records (task-board, "Task status and records"). The desktop
+   * app applies the same rule to the same file (`desktop/src-tauri/src/task_board/held.rs`).
+   */
+  private heldBySlots(db: DatabaseSync): HeldTask[] {
+    // The latest dispatch of a slot, and of a task, is the last one written: the one with the greatest rowid.
+    const latestOfSlot = new Map<unknown, Row>();
+    const latestOfTask = new Map<unknown, Row>();
+    for (const row of db.prepare(`SELECT id, task, slot, status, ended_at, outcome, reported_at, ${added(db, "dispatches")}
+      FROM dispatches JOIN tasks ON tasks.number = task LEFT JOIN reports ON reports.dispatch = id ORDER BY dispatches.rowid`).iterate()) {
+      latestOfSlot.set(row.slot, row);
+      latestOfTask.set(row.task, row);
+    }
+    const answered = db.prepare("SELECT task, answered_at FROM gates WHERE answered_at IS NOT NULL").all();
+    /** Whether the task of the reported dispatch `row` still is as its report, or a gate put on it since, left it. */
+    const reported = (row: Row): boolean => {
+      if (row.reported_at === null || row.left_at !== null || latestOfTask.get(row.task) !== row) return false;
+      if (row.status === "awaiting_acceptance" || row.status === "gated") return true;
+      if (row.status === "failed") return row.outcome === "failed";
+      return (row.status === "ready" || row.status === "pending") && answered.some((gate) => gate.task === row.task && moment(gate.answered_at) > moment(row.reported_at));
+    };
+    return [...latestOfSlot.values()]
+      .filter((row) => row.ended_at === null || reported(row))
+      .map((row) => ({ slot: String(row.slot), task: Number(row.task), dispatch: String(row.id), reported: row.ended_at !== null }));
+  }
+
+  /** Records that the tasks of `held` that were reported have left their slots now (task-board::REQ-007/AC-02). */
+  private leave(db: DatabaseSync, held: HeldTask[]): void {
+    for (const { dispatch, reported } of held) {
+      if (reported) db.prepare("UPDATE dispatches SET left_at = ? WHERE id = ?").run(new Date().toISOString(), dispatch);
+    }
+  }
+
+  /**
+   * Records that a task whose latest dispatch ended by its report has left that dispatch's slot, where nothing records it
+   * yet. An earlier version did not: after a change to the task that this version makes, its slot could count as holding
+   * it again.
+   */
+  private recordLeft(db: DatabaseSync, task: number, at: string): void {
+    db.prepare(`UPDATE dispatches SET left_at = ? WHERE left_at IS NULL AND ended_by = 'report' AND rowid =
+      (SELECT max(rowid) FROM dispatches WHERE task = ?)`).run(at, task);
+  }
+
   /** Whether every task in `numbers` is `completed`. */
   private allCompleted(db: DatabaseSync, numbers: number[]): boolean {
     return numbers.every((number) => this.task(db, number)?.status === "completed");
@@ -541,11 +634,44 @@ export class TaskBoard {
   }
 }
 
+/** What a query selects for the columns of `ADDED` in `table`: null for one that the file lacks. */
+function added(db: DatabaseSync, table: Extended): string {
+  const present = columnsOf(db, table);
+  return ADDED[table].map((column) => `${present.has(column) ? `${table}.${column}` : "NULL"} AS ${column}`).join(", ");
+}
+
+/** Adds the columns of `ADDED` that the tables of `db` lack, within the transaction `db` is in. */
+function addColumns(db: DatabaseSync): void {
+  for (const table of ["dispatches", "reports"] as const) {
+    const present = columnsOf(db, table);
+    for (const column of ADDED[table]) if (!present.has(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
+  }
+}
+
+function columnsOf(db: DatabaseSync, table: Extended): Set<unknown> {
+  return new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((column) => column.name));
+}
+
+function isSessionId(value: unknown): value is string {
+  return typeof value === "string" && SESSION_ID_FORM.test(value);
+}
+
+/** The session ID `listed` as the board records a conversation: null where the session listing gave none in the form of one. */
+function conversation(listed: string | null | undefined): string | null {
+  return isSessionId(listed) ? listed : null;
+}
+
 /** Compare the calendar fields too: Date.parse normalizes 30 February to a day in March. */
 function timestamp(value: unknown): boolean {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)$/.test(value)) return false;
   const time = Date.parse(value);
   return Number.isFinite(time) && new Date(time).toISOString().slice(0, 19) === value.slice(0, 19);
+}
+
+/** The moment that `time` names, a value that `timestamp` takes, as a text that orders as time does: its whole seconds, and its fraction without the zeros at its end. */
+function moment(time: unknown): string {
+  const [whole, fraction = ""] = String(time).replace(/(?:Z|\+00:00)$/, "").split(".");
+  return `${whole}.${fraction.replace(/0+$/, "")}`;
 }
 
 function checkUnicode(text: string, field: string): void {

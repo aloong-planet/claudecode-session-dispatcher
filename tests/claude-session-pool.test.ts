@@ -181,7 +181,7 @@ describe("open", () => {
     expect(outcome).toEqual({ ok: true, text: `Opened "w1": idle, session ${session.sessionId}.` });
     expect(session.cwd).toBe(directory);
     expect(mac.now).toBeGreaterThanOrEqual(4000);
-    expect((await pool.status()).text).toBe(`w1: idle, session ${session.sessionId}`);
+    expect((await pool.status()).text).toBe(`w1: idle, session ${session.sessionId}; holds no task`);
   });
 
   it.each([
@@ -272,12 +272,12 @@ describe("open", () => {
     const { mac, pool } = setup();
     await pool.open({ name: "w1" });
     mac.endSession(mac.session("w1").pid!);
-    expect((await pool.status()).text).toBe("w1: gone");
+    expect((await pool.status()).text).toBe("w1: gone; holds no task");
 
     const outcome = await pool.open({ name: "w1" });
 
     expect(outcome.ok).toBe(true);
-    expect((await pool.status()).text).toBe(`w1: idle, session ${mac.session("w1").sessionId}`);
+    expect((await pool.status()).text).toBe(`w1: idle, session ${mac.session("w1").sessionId}; holds no task`);
   });
 
   it("keeps a gone slot in the roster and records its new session when that session is not idle in time", async () => {
@@ -293,7 +293,7 @@ describe("open", () => {
     expect(outcome.ok).toBe(false);
     expect(outcome.text).toContain('its session was not idle after 60 seconds. Its window was left open. "w1" stays in the roster.');
     expect(outcome.text).not.toContain("was not added to the roster");
-    expect((await pool.status()).text).toBe(`w1: busy, session ${stuck.sessionId}`);
+    expect((await pool.status()).text).toBe(`w1: busy, session ${stuck.sessionId}; holds no task`);
 
     await pool.close({ name: "w1", force: true });
 
@@ -347,7 +347,7 @@ describe("open", () => {
     expect(outcomes.map((outcome) => outcome.ok).sort()).toEqual([false, true]);
     expect(outcomes.find((outcome) => !outcome.ok)!.text).toBe('Another call is already opening "w1"; nothing was opened.');
     expect(mac.launches).toHaveLength(1);
-    expect((await pool.status()).text).toBe(`w1: idle, session ${mac.session("w1").sessionId}`);
+    expect((await pool.status()).text).toBe(`w1: idle, session ${mac.session("w1").sessionId}; holds no task`);
   });
 
   it("says that a window was opened when the sessions cannot be listed afterwards", async () => {
@@ -371,7 +371,7 @@ describe("open", () => {
 
     expect(outcomes.map((outcome) => outcome.ok)).toEqual([true, true]);
     expect((await pool.status()).text).toBe(
-      `w1: idle, session ${mac.session("w1").sessionId}\nw2: idle, session ${mac.session("w2").sessionId}`,
+      `w1: idle, session ${mac.session("w1").sessionId}; holds no task\nw2: idle, session ${mac.session("w2").sessionId}; holds no task`,
     );
   });
 });
@@ -387,8 +387,195 @@ describe("init", () => {
     expect(outcome.text.split("\n").map((line) => line.split(".")[0])).toEqual(["w1: opened", "taken: failed", "w3: opened"]);
     expect([mac.session("w3").model, mac.session("w3").permissionMode]).toEqual(["sonnet", "plan"]);
     expect((await pool.status()).text).toBe(
-      `w1: idle, session ${mac.session("w1").sessionId}\nw3: idle, session ${mac.session("w3").sessionId}`,
+      `w1: idle, session ${mac.session("w1").sessionId}; holds no task\nw3: idle, session ${mac.session("w3").sessionId}; holds no task`,
     );
+  });
+});
+
+// claude-session-pool::US-001/AC-04; docs/specs/task-board.md, "A pool tool acts on a slot while the board's file is unusable in one of those ways"
+describe("init with a task board that cannot be used", () => {
+  it("says of each name that it was opened, and why a dispatch on it could not be ended", async () => {
+    const { mac, pool } = setup();
+    pool.board.create({ title: "Ship" });
+    writeFileSync(pool.board.path, "not a board");
+
+    const outcome = await pool.init({ names: ["w1", "w2"] });
+
+    expect(outcome.ok).toBe(false);
+    expect(outcome.text.split("\n").map((line) => line.replace(/ The task board .*$/, ""))).toEqual(
+      ["w1", "w2"].map((name) => `${name}: opened. Opened "${name}": idle, session ${mac.session(name).sessionId}. Any dispatch on ${name} could not be ended:`),
+    );
+  });
+});
+
+/**
+ * Calls of one dispatcher session at the same moment, as from its main conversation and a subagent of it. Their steps are
+ * taken one after another, so each may find its slot otherwise than it was when the call came.
+ */
+describe("calls that meet at a slot", () => {
+  type Call = (pool: Pool) => ReturnType<Pool["open"]>;
+  const open: Call = (pool) => pool.open({ name: "w1" });
+  const restore: Call = (pool) => pool.restore({ names: ["w1"] });
+  const recycle: Call = (pool) => pool.recycle({ name: "w1" });
+  const close: Call = (pool) => pool.close({ name: "w1" });
+
+  /** The live slots w1 to w3, each with a conversation that `restore` would resume, and the task #1. */
+  async function threeSlots() {
+    const context = setup();
+    const { mac, pool, rosterRoot, directory } = context;
+    await pool.init({ names: ["w1", "w2", "w3"] });
+    pool.board.create({ title: "Ship" });
+    const slots = ["w1", "w2", "w3"].map((name) => ({ name, sessionId: mac.session(name).sessionId!, state: "idle", seenAt: "2026-12-01T00:00:00.000Z", worked: true }));
+    for (const { sessionId } of slots) mac.appendTurnRecord(sessionId);
+    writeLookRecord(rosterRoot, directory, { version: 1, directory, slots });
+    /** Ends the session of the slot, as when the owner closes its window. */
+    const end = (name: string) => mac.endSession(mac.session(name).pid!);
+    /** Has another call take its step, for 4 more seconds: the end of w3's session. */
+    const busyWithAnother = async () => {
+      mac.endsAfterMs = 5000;
+      const closing = pool.close({ name: "w3" });
+      await mac.clock.sleep(1000);
+      return { closing };
+    };
+    const w1 = async () => (await pool.status()).text.split("\n").find((line) => line.startsWith("w1:"));
+    return { ...context, end, busyWithAnother, w1 };
+  }
+
+  // claude-session-pool::US-001/AC-05, claude-session-pool::US-008/AC-04, task-board::REQ-002/AC-01
+  it.each<{ name: string; call: Call; says: (session: string) => string }>([
+    { name: "open", call: open, says: () => 'A live session already answers to "w1"' },
+    { name: "init", call: (pool) => pool.init({ names: ["w1"] }), says: () => 'w1: failed. A live session already answers to "w1"' },
+    { name: "restore", call: restore, says: (session) => `w1: not restored. The slot "w1" is idle, session ${session}, not gone; nothing was opened.` },
+    { name: "recycle", call: recycle, says: (session) => `The slot "w1" was gone and is now idle, session ${session}: its session came back while this call waited its turn. Nothing was done.` },
+    { name: "close", call: close, says: (session) => `The slot "w1" was gone and is now idle, session ${session}: its session came back while this call waited its turn. Nothing was done.` },
+  ])("$name leaves a gone slot alone whose worker came back before the call's turn, and the worker keeps its task", async ({ call, says }) => {
+    const { mac, pool, directory, end, busyWithAnother, w1 } = await threeSlots();
+    await pool.dispatch({ task: 1, slot: "w1" });
+    const sessionId = mac.session("w1").sessionId!;
+    end("w1");
+    const { closing } = await busyWithAnother();
+
+    const waiting = call(pool);
+    await mac.clock.sleep(1000);
+    const back = mac.addSession({ name: "w1", cwd: directory, sessionId });
+    await closing;
+    const outcome = await waiting;
+
+    expect(outcome.ok).toBe(false);
+    expect(outcome.text).toContain(says(sessionId));
+    expect([mac.launches.length, mac.terminated.includes(back.pid!)]).toEqual([3, false]);
+    expect(await w1()).toBe(`w1: idle, session ${sessionId}; on task #1`);
+  });
+
+  // claude-session-pool::US-006/AC-03
+  it.each([{ name: "recycle", call: recycle }, { name: "close", call: close }])("$name without force ends no session that started a turn before the call's turn", async ({ call }) => {
+    const { mac, pool, busyWithAnother, w1 } = await threeSlots();
+    await pool.dispatch({ task: 1, slot: "w1" });
+    const worker = mac.session("w1");
+    const { closing } = await busyWithAnother();
+
+    const waiting = call(pool);
+    await mac.clock.sleep(1000);
+    worker.status = "busy";
+    await closing;
+
+    expect(await waiting).toEqual({ ok: false, text: 'The slot "w1" is busy; it was not closed. Pass force to close it anyway.' });
+    expect(mac.terminated).not.toContain(worker.pid);
+    expect(await w1()).toBe(`w1: busy, session ${worker.sessionId}; on task #1`);
+  });
+
+  // task-conversation::REQ-004/AC-04, task-board::REQ-002/AC-01: the step of the call would take the dispatch from the slot again.
+  it.each<{ name: string; call: Call; gone: string[]; does: string }>([
+    { name: "open", call: open, gone: ["w1"], does: "starting" },
+    { name: "restore", call: restore, gone: ["w1"], does: "starting" },
+    { name: "init, which opens another slot first,", call: (pool) => pool.init({ names: ["w2", "w1"] }), gone: ["w1", "w2"], does: "starting" },
+    { name: "recycle", call: recycle, gone: [], does: "replacing" },
+  ])("a dispatch to a slot at which $name is at work is refused at once and changes nothing, until the call is done", async ({ call, gone, does }) => {
+    const { mac, pool, end, busyWithAnother } = await threeSlots();
+    gone.forEach(end);
+    const refusal = { ok: false, text: `Another call is at work on the slot "w1": it is ${does} the slot's session. Task #1 was not dispatched, and nothing was changed on the board.` };
+    const { closing } = await busyWithAnother();
+    const at = mac.now;
+
+    const running = call(pool);
+    const whileItWaits = await pool.dispatch({ task: 1, slot: "w1" });
+    const refusedAt = mac.now;
+    await closing;
+    await mac.clock.sleep(1000);
+    const whileItStarts = await pool.dispatch({ task: 1, slot: "w1" });
+
+    expect([whileItWaits, refusedAt]).toEqual([refusal, at]);
+    expect(whileItStarts).toEqual(refusal);
+    expect((await running).ok).toBe(true);
+    expect(pool.board.list()).toBe("#1 Ship\n  status: ready");
+    expect((await pool.dispatch({ task: 1, slot: "w1" })).ok).toBe(true);
+  });
+
+  // task-conversation::REQ-004/AC-04
+  it("a dispatch is refused for an open that comes after it and before its own turn is over", async () => {
+    const { mac, pool, end } = await threeSlots();
+    end("w1");
+    const list = mac.lister.list.bind(mac.lister);
+    mac.lister.list = async () => {
+      await mac.clock.sleep(100);
+      return list();
+    };
+
+    const dispatched = pool.dispatch({ task: 1, slot: "w1" });
+    await mac.clock.sleep(50);
+    const opened = pool.open({ name: "w1" });
+
+    expect(await dispatched).toEqual({ ok: false, text: 'Another call is at work on the slot "w1": it is starting the slot\'s session. Task #1 was not dispatched, and nothing was changed on the board.' });
+    expect((await opened).ok).toBe(true);
+    expect(pool.board.list()).toBe("#1 Ship\n  status: ready");
+  });
+
+  // task-board::US-002/AC-01
+  it.each<{ name: string; call: Call }>([
+    { name: "open", call: open },
+    { name: "init", call: (pool) => pool.init({ names: ["w1", "w2"] }) },
+    { name: "restore", call: restore },
+  ])("a dispatch to a live slot is not refused for $name, which starts nothing there", async ({ call }) => {
+    const { mac, pool, end, busyWithAnother, w1 } = await threeSlots();
+    end("w2");
+    const { closing } = await busyWithAnother();
+
+    const dispatched = pool.dispatch({ task: 1, slot: "w1" });
+    await mac.clock.sleep(500);
+    const refused = call(pool);
+    await closing;
+
+    expect((await dispatched).ok).toBe(true);
+    expect((await refused).ok).toBe(false);
+    expect(await w1()).toMatch(/; on task #1$/);
+  });
+
+  // claude-session-pool::US-006/AC-06
+  it("an open is refused at once while recycle ends the slot's session, and recycle starts the next one with its own arguments", async () => {
+    const { mac, pool } = await threeSlots();
+
+    const recycling = pool.recycle({ name: "w1", model: "sonnet" });
+    await mac.clock.sleep(500);
+    const at = mac.now;
+    const opened = await pool.open({ name: "w1" });
+
+    expect([opened, mac.now]).toEqual([{ ok: false, text: 'Another call is already opening "w1"; nothing was opened.' }, at]);
+    expect((await recycling).ok).toBe(true);
+    expect(mac.session("w1").model).toBe("sonnet");
+  });
+
+  // claude-session-pool::US-001/AC-06
+  it("an open that waited for the close of its slot does not put the slot back when the new session is not idle in time", async () => {
+    const { mac, pool, rosterRoot, directory } = await threeSlots();
+    mac.startupMs = undefined;
+
+    const closing = pool.close({ name: "w1" });
+    await mac.clock.sleep(500);
+    const opening = pool.open({ name: "w1" });
+
+    expect((await closing).ok).toBe(true);
+    expect((await opening).text).toContain('Its window was left open and "w1" was not added to the roster.');
+    expect(new RosterStore(rosterRoot, directory).read().map((slot) => slot.name)).toEqual(["w2", "w3"]);
   });
 });
 
@@ -479,7 +666,7 @@ describe("adopt", () => {
     const outcome = await pool.adopt({ name: "w1" });
 
     expect(outcome).toEqual({ ok: true, text: `Adopted "w1": idle, session ${sessionIdBefore}.` });
-    expect((await pool.status()).text).toBe(`w1: idle, session ${sessionIdBefore}`);
+    expect((await pool.status()).text).toBe(`w1: idle, session ${sessionIdBefore}; holds no task`);
     expect([mac.typed, mac.terminated, mac.launches]).toEqual([[], [], []]);
   });
 
@@ -526,7 +713,7 @@ describe("adopt", () => {
     const outcomes = await Promise.all([pool.adopt({ name: "w1" }), pool.adopt({ name: "w1" })]);
 
     expect(outcomes.map((outcome) => outcome.ok)).toEqual([true, true]);
-    expect((await pool.status()).text).toBe(`w1: idle, session ${session.sessionId}`);
+    expect((await pool.status()).text).toBe(`w1: idle, session ${session.sessionId}; holds no task`);
   });
 
   it("recognises a session whose directory is spelled through a symbolic link", async () => {
@@ -546,7 +733,7 @@ describe("adopt", () => {
     const outcome = await pool.adopt({ name: "w1" });
 
     expect(outcome).toEqual({ ok: true, text: '"w1" is already a slot; nothing changed.' });
-    expect((await pool.status()).text).toBe(`w1: idle, session ${session.sessionId}`);
+    expect((await pool.status()).text).toBe(`w1: idle, session ${session.sessionId}; holds no task`);
   });
 });
 
@@ -562,9 +749,9 @@ describe("status", () => {
 
     expect(outcome.text).toBe(
       [
-        `w1: idle, session ${idle.sessionId}`,
-        `w2: busy, session ${busy.sessionId}`,
-        `w3: waiting for permission prompt, session ${waiting.sessionId}`,
+        `w1: idle, session ${idle.sessionId}; holds no task`,
+        `w2: busy, session ${busy.sessionId}; holds no task`,
+        `w3: waiting for permission prompt, session ${waiting.sessionId}; holds no task`,
       ].join("\n"),
     );
   });
@@ -575,8 +762,8 @@ describe("status", () => {
     await pool.adopt({ name: "w1" });
     mac.endSession(session.pid!);
 
-    expect((await pool.status()).text).toBe("w1: gone");
-    expect((await pool.status()).text).toBe("w1: gone");
+    expect((await pool.status()).text).toBe("w1: gone; holds no task");
+    expect((await pool.status()).text).toBe("w1: gone; holds no task");
   });
 
   it("does not take a session in another directory, or a background session, for a gone slot's session", async () => {
@@ -587,7 +774,7 @@ describe("status", () => {
     mac.addSession({ name: "w1", cwd: elsewhere });
     mac.addSession({ name: "w1", cwd: directory, kind: "background" });
 
-    expect((await pool.status()).text).toBe("w1: gone");
+    expect((await pool.status()).text).toBe("w1: gone; holds no task");
     expect((await pool.clear({ name: "w1" })).text).toBe('The slot "w1" is gone; nothing was typed or written.');
     expect(mac.typed).toEqual([]);
   });
@@ -598,7 +785,7 @@ describe("status", () => {
     await pool.adopt({ name: "w1" });
     mac.addSession({ name: "w1", cwd: directory });
 
-    expect((await pool.status()).text).toBe("w1: ambiguous, 2 sessions answer to this name");
+    expect((await pool.status()).text).toBe("w1: ambiguous, 2 sessions answer to this name; holds no task");
   });
 });
 
@@ -629,7 +816,7 @@ describe("status, with the pool's look record", () => {
     const { pool, ended, live } = await poolWithEntries(worked);
 
     expect((await pool.status()).text).toBe(
-      [`w1: gone, last seen busy at ${SEEN_AT}, session ${ended.sessionId}, whose conversation had ${said} in it`, `w2: busy, session ${live.sessionId}`].join("\n"),
+      [`w1: gone, last seen busy at ${SEEN_AT}, session ${ended.sessionId}, whose conversation had ${said} in it; holds no task`, `w2: busy, session ${live.sessionId}; holds no task`].join("\n"),
     );
   });
 
@@ -637,7 +824,7 @@ describe("status, with the pool's look record", () => {
     const { mac, pool, directory } = await poolWithEntries(true);
     mac.addSession({ name: "w2", cwd: directory });
 
-    expect((await pool.status()).text).toMatch(/\nw2: ambiguous, 2 sessions answer to this name$/);
+    expect((await pool.status()).text).toMatch(/\nw2: ambiguous, 2 sessions answer to this name; holds no task$/);
   });
 
   it("lists a gone slot that has no entry as gone alone", async () => {
@@ -648,7 +835,7 @@ describe("status, with the pool's look record", () => {
     const real = realpathSync(directory);
     writeLookRecord(rosterRoot, real, { version: 1, directory: real, slots: [{ name: "w2", sessionId: OTHER_SESSION, state: "idle", seenAt: SEEN_AT, worked: true }] });
 
-    expect((await pool.status()).text).toBe("w1: gone");
+    expect((await pool.status()).text).toBe("w1: gone; holds no task");
   });
 
   it.each([
@@ -664,7 +851,7 @@ describe("status, with the pool's look record", () => {
     if (changed === undefined) rmSync(join(rosterRoot, "pool-states"), { recursive: true });
     else writeLookRecord(rosterRoot, real, changed);
 
-    expect((await pool.status()).text).toBe(`w1: gone\nw2: busy, session ${live.sessionId}`);
+    expect((await pool.status()).text).toBe(`w1: gone; holds no task\nw2: busy, session ${live.sessionId}; holds no task`);
   });
 });
 
@@ -1472,7 +1659,7 @@ describe("close", () => {
     } finally {
       chmodSync(pools, 0o755);
     }
-    expect((await pool.status()).text).toBe("w1: gone");
+    expect((await pool.status()).text).toBe("w1: gone; holds no task");
   });
 
   it("leaves the window open for an opened slot whose roster entry records no process", async () => {
@@ -1578,7 +1765,7 @@ describe("close", () => {
     expect(outcome.text).toContain("had not exited 15 seconds after it was asked to end");
     expect(mac.now - start).toBe(15_000);
     expect(mac.closedWindows).toEqual([]);
-    expect((await pool.status()).text).toBe(`w1: idle, session ${mac.session("w1").sessionId}`);
+    expect((await pool.status()).text).toBe(`w1: idle, session ${mac.session("w1").sessionId}; holds no task`);
   });
 
   it("refuses an ambiguous slot even with force, as recycle does", async () => {
@@ -1614,7 +1801,7 @@ describe("recycle", () => {
     expect(fresh.sessionId).not.toBe(old.sessionId);
     expect([fresh.model, fresh.effort, fresh.permissionMode]).toEqual(["sonnet", "high", "plan"]);
     expect(new RosterStore(rosterRoot, directory).read()).toEqual([{ name: "w1", origin: "opened", pid: fresh.pid, model: "sonnet", effort: "high", permissionMode: "plan" }]);
-    expect((await pool.status()).text).toBe(`w1: idle, session ${fresh.sessionId}`);
+    expect((await pool.status()).text).toBe(`w1: idle, session ${fresh.sessionId}; holds no task`);
   });
 
   it("starts the new session with the worker settings where no argument is given", async () => {
@@ -1665,7 +1852,7 @@ describe("recycle", () => {
     expect(outcome.text.split("\n")[0]).toBe(`Closed "w1": its session (pid ${oldPid}) ended. Its Terminal window was closed.`);
     expect(outcome.text).toContain("No new session was confirmed: Terminal got an error: AppleEvent timed out. (-1712)");
     expect(outcome.text).toContain('The slot "w1" stays in the roster and is now gone.');
-    expect((await pool.status()).text).toBe("w1: gone");
+    expect((await pool.status()).text).toBe("w1: gone; holds no task");
   });
 
   it("reports the slot's real state when the new session starts but is not idle in time, and still owns its window", async () => {
@@ -1682,7 +1869,7 @@ describe("recycle", () => {
     expect(outcome.text).toContain('A window was opened for "w1", but its session was not idle after 60 seconds. Its window was left open.');
     expect(outcome.text).not.toContain("was not added to the roster");
     expect(outcome.text).toContain(`The slot "w1" stays in the roster and is now busy, session ${stuck.sessionId}.`);
-    expect((await pool.status()).text).toBe(`w1: busy, session ${stuck.sessionId}`);
+    expect((await pool.status()).text).toBe(`w1: busy, session ${stuck.sessionId}; holds no task`);
 
     await pool.close({ name: "w1", force: true });
 
@@ -1698,11 +1885,11 @@ describe("recycle", () => {
 
     expect(outcome.ok).toBe(false);
     expect(outcome.text).toContain('The slot "w1" stays in the roster and is now gone.');
-    expect((await pool.status()).text).toBe("w1: gone");
+    expect((await pool.status()).text).toBe("w1: gone; holds no task");
 
     await mac.clock.sleep(70_000);
     const late = mac.session("w1");
-    expect((await pool.status()).text).toBe(`w1: idle, session ${late.sessionId}`);
+    expect((await pool.status()).text).toBe(`w1: idle, session ${late.sessionId}; holds no task`);
 
     const closed = await pool.close({ name: "w1" });
 
@@ -1729,7 +1916,7 @@ describe("recycle", () => {
     } finally {
       chmodSync(pools, 0o755);
     }
-    expect((await pool.status()).text).toBe("w1: gone");
+    expect((await pool.status()).text).toBe("w1: gone; holds no task");
   });
 });
 
@@ -1782,7 +1969,7 @@ describe("restore", () => {
     expect(mac.launches.at(-1)).toEqual({ directory, argv: ["claude", "-n", "w1", "--resume", ended.w1, "--model", "opus", "--permission-mode", "auto"], slot: "w1" });
     expect(mac.now - calledAt).toBeGreaterThanOrEqual(4000);
     expect(rosterSlots(rosterPath)).toEqual([{ name: "w1", origin: "opened", pid: resumed.pid, model: "opus", effort: "auto", permissionMode: "auto" }]);
-    expect((await pool.status()).text).toBe(`w1: idle, session ${ended.w1}`);
+    expect((await pool.status()).text).toBe(`w1: idle, session ${ended.w1}; holds no task`);
   });
 
   it.each([
@@ -1945,7 +2132,7 @@ describe("restore", () => {
     expect(outcome.text).toContain("> Do you trust the files in this folder?");
     expect(mac.now - calledAt).toBe(60_000);
     expect(mac.windowOf(mac.session("w1")).open).toBe(true);
-    expect((await pool.status()).text).toBe(`w1: busy, session ${ended.w1}`);
+    expect((await pool.status()).text).toBe(`w1: busy, session ${ended.w1}; holds no task`);
   });
 
   it("waits on while the session answering to the name has another session ID, and is done once it has the entry's", async () => {
@@ -2286,7 +2473,7 @@ describe("the roster", () => {
 
     const later = poolIn(directory);
 
-    expect((await later.status()).text).toBe(`w1: idle, session ${mac.session("w1").sessionId}`);
+    expect((await later.status()).text).toBe(`w1: idle, session ${mac.session("w1").sessionId}; holds no task`);
   });
 
   it("is seen afresh by two server processes that are alive on the same directory", async () => {
@@ -2295,11 +2482,11 @@ describe("the roster", () => {
     expect((await second.status()).text).toBe(NO_SLOTS);
 
     await pool.open({ name: "w1" });
-    expect((await second.status()).text).toBe(`w1: idle, session ${mac.session("w1").sessionId}`);
+    expect((await second.status()).text).toBe(`w1: idle, session ${mac.session("w1").sessionId}; holds no task`);
 
     await second.open({ name: "w2" });
     expect((await pool.status()).text).toBe(
-      `w1: idle, session ${mac.session("w1").sessionId}\nw2: idle, session ${mac.session("w2").sessionId}`,
+      `w1: idle, session ${mac.session("w1").sessionId}; holds no task\nw2: idle, session ${mac.session("w2").sessionId}; holds no task`,
     );
   });
 
@@ -2311,7 +2498,7 @@ describe("the roster", () => {
     await poolIn(link).open({ name: "w1" });
 
     expect(mac.session("w1").cwd).toBe(directory);
-    expect((await pool.status()).text).toBe(`w1: idle, session ${mac.session("w1").sessionId}`);
+    expect((await pool.status()).text).toBe(`w1: idle, session ${mac.session("w1").sessionId}; holds no task`);
   });
 
   it("is one file per pool, named by a hash of the directory, holding the version, the directory and the slots", async () => {
@@ -2367,7 +2554,7 @@ describe("the roster", () => {
     const released = await pool.release({ name: "w2" });
     const closed = await pool.close({ name: "w1" });
 
-    expect(status.text).toBe(`w1: idle, session ${session.sessionId}\nw2: gone`);
+    expect(status.text).toBe(`w1: idle, session ${session.sessionId}; holds no task\nw2: gone; holds no task`);
     expect([released.ok, closed.ok]).toEqual([true, true]);
     expect(mac.terminated).toEqual([session.pid]);
     expect((await pool.status()).text).toBe(NO_SLOTS);
@@ -2380,8 +2567,8 @@ describe("the roster", () => {
     await pool.open({ name: "w1" });
     await other.open({ name: "w2" });
 
-    expect((await pool.status()).text).toBe(`w1: idle, session ${mac.session("w1").sessionId}`);
-    expect((await other.status()).text).toBe(`w2: idle, session ${mac.session("w2").sessionId}`);
+    expect((await pool.status()).text).toBe(`w1: idle, session ${mac.session("w1").sessionId}; holds no task`);
+    expect((await other.status()).text).toBe(`w2: idle, session ${mac.session("w2").sessionId}; holds no task`);
     expect([mac.session("w1").cwd, mac.session("w2").cwd]).toEqual([directory, elsewhere]);
   });
 
@@ -2457,8 +2644,8 @@ describe("the pool of a dispatcher session the desktop app started", () => {
       { ok: true, text: `Opened "worker-01" as "atlas.d1.worker-01": idle, session ${one.sessionId}.` },
       { ok: true, text: `Opened "worker-01" as "atlas.d2.worker-01": idle, session ${two.sessionId}.` },
     ]);
-    expect((await first.status()).text).toBe(`worker-01: idle, session ${one.sessionId}`);
-    expect((await second.status()).text).toBe(`worker-01: idle, session ${two.sessionId}`);
+    expect((await first.status()).text).toBe(`worker-01: idle, session ${one.sessionId}; holds no task`);
+    expect((await second.status()).text).toBe(`worker-01: idle, session ${two.sessionId}; holds no task`);
   });
 
   // session-workspace::REQ-002/AC-01
@@ -2481,7 +2668,7 @@ describe("the pool of a dispatcher session the desktop app started", () => {
     expect(closed).toEqual({ ok: true, text: `Closed "worker-01": its session (pid ${one.pid}) ended. Its tmux session was closed.` });
     expect(mac.terminated).toEqual([one.pid]);
     expect((await first.status()).text).toBe(NO_SLOTS);
-    expect((await second.status()).text).toBe(`worker-01: idle, session ${two.sessionId}`);
+    expect((await second.status()).text).toBe(`worker-01: idle, session ${two.sessionId}; holds no task`);
   });
 
   it("keeps its roster in a file named by a hash of the directory and the session name, holding the session name, and nothing under pools", async () => {
@@ -2746,7 +2933,7 @@ describe("the pool of a dispatcher session the desktop app started", () => {
     expect(readFileSync(new RosterStore(rosterRoot, directory).path, "utf8")).toBe(before);
   });
 
-  // session-workspace::REQ-002/AC-04
+  // session-workspace::REQ-002/AC-07
   it.each([
     ["a confirmed clear", async (pool: Pool) => pool.clear({ name: "worker-01" })],
     ["recycle", async (pool: Pool) => pool.recycle({ name: "worker-01" })],
@@ -2827,7 +3014,7 @@ describe("the pool of a dispatcher session the desktop app started", () => {
 
     expect(readFileSync(rosterPath).equals(before)).toBe(true);
     expect(existsSync(join(rosterRoot, "pool-states"))).toBe(false);
-    expect((await terminalPool.status()).text).toBe(`w1: idle, session ${mac.session("w1").sessionId}`);
+    expect((await terminalPool.status()).text).toBe(`w1: idle, session ${mac.session("w1").sessionId}; holds no task`);
   });
 });
 

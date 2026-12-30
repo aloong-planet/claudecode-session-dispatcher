@@ -142,7 +142,7 @@ function registerPoolTools(server: McpServer, pool: Pool): void {
   server.registerTool(
     "status",
     {
-      description: `List every slot with its state: idle, busy, waiting (and for what), gone${pool.startedByApp ? " (and whether hibernated)" : ""} or ambiguous.`,
+      description: `List every slot with its state: idle, busy, waiting (and for what), gone${pool.startedByApp ? " (and whether hibernated)" : ""} or ambiguous; and with the task of the task board it is on or has reported, if it holds one.`,
       _meta: placement,
       inputSchema: {},
     },
@@ -212,7 +212,7 @@ function registerPoolTools(server: McpServer, pool: Pool): void {
       "assign",
       {
         description:
-          "Record the task name of the work you give a slot's worker, which the desktop app shows as the worker's title while it works without a task of the board. Call it before you send the worker that work; it sends the worker nothing. clear, recycle and close drop the task name.",
+          "Record the task name of the work you give a slot's worker, which the desktop app shows as the worker's title while it works without a task of the board. Call it before you send the worker that work; it sends the worker nothing. open, clear, recycle and close drop the task name.",
         _meta: placement,
         inputSchema: { name, task: z.string().describe("A short name of the work, shown beside the worker in the desktop app.") },
       },
@@ -303,7 +303,7 @@ function registerBoardTools(server: McpServer, pool: Pool, placement: Record<str
   server.registerTool(
     "board",
     {
-      description: "List every task on the pool's task board in number order, with its status, tier, dependencies, description, active slot, latest task report and decision gates.",
+      description: "List every task on the pool's task board in number order, with its status, tier, dependencies, description, the slot that holds it and whether that slot is on it or has reported it, latest task report and decision gates.",
       _meta: placement,
       inputSchema: {},
     },

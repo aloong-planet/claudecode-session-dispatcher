@@ -134,23 +134,74 @@ describe("the MCP server", () => {
     expect(listed.text).toBe("#1 base\n  status: completed\n  description: foundation\n\n#2 renamed\n  status: ready\n  tier: core\n  depends on: #1\n  description: why");
   });
 
-  it.each([
-    ["clear", false], ["clear", true], ["close", false], ["close", true], ["recycle", false], ["recycle", true], ["release", false],
-  ] as const)("%s ends the dispatch after its step (later failure: %s)", async (operation, lateFailure) => {
-    const { call, mac } = await connect();
-    await call("open", { name: "a" });
-    await call("task_create", { title: "Ship" });
-    expect((await call("task_dispatch", { task: 1, slot: "a" })).isError).toBe(false);
-    if (lateFailure && operation === "clear") mac.modWatches = undefined;
-    if (lateFailure && operation === "recycle") mac.openFailure = "no window";
-    if (lateFailure && operation === "close") mac.closeFailure = "window refused";
-    const result = await call(operation, { name: "a" });
-    expect(result.isError).toBe(lateFailure);
-    expect((await call("board")).text).toBe("#1 Ship\n  status: ready");
+  // task-board::REQ-002/AC-01, task-board::REQ-007/AC-02
+  describe.each(["clear", "close", "recycle", "release", "open", "init"] as const)("%s on a slot that holds a task", (operation) => {
+    /**
+     * A slot whose task it is on, or has `reported`; its session has ended for a tool that opens it. Without the plugin's
+     * `hooks` in it, a clear is typed.
+     */
+    async function holdingSlot({ reported, hooks }: { reported: boolean; hooks: boolean }) {
+      const made = await connect();
+      const { call, mac, worker } = made;
+      if (!hooks) mac.hooks = undefined;
+      await call("open", { name: "a" });
+      await call("task_create", { title: "Ship" });
+      const id = (await call("task_dispatch", { task: 1, slot: "a" })).text.match(/Dispatch ([a-f0-9]{12})/)![1]!;
+      if (reported) expect((await (await worker(mac.session("a").pid!))(id, "succeeded", "Done")).error).toBe(false);
+      if (operation === "open" || operation === "init") mac.endSession(mac.session("a").pid!);
+      const act = () => call(operation, operation === "init" ? { names: ["a"] } : { name: "a" });
+      return { ...made, act };
+    }
+    const DONE = /^#1 Ship\n {2}status: awaiting_acceptance\n {2}slot: a \(has reported it\)\n {2}latest report: succeeded from a at \S+: Done$/;
+
+    // Each fails after its step; release has nothing after it.
+    it.each(operation === "release" ? [false] : [false, true])("takes it off the slot after its step (later failure: %s)", async (lateFailure) => {
+      for (const reported of [false, true]) {
+        const { call, mac, home, directory, act } = await holdingSlot({ reported, hooks: true });
+        if (reported) expect((await call("board")).text).toMatch(DONE);
+        if (lateFailure) {
+          if (operation === "clear") mac.modWatches = undefined;
+          else if (operation === "recycle") mac.openFailure = "no window";
+          else if (operation === "close") mac.closeFailure = "window refused";
+          else mac.startupMs = undefined;
+        }
+
+        expect((await act()).isError).toBe(lateFailure);
+
+        // Reported work keeps its status; work the slot was on can be dispatched again.
+        expect((await call("board")).text).toMatch(reported ? /^#1 Ship\n {2}status: awaiting_acceptance\n {2}latest report: [^\n]+$/ : /^#1 Ship\n {2}status: ready$/);
+        const slots = (await call("status")).text;
+        expect(slots).toMatch(operation === "close" || operation === "release" ? /^The roster has no slots\.$/ : /^a: [^\n]*; holds no task$/);
+        // docs/specs/task-board.md, "Board file"
+        const db = new DatabaseSync(boardPath(join(home, "rosters"), directory), { readOnly: true });
+        const record = { ...db.prepare("SELECT ended_by, left_at IS NOT NULL AS hasLeft FROM dispatches").get() };
+        db.close();
+        const action = operation === "open" || operation === "init" ? "recycle" : operation;
+        expect(record).toEqual(reported ? { ended_by: "report", hasLeft: 1 } : { ended_by: action, hasLeft: 0 });
+      }
+    });
+
+    it("leaves it on the slot when its step fails", async () => {
+      for (const reported of [false, true]) {
+        const { call, home, directory, mac, act } = await holdingSlot({ reported, hooks: false });
+        const before = await call("board");
+        mac.typingFailure = "could not type";
+        mac.endsWhenAsked = false;
+        mac.openFailure = "no window";
+        const folder = dirname(new RosterStore(join(home, "rosters"), directory).path);
+        if (operation === "release") chmodSync(folder, 0o500);
+        try { expect((await act()).isError).toBe(true); }
+        finally { if (operation === "release") chmodSync(folder, 0o700); }
+
+        expect(await call("board")).toEqual(before);
+        expect((await call("status")).text).toMatch(reported ? /^a: [^\n]*; has reported task #1$/ : /^a: [^\n]*; on task #1$/);
+      }
+    });
   });
 
-  it.each(["release", "clear", "close", "recycle"])("%s refuses before acting on a locked dispatch, then retries", { timeout: 12000 }, async operation => {
-    const { call, home, directory, mac } = await connect();
+  // docs/specs/task-board.md, "A pool tool acts on a slot that holds a task"
+  it.each([["release", false], ["clear", false], ["close", false], ["recycle", false], ["open", false], ["clear", true]] as const)("%s refuses before acting on a slot that holds a task of a locked board, then retries (the task reported: %s)", { timeout: 12000 }, async (operation, reported) => {
+    const { call, home, directory, mac, worker } = await connect();
     await call("open", { name: "a" });
     const original = mac.session("a");
     const roster = new RosterStore(join(home, "rosters"), directory);
@@ -159,8 +210,10 @@ describe("the MCP server", () => {
     await call("task_create", { title: "Prerequisite" });
     await call("task_status", { task: 2, status: "completed" });
     await call("task_update", { task: 1, dependsOn: [2] });
-    await call("task_dispatch", { task: 1, slot: "a" });
+    const id = (await call("task_dispatch", { task: 1, slot: "a" })).text.match(/Dispatch ([a-f0-9]{12})/)![1]!;
+    if (reported) expect((await (await worker(original.pid!))(id, "succeeded", "Done")).error).toBe(false);
     await call("task_status", { task: 2, status: "ready" });
+    if (operation === "open") mac.endSession(original.pid!);
     const db = new DatabaseSync(boardPath(join(home, "rosters"), directory));
     try {
       db.exec("BEGIN IMMEDIATE");
@@ -169,13 +222,16 @@ describe("the MCP server", () => {
       expect(blocked.text).toContain("locked");
     } finally { db.close(); }
     expect(roster.read()).toEqual(before);
-    expect(mac.processes.isAlive(original.pid!)).toBe(true);
+    expect(mac.processes.isAlive(original.pid!)).toBe(operation !== "open");
+    expect(mac.launches).toHaveLength(1);
     expect(mac.typed).toEqual([]);
     expect(mac.terminated).toEqual([]);
     expect(existsSync(join(home, "state", "clear-orders", `${original.sessionId!}.json`))).toBe(false);
-    expect((await call("board")).text).toContain("slot: a");
+    expect((await call("board")).text).toContain(reported ? "slot: a (has reported it)" : "slot: a (on it)");
     expect(await call(operation, { name: "a" })).toMatchObject({ isError: false });
-    expect((await call("board")).text).toContain("#1 Ship\n  status: pending");
+    const after = (await call("board")).text;
+    expect(after).toContain(`#1 Ship\n  status: ${reported ? "awaiting_acceptance" : "pending"}`);
+    expect(after).not.toContain("slot: a");
   });
 
   it.each([true, false])("refuses an ambiguous pool lookup when a candidate roster is unreadable (app: %s)", async isApp => {
@@ -198,21 +254,92 @@ describe("the MCP server", () => {
     expect(existsSync(join(boardPath(root, directory, app).replace(/\.sqlite$/, ".notices"), `${id}.json`))).toBe(false);
   });
 
-  it.each(["clear", "release", "close", "recycle"])("keeps the dispatch when the %s step fails", async operation => {
-    const { call, home, directory, mac } = await connect();
-    mac.hooks = undefined;
+  // task-board::REQ-002/AC-01: a tool that refuses has taken no step.
+  it.each([["open", { name: "a" }], ["init", { names: ["a"] }]] as const)("%s of a slot whose worker runs is refused and leaves the worker its task", async (operation, args) => {
+    const { call } = await connect();
     await call("open", { name: "a" });
     await call("task_create", { title: "Ship" });
     await call("task_dispatch", { task: 1, slot: "a" });
     const before = await call("board");
-    mac.typingFailure = "could not type";
-    mac.endsWhenAsked = false;
-    const folder = dirname(new RosterStore(join(home, "rosters"), directory).path);
-    if (operation === "release") chmodSync(folder, 0o500);
-    try { expect((await call(operation, { name: "a" })).isError).toBe(true); }
-    finally { if (operation === "release") chmodSync(folder, 0o700); }
+
+    const refused = await call(operation, args);
+
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toContain('already answers to "a"');
     expect(await call("board")).toEqual(before);
-    expect((await call("status")).text).toContain("a: idle");
+    expect((await call("status")).text).toMatch(/^a: idle, [^\n]*; on task #1$/);
+  });
+
+  // claude-session-pool::US-005/AC-07
+  it("status gives each slot's task and whether the slot is on it or has reported it, and in its place the reason once when the board cannot be used", async () => {
+    const { call, mac, worker, home, directory } = await connect();
+    await call("init", { names: ["a", "b", "c", "d"] });
+    for (const slot of ["a", "b", "d"]) await call("task_create", { title: `Work of ${slot}` });
+    await call("task_dispatch", { task: 1, slot: "a" });
+    const id = (await call("task_dispatch", { task: 2, slot: "b" })).text.match(/Dispatch ([a-f0-9]{12})/)![1]!;
+    await (await worker(mac.session("b").pid!))(id, "failed", "Not finished");
+    await call("task_dispatch", { task: 3, slot: "d" });
+    mac.endSession(mac.session("d").pid!);
+    const [a, b, c] = ["a", "b", "c"].map((name) => `${name}: idle, session ${mac.session(name).sessionId}`);
+
+    expect(await call("status")).toEqual({ isError: false, text: [`${a}; on task #1`, `${b}; has reported task #2`, `${c}; holds no task`, "d: gone; on task #3"].join("\n") });
+
+    const file = boardPath(join(home, "rosters"), directory);
+    writeFileSync(file, "not a board");
+    const unusable = await call("status");
+    expect(unusable.isError).toBe(false);
+    expect(unusable.text.split("\n").slice(0, 4)).toEqual([a, b, c, "d: gone"]);
+    expect(unusable.text.split("\n").slice(4)).toEqual([expect.stringMatching(/^Which task each slot holds is not known: The task board .* cannot be used: /) as unknown]);
+    expect(unusable.text).toContain(file);
+  });
+
+  // task-board::US-003/AC-01; docs/specs/task-board.md, "Board file" and "The session listing identifies the reporting slot's session but gives no valid session ID"
+  it("records the conversation the listing gives the slot's session at the dispatch, and the one it gives at the report", async () => {
+    const { call, mac, worker, home, directory } = await connect();
+    await call("open", { name: "a" });
+    await call("task_create", { title: "Ship" });
+    const session = mac.session("a");
+    const dispatched = session.sessionId!;
+    const recorded = () => {
+      const db = new DatabaseSync(boardPath(join(home, "rosters"), directory), { readOnly: true });
+      try {
+        return db.prepare("SELECT dispatches.session_id AS dispatched, reports.session_id AS reported FROM dispatches LEFT JOIN reports ON dispatch = id ORDER BY dispatches.rowid").all().map((row) => ({ ...row })).at(-1);
+      } finally {
+        db.close();
+      }
+    };
+    const dispatch = async () => {
+      const sent = await call("task_dispatch", { task: 1, slot: "a" });
+      expect(sent.isError).toBe(false);
+      return sent.text.match(/Dispatch ([a-f0-9]{12})/)![1]!;
+    };
+    const report = async (id: string) => expect((await (await worker(session.pid!))(id, "failed", "Not finished")).error).toBe(false);
+
+    const first = await dispatch();
+    expect(recorded()).toEqual({ dispatched, reported: null });
+    // The owner types /clear into the worker's session, which then runs another conversation.
+    session.sessionId = "00000000-0000-4000-8000-0000000000aa";
+    await report(first);
+    expect(recorded()).toEqual({ dispatched, reported: session.sessionId });
+
+    // A listing without a session ID in its form, one with two sessions of the slot's name, none and no listing at all.
+    session.sessionId = "not-a-uuid";
+    await report(await dispatch());
+    expect(recorded()).toEqual({ dispatched: null, reported: null });
+    session.sessionId = dispatched;
+    const twin = mac.addSession({ name: "a", cwd: directory });
+    const third = await dispatch();
+    mac.endSession(twin.pid!);
+    await report(third);
+    expect(recorded()).toEqual({ dispatched: null, reported: dispatched });
+    mac.listingFailure = "`claude agents --json` did not print JSON";
+    const fourth = await dispatch();
+    mac.listingFailure = undefined;
+    await report(fourth);
+    expect(recorded()).toEqual({ dispatched: null, reported: dispatched });
+    mac.endSession(session.pid!);
+    await dispatch();
+    expect(recorded()).toEqual({ dispatched: null, reported: null });
   });
 
   it("runs another dispatcher write after a live close without blocking its event loop on its own lock", { timeout: 12000 }, async () => {
@@ -266,8 +393,9 @@ describe("the MCP server", () => {
     expect((await call("board")).text).toContain("slot: a");
   });
 
-  it.each(["clear", "release", "close", "recycle"].flatMap(operation =>
-    ["absent", "unusable", "no active dispatch"].map(board => ({ operation, board }))))("does the $operation step with a board that is $board", async ({ operation, board }) => {
+  // The slot holds no task in either case, so no lock of another writer stands in the way.
+  it.each(["clear", "release", "close", "recycle", "open"].flatMap(operation =>
+    ["absent", "unusable", "locked"].map(board => ({ operation, board }))))("does the $operation step with a board that is $board", async ({ operation, board }) => {
     const { call, directory, home, mac } = await connect();
     await call("open", { name: "a" });
     const original = mac.session("a");
@@ -281,7 +409,8 @@ describe("the MCP server", () => {
     }
     if (board !== "absent") await call("task_create", { title: "Not held by a" });
     if (board === "unusable") writeFileSync(file, "not a board");
-    const lock = board === "no active dispatch" ? new DatabaseSync(file) : undefined;
+    if (operation === "open") mac.endSession(original.pid!);
+    const lock = board === "locked" ? new DatabaseSync(file) : undefined;
     try {
       lock?.exec("BEGIN IMMEDIATE");
       const result = await call(operation, { name: "a" });
@@ -289,6 +418,7 @@ describe("the MCP server", () => {
       if (board === "unusable") {
         expect(result.text).toContain("dispatch on a could not be ended");
         if (operation === "recycle") expect(result.text).toContain("replacement unavailable");
+        if (operation === "open") expect(result.text).toContain(`Opened "a": idle, session ${mac.session("a").sessionId}.`);
         expect(result.text).toContain(file);
       }
       if (operation === "release") expect(new RosterStore(root, directory).read()).toEqual([]);
@@ -296,6 +426,7 @@ describe("the MCP server", () => {
         expect(existsSync(join(home, "state", "clear-orders", `${id!}.json`))).toBe(false);
         expect(mac.session("a").sessionId).not.toBe(id);
       } else expect(mac.processes.isAlive(original.pid!)).toBe(false);
+      if (operation === "open") expect(mac.launches).toHaveLength(2);
       if (operation === "recycle" && board === "unusable") {
         expect((await call("restore", { names: ["a"] })).text).toContain("is the one recycle ended for it; nothing was opened");
       }
@@ -303,7 +434,7 @@ describe("the MCP server", () => {
     } finally { lock?.close(); }
   });
 
-  it.each(["order", "typed", "close", "recycle", "release"])("finishes the app slot operation %s when its board is unusable", async path => {
+  it.each(["order", "typed", "close", "recycle", "release", "open"])("finishes the app slot operation %s when its board is unusable", async path => {
     const app = "atlas.d1";
     const { call, home, directory, mac } = await connect({ dispatcher: true, app });
     if (path === "typed") mac.hooks = undefined;
@@ -314,6 +445,7 @@ describe("the MCP server", () => {
     const oldId = original.sessionId!;
     const root = join(home, "rosters");
     writeFileSync(boardPath(root, directory, app), "not a board");
+    if (path === "open") mac.endSession(original.pid!);
     const clearing = path === "typed" || path === "order";
     const result = await call(clearing ? "clear" : path, { name: "a" });
     expect(result.isError).toBe(true);
@@ -328,6 +460,10 @@ describe("the MCP server", () => {
       expect(result.text).toContain("removed from the roster");
       expect(slots).toEqual([]);
       expect(mac.processes.isAlive(original.pid!)).toBe(true);
+    } else if (path === "open") {
+      expect(result.text).toContain(`Opened "a" as "${app}.a": idle, session ${mac.session(`${app}.a`).sessionId}.`);
+      expect(slots).toMatchObject([{ name: "a", pid: mac.session(`${app}.a`).pid }]);
+      expect(slots[0]?.task).toBeUndefined();
     } else {
       expect(mac.closedWindows).toHaveLength(1);
       expect(result.text).toContain("was closed");
@@ -658,7 +794,7 @@ describe("the MCP server", () => {
     const status = await call("status");
 
     expect(adopted.isError).toBe(false);
-    expect(status).toEqual({ isError: false, text: `w1: idle, session ${session.sessionId}` });
+    expect(status).toEqual({ isError: false, text: `w1: idle, session ${session.sessionId}; holds no task` });
   });
 
   it("clear resets the named slot", async () => {
@@ -719,7 +855,7 @@ describe("the MCP server", () => {
     const result = await call("release", { name: "w1" });
 
     expect(result.isError).toBe(false);
-    expect(await call("status")).toEqual({ isError: false, text: `w2: idle, session ${mac.session("w2").sessionId}` });
+    expect(await call("status")).toEqual({ isError: false, text: `w2: idle, session ${mac.session("w2").sessionId}; holds no task` });
   });
 
   it("returns a refusal as a tool error whose text gives the reason", async () => {
@@ -783,6 +919,23 @@ describe("board messages", () => {
     expect(await settled(socket.lines)).toEqual(Array(10).fill(`{"version":1,"board":"${key}"}`));
   });
 
+  // task-board::REQ-006/AC-01, task-board::REQ-007/AC-02
+  it("sends one when a pool tool only takes a reported task off its slot, and none when the slot holds no task", async () => {
+    const socket = await listeningBoardSocket();
+    const app = "atlas.d1";
+    const { call, worker, mac } = await connect({ dispatcher: true, app, boardSocket: socket.path });
+    await call("open", { name: "a" });
+    await call("task_create", { title: "Ship" });
+    const id = (await call("task_dispatch", { task: 1, slot: "a" })).text.match(/Dispatch ([a-f0-9]{12})/)![1]!;
+    await (await worker(mac.session(`${app}.a`).pid!))(id, "succeeded", "done");
+    const before = (await settled(socket.lines)).length;
+
+    expect((await call("clear", { name: "a" })).isError).toBe(false);
+    expect((await settled(socket.lines)).length).toBe(before + 1);
+    expect((await call("clear", { name: "a" })).isError).toBe(false);
+    expect((await settled(socket.lines)).length).toBe(before + 1);
+  });
+
   // task-board::REQ-006/AC-01
   it("sends nothing for the board of a dispatcher session the start-up command started", async () => {
     const socket = await listeningBoardSocket();
@@ -808,7 +961,7 @@ describe("board messages", () => {
 
     const given = condition === "no socket path" ? undefined : join(temporaryDirectory(), "board.sock");
     expect(await run(given)).toEqual(expected);
-    expect(expected[2]!.text).toBe("#1 Ship\n  status: dispatched\n  slot: a");
+    expect(expected[2]!.text).toBe("#1 Ship\n  status: dispatched\n  slot: a (on it)");
   });
 
   // task-board::REQ-006/AC-01: the server takes the socket's path from the variable the app gives its sessions. Gap: that

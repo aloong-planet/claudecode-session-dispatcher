@@ -61,6 +61,28 @@ pub(super) fn moment(s: &str) -> (&str, &str) {
     (whole, fraction.trim_end_matches('0'))
 }
 
+/// The form of a session ID (docs/specs/claude-session-pool-startup.md, "Session IDs").
+fn session_id(s: &str) -> bool {
+    s.len() == 36
+        && s.bytes().enumerate().all(|(at, b)| match at {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        })
+}
+
+/// What a query selects for `column` of `table`: null where the file lacks it, which an earlier version of the plugin
+/// created (docs/specs/task-board.md, "Board file").
+pub(super) fn added(db: &Connection, table: &str, column: &str) -> rusqlite::Result<String> {
+    let present = db
+        .prepare("SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2")?
+        .exists((table, column))?;
+    Ok(if present {
+        format!("{table}.{column}")
+    } else {
+        "NULL".to_owned()
+    })
+}
+
 fn slot(name: &str) -> bool {
     (1..=64).contains(&name.len())
         && name.as_bytes()[0].is_ascii_alphanumeric()
@@ -102,8 +124,11 @@ fn inspect_rows(db: &Connection) -> rusqlite::Result<bool> {
     }
     let mut ids = HashSet::new();
     let mut reported = HashSet::new();
-    let mut stmt =
-        db.prepare("SELECT id, task, slot, dispatched_at, ended_at, ended_by FROM dispatches")?;
+    let mut stmt = db.prepare(&format!(
+        "SELECT id, task, slot, dispatched_at, ended_at, ended_by, {}, {} FROM dispatches",
+        added(db, "dispatches", "session_id")?,
+        added(db, "dispatches", "left_at")?
+    ))?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
         let id: String = row.get(0)?;
@@ -116,11 +141,18 @@ fn inspect_rows(db: &Connection) -> rusqlite::Result<bool> {
             || !tasks.contains(&row.get::<_, i64>(1)?)
             || !slot(&name)
             || !timestamp(&row.get::<_, String>(3)?)
+            || !row
+                .get::<_, Option<String>>(6)?
+                .is_none_or(|id| session_id(&id))
         {
             return Ok(false);
         }
         let end: Option<String> = row.get(4)?;
         let reason: Option<String> = row.get(5)?;
+        let left: Option<String> = row.get(7)?;
+        if left.is_some_and(|time| reason.as_deref() != Some("report") || !timestamp(&time)) {
+            return Ok(false);
+        }
         match (end, reason.as_deref()) {
             (None, None) => (),
             (
@@ -137,7 +169,11 @@ fn inspect_rows(db: &Connection) -> rusqlite::Result<bool> {
             _ => return Ok(false),
         }
     }
-    let mut stmt = db.prepare("SELECT dispatch, outcome, summary, reported_at FROM reports")?;
+    let mut stmt = db.prepare(&format!(
+        "SELECT dispatch, outcome, summary, reported_at, {}, {} FROM reports",
+        added(db, "reports", "session_id")?,
+        added(db, "reports", "status_set_at")?
+    ))?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
         let summary: String = row.get(2)?;
@@ -146,6 +182,12 @@ fn inspect_rows(db: &Connection) -> rusqlite::Result<bool> {
             || !has_text(&summary)
             || summary.chars().count() > 2000
             || !timestamp(&row.get::<_, String>(3)?)
+            || !row
+                .get::<_, Option<String>>(4)?
+                .is_none_or(|id| session_id(&id))
+            || !row
+                .get::<_, Option<String>>(5)?
+                .is_none_or(|time| timestamp(&time))
         {
             return Ok(false);
         }
@@ -229,6 +271,25 @@ mod tests {
         "#).unwrap();
         db.execute("UPDATE reports SET summary=?", ["🚀".repeat(2000)])
             .unwrap();
+        // The tables of an earlier version, and then with the columns that came later.
+        inspect(&db).unwrap();
+        db.execute_batch(
+            r#"
+            ALTER TABLE dispatches ADD COLUMN session_id;
+            ALTER TABLE dispatches ADD COLUMN left_at;
+            ALTER TABLE reports ADD COLUMN session_id;
+            ALTER TABLE reports ADD COLUMN status_set_at;
+        "#,
+        )
+        .unwrap();
+        inspect(&db).unwrap();
+        db.execute_batch(
+            r#"
+            UPDATE dispatches SET session_id='0B6F3C1E-5d4a-4e8b-9f2a-7c1d2e3f4a5b', left_at='2024-01-03T00:00:00Z' WHERE rowid=1;
+            UPDATE reports SET session_id='78744021-cd3b-490e-b601-5575fbb91cd6', status_set_at='2024-01-03T00:00:00.5+00:00' WHERE rowid=1;
+        "#,
+        )
+        .unwrap();
         inspect(&db).unwrap();
         for change in [
             "UPDATE tasks SET number=9007199254740992 WHERE number=2",
@@ -246,6 +307,12 @@ mod tests {
             "UPDATE dispatches SET ended_by='unknown' WHERE rowid=1",
             "UPDATE reports SET dispatch='other' WHERE rowid=1",
             "UPDATE dispatches SET ended_by='recycle' WHERE rowid=1",
+            "UPDATE dispatches SET session_id='s-1' WHERE rowid=1",
+            "UPDATE dispatches SET session_id='0b6f3c1e-5d4a-4e8b-9f2a-7c1d2e3f4a5g' WHERE rowid=1",
+            "UPDATE dispatches SET left_at='then' WHERE rowid=1",
+            "DELETE FROM reports WHERE rowid=1; UPDATE dispatches SET ended_by='recycle' WHERE rowid=1",
+            "UPDATE reports SET session_id='s-1' WHERE rowid=1",
+            "UPDATE reports SET status_set_at='then' WHERE rowid=1",
             "UPDATE reports SET outcome='unknown' WHERE rowid=1",
             "UPDATE reports SET summary=summary || 'x' WHERE rowid=1",
             "UPDATE reports SET summary=char(65279) WHERE rowid=1",
@@ -262,7 +329,7 @@ mod tests {
             "UPDATE gates SET answered_at='yesterday'",
         ] {
             let tx = db.transaction().unwrap();
-            tx.execute(change, []).unwrap();
+            tx.execute_batch(change).unwrap();
             assert!(inspect(&tx).is_err(), "accepted {change}");
             tx.rollback().unwrap();
         }

@@ -6,38 +6,80 @@ use std::{
     process::Command,
 };
 
-// Build the temporary board with the plugin's own writer. The desktop reader must understand its actual schema.
-fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf) {
-    let temp = tempfile::tempdir().unwrap();
-    let folder = temp.path().canonicalize().unwrap();
-    let path = folder
-        .join("group-boards")
-        .join(format!("{}.sqlite", group_key(&folder, "owner")));
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/board.ts");
-    let make_board = r#"
-        import { pathToFileURL } from 'node:url';
-        const [source, path, folder] = process.argv.slice(1);
-        const { TaskBoard } = await import(pathToFileURL(source));
-        new TaskBoard(path, folder, 'owner').create({ title: 'Read the board' });
-    "#;
-    let made = Command::new("node")
-        .args(["--input-type=module", "-e", make_board])
-        .arg(source)
-        .arg(&path)
-        .arg(&folder)
+/// What `script`, the text of an ES module, prints as JSON. Node runs it with `args`, and with `load`, which imports a
+/// file of the repository, at hand: the boards are those of the plugin's own writer, whose schema the reader must take.
+fn node(script: &str, args: &[&str]) -> Value {
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let load = "const load = (file) => import(`file://${encodeURI(process.argv[1])}/${file}`);";
+    let ran = Command::new("node")
+        .args(["--input-type=module", "-e", &format!("{load}{script}")])
+        .arg(repository.canonicalize().unwrap())
+        .args(args)
         .output()
         .unwrap();
     assert!(
-        made.status.success(),
+        ran.status.success(),
         "{}",
-        String::from_utf8_lossy(&made.stderr)
+        String::from_utf8_lossy(&ran.stderr)
     );
+    serde_json::from_slice(&ran.stdout).unwrap()
+}
+
+/// A state folder that is also the folder its dispatchers ran in.
+fn state_folder() -> (tempfile::TempDir, PathBuf) {
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path().canonicalize().unwrap();
+    (temp, folder)
+}
+
+fn board_file(folder: &Path, dispatcher: &str) -> PathBuf {
+    folder
+        .join("group-boards")
+        .join(format!("{}.sqlite", group_key(folder, dispatcher)))
+}
+
+/// The board of the dispatcher `owner` once the plugin's writer has taken `steps` on it (tests/support/held-tasks.ts).
+fn owners_board(steps: Value) -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let (temp, folder) = state_folder();
+    node(
+        r#"
+        const [, folder, steps] = process.argv.slice(1);
+        const { TaskBoard, boardPath } = await load('src/board.ts');
+        const { takeSteps } = await load('tests/support/held-tasks.ts');
+        await takeSteps(new TaskBoard(boardPath(folder, folder, 'owner'), folder, 'owner'), JSON.parse(steps));
+        console.log('null');
+    "#,
+        &[folder.to_str().unwrap(), &steps.to_string()],
+    );
+    let path = board_file(&folder, "owner");
     (temp, folder, path)
+}
+
+/// The board of `dispatcher` as the window gets it.
+fn board(folder: &Path, dispatcher: &str) -> Value {
+    serde_json::to_value(read(folder, folder, dispatcher).unwrap()).unwrap()
+}
+
+/// What each slot of `board` holds: the task, and whether the slot has reported it; null for none.
+fn held(board: &Value) -> Value {
+    board["slots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|slot| {
+            let shown = match &slot["holds"] {
+                Value::Null => Value::Null,
+                held => json!([held["task"], held["reported"]]),
+            };
+            (slot["slot"].as_str().unwrap().to_string(), shown)
+        })
+        .collect::<serde_json::Map<_, _>>()
+        .into()
 }
 
 #[test]
 fn rejects_states_whose_dispatch_report_or_gate_does_not_match() {
-    let (_temp, folder, path) = fixture();
+    let (_temp, folder, path) = owners_board(json!([["create", "Read the board"]]));
     let db = Connection::open(path).unwrap();
     for (change, reason) in [
         ("UPDATE tasks SET status='dispatched'", "active dispatch"),
@@ -47,7 +89,7 @@ fn rejects_states_whose_dispatch_report_or_gate_does_not_match() {
         ),
         ("UPDATE tasks SET status='gated'", "unanswered gate"),
         (
-            "INSERT INTO dispatches VALUES ('000000000001',1,'worker','2026-01-01T00:00:00Z',NULL,NULL)",
+            "INSERT INTO dispatches (id,task,slot,dispatched_at) VALUES ('000000000001',1,'worker','2026-01-01T00:00:00Z')",
             "active dispatch",
         ),
         (
@@ -67,7 +109,7 @@ fn rejects_states_whose_dispatch_report_or_gate_does_not_match() {
 
 #[test]
 fn rejects_an_existing_board_in_another_format() {
-    let (_temp, folder, path) = fixture();
+    let (_temp, folder, path) = owners_board(json!([["create", "Read the board"]]));
     for (change, reason) in [
         ("PRAGMA user_version=9", "user_version 9"),
         (
@@ -84,209 +126,92 @@ fn rejects_an_existing_board_in_another_format() {
     }
 }
 
-/// The boards the plugin's own writer makes of `cases`, each a dispatcher's name with the steps taken on its board, in a
-/// state folder of their own, which is also the folder they ran in.
-fn boards_after(cases: &[(String, Value)]) -> (tempfile::TempDir, PathBuf) {
-    let temp = tempfile::tempdir().unwrap();
-    let folder = temp.path().canonicalize().unwrap();
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/board.ts");
-    let cases: Vec<Value> = cases
-        .iter()
-        .map(|(dispatcher, steps)| {
-            let key = group_key(&folder, dispatcher);
-            let path = folder.join("group-boards").join(format!("{key}.sqlite"));
-            json!({"dispatcher": dispatcher, "path": path, "steps": steps})
-        })
-        .collect();
-    let take_steps = r#"
-        import { pathToFileURL } from 'node:url';
-        const [source, folder, cases] = process.argv.slice(1);
-        const { TaskBoard } = await import(pathToFileURL(source));
-        for (const { dispatcher, path, steps } of JSON.parse(cases)) {
-          const board = new TaskBoard(path, folder, dispatcher);
-          const dispatches = {};
-          for (const [step, ...args] of steps) {
-            // Two steps are never of one millisecond, the finest time the board records.
-            await new Promise((resolve) => setTimeout(resolve, 2));
-            if (step === 'create') board.create({ title: args[0] });
-            else if (step === 'dispatch') dispatches[args[1]] = board.dispatch(args[0], args[1]).id;
-            else if (step === 'report') board.report({ dispatch: dispatches[args[0]], outcome: args[1], summary: 'done' }, args[0], null);
-            else if (step === 'status') board.setStatus({ task: args[0], status: args[1] });
-            else if (step === 'gate') board.putGate({ task: args[0], question: 'Which way?' });
-            else if (step === 'answer') board.answerGate({ task: args[0], answer: 'left' });
-            else await board.changeSlot(args[0], step, () => undefined, (error) => { throw error; });
-          }
+// task-board::REQ-007/AC-01, task-board::REQ-007/AC-02; docs/specs/task-board.md, "Task status and records". The cases are
+// those of tests/support/held-tasks.ts, to which tests/task-board.test.ts holds the plugin's server.
+#[test]
+fn a_slot_holds_the_task_the_plugins_server_says_it_holds() {
+    let (_temp, folder) = state_folder();
+    // Each case's board is that of a dispatcher with the case's name.
+    let cases = node(
+        r#"
+        const [, folder] = process.argv.slice(1);
+        const { TaskBoard, boardPath } = await load('src/board.ts');
+        const { HELD_TASKS, takeSteps } = await load('tests/support/held-tasks.ts');
+        for (const { name, steps } of HELD_TASKS) {
+          const board = new TaskBoard(boardPath(folder, folder, name), folder, name);
+          await takeSteps(board, [['create', 'One'], ['dispatch', 1, 'a'], ...steps]);
         }
-    "#;
-    let made = Command::new("node")
-        .args(["--input-type=module", "-e", take_steps])
-        .arg(source)
-        .arg(&folder)
-        .arg(Value::from(cases).to_string())
-        .output()
-        .unwrap();
-    assert!(
-        made.status.success(),
-        "{}",
-        String::from_utf8_lossy(&made.stderr)
+        console.log(JSON.stringify(HELD_TASKS));
+    "#,
+        &[folder.to_str().unwrap()],
     );
-    (temp, folder)
+
+    for case in cases.as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        assert_eq!(held(&board(&folder, name)), case["holds"], "{name}");
+    }
 }
 
-// task-board::REQ-007/AC-01, task-board::REQ-007/AC-02; docs/specs/task-board.md, "Task status and records", and the
-// boundaries on a status `task_status` sets that leaves the records as they were and on a slot name used again.
+// docs/specs/task-board.md, "Board file" and "A reported task left its slot under an earlier version of the plugin"
 #[test]
-fn a_slot_holds_the_task_of_its_latest_dispatch_until_it_is_settled_dispatched_again_or_taken_back()
-{
-    let one = json!(["create", "One"]);
-    let out = json!(["dispatch", 1, "a"]);
-    let done = json!(["report", "a", "succeeded"]);
-    let failed = json!(["report", "a", "failed"]);
-    // Each case's steps after task 1 was created and dispatched to slot a, and what each slot holds then: the task, and
-    // whether the slot has reported it.
-    let cases = [
-        ("dispatched", json!([]), json!({"a": [1, false]})),
-        ("reported done", json!([done]), json!({"a": [1, true]})),
-        ("reported failed", json!([failed]), json!({"a": [1, true]})),
-        (
-            "accepted",
-            json!([done, ["status", 1, "completed"]]),
-            json!({"a": null}),
-        ),
-        (
-            "reported done, set to failed by hand",
-            json!([done, ["status", 1, "failed"]]),
-            json!({"a": null}),
-        ),
-        (
-            "reported failed, sent back by hand",
-            json!([failed, ["status", 1, "ready"]]),
-            json!({"a": null}),
-        ),
-        (
-            "gated after its report",
-            json!([done, ["gate", 1]]),
-            json!({"a": [1, true]}),
-        ),
-        (
-            "its gate answered",
-            json!([failed, ["gate", 1], ["answer", 1]]),
-            json!({"a": [1, true]}),
-        ),
-        (
-            "sent back by hand, with a gate answered before the report alone",
-            json!([
-                ["status", 1, "ready"],
-                ["gate", 1],
-                ["answer", 1],
-                out,
-                done,
-                ["status", 1, "ready"]
-            ]),
-            json!({"a": null}),
-        ),
-        (
-            "dispatched to another slot after its report",
-            json!([failed, ["dispatch", 1, "b"]]),
-            json!({"a": null, "b": [1, false]}),
-        ),
-        (
-            "failed again in another slot",
-            json!([failed, ["dispatch", 1, "b"], ["report", "b", "failed"]]),
-            json!({"a": null, "b": [1, true]}),
-        ),
-        (
-            "dispatched to the slot again after its report",
-            json!([failed, out]),
-            json!({"a": [1, false]}),
-        ),
-        (
-            "the slot dispatched another task while the first awaits acceptance",
-            json!([done, ["create", "Two"], ["dispatch", 2, "a"]]),
-            json!({"a": [2, false]}),
-        ),
-        (
-            "the slot cleared",
-            json!([["clear", "a"]]),
-            json!({"a": null}),
-        ),
-        (
-            "the slot recycled",
-            json!([["recycle", "a"]]),
-            json!({"a": null}),
-        ),
-        (
-            "settled by hand before a report",
-            json!([["status", 1, "ready"]]),
-            json!({"a": null}),
-        ),
-        // The records do not show that the task had left the slot.
-        (
-            "reported failed, set to failed by hand",
-            json!([failed, ["status", 1, "failed"]]),
-            json!({"a": [1, true]}),
-        ),
-        (
-            "sent back by hand, then gated",
-            json!([done, ["status", 1, "ready"], ["gate", 1]]),
-            json!({"a": [1, true]}),
-        ),
-        // A slot of the same name that joined the pool after this one was closed counts as holding its task.
-        (
-            "closed with its task reported",
-            json!([done, ["close", "a"]]),
-            json!({"a": [1, true]}),
-        ),
-    ];
-    let boards: Vec<(String, Value)> = cases
-        .iter()
-        .map(|(name, steps, _)| {
-            let steps = [&[one.clone(), out.clone()], &steps.as_array().unwrap()[..]].concat();
-            (name.to_string(), Value::from(steps))
-        })
-        .collect();
-    let (_temp, folder) = boards_after(&boards);
-
-    for (name, _, expected) in &cases {
-        let board = serde_json::to_value(read(&folder, &folder, name).unwrap()).unwrap();
-        let holds: Value = board["slots"]
-            .as_array()
+fn reads_a_board_of_an_earlier_version_alike_before_and_after_it_gained_what_it_lacked() {
+    let (_temp, folder) = state_folder();
+    let holds = node(
+        r#"
+        const [, folder] = process.argv.slice(1);
+        const { boardPath } = await load('src/board.ts');
+        const { EARLIER_HOLDS, writeEarlierBoard } = await load('tests/support/earlier-board.ts');
+        writeEarlierBoard(boardPath(folder, folder, 'owner'), folder, 'owner');
+        console.log(JSON.stringify(EARLIER_HOLDS));
+    "#,
+        &[folder.to_str().unwrap()],
+    );
+    let columns = || -> i64 {
+        Connection::open(board_file(&folder, "owner"))
             .unwrap()
-            .iter()
-            .map(|slot| {
-                let held = &slot["holds"];
-                let shown = match held {
-                    Value::Null => Value::Null,
-                    held => json!([held["task"], held["reported"]]),
-                };
-                (slot["slot"].as_str().unwrap().to_string(), shown)
-            })
-            .collect::<serde_json::Map<_, _>>()
-            .into();
-        assert_eq!(&holds, expected, "{name}");
-    }
+            .query_row(
+                "SELECT count(*) FROM pragma_table_info('dispatches') WHERE name IN ('session_id', 'left_at')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+
+    let before = board(&folder, "owner");
+    assert_eq!(held(&before), holds);
+    assert_eq!(columns(), 0);
+
+    node(
+        r#"
+        const [, folder] = process.argv.slice(1);
+        const { TaskBoard, boardPath } = await load('src/board.ts');
+        new TaskBoard(boardPath(folder, folder, 'owner'), folder, 'owner').create({ title: 'New' });
+        console.log('null');
+    "#,
+        &[folder.to_str().unwrap()],
+    );
+
+    assert_eq!(columns(), 2);
+    let mut after = board(&folder, "owner");
+    let added = after["tasks"].as_array_mut().unwrap().pop().unwrap();
+    assert_eq!(added["title"], "New");
+    assert_eq!(after, before);
 }
 
 // session-workspace::US-002/AC-18, session-workspace::US-002/AC-10
 #[test]
 fn a_slot_names_every_task_dispatched_to_it_and_when_the_one_it_holds_was() {
-    let (_temp, folder) = boards_after(&[(
-        "owner".to_string(),
-        json!([
-            ["create", "One"],
-            ["create", "Two"],
-            ["create", "Three"],
-            ["dispatch", 2, "a"],
-            ["report", "a", "succeeded"],
-            ["status", 2, "completed"],
-            ["dispatch", 1, "a"],
-            ["dispatch", 3, "b"],
-            ["clear", "b"],
-        ]),
-    )]);
-    let path = folder
-        .join("group-boards")
-        .join(format!("{}.sqlite", group_key(&folder, "owner")));
+    let (_temp, folder, path) = owners_board(json!([
+        ["create", "One"],
+        ["create", "Two"],
+        ["create", "Three"],
+        ["dispatch", 2, "a"],
+        ["report", "a", "succeeded"],
+        ["status", 2, "completed"],
+        ["dispatch", 1, "a"],
+        ["dispatch", 3, "b"],
+        ["clear", "b"],
+    ]));
     let dispatched_at: String = Connection::open(path)
         .unwrap()
         .query_row(
@@ -296,10 +221,8 @@ fn a_slot_names_every_task_dispatched_to_it_and_when_the_one_it_holds_was() {
         )
         .unwrap();
 
-    let board = serde_json::to_value(read(&folder, &folder, "owner").unwrap()).unwrap();
-
     assert_eq!(
-        board["slots"],
+        board(&folder, "owner")["slots"],
         json!([
             {"slot": "a", "dispatched": [1, 2], "holds": {"task": 1, "reported": false, "dispatchedAt": dispatched_at}},
             {"slot": "b", "dispatched": [3], "holds": null},

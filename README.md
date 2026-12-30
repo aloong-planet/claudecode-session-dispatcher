@@ -75,7 +75,7 @@ A dispatcher session the desktop app started opens its worker sessions in the ap
 | `init`, `open` | the dispatcher session | Open worker sessions in new Terminal windows, in the pool's directory, and add them to the roster. The call can override the model, effort and permission mode. See [Worker settings](#worker-settings) for the defaults and the Terminal permission option. |
 | `adopt` | a dispatcher session the start-up command started | Adds a session you opened by hand to the roster. |
 | `assign` | a dispatcher session the desktop app started | Records a task name for a slot, which the app shows with the worker while it works on something that is not a task of the [task board](#task-board). Sends the worker session nothing. |
-| `status` | the dispatcher session | Lists each slot's state: `idle`, `busy`, `waiting` (and for what), `gone` or `ambiguous`. For a `gone` slot that the plugin's mod saw live at a look, it also gives that look's session ID, state and time, and whether the conversation had work in it. For a worker the desktop app hibernated, it says so and gives the time. |
+| `status` | the dispatcher session | Lists each slot's state: `idle`, `busy`, `waiting` (and for what), `gone` or `ambiguous`. For a `gone` slot that the plugin's mod saw live at a look, it also gives that look's session ID, state and time, and whether the conversation had work in it. For a worker the desktop app hibernated, it says so and gives the time. It also says which task of the [task board](#task-board) each slot holds: one it is on, one it has reported, or none. |
 | `clear` | the dispatcher session | Resets a worker session's conversation and confirms that its session ID changed. Where the plugin's hooks run in the worker session, the plugin's mod runs `/clear` there; otherwise the server types it into the session's Terminal tab. |
 | `compact` | the dispatcher session | Types `/compact` into a worker session's Terminal tab and confirms that it took effect. |
 | `close`, `recycle` | the dispatcher session | End a worker session, or end it and open a new one under the same name. |
@@ -86,7 +86,7 @@ A dispatcher session the desktop app started opens its worker sessions in the ap
 | `task_report` | any non-dispatcher session | Settle the dispatch in force that the session’s slot holds, named by its dispatch ID. Report finished work as `succeeded`, including check findings in the summary; use `failed` when the work could not be finished. Successful work awaits acceptance. |
 | `task_status` | the dispatcher session | Sets a task to `completed`, `failed` or `ready` by hand unless it is `gated`. Completing a task makes the `pending` tasks that depend on it and have all their dependencies `completed` `ready`; setting a `completed` task to anything else sends its `ready` dependents back to `pending`. |
 | `gate_put`, `gate_answer` | the dispatcher session | Hold a task for a decision with a question and an optional list of at least two options. Record an answer (one of the options, when the gate has them) to return the task to `pending` or `ready` according to its dependencies. |
-| `board` | the dispatcher session | Lists every task on the pool's task board in number order, including the slot of its dispatch in force, its latest task report and each gate with its question, options and answer. |
+| `board` | the dispatcher session | Lists every task on the pool's task board in number order, including the slot that holds it and whether that slot is on it or has reported it, its latest task report and each gate with its question, options and answer. |
 
 `compact_self` works one of two ways:
 
@@ -103,6 +103,8 @@ Only `clear` has the first way. `compact`, `init`, `open`, `adopt`, `close`, `re
 ## Task board
 
 A pool keeps its tasks in a SQLite database of its own: `~/.claude-session-pool/pool-boards/<key>.sqlite`, or `~/.claude-session-pool/group-boards/<key>.sqlite` for a dispatcher session the desktop app started. Listing a missing board returns an empty list. Creating the first task creates the board, and every task stays on it. Only the plugin's servers write it, each change in one transaction through Node's built-in `node:sqlite`. A change that waits 5 seconds for another writer's lock is refused with an error and changes nothing, and so is every change to a file that is not a board this server reads.
+
+A slot holds the task it was last given: it is on the task, or, after its worker session's `task_report`, has reported it. The task leaves the slot when the dispatcher session sets its status with `task_status`, and, once it is reported, when it is dispatched again or the slot is given another task. `clear`, `recycle`, `close` and `release`, and `open` on a slot whose session has ended, also take the task off the slot: a task the slot was on becomes `ready` or `pending` again, and one it has reported keeps its status.
 
 ## Worker settings
 
