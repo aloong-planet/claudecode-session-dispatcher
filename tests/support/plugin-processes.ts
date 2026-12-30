@@ -96,12 +96,15 @@ export async function callText(client: Client, name: string, args: Record<string
   return { isError: result.isError === true, text: (result.content as { text: string }[]).map((part) => part.text).join("\n") };
 }
 
-/** Runs the hook the plugin declares for `event`, as Claude Code does: with the event on standard input, as a child of the session. */
-export function runHookProcess(event: "SessionStart" | "PostCompact", input: Record<string, unknown>, home: string) {
+/**
+ * Runs the hook the plugin declares for `event`, as Claude Code does: with the event on standard input, as a child of the
+ * session, whose environment has `variables` besides.
+ */
+export function runHookProcess(event: "SessionStart" | "PostCompact", input: Record<string, unknown>, home: string, variables: Record<string, string> = {}) {
   const ran = spawnSync(process.execPath, argumentsOf(declaredHooks[event]![0]!.hooks[0]!), {
     encoding: "utf8",
     input: JSON.stringify({ hook_event_name: event, ...input }),
-    env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: home },
+    env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: home, ...variables },
   });
   return { status: ran.status, stdout: ran.stdout, stderr: ran.stderr };
 }

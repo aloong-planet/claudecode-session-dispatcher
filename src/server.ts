@@ -6,6 +6,7 @@ import { appParts, macAdapters } from "./app-pool.ts";
 import { BOARD_SOCKET_VARIABLE } from "./board-messages.ts";
 import { dispatcherKind } from "./dispatcher-kind.ts";
 import { createServer } from "./mcp.ts";
+import { startDirectory } from "./pool-directory.ts";
 import { Pool } from "./pool.ts";
 import { SelfCompaction } from "./self-compaction.ts";
 import { STATE_DIRECTORY } from "./state-directory.ts";
@@ -28,7 +29,7 @@ const dispatcher = dispatcherKind(process.env, sessionPid);
 const boardSocket = process.env[BOARD_SOCKET_VARIABLE] || undefined;
 
 function poolFor(kind: NonNullable<typeof dispatcher>): Pool {
-  const directory = process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
+  const directory = startDirectory();
   if (kind.kind === "start-up command") return new Pool({ directory, dispatcherPid: sessionPid, rosterRoot: STATE_DIRECTORY, terminalUserSettings: join(homedir(), ".claude", "settings.json"), wake, ...adapters });
   // claude-session-pool::REQ-010/AC-01
   return new Pool({ directory, dispatcherPid: sessionPid, rosterRoot: STATE_DIRECTORY, wake, boardSocket, ...adapters, ...appParts(kind, kind.sessionName) });

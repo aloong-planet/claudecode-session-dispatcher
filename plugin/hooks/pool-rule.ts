@@ -36,6 +36,22 @@ export function appVariables(values: readonly (string | undefined)[]): { session
   return { sessionName, tmux, socket };
 }
 
+/** What the hook record of a session process says (docs/specs/claude-session-pool-plugin.md, "State files"). */
+export type HookRecord = {
+  sessionId: string;
+  /** In a dispatcher session that the start-up command started: its pool directory, with its symbolic links resolved. */
+  poolDirectory?: string;
+};
+
+/** The hook record of the session process `pid`, from the JSON value `value` its file holds; undefined when that is not in its form. */
+export function parseHookRecord(value: unknown, pid: number): HookRecord | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { version, pid: named, sessionId, poolDirectory } = value as Record<string, unknown>;
+  if (version !== 1 || named !== pid || typeof sessionId !== "string") return undefined;
+  if (poolDirectory === undefined) return { sessionId };
+  return typeof poolDirectory === "string" && poolDirectory.startsWith("/") ? { sessionId, poolDirectory } : undefined;
+}
+
 /** claude-session-pool::CON-003/AC-01. */
 export const SLOT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 /** The form of a session ID (docs/specs/claude-session-pool-startup.md, "Session IDs"). */

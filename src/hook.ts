@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { run } from "./adapters/exec.ts";
 import { SystemProcesses } from "./adapters/processes.ts";
+import { dispatcherKind } from "./dispatcher-kind.ts";
 import { runHook } from "./hooks.ts";
+import { startDirectory } from "./pool-directory.ts";
 import { STATE_DIRECTORY } from "./state-directory.ts";
 import { WakeState } from "./wake.ts";
 
@@ -14,10 +16,12 @@ try {
 }
 
 const processes = new SystemProcesses(run);
+// The session is the process that started this one: the plugin declares its hooks without a shell in between.
+const sessionPid = process.ppid;
 const { exitCode, stderr } = runHook(input, {
   state: new WakeState(STATE_DIRECTORY),
-  // The session is the process that started this one: the plugin declares its hooks without a shell in between.
-  sessionPid: process.ppid,
+  sessionPid,
+  poolDirectory: dispatcherKind(process.env, sessionPid)?.kind === "start-up command" ? startDirectory() : undefined,
   isAlive: (pid) => processes.isAlive(pid),
   now: Date.now,
 });

@@ -1,7 +1,8 @@
 /**
- * The start-up command: the arguments it adds to the arguments it was given, as a function of the arguments, the
- * directory, the sessions on this Mac, what the resumed session's transcript shows and the installed plugins; and the
- * command as a process, with `claude` replaced by a script on PATH, so that no Claude Code session is started.
+ * The start-up command: the arguments it adds to the arguments it was given, or that it starts nothing, as a function of
+ * the arguments, the directory, the sessions on this Mac with their hook records, what the resumed session's transcript
+ * shows and the installed plugins; and the command as a process, with `claude` replaced by a script on PATH, so that no
+ * Claude Code session is started.
  *
  * Not covered here, because it needs real Claude Code sessions: what Claude Code does in a session the start-up command
  * starts while the plugin is also installed. What was checked by hand is in the note at the head of
@@ -11,22 +12,26 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import type { HookRecord } from "../plugin/hooks/pool-rule.ts";
 import type { NameState } from "../src/adapters/transcripts.ts";
 import type { InstalledPlugin, SessionEntry } from "../src/ports.ts";
 import { startupArguments } from "../src/startup.ts";
-import { MARK, PROJECT_CONFIGURATION, USER_CONFIGURATION, pluginDirectory, repository, runsLogged } from "./support/plugin-processes.ts";
-import { SESSION } from "./support/sessions.ts";
+import { MARK, PROJECT_CONFIGURATION, USER_CONFIGURATION, pluginDirectory, repository, runHookProcess, runsLogged, startedByStartupCommand } from "./support/plugin-processes.ts";
+import { OTHER_SESSION, SESSION } from "./support/sessions.ts";
 import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
 
 afterEach(cleanUpTemporaryDirectories);
 
 const PLUGIN = ["--plugin-dir", "/repo/plugin"];
+const DIRECTORY = "/Users/someone/git/codex-agents";
 
 type Situation = {
   directory?: string;
   pluginDirectory?: string;
   /** The sessions on this Mac, or the reason why they cannot be listed. */
   sessions?: SessionEntry[] | string;
+  /** The hook records, by the process ID of the session. */
+  records?: Record<number, HookRecord>;
   nameState?: NameState;
   /** The installed plugins, or the reason why they cannot be listed. */
   plugins?: InstalledPlugin[] | string;
@@ -37,9 +42,10 @@ type Situation = {
 function added(
   given: string[],
   {
-    directory = "/Users/someone/git/codex-agents",
+    directory = DIRECTORY,
     pluginDirectory = "/repo/plugin",
     sessions = [],
+    records = {},
     nameState = "unknown",
     plugins = [],
     links = {},
@@ -50,6 +56,7 @@ function added(
     directory,
     pluginDirectory,
     sessions: { list: () => (typeof sessions === "string" ? Promise.reject(new Error(sessions)) : Promise.resolve(sessions)) },
+    hookRecord: (pid) => records[pid],
     nameState: () => nameState,
     plugins: { installed: () => (typeof plugins === "string" ? Promise.reject(new Error(plugins)) : Promise.resolve(plugins)) },
     realPath: (path) => links[path] ?? path,
@@ -86,22 +93,22 @@ describe("the arguments the start-up command adds", () => {
     expect(await added(given, { nameState: "unnamed" }).result).toEqual(["--name=codex-agents-dispatcher", ...PLUGIN]);
   });
 
-  it("adds no name to a session resumed by ID whose transcript shows one, whatever is running", async () => {
-    const { result, notices } = added(["--resume", SESSION], { nameState: "named", sessions: "claude agents exited with code 1" });
+  it("adds no name to a session resumed by ID whose transcript shows one, though a live session answers to the default name", async () => {
+    const { result, notices } = added(["--resume", SESSION], { nameState: "named", sessions: [live("codex-agents-dispatcher")] });
 
     expect(await result).toEqual(PLUGIN);
     expect(notices).toEqual([]);
   });
 
   it("adds no name, and says so in one line, when the resumed session's transcript cannot be read", async () => {
-    const { result, notices } = added(["--resume", SESSION], { nameState: "unknown", sessions: "claude agents exited with code 1" });
+    const { result, notices } = added(["--resume", SESSION], { nameState: "unknown", sessions: [live("codex-agents-dispatcher")] });
 
     expect(await result).toEqual(PLUGIN);
     expect(notices).toEqual([`claude-dispatcher: the transcript of session ${SESSION} could not be found or read, so no name was added.`]);
   });
 
-  // In every row the sessions cannot be listed and the resumed session has no name: had the command gone on to
-  // the default name, it would have been refused.
+  // In every row a live session answers to the default name and the resumed session has no name: had the command gone on
+  // to the default name, it would have been refused.
   it.each([
     { given: ["-n", "codex-agents-f9"] },
     { given: ["--name", "codex-agents-f9", "--resume", SESSION] },
@@ -117,6 +124,15 @@ describe("the arguments the start-up command adds", () => {
     { given: ["--from-pr", "123"] },
     { given: ["--from-pr=123"] },
     { given: ["--teleport", SESSION] },
+  ])("adds no name when given $given", async ({ given }) => {
+    const { result, notices } = added(given, { nameState: "unnamed", sessions: [live("codex-agents-dispatcher")] });
+
+    expect(await result).toEqual(PLUGIN);
+    expect(notices).toEqual([]);
+  });
+
+  // The sessions cannot be listed: had the command asked for them, it would have been refused.
+  it.each([
     { given: ["-p", "summarise the roster"] },
     { given: ["--print", "summarise the roster"] },
     { given: ["--bg", "work through the queue"] },
@@ -128,7 +144,7 @@ describe("the arguments the start-up command adds", () => {
     { given: ["--help"] },
     { given: ["-v"] },
     { given: ["--version"] },
-  ])("adds no name and lists no sessions when given $given", async ({ given }) => {
+  ])("adds no name and lists no sessions when given $given, which starts no interactive session here", async ({ given }) => {
     const { result, notices } = added(given, { nameState: "unnamed", sessions: "claude agents exited with code 1" });
 
     expect(await result).toEqual(PLUGIN);
@@ -149,8 +165,8 @@ describe("the arguments the start-up command adds", () => {
     expect(await added([], { sessions: [finished, live("codex-agents-f9")] }).result).toEqual(["--name=codex-agents-dispatcher", ...PLUGIN]);
   });
 
-  it("refuses the default name when the sessions cannot be listed", async () => {
-    const { result } = added(["--resume", SESSION], { nameState: "unnamed", sessions: "claude agents exited with code 1" });
+  it("refuses the default name of a session in a worktree of its own when the sessions cannot be listed", async () => {
+    const { result } = added(["--worktree", "w1", "--resume", SESSION], { nameState: "unnamed", sessions: "claude agents exited with code 1" });
 
     await expect(result).rejects.toThrow(
       'The sessions on this Mac could not be listed (claude agents exited with code 1), so it could not be checked whether a live session already answers to "codex-agents-dispatcher". Nothing was started. Pass -n <name> to choose the name yourself.',
@@ -193,6 +209,73 @@ describe("the arguments the start-up command adds", () => {
   ])("builds the name $name in the directory $directory, as one argument", async ({ directory, name }) => {
     expect(await added([], { directory }).result).toEqual([`--name=${name}`, ...PLUGIN]);
   });
+});
+
+describe("one dispatcher session of the start-up command in a directory (claude-session-pool-startup::REQ-003)", () => {
+  /** A dispatcher session that the command started in `DIRECTORY`; it has moved since, as by `/cd`. */
+  const running = live("codex-agents-f9", { pid: 18_703, sessionId: SESSION });
+  const record: HookRecord = { sessionId: SESSION, poolDirectory: DIRECTORY };
+  const REFUSAL = `A dispatcher session already runs in ${DIRECTORY}: pid 18703, named "codex-agents-f9". Nothing was started. Go on in that session, or end it first.`;
+
+  it.each([
+    { given: [] },
+    { given: ["-n", "second"] },
+    { given: ["--name=second", "--model", "opus"] },
+    { given: ["--resume", OTHER_SESSION] },
+    { given: ["--resume"] },
+    { given: ["--continue"] },
+    { given: ["--resume", SESSION, "--fork-session"] },
+    { given: ["--from-pr", "123"] },
+    { given: ["--teleport", OTHER_SESSION] },
+  ])("starts nothing and names the one that runs there when given $given", async ({ given }) => {
+    const { result } = added(given, { sessions: [live("w1", { cwd: DIRECTORY }), running], records: { 7321: { sessionId: OTHER_SESSION }, 18_703: record }, nameState: "unnamed" });
+
+    await expect(result).rejects.toThrow(REFUSAL);
+  });
+
+  it("starts nothing where one runs when it is run through a symbolic link", async () => {
+    const link = "/Users/someone/link-to-agents";
+    const { result } = added(["-n", "second"], { directory: link, links: { [link]: DIRECTORY }, sessions: [running], records: { 18_703: record } });
+
+    await expect(result).rejects.toThrow(REFUSAL);
+  });
+
+  it("names the one that runs by its process ID alone when the listing gives it no name", async () => {
+    const { result } = added([], { sessions: [{ ...running, name: undefined }], records: { 18_703: record } });
+
+    await expect(result).rejects.toThrow(`A dispatcher session already runs in ${DIRECTORY}: pid 18703, without a name. Nothing was started.`);
+  });
+
+  it.each<{ what: string; records: Record<number, HookRecord> }>([
+    { what: "a dispatcher session of another directory that has moved here", records: { 18_703: { ...record, poolDirectory: "/Users/someone/git/other" } } },
+    { what: "a session with no hook record", records: {} },
+    { what: "a session that is no dispatcher session, or one of an earlier version of the plugin", records: { 18_703: { sessionId: SESSION } } },
+    { what: "a session whose process ID an ended dispatcher session had, whose hook record still stands", records: { 18_703: { ...record, sessionId: OTHER_SESSION } } },
+  ])("starts beside $what", async ({ records }) => {
+    const { result } = added(["-n", "second"], { sessions: [{ ...running, cwd: DIRECTORY }], records });
+
+    expect(await result).toEqual(PLUGIN);
+  });
+
+  it.each([{ given: ["--worktree", "w1"] }, { given: ["--worktree=w1"] }, { given: ["-w"] }])(
+    "starts beside the one that runs in the directory when given $given, with which the session has a worktree of its own",
+    async ({ given }) => {
+      const { result } = added(["-n", "second", ...given], { sessions: [running], records: { 18_703: record } });
+
+      expect(await result).toEqual(PLUGIN);
+    },
+  );
+
+  it.each([{ given: [] }, { given: ["-n", "second"] }, { given: ["--resume", SESSION] }, { given: ["-c"] }])(
+    "starts nothing and says why when given $given and the sessions cannot be listed",
+    async ({ given }) => {
+      const { result } = added(given, { nameState: "named", sessions: "claude agents exited with code 1" });
+
+      await expect(result).rejects.toThrow(
+        /^The sessions on this Mac could not be listed \(claude agents exited with code 1\), so it could not be checked whether a dispatcher session already runs in this directory\. Nothing was started\.$/,
+      );
+    },
+  );
 });
 
 describe("whether the start-up command loads the plugin itself", () => {
@@ -261,21 +344,22 @@ describe("the start-up command", () => {
   const plugin = ["--plugin-dir", pluginDirectory];
 
   /**
-   * Runs the command with a stand-in `claude` on PATH. Asked for the session listing, the stand-in prints `sessions`,
-   * or fails when there are none to print. Asked for the plugin listing, it prints `plugins` when it runs in the
-   * directory the command was started in and an empty list anywhere else, or fails when `plugins` is "fails". Started
-   * as a session, it prints its arguments, the mark it was started with and its own process ID. It logs every run.
+   * Runs the command with a stand-in `claude` on PATH. Asked for the session listing, the stand-in prints `sessions`, an
+   * empty list when none are given, or fails when `sessions` is "fails". Asked for the plugin listing, it prints
+   * `plugins` when it runs in the directory the command was started in and an empty list anywhere else, or fails when
+   * `plugins` is "fails". Started as a session, it prints its arguments, the mark it was started with and its own
+   * process ID. It logs every run.
    */
   function start(
     given: string[],
-    options: { sessions?: unknown[]; plugins?: unknown[] | "fails"; cwd?: string; home?: string; command?: string } = {},
+    options: { sessions?: unknown[] | "fails"; plugins?: unknown[] | "fails"; cwd?: string; home?: string; command?: string } = {},
   ) {
     const directory = temporaryDirectory();
     const cwd = options.cwd ?? directory;
     const listing = join(directory, "sessions.json");
     const pluginListing = join(directory, "plugins.json");
     const log = join(directory, "claude-runs.log");
-    if (options.sessions) writeFileSync(listing, JSON.stringify(options.sessions));
+    if (options.sessions !== "fails") writeFileSync(listing, JSON.stringify(options.sessions ?? []));
     if (options.plugins !== "fails") writeFileSync(pluginListing, JSON.stringify(options.plugins ?? []));
     const report = `console.log(JSON.stringify({ args: process.argv.slice(1), mark: process.env.${MARK}, pid: process.pid }))`;
     const script = [
@@ -322,7 +406,7 @@ describe("the start-up command", () => {
     const cwd = join(temporaryDirectory(), "my pool");
     mkdirSync(cwd);
 
-    const { status, started } = start(["--model", "opus"], { cwd, sessions: [] });
+    const { status, started } = start(["--model", "opus"], { cwd });
 
     expect(status).toBe(0);
     expect(started!.args).toEqual(["--model", "opus", "--name=my pool-dispatcher", ...plugin]);
@@ -330,8 +414,16 @@ describe("the start-up command", () => {
   });
 
   it.each([
-    { what: "a live session already answers to the default name", sessions: [{ kind: "interactive", pid: 18_703, cwd: "/Users/someone/other", name: "pool-dispatcher" }], reason: 'A live session already answers to "pool-dispatcher" (pid 18703, in /Users/someone/other).' },
-    { what: "the sessions cannot be listed", sessions: undefined, reason: "The sessions on this Mac could not be listed (the session registry is locked)" },
+    {
+      what: "a live session already answers to the default name",
+      sessions: [{ kind: "interactive", pid: 18_703, cwd: "/Users/someone/other", name: "pool-dispatcher" }],
+      reason: 'A live session already answers to "pool-dispatcher" (pid 18703, in /Users/someone/other). Nothing was started. Pass -n <name> to start under another name.',
+    },
+    {
+      what: "the sessions cannot be listed",
+      sessions: "fails" as const,
+      reason: "The sessions on this Mac could not be listed (the session registry is locked), so it could not be checked whether a dispatcher session already runs in this directory. Nothing was started.",
+    },
   ])("starts nothing and says why when $what", ({ sessions, reason }) => {
     const cwd = join(temporaryDirectory(), "pool");
     mkdirSync(cwd);
@@ -340,8 +432,26 @@ describe("the start-up command", () => {
 
     expect(status).toBe(1);
     expect(started).toBeUndefined();
-    expect(stderr).toContain(`claude-dispatcher: ${reason}`);
-    expect(stderr).toContain("Pass -n <name>");
+    expect(stderr).toBe(`claude-dispatcher: ${reason}\n`);
+  });
+
+  // The hook record is the one the plugin's own hook writes in a session that this command started: this process stands for it.
+  it("starts nothing where a dispatcher session runs whose hook record names the directory, and starts in another directory", () => {
+    const home = temporaryDirectory();
+    const cwd = join(home, "pool");
+    const other = join(home, "other");
+    for (const directory of [cwd, other]) mkdirSync(directory);
+    runHookProcess("SessionStart", { session_id: SESSION, source: "startup" }, home, { ...startedByStartupCommand, CLAUDE_PROJECT_DIR: cwd });
+    const sessions = [{ kind: "interactive", pid: process.pid, cwd, name: "pool-dispatcher", sessionId: SESSION, status: "idle" }];
+
+    const refused = start(["-n", "second"], { cwd, home, sessions });
+    const elsewhere = start(["-n", "second"], { cwd: other, home, sessions });
+
+    expect(refused).toMatchObject({ status: 1, started: undefined, claudeRuns: ["agents --json"] });
+    expect(refused.stderr).toBe(
+      `claude-dispatcher: A dispatcher session already runs in ${cwd}: pid ${process.pid}, named "pool-dispatcher". Nothing was started. Go on in that session, or end it first.\n`,
+    );
+    expect(elsewhere).toMatchObject({ status: 0, stderr: "", started: { args: ["-n", "second", ...plugin] } });
   });
 
   it("changes no configuration of the user or of the project, and runs claude only to list the plugins and the sessions and to start the session", () => {
@@ -351,10 +461,10 @@ describe("the start-up command", () => {
     writeFileSync(join(home, ".claude.json"), USER_CONFIGURATION);
     writeFileSync(join(cwd, ".mcp.json"), PROJECT_CONFIGURATION);
 
-    const { status, claudeRuns } = start([], { cwd, home, sessions: [] });
+    const { status, claudeRuns } = start([], { cwd, home });
 
     expect(status).toBe(0);
-    expect(claudeRuns).toEqual(["plugin list --json", "agents --json", `--name=pool-dispatcher --plugin-dir ${pluginDirectory}`]);
+    expect(claudeRuns).toEqual(["agents --json", "plugin list --json", `--name=pool-dispatcher --plugin-dir ${pluginDirectory}`]);
     expect(readFileSync(join(home, ".claude.json"), "utf8")).toBe(USER_CONFIGURATION);
     expect(readFileSync(join(cwd, ".mcp.json"), "utf8")).toBe(PROJECT_CONFIGURATION);
     expect(readdirSync(home).sort()).toEqual([".claude.json", "pool"]);
@@ -370,7 +480,7 @@ describe("the start-up command", () => {
     const cwd = join(home, "codex-agents");
     mkdirSync(cwd);
 
-    const { status, stderr, started } = start(["--resume", SESSION], { cwd, home, sessions: [] });
+    const { status, stderr, started } = start(["--resume", SESSION], { cwd, home });
 
     expect(status).toBe(0);
     expect(stderr).toBe("");

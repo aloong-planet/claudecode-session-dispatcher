@@ -1,9 +1,9 @@
-import { realpathSync } from "node:fs";
 import { type LiveSession, type LookEntry, type Resolved, type RestoreJudgement, judgeRestore, resolveSlot, sessionNamed } from "../plugin/hooks/pool-rule.ts";
 import { type SlotAction, TaskBoard, boardPath } from "./board.ts";
 import { type HibernationMark, readHibernationMark, removeHibernationMark } from "./hibernation.ts";
 import { LookRecordStore } from "./look-records.ts";
 import { terminalWorkerBypassEnabled } from "./plugin-options.ts";
+import { canonical } from "./pool-directory.ts";
 import type { Clock, Processes, SessionEntry, SessionLister, TabRef, Terminal, TranscriptMark, Transcripts } from "./ports.ts";
 import { type Outcome, attempt, describeSession, messageOf } from "./report.ts";
 import { RosterStore, type Slot } from "./roster.ts";
@@ -617,7 +617,7 @@ export class Pool {
     const before = await this.awaitIdle(name, "nothing was typed or written");
     // A hook record for the session's present session ID shows that the plugin's hooks run in it. The plugin loads its mod
     // with its hooks, but nothing shows that the mod runs: an order that nothing acts on is reported as not confirmed.
-    if (before.sessionId !== undefined && this.deps.wake.hookRecord(before.pid) === before.sessionId) {
+    if (before.sessionId !== undefined && this.deps.wake.hookRecord(before.pid)?.sessionId === before.sessionId) {
       return this.clearByOrder(name, before, before.sessionId, change);
     }
     await this.typeIntoIdle(name, before, "/clear", undefined, change);
@@ -1023,13 +1023,4 @@ function quoted(text: string): string {
     .split("\n")
     .map((line) => `> ${line}`)
     .join("\n");
-}
-
-/** A directory path with symbolic links resolved, so that two spellings of one directory compare equal. */
-function canonical(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    return path;
-  }
 }
