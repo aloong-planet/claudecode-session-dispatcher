@@ -115,7 +115,9 @@ export type RosterSlot = {
   model?: string;
   effort?: string;
   permissionMode?: string;
-  /** The session ID of the session that `recycle` ended for the slot before its new session was confirmed. */
+  /** Whether the call that opened the slot left its permission mode out; without it the call counts as one that gave it. */
+  permissionModeOmitted?: boolean;
+  /** The session ID of the session that `recycle`, or a dispatch that gives its task a new conversation, ended for the slot before its new session was confirmed. */
   endedSessionId?: string;
   /** In the roster of a dispatcher session the desktop app started: the slot's task name (session-workspace::REQ-002/AC-04). */
   task?: string;
@@ -124,7 +126,7 @@ export type RosterSlot = {
 /** Whether `value` is a slot in the form a roster file holds it in. */
 export function isRosterSlot(value: unknown): value is RosterSlot {
   if (typeof value !== "object" || value === null) return false;
-  const { name, origin, pid, model, effort, permissionMode, endedSessionId, task } = value as Record<string, unknown>;
+  const { name, origin, pid, model, effort, permissionMode, permissionModeOmitted, endedSessionId, task } = value as Record<string, unknown>;
   const text = (field: unknown) => field === undefined || typeof field === "string";
   return (
     typeof name === "string" &&
@@ -133,6 +135,7 @@ export function isRosterSlot(value: unknown): value is RosterSlot {
     text(model) &&
     text(effort) &&
     text(permissionMode) &&
+    (permissionModeOmitted === undefined || typeof permissionModeOmitted === "boolean") &&
     text(endedSessionId) &&
     text(task)
   );

@@ -41,6 +41,14 @@ const RESPONSIBILITIES =
   "session to fix; when it delivers again, check the change and the acceptance criteria it affects. Merge under the " +
   "authorization rules already in place. ";
 
+// task-board::REQ-004/AC-03, task-board::REQ-004/AC-04
+const CONVERSATIONS =
+  "A dispatch gives the task a conversation of its own, so clear no worker between two tasks, and send a worker what a " +
+  "task needs after the task's dispatch, not before it. To have a reported task corrected, dispatch it again to the " +
+  "worker that reported it: it goes on in the conversation that reported it, unless task_status has set the task since. " +
+  "A worker that has reported a task can take another before that task is settled, but choose a worker that holds no task " +
+  "over such a one: what that one left running for the acceptance ends with its next task. ";
+
 const STATUS_ONLY =
   "For pool status, call only the exact function mcp__plugin_cc-session-pool_pool__status. If that exact function is missing from your callable tools, report that pool status is unavailable and stop the lookup. Never substitute compact_self or another tool. ";
 
@@ -57,10 +65,12 @@ function poolInstructions(pool: Pool): string {
         "which init, open, recycle and restore give. Name the work you give a worker with assign before you send the worker that work. " +
         // session-workspace-idle-stop::US-004/AC-03
         "The desktop app hibernates a worker that stays idle too long: its session ends, and its slot, its conversation and its dispatch are kept; status says which slots are hibernated. " +
-        "task_dispatch to a hibernated worker brings it back before it dispatches. Before you send a hibernated worker any other message than a dispatch's text, bring it back with restore naming its slot. ";
+        "task_dispatch to a hibernated worker starts its session. Before you send a hibernated worker any other message than a dispatch's text, bring it back with restore naming its slot. ";
   return (
     RESPONSIBILITIES +
-    "Keep the run's tasks on the board. Dispatch with task_dispatch and pass its returned text in the message handing over the work. Once work is merged under the authorization rules in place, accept it with task_status. Answer a gate only with the owner's decision or under the owner's authorization. " +
+    "Keep the run's tasks on the board. Dispatch with task_dispatch and pass its returned text in the message handing over the work. " +
+    CONVERSATIONS +
+    "Once work is merged under the authorization rules in place, accept it with task_status. Answer a gate only with the owner's decision or under the owner's authorization. " +
     STATUS_ONLY +
     pooled +
     "A pool tool acts only on slots in the pool's roster. compact_self compacts the conversation of this session itself. " +
@@ -152,7 +162,7 @@ function registerPoolTools(server: McpServer, pool: Pool): void {
     "clear",
     {
       description:
-        `Reset a slot's conversation with /clear. Where the plugin's hooks run in the slot's session, leaves an order that the plugin's mod runs and types nothing; otherwise types /clear into its ${tab}. Returns once the slot's session ID has changed, and says which way it was delivered.`,
+        `Reset a slot's conversation with /clear, for work that is no task of the task board: task_dispatch gives each task a conversation of its own. Where the plugin's hooks run in the slot's session, leaves an order that the plugin's mod runs and types nothing; otherwise types /clear into its ${tab}. Returns once the slot's session ID has changed, and says which way it was delivered.`,
       _meta: placement,
       inputSchema: { name },
     },
@@ -237,9 +247,12 @@ const taskNumber = z.number().int().positive().describe("The task's number on th
 /** task-board::REQ-004/AC-01: the tools with which a dispatcher session keeps its run's tasks on the pool's task board. */
 function registerBoardTools(server: McpServer, pool: Pool, placement: Record<string, unknown>): void {
   const { board } = pool;
-  const bringsBack = pool.startedByApp ? " A hibernated worker is brought back first; when it cannot be, nothing is dispatched." : "";
+  const noneRuns = pool.startedByApp ? "none runs, as for a hibernated worker" : "none runs";
   server.registerTool("task_dispatch", {
-    description: `Dispatch a task to a registered slot. Returns the dispatch ID and text for you to send; the server sends nothing to the worker.${bringsBack}`,
+    description:
+      "Dispatch a task to a registered slot, in a conversation of the task's own: a new one or, when that slot gave the task's latest report and task_status has not set the task since, the one that reported it. " +
+      "Where the slot's session is not in that conversation, ends the session, with what it still runs in the background, and starts another in its place under the same name; refuses while a turn runs there. " +
+      `Starts one where ${noneRuns}. Returns in which conversation the task is, the dispatch ID and the text for you to send; sends the worker nothing.`,
     _meta: placement, inputSchema: { task: taskNumber, slot: name },
   }, async (args) => reply(await pool.dispatch(args)));
   server.registerTool(

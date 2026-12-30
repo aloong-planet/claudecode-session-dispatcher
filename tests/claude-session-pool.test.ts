@@ -168,7 +168,45 @@ describe("the owner's Terminal worker permission switch", () => {
     expect(mac.launches.at(-1)!.argv).toContain("auto");
     const app = poolIn(directory, { sessionName: "app", workerArguments: () => [] });
     expect((await app.open({ name: "w", model })).ok).toBe(true);
-    expect(mac.launches.at(-1)!.argv).toEqual(["claude", "-n", "app.w", "--model", model, "--permission-mode", "auto"]);
+    const started = ["claude", "-n", "app.w", "--model", model, "--permission-mode", "auto"];
+    expect(mac.launches.at(-1)!.argv).toEqual(started);
+    mac.endSession(mac.session("app.w").pid!);
+    app.board.create({ title: "Ship" });
+    const launches = mac.launches.length;
+    expect((await app.dispatch({ task: 1, slot: "w" })).ok).toBe(true);
+    expect(mac.launches.slice(launches).map(({ argv }) => argv)).toEqual([started]);
+  });
+
+  // claude-session-pool::REQ-009/AC-03, task-conversation::US-001/AC-03; docs/specs/claude-session-pool.md, "Roster file"
+  it.each<{ slot: string; opened?: { permissionMode: string }; restored?: { permissionMode?: string }; since?: (pool: Pool, roster: RosterStore) => unknown; mode: string; omitted: boolean }>([
+    { slot: "opened without a permission mode", mode: "bypassPermissions", omitted: true },
+    { slot: "opened with auto", opened: { permissionMode: "auto" }, mode: "auto", omitted: false },
+    { slot: "recycled since without one", opened: { permissionMode: "auto" }, since: (pool) => pool.recycle({ name: "w1", model }), mode: "bypassPermissions", omitted: true },
+    { slot: "restored since without one", restored: {}, mode: "bypassPermissions", omitted: true },
+    { slot: "restored since with auto", restored: { permissionMode: "auto" }, mode: "auto", omitted: false },
+    { slot: "opened by an earlier version, which did not record whether one was given", since: (_, roster) => roster.write(roster.read().map((slot) => ({ ...slot, permissionModeOmitted: undefined }))), mode: "auto", omitted: false },
+  ])("starts a session for a new conversation with $mode in a slot $slot, and records auto", async ({ opened, restored, since, mode, omitted }) => {
+    const { mac, pool, home, rosterRoot, directory } = setup();
+    setTerminalBypass(home, true);
+    await pool.open({ name: "w1", model, ...opened });
+    const { sessionId, pid } = mac.session("w1");
+    mac.appendTurnRecord(sessionId!, modelTurn(sessionId!));
+    writeLookRecord(rosterRoot, directory, { version: 1, directory, slots: [{ name: "w1", sessionId, state: "idle", seenAt: "2026-12-01T00:00:00.000Z", worked: true }] });
+    const roster = new RosterStore(rosterRoot, directory);
+    if (restored) {
+      mac.endSession(pid!);
+      expect((await pool.restore({ names: ["w1"], ...restored })).ok).toBe(true);
+    }
+    await since?.(pool, roster);
+    pool.board.create({ title: "Ship" });
+    // Whatever runs in the slot now is used, so the dispatch starts another.
+    mac.appendTurnRecord(mac.session("w1").sessionId!, modelTurn(mac.session("w1").sessionId!));
+    const launches = mac.launches.length;
+
+    expect((await pool.dispatch({ task: 1, slot: "w1" })).ok).toBe(true);
+
+    expect(mac.launches.slice(launches).map(({ argv }) => argv)).toEqual([["claude", "-n", "w1", "--model", model, "--permission-mode", mode]]);
+    expect(roster.read()).toEqual([{ name: "w1", origin: "opened", pid: mac.session("w1").pid, model, effort: "auto", permissionMode: "auto", ...(omitted ? { permissionModeOmitted: true } : {}) }]);
   });
 });
 
@@ -198,7 +236,9 @@ describe("open", () => {
     await pool.open({ name: "w1", ...args });
 
     expect(mac.launches).toEqual([{ directory, argv: ["claude", "-n", "w1", ...options], slot: "w1" }]);
-    expect(new RosterStore(rosterRoot, directory).read()).toEqual([{ name: "w1", origin: "opened", pid: mac.session("w1").pid, model, effort, permissionMode }]);
+    // docs/specs/claude-session-pool.md, "Roster file": and that the call left the permission mode out.
+    const omitted = "permissionMode" in args ? {} : { permissionModeOmitted: true };
+    expect(new RosterStore(rosterRoot, directory).read()).toEqual([{ name: "w1", origin: "opened", pid: mac.session("w1").pid, model, effort, permissionMode, ...omitted }]);
   });
 
   // claude-session-pool::REQ-009/AC-02
@@ -440,12 +480,13 @@ describe("calls that meet at a slot", () => {
   const recycle: Call = (pool) => pool.recycle({ name: "w1" });
   const close: Call = (pool) => pool.close({ name: "w1" });
 
-  /** The live slots w1 to w3, each with a conversation that `restore` would resume, and the task #1. */
-  async function threeSlots() {
+  /** The live slots w1 to w3, each with a conversation that `restore` would resume, and the task #1, which w1 is on with `onTask`. */
+  async function threeSlots({ onTask = false } = {}) {
     const context = setup();
     const { mac, pool, rosterRoot, directory } = context;
     await pool.init({ names: ["w1", "w2", "w3"] });
     pool.board.create({ title: "Ship" });
+    if (onTask) await pool.dispatch({ task: 1, slot: "w1" });
     const slots = ["w1", "w2", "w3"].map((name) => ({ name, sessionId: mac.session(name).sessionId!, state: "idle", seenAt: "2026-12-01T00:00:00.000Z", worked: true }));
     for (const { sessionId } of slots) mac.appendTurnRecord(sessionId, modelTurn(sessionId));
     writeLookRecord(rosterRoot, directory, { version: 1, directory, slots });
@@ -470,8 +511,7 @@ describe("calls that meet at a slot", () => {
     { name: "recycle", call: recycle, says: (session) => `The slot "w1" was gone and is now idle, session ${session}: its session came back while this call waited its turn. Nothing was done.` },
     { name: "close", call: close, says: (session) => `The slot "w1" was gone and is now idle, session ${session}: its session came back while this call waited its turn. Nothing was done.` },
   ])("$name leaves a gone slot alone whose worker came back before the call's turn, and the worker keeps its task", async ({ call, says }) => {
-    const { mac, pool, directory, end, busyWithAnother, w1 } = await threeSlots();
-    await pool.dispatch({ task: 1, slot: "w1" });
+    const { mac, pool, directory, end, busyWithAnother, w1 } = await threeSlots({ onTask: true });
     const sessionId = mac.session("w1").sessionId!;
     end("w1");
     const { closing } = await busyWithAnother();
@@ -490,8 +530,7 @@ describe("calls that meet at a slot", () => {
 
   // claude-session-pool::US-006/AC-03
   it.each([{ name: "recycle", call: recycle }, { name: "close", call: close }])("$name without force ends no session that started a turn before the call's turn", async ({ call }) => {
-    const { mac, pool, busyWithAnother, w1 } = await threeSlots();
-    await pool.dispatch({ task: 1, slot: "w1" });
+    const { mac, pool, busyWithAnother, w1 } = await threeSlots({ onTask: true });
     const worker = mac.session("w1");
     const { closing } = await busyWithAnother();
 
@@ -507,8 +546,7 @@ describe("calls that meet at a slot", () => {
 
   // claude-session-pool::US-006/AC-03: Terminal can take long to say which window hosts the session.
   it.each([{ name: "recycle", call: recycle }, { name: "close", call: close }])("$name without force ends no session that started a turn while Terminal was asked for its window", async ({ call }) => {
-    const { mac, pool, w1 } = await threeSlots();
-    await pool.dispatch({ task: 1, slot: "w1" });
+    const { mac, pool, w1 } = await threeSlots({ onTask: true });
     const worker = mac.session("w1");
     mac.tabLookupMs = 5000;
 
@@ -528,8 +566,7 @@ describe("calls that meet at a slot", () => {
     { name: "restore", call: (pool: Pool, force: boolean) => pool.restore({ names: ["w1"], force }), before: "w1: not restored. " },
   ].flatMap((each) => [{ ...each, when: "Terminal was asked for its window" }, { ...each, when: "the call waited for its turn" }]))("$name ends no session, also with force, that has taken the place of the slot's while $when", async ({ call, before, when }) => {
     for (const force of [false, true]) {
-      const { mac, pool, directory, end, busyWithAnother } = await threeSlots();
-      await pool.dispatch({ task: 1, slot: "w1" });
+      const { mac, pool, directory, end, busyWithAnother } = await threeSlots({ onTask: true });
       const worker = mac.session("w1");
       // Away from its task's conversation, for which `restore` would end it.
       worker.sessionId = OTHER_SESSION;
@@ -581,8 +618,8 @@ describe("calls that meet at a slot", () => {
   });
 
   // task-conversation::REQ-004/AC-04
-  it("a dispatch is refused for an open that comes after it and before its own turn is over", async () => {
-    const { mac, pool, end } = await threeSlots();
+  it("an open that comes after a dispatch, while that still looks at the slot, is refused, and the dispatch goes on", async () => {
+    const { mac, pool, end, w1 } = await threeSlots();
     end("w1");
     const list = mac.lister.list.bind(mac.lister);
     mac.lister.list = async () => {
@@ -594,9 +631,9 @@ describe("calls that meet at a slot", () => {
     await mac.clock.sleep(50);
     const opened = pool.open({ name: "w1" });
 
-    expect(await dispatched).toEqual({ ok: false, text: 'Another call is at work on the slot "w1": it is starting the slot\'s session. Task #1 was not dispatched, and nothing was changed on the board.' });
-    expect((await opened).ok).toBe(true);
-    expect(pool.board.list()).toBe("#1 Ship\n  status: ready");
+    expect(await opened).toEqual({ ok: false, text: 'Another call is at work on the slot "w1": it is starting the slot\'s session. Nothing was ended or opened.' });
+    expect((await dispatched).ok).toBe(true);
+    expect(await w1()).toMatch(/^w1: idle, session \S+; on task #1$/);
   });
 
   // task-board::US-002/AC-01
@@ -660,9 +697,9 @@ describe("a session of the slot that was started a moment ago and is not listed 
     const { mac, pool, directory, rosterRoot } = setup();
     await pool.open({ name: "w1" });
     const sessionId = mac.session("w1").sessionId!;
-    mac.appendTurnRecord(sessionId, modelTurn(sessionId));
     pool.board.create({ title: "Ship" });
     await pool.dispatch({ task: 1, slot: "w1" });
+    mac.appendTurnRecord(sessionId, modelTurn(sessionId));
     mac.endSession(mac.session("w1").pid!);
     mac.startedLatelySeconds = 12;
     const roster = new RosterStore(rosterRoot, directory);
@@ -2073,7 +2110,7 @@ describe("restore", () => {
     });
     expect(mac.launches.at(-1)).toEqual({ directory, argv: ["claude", "-n", "w1", "--resume", ended.w1, "--model", "opus", "--permission-mode", "auto"], slot: "w1" });
     expect(mac.now - calledAt).toBeGreaterThanOrEqual(4000);
-    expect(rosterSlots(rosterPath)).toEqual([{ name: "w1", origin: "opened", pid: resumed.pid, model: "opus", effort: "auto", permissionMode: "auto" }]);
+    expect(rosterSlots(rosterPath)).toEqual([{ name: "w1", origin: "opened", pid: resumed.pid, model: "opus", effort: "auto", permissionMode: "auto", permissionModeOmitted: true }]);
     expect((await pool.status()).text).toBe(`w1: idle, session ${ended.w1}; holds no task`);
   });
 
@@ -2273,7 +2310,7 @@ describe("restore", () => {
     const other = mac.session("w1");
     expect(mac.terminated).not.toContain(other.pid);
     expect(mac.windowOf(other).open).toBe(true);
-    expect(rosterSlots(rosterPath)).toEqual([{ name: "w1", origin: "opened", model: "opus", effort: "auto", permissionMode: "auto" }]);
+    expect(rosterSlots(rosterPath)).toEqual([{ name: "w1", origin: "opened", model: "opus", effort: "auto", permissionMode: "auto", permissionModeOmitted: true }]);
   });
 
   it("resumes the entry's conversation after an open of the gone slot opened a window in which no session was listed in time", async () => {
@@ -2419,7 +2456,7 @@ describe("restore", () => {
       expect(rosterSlots(rosterPath)).toEqual([expect.objectContaining({ name: "w1", endedSessionId: conversation })]);
       expect(outcome).toEqual({
         ok: false,
-        text: `w1: not restored. Session ${conversation}, which the look record names for "w1", is the one recycle ended for it; nothing was opened. open starts a new session under the name.`,
+        text: `w1: not restored. Session ${conversation}, which the look record names for "w1", is the one that recycle or a dispatch ended for it; nothing was opened. open starts a new session under the name.`,
       });
       expect(mac.launches).toHaveLength(launchesBefore);
       expect(readFileSync(rosterPath, "utf8")).toBe(roster);
@@ -2432,7 +2469,7 @@ describe("restore", () => {
 
       expect(outcome).toEqual({
         ok: true,
-        text: `w1: not restored. Session ${conversation}, which the look record names for "w1", is the one recycle ended for it; nothing was opened. open starts a new session under the name.`,
+        text: `w1: not restored. Session ${conversation}, which the look record names for "w1", is the one that recycle or a dispatch ended for it; nothing was opened. open starts a new session under the name.`,
       });
       expect(mac.launches).toHaveLength(launchesBefore);
     });
@@ -2442,7 +2479,7 @@ describe("restore", () => {
 
       await pool.open({ name: "w1" });
 
-      expect(rosterSlots(rosterPath)).toEqual([{ name: "w1", origin: "opened", pid: mac.session("w1").pid, model: "opus", effort: "auto", permissionMode: "auto" }]);
+      expect(rosterSlots(rosterPath)).toEqual([{ name: "w1", origin: "opened", pid: mac.session("w1").pid, model: "opus", effort: "auto", permissionMode: "auto", permissionModeOmitted: true }]);
     });
 
     it.each([
@@ -2647,7 +2684,7 @@ describe("the roster", () => {
       version: 1,
       directory: "/pools/fixture/project",
       slots: [
-        { name: "w1", origin: "opened", pid: mac.session("w1").pid, model: "opus", effort: "auto", permissionMode: "auto" },
+        { name: "w1", origin: "opened", pid: mac.session("w1").pid, model: "opus", effort: "auto", permissionMode: "auto", permissionModeOmitted: true },
         { name: "w2", origin: "opened", pid: mac.session("w2").pid, model: "sonnet", effort: "auto", permissionMode: "plan" },
         { name: "by-hand", origin: "adopted" },
       ],
@@ -2813,7 +2850,7 @@ describe("the pool of a dispatcher session the desktop app started", () => {
       version: 1,
       directory: "/pools/fixture/project",
       dispatcher: "atlas.dispatcher-qa",
-      slots: [{ name: "worker-01", origin: "opened", pid: mac.session("atlas.dispatcher-qa.worker-01").pid, model: "opus", effort: "auto", permissionMode: "auto" }],
+      slots: [{ name: "worker-01", origin: "opened", pid: mac.session("atlas.dispatcher-qa.worker-01").pid, model: "opus", effort: "auto", permissionMode: "auto", permissionModeOmitted: true }],
     });
     expect(existsSync(join(rosterRoot, "pools"))).toBe(false);
   });
