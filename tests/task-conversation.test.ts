@@ -437,6 +437,32 @@ describe("restore of a live slot whose session has left its task's conversation"
     expect([w.mac.terminated.includes(come.pid!), w.worker().sessionId]).toEqual([true, w.given]);
   });
 
+  // task-conversation::REQ-002/AC-03, for a slot that a call of several slots could not act on as it began.
+  it("ends no session that came for a slot while the call was at work on another one, though it could not act on the slot as it began", async () => {
+    const w = await workers();
+    await w.pool.dispatch({ task: 2, slot: "w2" });
+    const { pid, sessionId } = w.mac.session("w2");
+    w.mac.appendTurnRecord(sessionId!, modelTurn(sessionId!));
+    w.mac.endSession(pid!);
+    w.end();
+    w.mac.asksAtStart = true;
+    const asking = w.mac.startBeside({ directory: w.directory, argv: ["claude", "-n", "w1"], slot: "w1" });
+    w.mac.asksAtStart = false;
+
+    const restoring = w.pool.restore({ names: ["w2", "w1"] });
+    await w.mac.clock.sleep(1000);
+    // The owner says no to the question, and starts another session by hand.
+    w.mac.endSession(asking.pid!);
+    const come = w.mac.addSession({ name: "w1", cwd: w.directory, sessionId: OTHER_SESSION });
+
+    const { text } = await restoring;
+    expect(text).toMatch(/^w2: restored\. /);
+    expect(text).toContain(`\nw1: not restored. The slot "w1" was gone and is now idle, session ${OTHER_SESSION}: its session came back while this call waited its turn. Nothing was done.`);
+    expect(w.mac.terminated).toEqual([]);
+    expect((await restore(w.pool)).ok).toBe(true);
+    expect([w.mac.terminated, w.worker().sessionId]).toEqual([[come.pid], w.given]);
+  });
+
   /** Has each place that is made ready for another session take part of its `NextStart` from `change`. */
   function changeNext({ mac }: Workers, change: (next: NextStart) => Partial<NextStart>): void {
     const prepare = mac.terminal.prepare.bind(mac.terminal);

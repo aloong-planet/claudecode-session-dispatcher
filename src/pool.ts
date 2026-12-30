@@ -345,9 +345,13 @@ export class Pool {
    * Takes, before a call that goes through several slots does anything, each of `names` that no other call is at work on:
    * what is dispatched to a later one meanwhile would be taken from it again in its turn. Keeps those in which `startIn`
    * gives something to start by the sessions listed, and all of them when they cannot be listed; the call judges each in
-   * its turn.
+   * its turn. `found` takes the session that each one it does not keep has then, as the call may end no other in its turn.
    */
-  private async claimAll(names: readonly string[], startIn: (name: string, sessions: SessionEntry[]) => Promise<Pick<Start, "ends"> | undefined>): Promise<Map<string, Claim>> {
+  private async claimAll(
+    names: readonly string[],
+    startIn: (name: string, sessions: SessionEntry[]) => Promise<Pick<Start, "ends"> | undefined>,
+    found = new Map<string, Claim["found"]>(),
+  ): Promise<Map<string, Claim>> {
     const claims = new Map<string, Claim>();
     for (const name of new Set(names)) {
       if (this.claimBeside(name)) continue;
@@ -358,8 +362,13 @@ export class Pool {
       if (sessions === undefined) return;
       for (const [name, claim] of claims) {
         const start = await startIn(name, sessions);
-        if (start === undefined) this.letGo(claims, name);
-        else noteJudged(claim, start);
+        if (start !== undefined) {
+          noteJudged(claim, start);
+          continue;
+        }
+        const now = this.resolveIn(sessions, name);
+        if (now.state !== "ambiguous") found.set(name, { session: now.state === "live" ? now.session : undefined });
+        this.letGo(claims, name);
       }
     })();
     for (const claim of claims.values()) claim.judging = judging;
@@ -659,14 +668,16 @@ export class Pool {
     const each: RestoreHow = { goneOnly: how.goneOnly === true || args.names === undefined };
     const turns: Turn[] = args.names === undefined ? await this.restoreCandidates() : args.names.map((name) => ({ name }));
     const acted = turns.filter(({ named }) => named === undefined).map(({ name }) => name);
-    const claims = await this.claimAll(acted, async (name, sessions) => {
+    const found = new Map<string, Claim["found"]>();
+    const settled = async (name: string, sessions: SessionEntry[]) => {
       try {
         return await this.settleRestore(name, args, each, sessions);
       } catch {
         // Refused, with its reason, in the slot's turn, unless it can be restored by then.
         return undefined;
       }
-    });
+    };
+    const claims = await this.claimAll(acted, settled, found);
     try {
       for (const { name, named } of turns) {
         if (named !== undefined) {
@@ -677,7 +688,7 @@ export class Pool {
         }
         let done: SlotRestore;
         try {
-          done = { name, outcome: "restored", text: await this.restoreSlot(name, args, each, claims.get(name)) };
+          done = { name, outcome: "restored", text: await this.restoreSlot(name, args, each, claims.get(name), found.get(name)) };
         } catch (error) {
           done = { name, outcome: "not restored", text: messageOf(error) };
           if (error instanceof RestoreRefusal) done.refusal = error.reason;
@@ -765,10 +776,11 @@ export class Pool {
     });
   }
 
-  private async restoreSlot(name: string, args: RestoreArgs, how: RestoreHow, given?: Claim): Promise<string> {
+  /** `given`: the slot's claim, where the call has had one from its beginning; `found`: the session that it found there then, where it has not. */
+  private async restoreSlot(name: string, args: RestoreArgs, how: RestoreHow, given?: Claim, found?: Claim["found"]): Promise<string> {
     checkSlotName(name);
     this.requireSlot(name);
-    const { session, start, told, left } = await this.launch<Restoring>(name, (listed) => this.settleRestore(name, args, how, listed), stepAlone, given);
+    const { session, start, told, left } = await this.launch<Restoring>(name, (listed) => this.settleRestore(name, args, how, listed), stepAlone, given, found);
     const { model, effort, permissionMode } = start.startedWith;
     const passed = [
       model === undefined ? "no --model" : `--model ${model}`,
@@ -963,10 +975,11 @@ export class Pool {
    * one that is refused keeps no other call from the slot for long, and again in the call's turn: another call's step
    * before it can take up to 15 seconds, and meanwhile a worker can come back, which is then to keep its session and its
    * task. `change` takes the start, with the end of the session it replaces, as the call's step. `given`: the slot's claim,
-   * where the caller has one.
+   * where the caller has one; `found`: the session that the caller found in the slot before, where it has not, the only one
+   * that is ended.
    */
-  private async launch<S extends Start, G extends GoesOn = never>(name: string, settle: Settle<S, G>, change: SlotStep, given?: Claim): Promise<Started<S> | G> {
-    const claim = given ?? (await this.claimToStart(name, settle));
+  private async launch<S extends Start, G extends GoesOn = never>(name: string, settle: Settle<S, G>, change: SlotStep, given?: Claim, found?: Claim["found"]): Promise<Started<S> | G> {
+    const claim = given ?? (await this.claimToStart(name, settle, found));
     try {
       const first = await this.exclusive(async () => {
         const { judged: start, host } = await this.lastLook(claim, settle, ({ ends }) => ends, (session) => this.hostOf(name, session, { any: true }));
@@ -1007,11 +1020,14 @@ export class Pool {
     }
   }
 
-  /** Takes the slot `name` for a call that starts what `settle` gives, unless that refuses. */
-  private async claimToStart(name: string, settle: Settle<Start, GoesOn>): Promise<Claim> {
+  /** Takes the slot `name` for a call that starts what `settle` gives, unless that refuses, or would end another session than the one `found` there before. */
+  private async claimToStart(name: string, settle: Settle<Start, GoesOn>, found?: Claim["found"]): Promise<Claim> {
     const { claim } = await this.claim(name, "starts", NOTHING_DONE, async (claim) => {
       // A `close` at work is about to end the session that has the name now, so this call judges in its turn alone.
-      if (claim.after === undefined) noteJudged(claim, await settle());
+      if (claim.after !== undefined) return;
+      const start = await settle();
+      if (start.ends !== undefined) this.refuseAnother(name, found, start.ends);
+      noteJudged(claim, start);
     });
     return claim;
   }
