@@ -4,6 +4,8 @@ Each file here describes one feature as it is now: what it does, where its bound
 
 A spec states product behaviour, facts about the external systems the feature relies on, persisted formats and architectural constraints. It does not describe how the current code is organised, and it does not cite tickets, branches or working records, which are cleaned up while the spec stays. Decisions and the alternatives they rejected are in `docs/adr/`; a spec refers to an ADR by number.
 
+Where a spec states something that is not built yet, a line `> Pending: <condition>` stands under it: what depends on the condition holds only once it is true. Under a spec's title the line stands for the whole spec.
+
 | Spec | In one line |
 |---|---|
 | [session-workspace](session-workspace.md) | A macOS workspace that lists the owner's projects with their dispatcher, worker and standalone sessions, and what waits for the owner, beside an interactive terminal, and recovers their conversations. |

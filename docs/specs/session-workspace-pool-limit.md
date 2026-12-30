@@ -2,6 +2,8 @@
 
 > Related: [ADR-0009 — The desktop app saves its workspace beside the plugin's state and restores each group's workers through the plugin's restore](../adr/0009-the-app-saves-its-workspace-and-restores-groups-through-the-plugin.md).
 
+> Pending: the pool of a dispatcher the app started has a worker limit.
+
 ## Problem Statement
 
 A dispatcher the app started opens as many worker sessions as it decides to, with nothing to bound them. Each worker is a whole Claude Code session holding the Mac's resources and the owner's usage, and the owner has no say in how many there are.
@@ -54,7 +56,7 @@ As the owner, I tell the dispatcher session to change its pool's limit, so that 
 
 - session-workspace-pool-limit::REQ-002/AC-01: A worker is working while its slot holds a task ([task-board::REQ-007](task-board.md)), whether its session runs or not. A limit below the working workers, or outside 1 to 10, is never applied.
 - session-workspace-pool-limit::REQ-002/AC-02: Applying a limit below the pool's workers closes at once as many of the workers that are not working as the pool has beyond the limit, in this order: the slots whose names end in digits, highest number first, then the others, the latest added to the roster first. Which workers work is judged at the moment of closing, not at the moment the change was asked for, and a working worker is never closed.
-- session-workspace-pool-limit::REQ-002/AC-03: Closing a worker is `close` with `force` ([claude-session-pool::US-006](claude-session-pool.md)) for a slot whose session runs, and for a hibernated slot removing the slot from the roster and its hibernation mark ([session-workspace-idle-stop](session-workspace-idle-stop.md), "Hibernation mark"). A closed worker's row leaves the sidebar.
+- session-workspace-pool-limit::REQ-002/AC-03: Closing a worker is `close` with `force` ([claude-session-pool::US-006](claude-session-pool.md)) for a slot whose session runs, and for a hibernated slot removing the slot from the roster and its hibernation mark ([session-workspace-idle-stop](session-workspace-idle-stop.md), "Hibernation mark"). A closed worker leaves the sidebar.
 - session-workspace-pool-limit::REQ-002/AC-04: The limit is written before any worker is closed and stays in force when a worker does not close; such a worker stays on the roster. While the pool has more workers than its limit, session-workspace-pool-limit::REQ-001/AC-01 refuses every `open` of a new name.
 
 ### session-workspace-pool-limit::REQ-003 The limit file
@@ -62,8 +64,6 @@ As the owner, I tell the dispatcher session to change its pool's limit, so that 
 - session-workspace-pool-limit::REQ-003/AC-01: A pool's limit is the value of its limit file ("Limit file"), read each time it is needed, so that a change made in the app or by `worker_limit` holds at once for the other.
 - session-workspace-pool-limit::REQ-003/AC-02: When the app finds a dispatcher of its workspace without a limit file, as it starts or when it lists a new dispatcher, it applies the limit 5, or the pool's working workers when more, as session-workspace-pool-limit::REQ-002 states, closing the workers beyond it. Until the file exists, the server takes the limit to be that value.
 - session-workspace-pool-limit::REQ-003/AC-03: A limit file that cannot be read, is not JSON, not a JSON object, has a `version` other than 1, or a `workerLimit` that is not an integer from 1 to 10 cannot be used. While it cannot be used, `open` of a new name and `init` refuse, stating the file and what is wrong with it; the drawer shows 「worker a/?」, and its editor starts at the floor; confirming a value there writes a new file and applies it. `worker_limit` with `limit` writes a new file too.
-
-> Pending: the app and the plugin's server read which tasks the slots of a pool hold (task-board::REQ-007).
 
 ## Failure modes and boundaries
 
