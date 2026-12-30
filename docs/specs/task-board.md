@@ -178,7 +178,7 @@ Task numbers and dependency numbers are positive integers. A dispatch ID is 12 l
 | `dispatches` | `task`, `slot`, `dispatched_at` | integer, text, text | `task` names a task on this board. |
 | `dispatches` | `ended_at`, `ended_by` | text or null | When and how it ended: `report`, `status`, `dispatch`, `clear`, `recycle`, `close` or `release`; null while in force. `open` writes `recycle`. Readers accept `dispatch` in existing files. No tool writes that value. |
 | `dispatches` | `session_id` | text or null | The conversation the dispatch gave its task ([task-conversation](task-conversation.md)), by its session ID ([Session IDs](claude-session-pool-startup.md#implementation-decisions)); null where the session listing gave none, or an earlier version of the plugin wrote the row. |
-| `dispatches` | `left_at` | text or null | When the task left the slot after the report that ended the dispatch (task-board::REQ-007/AC-02) or, where it had left it under an earlier version of the plugin, when `task_status` next set its status; null otherwise. |
+| `dispatches` | `left_at` | text or null | When the task left the slot after the report that ended the dispatch (task-board::REQ-007/AC-02) or, where it had left it under an earlier version of the plugin, when `task_status` next set its status or `gate_put` next put a gate on it; null otherwise. |
 | `reports` | `dispatch` | text, key | The dispatch it ended. |
 | `reports` | `outcome`, `summary`, `reported_at` | text | |
 | `reports` | `session_id` | text or null | The conversation that gave the report, as in `dispatches`. |

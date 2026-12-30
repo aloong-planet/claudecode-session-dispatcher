@@ -212,7 +212,7 @@ export class Pool {
     return { ok, text: lines.join("\n") };
   }
 
-  /** Gives the slot `name` to the call that does `work` in it, until that call deletes it from `atWork`; refuses while another has it. */
+  /** Gives the slot `name` to the call that does `work` in it, until that call takes it out of `atWork` again; refuses while another has it. */
   private claim(name: string, work: SlotWork): void {
     if (this.atWork.has(name)) throw new Refusal(`Another call is already opening "${name}"; nothing was opened.`);
     this.atWork.set(name, work);
@@ -811,18 +811,17 @@ export class Pool {
     checkSlotName(name);
     // Judged now, so that a refusal does not wait for the call's turn, and again in its turn: another call's step before it
     // can take up to 15 seconds, and meanwhile the session can end, start a turn or come back.
-    const before = await this.closable(name, force);
-    const hostBefore = before.session && (await this.hostOf(before.slot, before.session));
+    const wasGone = (await this.closable(name, force)).session === undefined;
     const closed = await this.exclusive(async () => {
       const { slot, session } = await this.closable(name, force);
       if (session === undefined) {
         await change(() => { if (!keepSlot) this.dropRosterSlot(name); });
         return undefined;
       }
-      if (before.session === undefined) {
+      if (wasGone) {
         throw new Refusal(`The slot "${name}" was gone and is now ${describeSession(session)}, session ${session.sessionId}: its session came back while this call waited its turn. Nothing was done.`);
       }
-      const host = hostBefore && session.pid === before.session.pid ? hostBefore : await this.hostOf(slot, session);
+      const host = await this.hostOf(slot, session);
       const ended = `Closed "${name}": its session (pid ${session.pid}) ended.`;
       await change(async () => {
         this.deps.processes.terminate(session.pid);

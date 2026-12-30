@@ -214,6 +214,26 @@ describe("the task a slot holds", () => {
   });
 });
 
+// docs/specs/task-board.md, "Failure modes and boundaries": what the tool did stands, and its error says why the board was not changed
+it("a slot keeps its task when a tool has taken its step and the change to the board cannot be committed", async ({ onTestFinished }) => {
+  const { board } = setUp();
+  await takeSteps(board, [["create", "On it"], ["dispatch", 1, "a"], ["create", "Reported"], ["dispatch", 2, "b"], ["report", "b", "succeeded"]]);
+  const listed = board.list();
+  const failing = vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (this: DatabaseSync, sql: string) {
+    if (sql === "COMMIT") throw new Error("database or disk is full");
+    this.prepare(sql).run();
+  });
+  onTestFinished(() => { failing.mockRestore(); });
+  const failures: string[] = [];
+
+  for (const slot of ["a", "b"]) {
+    expect(await board.changeSlot(slot, "close", () => "closed", (error) => failures.push((error as Error).message))).toBe("closed");
+  }
+
+  expect(failures).toEqual(["database or disk is full", "database or disk is full"]);
+  expect(board.list()).toBe(listed);
+});
+
 /** What `board` says each slot holds, in the form of `Holds` and without the slots that hold none. */
 function heldBy(board: TaskBoard): Holds {
   return Object.fromEntries([...board.held()].map(([slot, { task, reported }]) => [slot, [task, reported]]));
