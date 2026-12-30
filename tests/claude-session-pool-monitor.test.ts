@@ -567,6 +567,32 @@ describe("the slots gone at the first look after the mod is loaded (claude-sessi
     ]);
   });
 
+  it("name, of a slot that holds a task, whether restore brings back the task's conversation, whatever the look record says of the slot", async () => {
+    const names = ["on-it", "untouched", "held", "reported", "unnamed"];
+    const pool = await dispatcher(names);
+    const [D1, D2, D3, D4, D5] = ["a1", "a2", "a3", "a4", "a5"].map((start) => start.padEnd(12, "0")) as [string, string, string, string, string];
+    const given = (name: string, id: string, task: number, sessionId: string): Slot => ({ name, origin: "opened", dispatch: { id, task, sessionId } });
+    pool.roster.write([given("on-it", D1, 1, W1), given("untouched", D2, 2, W2), given("held", D3, 3, W3), given("reported", D4, 4, W5A), given("unnamed", D5, 5, W5B)]);
+    // The last look before the restart found each in another conversation than its task's, where nothing was done.
+    const entry = (name: string) => ({ name, sessionId: OTHER_SESSION, state: "idle", seenAt: "2026-11-22T02:00:00.000Z", worked: false });
+    mkdirSync(join(pool.stateDirectory, "pool-states"), { recursive: true });
+    writeFileSync(pool.lookRecordPath, JSON.stringify({ version: 1, directory: pool.real, slots: names.map(entry) }));
+    const hours = 60 * 60_000;
+    await workerRecord(pool.mod, W1, { worked: true, writtenAgoMs: 9 * hours });
+    await workerRecord(pool.mod, W2, { worked: false, writtenAgoMs: 9 * hours });
+    pool.mod.listing.text = JSON.stringify([{ pid: 900, cwd: "/Users/someone/elsewhere", kind: "interactive", sessionId: W3, name: "other", status: "idle" }]);
+    // One reported its task from another conversation than the dispatch had given it, and that conversation goes on.
+    await workerRecord(pool.mod, W5A, { worked: false, writtenAgoMs: 9 * hours });
+    pool.leaveNotice(D4, { slot: "reported", sessionId: AFTER_CLEAR });
+    pool.leaveNotice(D5, { slot: "unnamed", sessionId: null });
+
+    await pool.looks(2);
+
+    expect(reportsOf(pool)).toEqual([
+      report(`- No live session in the pool directory answers to these slots of the roster: ${names.join(", ")}. The restore tool brings back the unfinished conversations of: on-it, reported.`),
+    ]);
+  });
+
   it("leave out a slot that a pool tool is acting on at that look (claude-session-pool-monitor, \"A pool tool\")", async () => {
     const pool = await dispatcher(["wa", "wb"]);
     const call = await pool.mod.startsCall(tool("restore"), undefined, { names: ["wa"] });
@@ -600,6 +626,98 @@ describe("the slots gone at the first look after the mod is loaded (claude-sessi
 
     expect(one).toEqual([report("- No live session in the pool directory answers to these slots of the roster: wa.")]);
     expect(again.mod.prompts).toEqual([]);
+  });
+});
+
+describe("a slot away from its task's conversation (claude-session-pool-monitor::US-001/AC-10)", () => {
+  const DISPATCH = "0a1b2c3d4e5f";
+  const LINE = "- wa: its session no longer runs the conversation of #3, the task it is on. restore naming it brings that conversation back; task_status on #3 ends the dispatch.";
+
+  /** A dispatcher session whose slot `wa` was given task #3 in the conversation W1; `runs` has the slot's session, whose mod runs, in the conversation `sessionId`. */
+  async function onTask() {
+    const pool = await dispatcher(["wa"]);
+    pool.roster.write([{ name: "wa", origin: "opened", pid: 501, dispatch: { id: DISPATCH, task: 3, sessionId: W1 } }]);
+    for (const sessionId of [W1, W2, W3]) await (await pool.worker(sessionId)).loads();
+    const runs = (sessionId: string) => (pool.mod.listing.text = JSON.stringify([pool.entry(501, "wa", sessionId, "idle")]));
+    runs(W1);
+    return { pool, runs };
+  }
+
+  it("is reported at the look that finds it in another conversation, once, and anew for each further one and after it was back", async () => {
+    const { pool, runs } = await onTask();
+    await pool.looks(2);
+    const onItsTask = [...pool.mod.prompts];
+    runs(W2);
+    await pool.looks(3);
+    const cleared = [...pool.mod.prompts];
+    runs(W3);
+    await pool.looks(2);
+    const clearedAgain = [...pool.mod.prompts];
+    runs(W1);
+    await pool.looks(2);
+    runs(W3);
+    await pool.looks(2);
+
+    expect(onItsTask).toEqual([]);
+    expect(cleared).toEqual([report(LINE)]);
+    expect(clearedAgain).toEqual([report(LINE), report(LINE)]);
+    expect(pool.mod.prompts).toEqual([report(LINE), report(LINE), report(LINE)]);
+  });
+
+  it("is reported again once the mod is loaded again, and not again after a call to a pool tool that left it there", async () => {
+    const { pool, runs } = await onTask();
+    runs(W2);
+    await pool.looks();
+    const call = await pool.mod.startsCall(tool("restore"), undefined, { names: ["wa"] });
+    await call.returns();
+    await pool.looks(2);
+    const afterTheCall = [...pool.mod.prompts];
+    await pool.mod.reload();
+    await pool.looks(2);
+
+    expect(afterTheCall).toEqual([report(LINE)]);
+    expect(pool.mod.prompts).toEqual([report(LINE), report(LINE)]);
+  });
+
+  it.each<[string, (made: Awaited<ReturnType<typeof onTask>>) => void]>([
+    ["it has reported the task", ({ pool }) => void pool.leaveNotice(DISPATCH, { sessionId: W1 })],
+    ["it has reported the task in a notice that cannot be used", ({ pool }) => writeFileSync(pool.leaveNotice(DISPATCH), "{")],
+    ["it is on no task any more", ({ pool }) => pool.roster.write([{ name: "wa", origin: "opened", pid: 501 }])],
+    ["the listing gives its session no session ID in form", ({ runs }) => void runs("a-session")],
+  ])("is not reported where %s", async (_, change) => {
+    const made = await onTask();
+    made.runs(W2);
+    change(made);
+
+    await made.pool.looks(2);
+
+    expect(reportsOf(made.pool)).toEqual([]);
+  });
+
+  it("is not reported when its dispatch and the notice of its report are gone by the time the look has the listing", async () => {
+    const { pool, runs } = await onTask();
+    const notice = pool.leaveNotice(DISPATCH, { sessionId: W1 });
+    runs(W2);
+    pool.mod.listing.held = true;
+    await pool.looks();
+    pool.roster.write([{ name: "wa", origin: "opened", pid: 501 }]);
+    rmSync(notice);
+    pool.mod.listing.held = false;
+    pool.mod.listing.release();
+    await settle();
+
+    expect(pool.mod.prompts).toEqual([]);
+  });
+
+  it("is reported with what else is due of it, before that", async () => {
+    const { pool } = await onTask();
+    pool.mod.listing.text = JSON.stringify([pool.entry(501, "wa", W2, "waiting", { waitingFor: "permission prompt" })]);
+    await pool.mod.turnStarts();
+    await pool.looks(2);
+    await pool.mod.turnEnds();
+    await pool.looks();
+
+    expect(pool.mod.prompts).toEqual([report(LINE, "- wa: waiting for permission prompt.")]);
   });
 });
 

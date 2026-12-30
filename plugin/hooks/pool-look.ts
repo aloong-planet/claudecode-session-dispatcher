@@ -14,7 +14,7 @@
 // with no shell, and resolves with its exit code and output; `$.fs.stat` with `resolve` gives where a path lands. `$.fs`
 // has no rename, so the record is not replaced atomically; a reader treats a record it cannot read whole as absent.
 
-import { countingRecordOf, type ActivityRecord } from "./activity.ts";
+import { countingRecordOf, isRecordOf, type ActivityRecord } from "./activity.ts";
 import {
   LOOK_STATES,
   SESSION_ID_FORM,
@@ -36,6 +36,7 @@ import {
   type RosterSlot,
   type SessionEntry,
 } from "./pool-rule.ts";
+import { noticeOf } from "./task-notices.ts";
 
 export type PoolEngine = {
   env: { get: (name: string) => Promise<string | undefined> };
@@ -66,6 +67,8 @@ export type SlotSight = {
   resolved: Resolved;
   /** The activity record of a live slot's session, where one counts (claude-session-pool-monitor::REQ-001/AC-02). */
   record: ActivityRecord | undefined;
+  /** Whether the slot is on a task and its live session runs another conversation than the one the dispatch gave the task (claude-session-pool-monitor::US-001/AC-10). */
+  away: boolean;
   /** Whether `restore` would bring back the slot's conversation, judged with the entries that this look wrote. */
   restorable: boolean;
   /**
@@ -236,9 +239,17 @@ async function look($: PoolEngine, poolLook: PoolLook, only: readonly string[] |
       const seen = found.get(slot.name);
       if (seen === undefined) continue;
       const { resolved, record } = seen;
-      const restorable = judgeRestore(slot, sessions, pool.directory, canonical, entries, sessionNameOf(pool, slot.name)).verdict === "restore";
+      const held = await heldTask($, pool, slot);
+      const away = held?.isReported === false && runsAnother(resolved, held.conversation);
+      const { verdict } = judgeRestore(slot, sessions, pool.directory, canonical, entries, sessionNameOf(pool, slot.name), held?.conversation);
+      const restorable = verdict === "restore" && !(await isWithoutWork($, pool, held?.conversation));
       const hibernated = resolved.state === "gone" && (await isHibernated($, pool, slot.name));
-      slots.push({ slot, resolved, record, restorable, hibernated });
+      slots.push({ slot, resolved, record, away, restorable, hibernated });
+    }
+    if (slots.some(({ away }) => away)) {
+      // A tool can have taken a dispatch from its slot since the roster was read, and then the notice of its report.
+      const present = await rosterSlots($, pool);
+      for (const sight of slots) sight.away &&= present?.find(({ name }) => name === sight.slot.name)?.dispatch?.id === sight.slot.dispatch?.id;
     }
     return { seen: "slots", at: now, slots };
   } catch {
@@ -375,6 +386,44 @@ function entryOf(name: string, resolved: Resolved, record: ActivityRecord | unde
 }
 
 /**
+ * The task that a slot holds, by the roster's `dispatch` and the notice of that dispatch's report, as the mod reads no task
+ * board: whether the slot has reported it, and the session ID of the conversation that `restore` brings back for it
+ * (task-conversation::US-003/AC-01), undefined where the report names none. A notice that cannot be used is one all the same.
+ */
+async function heldTask($: PoolEngine, pool: Pool, { dispatch }: RosterSlot): Promise<{ isReported: boolean; conversation: string | undefined } | undefined> {
+  if (dispatch === undefined) return undefined;
+  const notice = await noticeOf($, pool.notices, dispatch.id);
+  if (notice === "none" || notice === "unusable") return { isReported: notice === "unusable", conversation: dispatch.sessionId };
+  return { isReported: true, conversation: notice.sessionId ?? undefined };
+}
+
+/** Whether a slot is live in another conversation than `conversation`; not where the listing gives its session no session ID in form. */
+function runsAnother(resolved: Resolved, conversation: string | undefined): boolean {
+  if (resolved.state !== "live") return false;
+  const { sessionId } = resolved.session;
+  return sessionId !== undefined && SESSION_ID_FORM.test(sessionId) && sessionId !== conversation;
+}
+
+/**
+ * Whether no turn has started in the task's conversation `sessionId`, which `restore` then does not bring back: by its
+ * activity record, however long ago that was written, as its session has ended. Without a record that is not known.
+ */
+async function isWithoutWork($: PoolEngine, pool: Pool, sessionId: string | undefined): Promise<boolean> {
+  if (sessionId === undefined) return false;
+  try {
+    const record = await activityOf($, pool, sessionId);
+    return isRecordOf(record, sessionId) && !record.worked;
+  } catch {
+    return false;
+  }
+}
+
+/** What the file of the activity record of `sessionId` holds. Rejects when it cannot be read. */
+async function activityOf($: PoolEngine, pool: Pool, sessionId: string): Promise<unknown> {
+  return JSON.parse(await $.fs.read(`${pool.home}/${STATE_DIRECTORY}/activity/${sessionId}.json`));
+}
+
+/**
  * The activity record of a live slot's session, where one counts (claude-session-pool-monitor::REQ-001/AC-02): it names
  * the session ID the listing gives and was written less than 3 minutes before the look. None counts for a session ID not
  * in form, whose record the mod does not look for.
@@ -384,7 +433,7 @@ async function countingRecord($: PoolEngine, pool: Pool, resolved: Resolved, now
   const { sessionId } = resolved.session;
   if (sessionId === undefined || !SESSION_ID_FORM.test(sessionId)) return undefined;
   try {
-    return countingRecordOf(JSON.parse(await $.fs.read(`${pool.home}/${STATE_DIRECTORY}/activity/${sessionId}.json`)), sessionId, now);
+    return countingRecordOf(await activityOf($, pool, sessionId), sessionId, now);
   } catch {
     return undefined;
   }

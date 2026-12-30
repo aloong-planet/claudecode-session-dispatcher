@@ -49,6 +49,11 @@ type Slot = {
   woke: { sessionId: string; at: number } | undefined;
   /** The looks in a row that found the slot unrecorded under one session ID (US-001/AC-08). */
   unrecorded: { sessionId: string | undefined; looks: number; reported: boolean } | undefined;
+  /**
+   * The dispatch and the other conversation in which the slot was reported away from its task's, until a look finds it live
+   * and not away (US-001/AC-10).
+   */
+  away: string | undefined;
   /** The stall and the stop that were dealt with: reported, or for a stop, found told (US-001/AC-06, AC-07, AC-09). */
   stall: string | undefined;
   stop: string | undefined;
@@ -115,7 +120,7 @@ export const newMonitor = (): Monitor => ({
   transcript: undefined,
 });
 
-const newSlot = (): Slot => ({ livened: 0, live: false, goneReported: 0, ambiguousReported: undefined, waiting: undefined, waited: undefined, judged: undefined, woke: undefined, unrecorded: undefined, stall: undefined, stop: undefined });
+const newSlot = (): Slot => ({ livened: 0, live: false, goneReported: 0, ambiguousReported: undefined, waiting: undefined, waited: undefined, judged: undefined, woke: undefined, unrecorded: undefined, away: undefined, stall: undefined, stop: undefined });
 
 /**
  * The slot `name`, which a pool tool's call acted on: it counts as not seen live, so that it is not reported `gone` before
@@ -238,7 +243,7 @@ function firstLookLine(monitor: Monitor, slots: readonly SlotSight[], leftOut: (
   };
 }
 
-/** The lines of one slot that this look finds due (claude-session-pool-monitor::US-001/AC-02 to AC-09). */
+/** The lines of one slot that this look finds due (claude-session-pool-monitor::US-001/AC-02 to AC-10). */
 async function slotLines(slot: Slot, seen: SlotSight, at: number, loadedAt: number, transcript: () => Promise<Received | undefined>): Promise<Line[]> {
   const { name } = seen.slot;
   const { resolved, record } = seen;
@@ -274,6 +279,14 @@ async function slotLines(slot: Slot, seen: SlotSight, at: number, loadedAt: numb
   const sessionId = session.sessionId !== undefined && SESSION_ID_FORM.test(session.sessionId) ? session.sessionId : undefined;
   slot.judged = { state: session.status, sessionId };
   const lines: Line[] = [];
+  const { dispatch } = seen.slot;
+  if (seen.away && dispatch !== undefined) {
+    const away = `${dispatch.id} ${sessionId}`;
+    if (slot.away !== away) {
+      const text = `- ${name}: its session no longer runs the conversation of #${dispatch.task}, the task it is on. restore naming it brings that conversation back; task_status on #${dispatch.task} ends the dispatch.`;
+      lines.push({ text, reported: () => (slot.away = away) });
+    }
+  } else if (sessionId !== undefined) slot.away = undefined;
   if (session.status === "waiting" && sessionId !== undefined) {
     const { waitingFor } = session;
     const run = slot.waiting?.sessionId === sessionId && slot.waiting.what === waitingFor ? slot.waiting : { sessionId, what: waitingFor, looks: 0, reported: false };

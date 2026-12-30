@@ -105,6 +105,12 @@ export function sessionNamed(sessions: readonly SessionEntry[], name: string): L
   return sessions.find((session): session is LiveSession => session.pid !== undefined && session.name === name);
 }
 
+/** The form of a dispatch ID (docs/specs/task-board.md, "Board file"). */
+export const DISPATCH_ID = /^[0-9a-f]{12}$/;
+
+/** A slot's latest dispatch, as its roster records it: the dispatch ID, the task's number and the session ID of the conversation that the dispatch gave the task. */
+export type SlotDispatch = { id: string; task: number; sessionId: string };
+
 export type RosterSlot = {
   name: string;
   /** Whether the server opened a session for the slot or took over one the owner opened. */
@@ -121,12 +127,14 @@ export type RosterSlot = {
   endedSessionId?: string;
   /** In the roster of a dispatcher session the desktop app started: the slot's task name (session-workspace::REQ-002/AC-04). */
   task?: string;
+  /** The slot's latest dispatch, until a tool of the dispatcher session ends it or removes the notice of its report. */
+  dispatch?: SlotDispatch;
 };
 
 /** Whether `value` is a slot in the form a roster file holds it in. */
 export function isRosterSlot(value: unknown): value is RosterSlot {
   if (typeof value !== "object" || value === null) return false;
-  const { name, origin, pid, model, effort, permissionMode, permissionModeOmitted, endedSessionId, task } = value as Record<string, unknown>;
+  const { name, origin, pid, model, effort, permissionMode, permissionModeOmitted, endedSessionId, task, dispatch } = value as Record<string, unknown>;
   const text = (field: unknown) => field === undefined || typeof field === "string";
   return (
     typeof name === "string" &&
@@ -137,8 +145,15 @@ export function isRosterSlot(value: unknown): value is RosterSlot {
     text(permissionMode) &&
     (permissionModeOmitted === undefined || typeof permissionModeOmitted === "boolean") &&
     text(endedSessionId) &&
-    text(task)
+    text(task) &&
+    (dispatch === undefined || isSlotDispatch(dispatch))
   );
+}
+
+function isSlotDispatch(value: unknown): value is SlotDispatch {
+  if (typeof value !== "object" || value === null) return false;
+  const { id, task, sessionId } = value as Record<string, unknown>;
+  return typeof id === "string" && DISPATCH_ID.test(id) && Number.isSafeInteger(task) && Number(task) > 0 && typeof sessionId === "string" && SESSION_ID_FORM.test(sessionId);
 }
 
 /** A slot's entry in the pool's look record: what the last look that found the slot live found. */
