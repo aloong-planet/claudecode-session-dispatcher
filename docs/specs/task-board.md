@@ -96,6 +96,11 @@ Every refusal and failure of these tools is a tool error that states the reason,
 - task-board::REQ-006/AC-01: After a server commits a change to the board of a dispatcher the desktop app started, it sends the app's board socket ("Board messages") one message naming that board ([ADR-0014](../adr/0014-the-app-learns-of-board-changes-through-a-queue-of-its-own.md)).
 - task-board::REQ-006/AC-02: When the session has no socket path, or the socket cannot be reached within 1 second, the server sends nothing and the change and the tool's result are as without it.
 
+### task-board::REQ-007 The task a slot holds
+
+- task-board::REQ-007/AC-01: A slot holds at most one task: the one its latest dispatch gave it, from that dispatch until the task leaves the slot. It is on the task while the dispatch is in force, and has reported the task once a task report has ended the dispatch.
+- task-board::REQ-007/AC-02: A task leaves the slot at once when its dispatch ends otherwise than by a task report. After a task report it leaves when the dispatcher session sets its status with `task_status`, accepting it included, and when it is dispatched again; a gate put on it or answered does not take it from the slot.
+
 ## Constraints
 
 ### task-board::CON-001 Writers of the board (direct acceptance)
@@ -115,6 +120,8 @@ Applies to: every task board. Only the plugin's servers write it, through Node's
 - **A report arrives for a dispatch that the dispatcher session ended a moment before** (by `task_status` or a pool tool): refused under task-board::US-003/AC-02; the task keeps the status the dispatcher session gave it.
 - **The worker session reports, then the dispatcher session dispatches the task again to the same slot**: the earlier report stays on the task as its previous report; only a report naming the new dispatch ID counts for the new dispatch.
 - **A task that others depend on is reopened** (task-board::US-004/AC-03) while a dependent is `dispatched`: the dependent's dispatch stays in force.
+- **`task_status` has set a reported task's status, and the task's records then are what they would be without it**, as when it sets one reported as `failed` to `failed`, or a gate is put on the task after it was set to `ready`: the slot counts as holding the task, although it had left it (task-board::REQ-007/AC-02).
+- **A slot that holds a reported task is closed or released, and a slot of the same name joins the pool later**: the records name a slot by its name alone, and the new slot counts as holding the task.
 - **A task title or description, report summary, or gate question, option or answer contains an unpaired UTF-16 surrogate**: the tool refuses it without changing the board.
 - **The board's file is missing**: `board` shows an empty board without creating a file. The first successful `task_create` creates the board with its first task. A refused `task_create` does not create a board file. `task_update`, `task_status`, `task_dispatch`, `gate_put` and `gate_answer` refuse an unknown task.
 - **An existing board file is unusable**: if the file cannot be opened, is not a regular SQLite file, or has a different journal mode or `user_version` from the one specified under [Board file](#board-file), any task tool that accesses it refuses, names the file and leaves it unchanged. This also applies to an existing empty database with `user_version` 0 and to a file that violates [Task status and records](#task-status-and-records).
@@ -179,6 +186,8 @@ A dispatch is in force while `ended_at` is null; a task has at most one. A row w
 #### Task status and records
 
 A task is `dispatched` if and only if it has a dispatch in force. It is `gated` if and only if it has an unanswered gate. A task that is `awaiting_acceptance` must have a report; `failed` does not require one.
+
+Which task a slot holds (task-board::REQ-007) is read from the records. A slot's latest dispatch, and a task's, is the last one written: the one with the greatest `dispatches.rowid`. A slot whose latest dispatch is in force holds its task. One whose latest dispatch ended by its report holds the task while that dispatch is also the task's latest and the task is `awaiting_acceptance` or `gated`, is `failed` and the `outcome` of that dispatch's report is `failed`, or is `ready` or `pending` and one of its gates has an `answered_at` later than the `reported_at` of that report. Any other slot holds none.
 
 ### Notices
 

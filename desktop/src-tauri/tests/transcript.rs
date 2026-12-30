@@ -14,7 +14,7 @@ use session_workspace::transcript::Transcripts;
 
 const SESSION: &str = "400bebc4-82ae-49b9-8ec6-b721a6e4998d";
 
-// session-workspace::US-002/AC-02
+// session-workspace::US-002/AC-18
 #[test]
 fn a_conversation_shows_the_prompt_it_was_given_last() {
     let (_root, transcripts) = transcripts_with(
@@ -37,7 +37,7 @@ fn a_conversation_shows_the_prompt_it_was_given_last() {
     );
 }
 
-// session-workspace::US-002/AC-02
+// session-workspace::US-002/AC-18
 #[test]
 fn a_conversation_without_a_prompt_or_a_transcript_shows_none() {
     let (_root, transcripts) = transcripts_with(

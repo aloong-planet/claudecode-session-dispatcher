@@ -126,7 +126,7 @@ fn write_roster(state: &Path, folder: &Path, session_name: &str, slots: serde_js
     .unwrap();
 }
 
-// session-workspace::US-002/AC-02
+// session-workspace::US-002/AC-02, session-workspace::US-002/AC-18
 #[test]
 fn each_dispatcher_has_its_listed_state_and_its_latest_prompt_or_folder_as_title() {
     let (_root, transcripts) = transcripts_with(

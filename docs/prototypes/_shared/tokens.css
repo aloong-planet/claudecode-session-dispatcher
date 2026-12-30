@@ -1,20 +1,39 @@
 /* The app window's colour, type and radius tokens, which every prototype page that draws the window links (one light theme, as the app has) */
 :root{
-  --paper:#fbfafc;--side:#f4f2f6;--rail:#e9e6ed;--card:#fff;--ink:#242228;--muted:#6f6a76;--faint:#9a95a2;
-  --line:#e6e3ea;--purple:#6b4f92;--purple-deep:#523c71;--hover:#eae7ee;--rail-hover:rgba(60,40,90,.08);
+  --paper:#fbfafc;--side:#f4f2f6;--card:#fff;--ink:#1b1726;--muted:#5e5b69;--faint:#827f8e;
+  --line:#e6e3ea;--purple:#684891;--purple-deep:#523c71;--hover:#eae7ee;
   --lift:rgba(40,30,60,.08);--lift-soft:rgba(40,30,60,.06);--lift-deep:rgba(40,30,60,.35);
-  --green:#2c8a57;--green-ink:#236b45;--green-wash:#e2f2e8;--green-pulse:rgba(44,138,87,.45);--green-pulse-end:rgba(44,138,87,0);
-  --amber:#b06a0c;--amber-dot:#d98a1c;--amber-ink:#7d4c0c;--amber-wash:#fbedd3;
-  --idle-ring:#b4b0bb;--pill:#e9e7ec;--pill-ink:#5b5662;--mark-dot:#fff;--mark-halo:rgba(255,255,255,.28);--dash:#d6d1dd;
-  --term:#1c1b21;--edge:#35333c;--term-shadow:rgba(30,20,50,.45);--output:#e9e7ee;--dim:#928e9c;--offline-ring:#aaa5b1;--offline-mark:#6a6674;
+  --green:#1e8e55;--green-ink:#136339;--green-wash:#e2f0e9;--green-pulse:rgba(30,142,85,.45);--green-pulse-end:rgba(30,142,85,0);
+  --amber:#8f3f06;--amber-dot:#d9780f;--amber-ink:#8f3f06;--amber-wash:#f8eadf;
+  --idle-ring:#a5a1b0;--offline-ring:#a5a1b0;--pill:#e9e7ec;--pill-ink:#5b5662;--dash:#d6d1dd;
+  --term:#1c1b21;--edge:#35333c;--term-shadow:rgba(30,20,50,.45);--output:#e9e7ee;--dim:#928e9c;--offline-mark:#6a6674;
   --t-amber:#ecc07f;--t-amber-wash:rgba(236,192,127,.09);--t-amber-line:rgba(236,192,127,.28);--t-green:#9fd4b4;
-  --wash:#ece5f4;--notice-line:#d9cde8;--notice-ink:#4a3962;--notice-x:#7a6a90;--notice-x-hover:#dccfeb;--notice-float:#f6f1fb;--notice-shadow:rgba(0,0,0,.55);
+  --wash:#ece5f4;
   --mono:ui-monospace,SFMono-Regular,Menlo,monospace;
   --sans:-apple-system,BlinkMacSystemFont,'PingFang SC','Helvetica Neue',sans-serif;
+  /* The window's ground and the sidebar on it, in the glass look of the UI kit: a tint, the shade that lines and shadows are drawn in, and the light that the tint gives the ground */
+  --ground:#f2f2f7;--tint:#8b67c9;--shade:#3c384c;
+  --ground-light:radial-gradient(520px 420px at 0 0,color-mix(in srgb,var(--tint) 16%,transparent),transparent 72%),radial-gradient(420px 460px at 0 100%,color-mix(in srgb,var(--tint) 10%,transparent),transparent 72%);
+  --nav-light:radial-gradient(330px 760px at 0 46%,color-mix(in srgb,var(--tint) 10%,transparent),transparent);
+  /* A card of flat glass, and the strip with a project's name at its top */
+  --glass:rgba(255,255,255,.64);--glass-edge:color-mix(in srgb,var(--shade) 12%,transparent);--glass-shadow:0 1px 2px color-mix(in srgb,var(--shade) 6%,transparent);
+  --strip:color-mix(in srgb,var(--tint) 12%,var(--card));--strip-hover:color-mix(in srgb,var(--tint) 20%,var(--card));--strip-line:color-mix(in srgb,var(--tint) 15%,transparent);--strip-ink:#432a68;--strip-lit:rgba(255,255,255,.75);
+  /* What is under the pointer, and what is chosen */
+  --ghost-hover:color-mix(in srgb,var(--tint) 9%,transparent);--chosen:color-mix(in srgb,var(--tint) 16%,rgba(255,255,255,.55));--chosen-edge:color-mix(in srgb,var(--tint) 32%,transparent);
+  /* The task-board button with the board's completion */
+  --count:color-mix(in srgb,var(--shade) 4%,transparent);--count-edge:color-mix(in srgb,var(--shade) 14%,transparent);--count-hover:color-mix(in srgb,var(--tint) 10%,rgba(255,255,255,.55));--count-hover-edge:color-mix(in srgb,var(--tint) 45%,transparent);
+  /* The block with what waits for the owner */
+  --ask:color-mix(in srgb,#e07a1c 12%,rgba(255,255,255,.8));--ask-edge:rgba(204,92,12,.26);--ask-hover:rgba(204,92,12,.09);--ask-muted:#6a5a52;
+  --mark-top:#a07bd0;--mark-foot:#7a55ab;--mark-dot:#fff;--mark-halo:rgba(255,255,255,.3);--mark-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 2px 5px -1px rgba(138,99,184,.6);
+  --focus-glow:0 0 0 1px rgba(138,99,184,.22),0 0 18px 2px rgba(138,99,184,.3);--scroll-thumb:rgba(0,0,0,.2);
   /* The UI kit's purple light tokens and type and radius steps, which its components use */
   --background:#f7f8f9;--foreground:#37352f;--primary:#8a67ab;--primary-foreground:#fff;--muted-foreground:#787774;
-  --accent:#f0ebf6;--accent-strong:#e1d7e9;--band:rgba(138,103,171,.24);--band-hover:rgba(138,103,171,.34);--band-line:rgba(107,79,146,.2);--band-ink:#3f2c57;--band-shine:rgba(255,255,255,.65);--accent-foreground:#8a67ab;--border-strong:#d9dce0;--input:#d9dce0;--ring:#8a67ab;
-  --error:#fee2e2;--error-foreground:#991b1b;--font-mono:ui-monospace,Menlo,monospace;--primary-strong:#6b4f92;
+  --accent:#f0ebf6;--accent-strong:#e1d7e9;--accent-foreground:#8a67ab;--border-strong:#d9dce0;--input:#d9dce0;--ring:#7c56be;
+  --error:#fee2e2;--error-foreground:#991b1b;--font-mono:ui-monospace,Menlo,monospace;--primary-strong:#684891;
+  /* A task's status marks beside the app's green and amber: awaiting acceptance, failed, completed */
+  --tb-review-mark:#8a63b8;--tb-fail-mark:#d9453d;--tb-done-mark:#b9b4c0;
   --popover:#fff;--shadow-pop:0 8px 24px rgba(0,0,0,.14);
-  --text-xs:11px;--text-sm:12.5px;--radius-sm:5.25px;--radius-md:7px;--radius-lg:8.75px;
+  --text-xs:11px;--text-sm:12.5px;--text-base:13px;--radius-sm:5.25px;--radius-md:7px;--radius-lg:8.75px;
+  /* The sidebar's cards, what stands in one 4 px from its edge, and the small buttons */
+  --radius-card:14px;--radius-inner:10px;--radius-small:8px;
 }

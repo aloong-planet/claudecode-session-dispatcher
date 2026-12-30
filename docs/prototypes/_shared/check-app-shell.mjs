@@ -9,7 +9,9 @@ import { fileURLToPath } from 'node:url'
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const RESOURCES = ['../_shared/tokens.css', '../_shared/ui-kit.css', '../_shared/app-shell.css', '../_shared/app-shell.js']
-const SHELL = /\.swdesk-(app|rail|mark|railgap|railbtn|nav|top|brandrow|add|foldall|summary|projects|emptysidebar|project|projectname|projecticon|projectadd|branch|rows|children|row|rowhost|rowmain|rowicon|boardbtn|content)(?![\w-])/
+// Every class that app-shell.css styles is the shell's own; a page may fit the state's label and dot to a header of its own
+const css = fs.readFileSync(path.join(root, '_shared/app-shell.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+const SHELL = new Set(css.match(/\.swdesk-[\w-]+/g).filter(c => c !== '.swdesk-pill' && c !== '.swdesk-dot'))
 const manifest = fs.readFileSync(path.join(root, 'manifest.js'), 'utf8')
 const keys = new Set([...manifest.matchAll(/module:\s*'([^']+)'[^}]*?id:\s*'([^']+)'/g)].map(m => `${m[1]}/${m[2]}`))
 
@@ -29,13 +31,13 @@ for (const file of pages) {
   if (drawsWindow && !/AppShell\.mount\(/.test(html)) errors.push(`${rel}: declares the app shell but never calls AppShell.mount`)
   if (cells && html.includes('data-goto')) errors.push(`${rel}: a candidates page carries data-goto`)
   for (const style of html.matchAll(/<style>([\s\S]*?)<\/style>/g)) {
-    const css = style[1].replace(/\/\*[\s\S]*?\*\//g, '')
-    for (const rule of css.matchAll(/([^{}]+)\{/g)) {
+    const own = style[1].replace(/\/\*[\s\S]*?\*\//g, '')
+    for (const rule of own.matchAll(/([^{}]+)\{/g)) {
       const selectors = rule[1].trim()
       if (selectors.startsWith('@') || selectors === '') continue
       for (const sel of selectors.split(',')) {
         const subject = sel.trim().split(/[\s>+~]+/).pop()
-        if (SHELL.test(subject)) errors.push(`${rel}: its own style targets the shell: ${sel.trim()}`)
+        if ((subject.match(/\.swdesk-[\w-]+/g) || []).some(c => SHELL.has(c))) errors.push(`${rel}: its own style targets the shell: ${sel.trim()}`)
       }
     }
   }

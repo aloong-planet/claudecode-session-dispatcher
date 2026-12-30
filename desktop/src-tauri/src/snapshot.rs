@@ -105,7 +105,7 @@ struct Listed {
 /// Code lists for its process; each offline one the reason it is offline, for which `judge` is asked once, about the
 /// groups with a slot no tmux session runs (session-workspace::US-003/AC-09). A dispatcher is titled by the latest prompt
 /// of its conversation, or by its folder until it has one, and a worker by its task name, or else as a dispatcher is
-/// (session-workspace::US-002/AC-02).
+/// (session-workspace::US-002/AC-18).
 pub fn session_views(
     running: Vec<Dispatcher>,
     saved: &Saved,

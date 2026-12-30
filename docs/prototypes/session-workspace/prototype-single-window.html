@@ -10,19 +10,14 @@ body{margin:0}
 .kit-search .kit-input{padding-left:27px}
 .kit-search .kit-input::placeholder{color:var(--muted-foreground)}
 /* ---------- Detail ---------- */
-.swdesk-head{position:relative;flex:none;display:flex;align-items:center;justify-content:space-between;gap:14px}
-.swdesk-head>div:first-child{min-width:0;flex:0 0 auto;max-width:60%}
-.swdesk-kicker{font:11.5px/1.5 var(--mono);color:var(--faint);overflow-wrap:anywhere}
-.swdesk-titleline{display:flex;align-items:baseline;gap:4px 12px;flex-wrap:wrap;margin-top:1px}
-.swdesk-head h2{font:650 21px/1.3 var(--mono);letter-spacing:-.02em;overflow-wrap:anywhere}
-.swdesk-task{font-size:14px;color:var(--muted)}
+.swdesk-head{flex:none;display:flex;align-items:center;justify-content:space-between;gap:14px}
+/* The name's line runs up to the session's state; what the session is about stays on it, cut with … */
+.swdesk-head>div:first-child{min-width:0;flex:0 1 auto}
+.swdesk-kicker{font:11.5px/1.5 var(--mono);color:var(--muted);overflow-wrap:anywhere}
+.swdesk-titleline{display:flex;align-items:baseline;gap:12px;margin-top:1px}
+.swdesk-head h2{flex:none;max-width:100%;font:650 21px/1.3 var(--mono);letter-spacing:-.02em;overflow-wrap:anywhere}
+.swdesk-task{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;color:var(--muted)}
 .swdesk-head .swdesk-pill{flex:none;font-size:12px;padding:3px 11px 3px 9px}
-.swdesk-banner{flex:0 1 auto;min-width:0;margin-left:auto;display:flex;align-items:center;gap:10px;padding:4px 5px 4px 12px;border:1px solid var(--notice-line);border-radius:9px;background:var(--wash);color:var(--notice-ink);font-size:13px;animation:swdesk-drop .2s ease-out}
-.swdesk-message{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.swdesk-app .swdesk-x{flex:none;color:var(--notice-x)}
-.swdesk-app .swdesk-x:hover{background:var(--notice-x-hover);color:var(--notice-ink)}
-@keyframes swdesk-drop{from{opacity:0;transform:translateY(-4px)}}
-@media(prefers-reduced-motion:reduce){.swdesk-banner{animation:none}}
 .swdesk-terminal{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--term);border-radius:12px;overflow:hidden;box-shadow:0 0 0 1px var(--edge),0 10px 28px -14px var(--term-shadow)}
 .swdesk-screen{flex:1;min-height:0;overflow:hidden;padding:14px 16px 10px;color:var(--output);font:13px/1.6 var(--mono)}
 .swdesk-line{position:relative;margin:0 0 8px;padding-left:22px;white-space:pre-wrap;overflow-wrap:anywhere;max-width:92ch}
@@ -83,9 +78,7 @@ body{margin:0}
 /* ---------- Narrow windows ---------- */
 @media(max-width:760px){
   .swdesk-head h2{font-size:17px}
-  .swdesk-head>div:first-child{flex:1 1 auto;max-width:none}
-  .swdesk-banner{position:absolute;z-index:2;top:calc(100% + 18px);left:8px;right:8px;background:var(--notice-float);box-shadow:0 8px 24px -6px var(--notice-shadow)}
-  .swdesk-message{white-space:normal}
+  .swdesk-head>div:first-child{flex:1 1 auto}
   .swdesk-screen{padding:10px 10px 6px}
   .swdesk-create{padding:12px 8px}
   .swdesk-card{padding:16px}
@@ -100,23 +93,26 @@ body{margin:0}
 <div data-demo-harness><span class="dh-tag">Demo ·</span><div class="dh-group"><span class="dh-title">工作区</span><div class="dh-opts" data-demo="workspace"><button type="button" class="dh-opt" data-v="full" aria-pressed="true">有会话</button><button type="button" class="dh-opt" data-v="empty" aria-pressed="false">空工作区</button></div></div><div class="dh-group"><span class="dh-title">本机工具</span><div class="dh-opts" data-demo="machine"><button type="button" class="dh-opt" data-v="ok" aria-pressed="true">齐全</button><button type="button" class="dh-opt" data-v="tmux" aria-pressed="false">缺 tmux</button><button type="button" class="dh-opt" data-v="claude" aria-pressed="false">缺 Claude Code</button><button type="button" class="dh-opt" data-v="node" aria-pressed="false">缺 Node</button><button type="button" class="dh-opt" data-v="all" aria-pressed="false">都缺</button></div></div><div class="dh-group" id="demo-pick"><span class="dh-title">选择的文件夹</span><div class="dh-opts" data-demo="pick"><button type="button" class="dh-opt" data-v="worktree" aria-pressed="true">atlas 的 worktree</button><button type="button" class="dh-opt" data-v="other" aria-pressed="false">另一个 atlas 仓库</button><button type="button" class="dh-opt" data-v="plain" aria-pressed="false">普通文件夹</button></div></div><div class="dh-group" id="demo-known"><span class="dh-title">已知项目</span><div class="dh-opts" data-demo="known"><button type="button" class="dh-opt" data-v="many" aria-pressed="true">很多</button><button type="button" class="dh-opt" data-v="few" aria-pressed="false">三个</button><button type="button" class="dh-opt" data-v="none" aria-pressed="false">没有</button></div></div><div class="dh-group" id="demo-file"><span class="dh-title">设置文件</span><div class="dh-opts" data-demo="file"><button type="button" class="dh-opt" data-v="none" aria-pressed="true">不存在</button><button type="button" class="dh-opt" data-v="saved" aria-pressed="false">已保存</button><button type="button" class="dh-opt" data-v="bad" aria-pressed="false">无法使用</button></div></div><div class="dh-group" id="demo-write"><span class="dh-title">保存结果</span><div class="dh-opts" data-demo="write"><button type="button" class="dh-opt" data-v="ok" aria-pressed="true">写入成功</button><button type="button" class="dh-opt" data-v="fail" aria-pressed="false">写入失败</button></div></div><div class="dh-group dh-actions"><span class="dh-title">模拟</span><div class="dh-acts"><button type="button" class="dh-act" id="reset">初始状态</button><button type="button" class="dh-act" id="reopen">重开 App</button><button type="button" class="dh-act" id="reboot">电脑重启</button></div></div><p class="dh-note">这些开关和动作都是演示用，App 内没有：工作区由已保存的名册决定，本机工具由本机实际安装情况决定（只在打开 App 和点「重新检测」时检测），已知项目由 Claude Code 与 Codex 的配置列出、且还在磁盘上的项目决定，选择的文件夹由 macOS 文件夹选择窗口决定，设置文件与保存结果由工作者设置文件的内容和写入是否成功决定，三个模拟动作对应真实的进程状态。</p></div><script src="../demo-harness.js"></script>
 <script>
 const $=id=>document.getElementById(id);
-const {stateLabels,offlineLabels}=AppShell;
-const reasons={restorable:'进程已结束，可恢复上次对话。',emptySlot:'没有需要恢复的对话，工位保留。',noTranscript:'找不到原对话记录，无法恢复。'};
-// name, task, state, what a restore would find (a conversation, none, or a lost transcript), screen
+const {offlineLabels}=AppShell;
+// Why a session is offline, by what a restore would find
+const reasons={restorable:'进程已结束，可恢复上次对话。',emptySlot:'没有需要恢复的对话，工位保留。',noConversation:'还没有对话，无需恢复。',noTranscript:'找不到原对话记录，无法恢复。'};
+// name, what it is about (the title of the task a worker holds), state, what a restore would find (a conversation, none, or
+// a lost transcript), screen and, for a worker that holds a task, the task's number and its status on the board
 const samples=[
  ['dispatcher','调度与派工','idle','saved',[['note','09:40  工作区 atlas'],['input','把搜索回归和发布说明分给两个 worker。'],['text','已分派：worker-01 检查搜索回归，worker-02 整理发布说明。'],['note','09:46  worker-02 正在等待确认。']]],
- ['worker-01','搜索回归','busy','saved',[['note','09:41  收到 dispatcher 的任务'],['input','检查筛选后结果列表的键盘导航。'],['text','正在检查焦点是否跟随选中行。'],['note','运行用例：筛选结果 / 键盘导航']]],
- ['worker-02','发布说明','waiting','saved',[['note','09:42  收到 dispatcher 的任务'],['input','根据本轮变更整理发布说明。'],['text','已整理出两项用户可见变更，准备写入发布说明。'],['prompt','允许修改 CHANGELOG.md 吗？  1. 允许  2. 拒绝']]],
- ['worker-03','备用工位','idle','empty',[['note','尚未收到任务。']]],
- ['worker-regression-archive','历史回归记录','offline','missing',[]]
+ ['worker-01','检查筛选后结果列表的键盘导航','busy','saved',[['note','09:41  收到 dispatcher 的任务'],['input','检查筛选后结果列表的键盘导航。'],['text','正在检查焦点是否跟随选中行。'],['note','运行用例：筛选结果 / 键盘导航']],3,'dispatched'],
+ ['worker-02','根据本轮变更整理发布说明','waiting','saved',[['note','09:42  收到 dispatcher 的任务'],['input','根据本轮变更整理发布说明。'],['text','已整理出两项用户可见变更，准备写入发布说明。'],['prompt','允许修改 CHANGELOG.md 吗？  1. 允许  2. 拒绝']],4,'dispatched'],
+ ['worker-03','','idle','empty',[['note','尚未收到任务。']]],
+ ['worker-regression-archive','归档历史回归记录','offline','missing',[],2,'dispatched']
 ];
+// board: the completed and all tasks of a dispatcher's board; gates: its unanswered ones
 const seed=[
- {project:'atlas',repo:'~/work/atlas',title:'dispatcher',rows:samples},
- {project:'atlas',repo:'~/work/atlas',title:'dispatcher-qa',rows:[['dispatcher-qa','验收调度','idle','saved',[['text','等待桌面端的验收报告。']]],['worker-01','键盘验收','busy','saved',[['text','逐项检查弹窗的焦点顺序。']]],['worker-02','导航验收','idle','saved',[['text','已完成侧栏导航验收。']]]]},
+ {project:'atlas',repo:'~/work/atlas',title:'dispatcher',board:[1,4],rows:samples},
+ {project:'atlas',repo:'~/work/atlas',title:'dispatcher-qa',board:[0,3],gates:[{num:3,question:'验收报告里要不要附上闸门卡片的截图？'}],rows:[['dispatcher-qa','验收调度','idle','saved',[['text','导航验收的报告到了，等键盘验收一起验收。'],['prompt','验收报告里要不要附上闸门卡片的截图？  1. 附上  2. 不附，只写结论']]],['worker-01','逐项检查弹窗的焦点顺序','busy','saved',[['text','逐项检查弹窗的焦点顺序。']],1,'dispatched'],['worker-02','验收侧栏导航的键盘操作','idle','saved',[['text','已完成侧栏导航验收。']],2,'review']]},
  {project:'atlas',repo:'~/work/atlas',title:'session',standalone:true,rows:[['session','整理发布检查清单','idle','saved',[['input','把发布前要检查的事项列成清单。'],['text','已列出 9 项，按先后排好。']]]]},
  {project:'harbor',repo:'~/work/harbor',title:'scratch',standalone:true,rows:[['scratch','试验离线包脚本','busy','saved',[['input','试一下离线包脚本在空目录里能不能跑。'],['text','正在空目录里运行脚本。']]]]},
  {project:'dotfiles',repo:'~/dotfiles',title:'session',standalone:true,rows:[['session','dotfiles','idle','empty',[['note','尚未输入。']]]]},
- {project:'harbor',repo:'~/work/harbor',title:'dispatcher',rows:[['dispatcher','发布调度','busy','saved',[['text','正在汇总离线包的检查结果。']]],['worker-01','离线安装包','busy','saved',[['text','检查安装包中的字体与语言资源。']]],['worker-02','签名核验','idle','saved',[['text','已完成签名核验，等待下一项任务。']]]]}
+ {project:'harbor',repo:'~/work/harbor',title:'dispatcher',board:[1,2],rows:[['dispatcher','发布调度','busy','saved',[['text','正在汇总离线包的检查结果。']]],['worker-01','检查离线安装包里的字体与语言资源','busy','saved',[['text','检查安装包中的字体与语言资源。']],2,'dispatched'],['worker-02','','idle','saved',[['text','已完成签名核验，等待下一项任务。']]]]}
 ];
 // What the macOS folder picker returns; repo is the main checkout of a Git repository, or the folder itself
 const picks={worktree:{path:'~/worktrees/atlas/search-fix',repo:'~/work/atlas',git:true},other:{path:'~/oss/atlas',repo:'~/oss/atlas',git:true},plain:{path:'~/notes/release-research',repo:'~/notes/release-research',git:false}};
@@ -160,14 +156,14 @@ const knownAll=[
 const knownSets={many:()=>knownAll,few:()=>knownAll.slice(0,3),none:()=>[]};
 const known=()=>knownSets[demo.known]();
 const demo={workspace:'full',machine:'ok',pick:'worktree',known:'many',file:'none',write:'ok'};
-let groups,sessions,selected,view,detected,notice,progress,outcome,resultShown,draft,file,settings,timer;const folded=new Set();
+let groups,sessions,selected,view,detected,restores,draft,file,settings;const folded=new Set();
 
 function detect(){detected={...machines[demo.machine]}}
 function setFile(){file=demo.file==='saved'?{state:'saved',values:{...SAVED}}:{state:demo.file,values:{...DEFAULTS}}}
-function resetWorkspace(){clearInterval(timer);groups=demo.workspace==='full'?seed.map(g=>({...g})):[];
+function resetWorkspace(){groups=demo.workspace==='full'?seed.map(g=>({...g})):[];
  // Dispatchers first, then standalone sessions, as the sidebar lists a project
- groups.sort((a,b)=>!!a.standalone-!!b.standalone);sessions=groups.flatMap(g=>g.rows.map(([name,task,state,saved,screen],i)=>({group:g,main:i===0,name,task,state:state==='offline'?'idle':state,saved,offline:state==='offline'?'noTranscript':null,screen:[...screen]})));
- selected=sessions.length?2:-1;folded.clear();view='session';notice=null;progress=null;outcome=null;resultShown=false;draft=newDraft();setFile();settings=null;detect();render()}
+ groups.sort((a,b)=>!!a.standalone-!!b.standalone);sessions=groups.flatMap(g=>g.rows.map(([name,task,state,saved,screen,num,held],i)=>({group:g,main:i===0,name,task,num,held,state:state==='offline'?'idle':state,saved,offline:state==='offline'?'noTranscript':null,screen:[...screen]})));
+ selected=sessions.length?2:-1;folded.clear();view='session';endRestores();draft=newDraft();setFile();settings=null;detect();render()}
 const listable=()=>detected.tmux, statesKnown=()=>detected.claude, ready=kind=>kinds[kind].needs.every(k=>detected[k]);
 const newDraft=(kind='dispatcher')=>({kind,folder:null,name:'',edited:false});
 // Restoring a dispatcher or its worker needs Claude Code and Node; a standalone session needs Claude Code alone
@@ -179,56 +175,63 @@ function defaultName(project,kind){const b=kinds[kind].base,taken=new Set(groups
 function nameError(){if(!draft.folder)return'';const v=draft.name.trim(),p=projectFor(draft.folder).name;if(!v)return'请输入名称。';const holder=groups.find(g=>g.project===p&&g.title===v);return holder?`${p} 已有名为 ${v} 的${kinds[kindOf(holder)].word}。`:''}
 function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n}
 function kit(text,onclick,variant,size){const b=el('button','kit-btn',text);b.type='button';if(variant)b.dataset.v=variant;if(size)b.dataset.s=size;b.onclick=onclick;return b}
-const closeIcon='<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
-function offlineOf(s){if(!s.offline)return null;const left=outcome&&outcome.left.get(s),missing=missingForRestore(s);return{label:offlineLabels[left||'offline'],reason:missing.length?`找不到 ${missing.join('、')}，暂时无法恢复。`:reasons[s.offline]}}
-function shownOf(s){return s.offline?'offline':statesKnown()?s.state:null}
-function labelOf(s){const o=offlineOf(s);return o?o.label:statesKnown()?stateLabels[s.state]:null}
+// ---------- Restoring a project, a pool or a standalone session ----------
+// A restore is named by what it covers: a project by its name, a pool or a standalone session by its group. One runs at a
+// time, `left` being the sessions it has still to bring back, and those chosen meanwhile wait in that order. It sets out for
+// the sessions it covers that are offline and can be brought back. Of the others it says that it skipped them, which had
+// nothing to bring back, or that they failed, and that stays until the app is closed
+function endRestores(){clearTimeout(restores?.timer);restores={running:null,waiting:[],said:new Map()}}
+const covers=(key,s)=>s.group===key||s.group.project===key;
 const canRestore=s=>s.offline==='restorable'&&!missingForRestore(s).length;
-function restorable(){return sessions.filter(canRestore).length}
+function chooseRestore(key){if(restores.waiting.includes(key))restores.waiting=restores.waiting.filter(k=>k!==key);else restores.waiting.push(key);startWaiting();render()}
+function startWaiting(){while(!restores.running&&restores.waiting.length){const key=restores.waiting.shift(),all=sessions.filter(s=>s.offline&&covers(key,s)),left=all.filter(canRestore);
+  for(const s of all)restores.said.delete(s);if(left.length){restores.running={key,left};restores.timer=setTimeout(restoreNext,900)}else settle(key)}}
+function restoreNext(){const {key,left}=restores.running,s=left.shift();s.offline=null;s.state='idle';s.screen.push(['note','已在新进程中恢复原对话；等待下一条输入，未重发上次任务。']);
+ if(left.length)restores.timer=setTimeout(restoreNext,900);else{restores.running=null;settle(key);startWaiting()}
+ // A card that is open meanwhile is left alone, with what is being typed into it
+ drawSidebar();if(!shown().card&&view!=='settings')drawArea()}
+function settle(key){for(const s of sessions)if(s.offline&&covers(key,s))restores.said.set(s,s.offline==='noTranscript'?'failed':'skipped')}
+// A restore's button: 'running' or 'waiting' while the restore does, true while it would bring back a session that no
+// other restore is bringing back or is to bring back, else false
+function restoreOf(key){const {running,waiting}=restores;if(running?.key===key)return 'running';if(waiting.includes(key))return 'waiting';
+ const queued=[...running?[running.key]:[],...waiting];return sessions.some(s=>covers(key,s)&&canRestore(s)&&!queued.some(k=>covers(k,s)))}
+// How an offline session is labelled: a key of offlineLabels
+function endedAs(s){const {running,waiting,said}=restores;if(running?.left.includes(s))return 'restoring';if(!(running&&covers(running.key,s))&&canRestore(s)&&waiting.some(k=>covers(k,s)))return 'queued';return said.get(s)??'offline'}
+function reasonOf(s){const missing=missingForRestore(s);return missing.length?`找不到 ${missing.join('、')}，暂时无法恢复。`:reasons[s.offline]}
 
-function render(){closePopup();
- const listed=listable()?sessions:[],first=listed.find(s=>s.main),active=view==='settings'?null:(listed[selected]||first||null),showCard=view!=='settings'&&(view==='create'||!active);
- if(!restorable())notice=null;else if(!notice)notice={arose:false,dismissed:false};
- AppShell.setCurrent(view==='settings'?'settings':'workspace');
- $('create').setAttribute('aria-expanded',String(showCard));
- AppShell.renderSummary($('summary'),{online:listable()?listed.filter(s=>!s.offline).length:null,waiting:listable()&&statesKnown()?listed.filter(s=>!s.offline&&s.state==='waiting').length:null});
- const tree=$('projects');
- AppShell.renderSidebar(tree,{listable:listable(),projects:listed.length?[...new Set(groups.map(g=>g.project))].map(project=>({name:project,open:!folded.has(project),onToggle:open=>open?folded.delete(project):folded.add(project),onCreate:button=>createMenu(project,button),
+const stateOf=s=>s.offline?endedAs(s):statesKnown()?s.state:null;
+// How a session is shown; null while nothing is known of its state
+function viewOf(s){const state=stateOf(s);return state&&(s.main?AppShell.dispatcherView(state,s.group.gates?.length):AppShell.workerView(state,s.held))}
+
+function render(){closePopup();drawSidebar();drawArea()}
+// The sessions listed, the one the area shows, and whether it shows the creation card
+function shown(){const listed=listable()?sessions:[],active=view==='settings'?null:listed[selected]||listed.find(s=>s.main)||null;return{listed,active,card:view!=='settings'&&(view==='create'||!active)}}
+function drawSidebar(){if(popup&&$('sidebar').contains(popup.trigger))closePopup();
+ const {listed,active,card:showCard}=shown(),nav=$('sidebar'),names=listed.length?[...new Set(groups.map(g=>g.project))]:[],board={goto:'task-board/board',href:'../task-board/prototype-board.html'},topology={goto:'session-workspace/topology',href:'../session-workspace/prototype-topology.html'};
+ const restore=key=>({restore:restoreOf(key),onRestore:()=>chooseRestore(key)});
+ const rowOf=s=>{const g=s.group,base={path:s.main?[g.project,g.title]:[g.project,g.title,s.name],name:s.name,view:viewOf(s),ask:'permission',pressed:!showCard&&s===active,onSelect:()=>{selected=sessions.indexOf(s);view='session';settings=null;render();AppShell.focusChosen(nav)}};
+  return s.main?{...base,...restore(g),task:s.task,gates:g.gates,board:g.standalone?null:{link:board,done:g.board?.[0],total:g.board?.[1]}}:{...base,num:s.num,title:s.task}};
+ AppShell.renderSidebar(nav,{listable:listable(),online:listed.filter(s=>!s.offline).length,creating:showCard,settings:view==='settings',projects:names.map(project=>({name:project,open:!folded.has(project),onToggle:open=>open?folded.delete(project):folded.add(project),...restore(project),topology:{link:topology},onCreate:button=>createMenu(project,button),
   sessions:groups.filter(g=>g.project===project&&g.standalone).map(group=>rowOf(sessions.find(s=>s.group===group))),
-  dispatchers:groups.filter(g=>g.project===project&&!g.standalone).map(group=>sessions.filter(s=>s.group===group).map(rowOf))})):[]});
- function rowOf(s){const group=s.group,project=group.project;return({path:s.main?[project,group.title]:[project,group.title,s.name],name:s.name,task:s.task,shown:shownOf(s),label:labelOf(s),pressed:!showCard&&s===active,board:s.main&&!group.standalone?{pressed:false,link:{goto:'task-board/board',href:'../task-board/prototype-board.html'}}:null,
-   onSelect:()=>{selected=sessions.indexOf(s);view='session';settings=null;render();tree.querySelector('.swdesk-rowmain[aria-pressed=true],button.swdesk-row[aria-pressed=true]')?.focus({preventScroll:true})}})}
+  dispatchers:groups.filter(g=>g.project===project&&!g.standalone).map(group=>sessions.filter(s=>s.group===group).map(rowOf))}))})}
+function drawArea(){const {active,card:showCard}=shown();
  $('demo-pick').hidden=$('demo-known').hidden=!(showCard&&ready(draft.kind));$('demo-file').hidden=$('demo-write').hidden=view!=='settings';
  const detail=$('detail');detail.replaceChildren();
  if(view==='settings'){detail.append(settingsCard());return}
  if(showCard){detail.append(ready(draft.kind)?createCard(!!active):toolsCard(!!active));return}
  detail.append(sessionHeader(active));
- const term=el('section','swdesk-terminal'),o=offlineOf(active);
- if(o){term.setAttribute('aria-label','离线会话');const box=el('div','swdesk-offline');box.append(el('strong','',o.label),el('span','',o.reason));term.append(box)}
+ const term=el('section','swdesk-terminal');
+ if(active.offline){term.setAttribute('aria-label','离线会话');const box=el('div','swdesk-offline'),key=active.group,now=restoreOf(key);box.append(el('strong','',offlineLabels[endedAs(active)]),el('span','',reasonOf(active)));
+  // The button of the session's row, or for a worker of its pool's
+  if(now){const b=kit(now==='running'?'正在恢复…':now==='waiting'?'取消等待':key.standalone?'恢复会话':'恢复会话池',()=>chooseRestore(key),now==='waiting'?null:'primary','sm');b.disabled=now==='running';box.append(b)}
+  term.append(box)}
  else{term.setAttribute('aria-label','模拟终端');const screen=el('div','swdesk-screen');for(const [k,t] of active.screen){const p=el('p','swdesk-line',t);p.dataset.kind=k;screen.append(p)}term.append(screen)}
  detail.append(term)}
 
-function sessionHeader(s){const head=el('header','swdesk-head'),left=el('div'),kicker=el('div','swdesk-kicker',(s.main?s.group.project:`${s.group.project} / ${s.group.title}`)+' /'),line=el('div','swdesk-titleline');
- kicker.setAttribute('aria-label','当前会话位置');line.append(el('h2','',s.name),el('span','swdesk-task',s.task));left.append(kicker,line);head.append(left);
- const n=noticeBox();if(n)head.append(n);
- const shown=shownOf(s);if(shown){const pill=el('span','swdesk-pill'),dot=el('span','swdesk-dot');pill.dataset.s=dot.dataset.s=shown;pill.append(dot,labelOf(s));head.append(pill)}
+function sessionHeader(s){const head=el('header','swdesk-head'),left=el('div'),kicker=el('div','swdesk-kicker',(s.main?s.group.project:`${s.group.project} / ${s.group.title}`)+' /'),line=el('div','swdesk-titleline'),v=viewOf(s);
+ kicker.setAttribute('aria-label','当前会话位置');line.append(el('h2','',s.name),el('span','swdesk-task',s.num?`#${s.num} ${s.task}`:s.task));left.append(kicker,line);head.append(left);
+ if(v?.label){const pill=AppShell.label(v,false);pill.prepend(AppShell.dot(v));head.append(pill)}
  return head}
-function noticeBox(){let message,onRestore,onDismiss,restoring=false;
- if(progress){message=`正在恢复 ${Math.min(progress.done+1,progress.total)} / ${progress.total}…`;onRestore=()=>{};restoring=true}
- else if(resultShown&&outcome){const failed=outcome.failed?` · ${outcome.failed} 个恢复失败`:'';const alone=outcome.standalone?`、${outcome.standalone} 个普通会话`:'';message=`已恢复 ${outcome.dispatchers} 个主会话${alone}和 ${outcome.workers} 个 worker · ${outcome.skipped} 个空工位跳过 · ${outcome.missing} 个缺少记录${failed}。`;onDismiss=()=>{resultShown=false;render()}}
- else if(notice){message=notice.dismissed?null:notice.arose?'会话进程已全部结束（如电脑重启）。可恢复主会话、普通会话和有记录的 worker。':`有 ${restorable()} 个会话已结束。可恢复主会话、普通会话和有记录的 worker。`;onRestore=restoreAll;onDismiss=()=>{notice.dismissed=true;render()}}
- else return null;
- const box=el('div','swdesk-banner');box.setAttribute('role','status');
- if(message!==null){const m=el('span','swdesk-message',message);m.title=message;box.append(m)}
- if(onRestore){const b=kit('恢复所有项目',onRestore,'primary','sm');b.disabled=restoring;box.append(b)}
- if(onDismiss&&message!==null){const x=kit('',onDismiss,'ghost','icon-sm');x.classList.add('swdesk-x');x.setAttribute('aria-label','关闭提示');x.title='关闭提示';x.innerHTML=closeIcon;box.append(x)}
- return box}
-function restoreAll(){const queue=[...sessions.filter(s=>canRestore(s)&&s.main),...sessions.filter(s=>canRestore(s)&&!s.main)],before=sessions.filter(s=>s.offline);
- notice=null;outcome=null;resultShown=false;progress={done:0,total:queue.length};render();
- timer=setInterval(()=>{const s=queue[progress.done];s.offline=null;s.state='idle';s.screen.push(['note','已在新进程中恢复原对话；等待下一条输入，未重发上次任务。']);progress.done++;
-  if(progress.done<progress.total){render();return}
-  clearInterval(timer);progress=null;const left=new Map();for(const s of before)if(s.offline)left.set(s,s.offline==='noTranscript'?'failed':'skipped');
-  outcome={dispatchers:queue.filter(s=>s.main&&!s.group.standalone).length,standalone:queue.filter(s=>s.group.standalone).length,workers:queue.filter(s=>!s.main).length,skipped:before.filter(s=>s.offline==='emptySlot').length,missing:before.filter(s=>s.offline==='noTranscript').length,failed:0,left};resultShown=true;render()},450)}
 
 function card(label){const section=el('section','swdesk-create'),c=el('div','swdesk-card');section.setAttribute('aria-label',label);section.append(c);return[section,c]}
 function heading(title,hint){const head=el('div');head.append(el('h2','swdesk-cardtitle',title),el('p','swdesk-cardhint',hint));return head}
@@ -282,7 +285,7 @@ function startDispatcher(){if(!draft.folder||nameError())return;const p=projectF
  // A project's dispatchers, each with its workers, stay before its standalone sessions
  groups.push(g);sessions.push(s);groups.sort((a,b)=>!!a.standalone-!!b.standalone);sessions.sort((a,b)=>groups.indexOf(a.group)-groups.indexOf(b.group));
  selected=sessions.indexOf(s);view='session';folded.delete(p.name);draft=newDraft();render()}
-// The create button of a project's band: a menu of the two kinds; choosing one opens the creation card for that
+// The create button of a project: a menu of the two kinds; choosing one opens the creation card for that
 // project, with its main checkout as the folder, which the card lets the owner change
 function createMenu(project,button){if(popup&&popup.trigger===button){closePopup();return}closePopup();const list=el('div','kit-popup'),repo=groups.find(g=>g.project===project).repo;list.setAttribute('role','menu');list.setAttribute('aria-label',button.getAttribute('aria-label'));
  for(const [kind,icon] of [['dispatcher',AppShell.icons.dispatcher],['standalone',AppShell.icons.session]]){const item=el('div','kit-item'),mark=el('span','swdesk-menuicon');item.setAttribute('role','menuitem');item.tabIndex=-1;mark.innerHTML=icon;item.append(mark,el('span','kit-itemtext',kinds[kind].create));
@@ -333,14 +336,12 @@ function settingsCard(){const [section,c]=card('工作者设置'),s=settings,hea
  const note=el('p','swdesk-saved',s.note);note.id='wsaved';note.setAttribute('aria-live','polite');note.hidden=!s.note;c.append(note);
  const actions=el('div','swdesk-actions');actions.append(kit('取消',leaveSettings),save);c.append(actions);sync();return section}
 
-$('rail-settings').onclick=openSettings;
-$('rail-workspace').onclick=()=>{if(view==='settings')leaveSettings()};
+// Chosen again while the settings are shown, the button leaves them
+$('open-settings').onclick=()=>view==='settings'?leaveSettings():openSettings();
 $('create').onclick=()=>{view='create';settings=null;draft=newDraft();render();($('dsearch')||$('detail').querySelector('button:not(:disabled)'))?.focus()};
 $('reset').onclick=resetWorkspace;
-$('reopen').onclick=()=>{clearInterval(timer);progress=null;detect();outcome=null;resultShown=false;notice=sessions.length&&sessions.every(s=>s.offline)&&restorable()?{arose:true,dismissed:false}:null;if(view==='settings')settings={values:{...file.values},note:'',error:''};render()};
-$('reboot').onclick=()=>{clearInterval(timer);progress=null;outcome=null;resultShown=false;
- for(const s of sessions){s.offline=s.saved==='saved'?'restorable':s.saved==='empty'?'emptySlot':'noTranscript'}
- notice=restorable()?{arose:true,dismissed:false}:null;render()};
+$('reopen').onclick=()=>{endRestores();detect();if(view==='settings')settings={values:{...file.values},note:'',error:''};render()};
+$('reboot').onclick=()=>{endRestores();for(const s of sessions)s.offline=s.saved==='saved'?'restorable':s.saved==='missing'?'noTranscript':s.main?'noConversation':'emptySlot';render()};
 for(const group of document.querySelectorAll('[data-demo]'))group.addEventListener('click',e=>{const b=e.target.closest('.dh-opt');if(!b)return;demo[group.dataset.demo]=b.dataset.v;for(const o of group.children)o.setAttribute('aria-pressed',String(o===b));
  if(group.dataset.demo==='workspace')resetWorkspace();
  else if(group.dataset.demo==='known'){draft=newDraft(draft.kind);render()}
