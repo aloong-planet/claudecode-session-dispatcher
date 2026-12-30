@@ -105,7 +105,7 @@ A pool keeps its tasks in a SQLite database of its own: `~/.claude-session-pool/
 
 ## Worker settings
 
-The worker sessions that `init`, `open` and `recycle` open start with a model, an effort and a permission mode: by default `opus`, `auto` and `auto`, where the effort `auto` leaves the effort to Claude Code's own setting. To start them with others, set them in the desktop app (the settings button in its navigation rail), which writes `~/.claude-session-pool/worker-settings.json`, or write that file yourself, for example:
+The worker sessions that `init`, `open` and `recycle` open start with a model, an effort and a permission mode: by default `opus`, `auto` and `auto`, where the effort `auto` leaves the effort to Claude Code's own setting. To start them with others, set them in the desktop app (the settings button at the foot of its sidebar), which writes `~/.claude-session-pool/worker-settings.json`, or write that file yourself, for example:
 
 ```json
 { "version": 1, "model": "sonnet", "effort": "high", "permissionMode": "acceptEdits" }

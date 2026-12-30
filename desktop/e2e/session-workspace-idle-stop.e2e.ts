@@ -90,7 +90,7 @@ describe("the session workspace's keeper", () => {
     const refused = JSON.stringify({ version: 2, hibernateAfterHours: 4 });
     writeFileSync(hibernationSettingsPath(state), refused);
 
-    await run.driver.click('.swdesk-rail button[aria-label="设置"]');
+    await run.driver.click(".swdesk-foot button.swdesk-settingsbtn");
 
     const alert = await run.driver.waitFor<string | null>(
       "return document.querySelector('[role=log][aria-label=\"休眠设置文件无法使用\"]')?.textContent ?? null",

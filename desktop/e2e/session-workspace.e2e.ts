@@ -61,7 +61,8 @@ const NOT_KEEPER = ["-f", "#{==:#{@sw-keeper},}"] as const;
 const DETAIL =
   "return { kicker: document.querySelector('.swdesk-kicker')?.textContent ?? null, name: document.querySelector('.swdesk-head h2')?.textContent ?? null, terminal: document.querySelector('.xterm-rows')?.innerText ?? null }";
 const TERMINAL_LINES = "return [...document.querySelectorAll('.xterm-rows > div')].map((row) => row.textContent)";
-const SUMMARY = "return document.querySelector('.swdesk-summary')?.textContent ?? null";
+/** The count of online sessions in the sidebar's foot; null while it is not shown. */
+const ONLINE = "return document.querySelector('.swdesk-online')?.textContent ?? null";
 const EMPTY_SIDEBAR = "return document.querySelector('.swdesk-emptysidebar')?.textContent ?? null";
 const TOOL_ROWS = "return [...document.querySelectorAll('.swdesk-tool')].map((row) => row.textContent)";
 const KNOWN_ROWS = "return [...document.querySelectorAll('[role=option]')].map((row) => row.textContent)";
@@ -119,10 +120,11 @@ async function openWorkers(run: Run, folder: string, dispatcher: string, slots: 
   return ids;
 }
 
-/** The task-board button on the row of the dispatcher at `label` (session-workspace-task-board::US-005/AC-01). */
-const boardButton = (label: string) => `button.swdesk-boardbtn[aria-label="任务板 · ${label}"]`;
+/** The task-board button on the row of the dispatcher at `label`, named with its board's completion, if it has one (session-workspace-task-board::US-005/AC-01). */
+const boardButton = (label: string) => `button.swdesk-boardbtn:is([aria-label="任务板 · ${label}"], [aria-label^="任务板 · ${label} · "])`;
 const BOARD_CLOSE = "aside.swdesk-drawer button.swdesk-drawerclose";
-const WORKSPACE_BUTTON = 'nav[aria-label="主导航"] button[aria-label="会话工作区"]';
+/** 设置 in the sidebar's foot, which shows the settings and, chosen again, leaves them (worker-settings::US-004/AC-01). */
+const SETTINGS_BUTTON = ".swdesk-foot button.swdesk-settingsbtn";
 // The text of the task-board drawer; the terminal area under it keeps the session's.
 const BOARD_TEXT = "return document.querySelector('aside.swdesk-drawer')?.innerText ?? ''";
 const LONG_SUMMARY = "已逐项复核任务状态和依赖关系，全部记录与预期一致。".repeat(12) + "最后一项也已完成。";
@@ -202,7 +204,7 @@ boardScenario("distinguishes a missing board and an unreadable board", async (ru
   expect(await run.driver.execute(BOARD_TEXT)).not.toContain("当前进度");
   expect(await run.driver.execute("return [...document.querySelectorAll('.swboard-view article, .swboard-view [role=progressbar], .swboard-view button')].filter(el => el.checkVisibility()).length")).toBe(0);
   expect(existsSync(board.path)).toBe(false);
-  await run.driver.click(WORKSPACE_BUTTON);
+  await run.driver.click(BOARD_CLOSE);
   board.create({ title: "临时板" });
   const malformed = new DatabaseSync(board.path);
   try {
@@ -213,7 +215,7 @@ boardScenario("distinguishes a missing board and an unreadable board", async (ru
   }
   await openBoard(run, "atlas / dispatcher");
   expect(await expectBoardText(run, "无法读取任务板")).toContain("invalid task board records");
-  await run.driver.click(WORKSPACE_BUTTON);
+  await run.driver.click(BOARD_CLOSE);
   writeFileSync(board.path, "broken SQLite database");
   await openBoard(run, "atlas / dispatcher");
   const error = await expectBoardText(run, "无法读取任务板");
@@ -245,9 +247,7 @@ boardScenario("shows each card of the selected pool and keeps report controls re
   // The dispatcher is idle, and its board has a gate without an answer (session-workspace::US-002/AC-13).
   expect(main).toContain("闸门 1");
   expect(await run.driver.execute("return document.querySelector('.swboard-view h2')?.textContent")).toBe("任务板");
-  // The rail has no task-board entry, and stays on the workspace; the drawer covers the terminal area alone, with the
-  // selected session under it.
-  expect(await run.driver.execute("return [...document.querySelectorAll('nav[aria-label=主导航] button')].map(b=>[b.ariaLabel,b.getAttribute('aria-current')])")).toEqual([["会话工作区", "page"], ["项目", null], ["搜索", null], ["设置", null]]);
+  // The drawer covers the terminal area alone, with the selected session under it.
   expect(await run.driver.execute(`const box = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; };
     const drawer = document.querySelector('aside.swdesk-drawer'), under = document.querySelector('main .swdesk-terminal');
     return { covers: box(drawer).join() === box(document.querySelector('main')).join(), kept: !!under, inert: !!under?.closest('[inert]'),
@@ -722,7 +722,7 @@ describe("the session workspace", () => {
       "beacon / dispatcher · beacon · 空闲",
     ];
     expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(expected))).toEqual(expected);
-    expect(await run.driver.execute<string | null>(SUMMARY)).toBe("6 在线");
+    expect(await run.driver.execute<string | null>(ONLINE)).toBe("6 在线");
     // The app's own start shows the dispatcher it started in the terminal without the window selecting it: the
     // screenshots show a session selected in the window, with its own terminal.
     await run.driver.click('button.swdesk-row[aria-label^="atlas / dispatcher-qa · "]');
@@ -733,20 +733,25 @@ describe("the session workspace", () => {
     expect(selected).toMatchObject({ kicker: "atlas /", name: "dispatcher-qa" });
     expect(selected.terminal).toContain("atlas.dispatcher-qa is waiting for the next task");
     await run.driver.screenshot(join(OUTPUT, "us-002-sidebar-1200.png"));
-    for (const width of [720, 410]) {
+    // session-workspace::US-002/AC-17
+    const layout =
+      "const box = (of) => document.querySelector(of).getBoundingClientRect(); return { sidebar: box('.swdesk-nav').width, area: box('main').left, meets: [...document.querySelectorAll('.swdesk-top button, .swdesk-strip button, .swdesk-boardbtn, .swdesk-foot button')].filter((button) => { const { left, top, width, height } = button.getBoundingClientRect(); return !button.contains(document.elementFromPoint(left + width / 2, top + height / 2)); }).map((button) => button.getAttribute('aria-label') ?? button.textContent) }";
+    expect(await run.driver.execute(layout)).toEqual({ sidebar: 324, area: 324, meets: [] });
+    for (const [width, sidebar] of [[760, 260], [400, 166]] as const) {
       await showAt(width);
+      expect(await run.driver.execute(layout)).toEqual({ sidebar, area: sidebar, meets: [] });
       await run.driver.screenshot(join(OUTPUT, `us-002-sidebar-${width}.png`));
     }
 
     await showAt(1200);
     await run.driver.click('button.swdesk-row[aria-label^="beacon / dispatcher · "]');
-    await run.driver.click("details.swdesk-project:last-of-type > summary");
+    await run.driver.click(".swdesk-project:last-of-type .swdesk-projecttoggle");
     // The terminal takes a moment to follow the window and the selection: the screenshot waits for beacon's own screen.
     const collapsed = await run.driver.waitFor<{ open: boolean[]; selected: string | null; kicker: string | null; terminal: string | null }>(
-      "return { open: [...document.querySelectorAll('details.swdesk-project')].map((project) => project.open), selected: document.querySelector('button.swdesk-row[aria-pressed=\"true\"]')?.getAttribute('aria-label') ?? null, kicker: document.querySelector('.swdesk-kicker')?.textContent ?? null, terminal: document.querySelector('.xterm-rows')?.innerText ?? null }",
+      "return { open: [...document.querySelectorAll('.swdesk-project')].map((project) => project.dataset.open === 'true'), selected: document.querySelector('.swdesk-head h2')?.textContent ?? null, kicker: document.querySelector('.swdesk-kicker')?.textContent ?? null, terminal: document.querySelector('.xterm-rows')?.innerText ?? null }",
       (state) => state.open[1] === false && (state.terminal ?? "").includes("beacon.dispatcher is waiting for the next task"),
     );
-    expect(collapsed).toMatchObject({ open: [true, false], selected: "beacon / dispatcher · beacon · 空闲", kicker: "beacon /" });
+    expect(collapsed).toMatchObject({ open: [true, false], selected: "dispatcher", kicker: "beacon /" });
     expect(collapsed.terminal).toContain("beacon.dispatcher is waiting for the next task");
     await run.driver.screenshot(join(OUTPUT, "us-002-sidebar-collapsed.png"));
   });
@@ -954,7 +959,7 @@ function writeLookRecord(run: Run, folder: string, dispatcher: string, slots: [s
 
 /** The restore buttons of the sidebar, each with whether it is disabled, and whether anything is shown as a notice. */
 const RESTORES =
-  "return { buttons: [...document.querySelectorAll('.swdesk-projectrestore, .swdesk-restorebtn')].map((button) => [button.getAttribute('aria-label'), button.disabled]), notice: document.querySelector('[role=status]') !== null }";
+  "return { buttons: [...document.querySelectorAll('.swdesk-restorebtn')].map((button) => [button.getAttribute('aria-label'), button.disabled]), notice: document.querySelector('[role=status]') !== null }";
 /** The button of an offline selection's view, with whether it is disabled; null while it has none. */
 const VIEW_BUTTON = "const button = document.querySelector('.swdesk-offline button'); return button ? [button.textContent, button.disabled] : null";
 /** The label and reason an offline selection shows in place of its terminal. */
@@ -1050,7 +1055,7 @@ describe("the session workspace after a host restart", () => {
       "atlas-2 / dispatcher / worker-01 · 已离线",
     ];
     expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(expected))).toEqual(expected);
-    expect(await run.driver.execute<string | null>(SUMMARY)).toBe("0 在线");
+    expect(await run.driver.execute<string | null>(ONLINE)).toBe("0 在线");
     // atlas-2 has nothing a restore would bring back: its dispatcher's conversation cannot be found.
     const restores = await run.driver.waitFor<{ buttons: [string, boolean][]; notice: boolean }>(RESTORES, (shown) => shown.buttons.length > 0);
     expect(restores).toEqual({
@@ -1337,13 +1342,30 @@ describe("the session workspace's workers and the tasks they hold", () => {
       "atlas / dispatcher / worker-03 · #3 下载依赖 · 失败",
       "atlas / dispatcher / worker-04 · #4 选择发布方式 · 闸门",
       "atlas / dispatcher / worker-05 · #5 补充截图 · 待派工",
-      "atlas / dispatcher / worker-06 · 空闲",
       "atlas / dispatcher / worker-07 · #7 键盘验收 · 工作中",
       "atlas / dispatcher / worker-08 · #8 修改发布说明 · 等你处理",
       "atlas / dispatcher / worker-09 · #9 复查文档 · 已休眠",
+      "atlas / dispatcher / worker-06 · 空闲",
       "atlas / dispatcher / worker-10 · 空闲",
     ];
     expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(expected))).toEqual(expected);
+    // session-workspace::US-002/AC-11, session-workspace::US-002/AC-12: the lines of the rows, and the line of the free workers.
+    expect(
+      await run.driver.execute<string[]>(
+        "return [...document.querySelectorAll('.swdesk-worker')].map((row) => [...row.querySelectorAll('.swdesk-workertitle, .swdesk-workerwho, .swdesk-pill')].map((part) => part.textContent).join(' | ')).concat(document.querySelector('.swdesk-free').textContent, document.querySelector('.swdesk-boardbtn').title)",
+      ),
+    ).toEqual([
+      "整理验收步骤 | worker-01 · #1 | 待验收",
+      "运行搜索回归 | worker-02 · #2 | 已停下",
+      "下载依赖 | worker-03 · #3 | 失败",
+      "选择发布方式 | worker-04 · #4 | 闸门",
+      "补充截图 | worker-05 · #5 | 待派工",
+      "键盘验收 | worker-07 · #7 | 工作中",
+      "修改发布说明 | worker-08 · #8 | 等你处理",
+      "复查文档 | worker-09 · #9 | 已休眠",
+      "空闲worker-06worker-10",
+      "任务板 · 1/10 已完成",
+    ]);
     await run.driver.click('button.swdesk-row[aria-label^="atlas / dispatcher / worker-01 · "]');
     expect(await run.driver.waitFor<string>("return document.querySelector('.swdesk-head').textContent", (text) => text.includes("worker-01"))).toBe("atlas / dispatcher /worker-01#1 整理验收步骤待验收");
     await run.driver.waitFor<string | null>("return document.querySelector('.xterm-rows')?.innerText ?? null", (text) => (text ?? "").includes("atlas.dispatcher.worker-01"));
@@ -1409,6 +1431,8 @@ describe("what waits for the owner in the session workspace", () => {
       [POOL]: { status: "idle", screen: "atlas.dispatcher is waiting for the next task" },
       [`${POOL}.w1`]: { status: "waiting", screen: "Do you want to make this edit to RELEASE.md?\n> 1. Yes\n  2. No" },
       "beacon.dispatcher": { status: "waiting", waitingFor: "input needed", screen: "Which store should the login service use?\n> 1. Redis\n  2. Postgres" },
+      // Each has a row of its own, so that the list is longer than a low window.
+      ...Object.fromEntries(beaconWorkers.map((name) => [`beacon.dispatcher.${name}`, { status: "busy" as const, screen: `${name} of beacon is working` }])),
       "notes.session": { status: "waiting", waitingFor: "dialog open", screen: "Press Enter to go on" },
     });
     await run.driver.resize(1200, 780);
@@ -1454,14 +1478,16 @@ describe("what waits for the owner in the session workspace", () => {
   it("lists the prompts and gates of every project, with their questions, over the projects", async () => {
     await expectAsks(["等你处理4", GATE, ...PROMPTS.slice(0, 2)]);
     // Every dispatcher is listed with its workers, harbor's offline.
-    await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => labels.includes("harbor / dispatcher · harbor · 已离线") && labels.includes("beacon / dispatcher / w6 · 空闲"));
+    await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => labels.includes("harbor / dispatcher · harbor · 已离线") && labels.includes("beacon / dispatcher / w6 · 工作中"));
     await run.driver.click('button.swdesk-row[aria-label^="atlas / dispatcher / w1 · "]');
     await expectShown("atlas / dispatcher /", "w1", "Do you want to make this edit to RELEASE.md?");
     await run.driver.screenshot(join(OUTPUT, "us-007-asks-1200.png"));
 
     // beacon is collapsed; its item stays.
-    await run.driver.click("details.swdesk-project:nth-of-type(2) > summary");
-    await run.driver.waitFor<boolean>("return document.querySelectorAll('details.swdesk-project')[1].open", (open) => !open);
+    await run.driver.click(".swdesk-project:nth-of-type(2) .swdesk-projecttoggle");
+    // session-workspace::US-007/AC-07
+    const strip = "return document.querySelector('.swdesk-project:nth-of-type(2) .swdesk-projecttoggle').getAttribute('aria-label')";
+    expect(await run.driver.waitFor<string>(strip, (name) => name !== "beacon")).toBe("beacon · 1 件等你处理，6 个工作中");
     await run.driver.click(MORE);
 
     await expectAsks(["等你处理4", GATE, ...PROMPTS]);
@@ -1479,17 +1505,17 @@ describe("what waits for the owner in the session workspace", () => {
 
   // session-workspace::US-007/AC-04, session-workspace::US-007/AC-05
   it("goes from an item to its session's terminal, wherever the owner is, and from its heading to the next", async () => {
-    await run.driver.click('nav[aria-label="主导航"] button[aria-label="设置"]');
+    await run.driver.click(SETTINGS_BUTTON);
     await run.driver.waitFor<boolean>("return document.querySelector('section[aria-label=\"设置\"]') !== null", (shown) => shown);
     await run.driver.click(item(3));
     await expectShown("beacon /", "dispatcher", "Which store should the login service use?");
     expect(await run.driver.execute<string>(FOCUSED)).toBe("有一个问题要你回答");
-    // Its project, collapsed before, is open, and its row in view.
+    // Its project, collapsed before, is open, and its row in view, clear of the strip and of the list's last 18 px.
     expect(
       await run.driver.execute<boolean[]>(
-        "const row = document.querySelector('button.swdesk-row[aria-pressed=\"true\"]'), list = document.querySelector('.swdesk-projects'), box = row.getBoundingClientRect(), view = list.getBoundingClientRect(); return [row.getAttribute('aria-label').startsWith('beacon / dispatcher'), row.closest('details').open, box.top >= view.top && box.bottom <= view.bottom]",
+        "const row = document.querySelector('button.swdesk-row[aria-pressed=\"true\"]'), project = row.closest('.swdesk-project'), box = row.getBoundingClientRect(); return [row.getAttribute('aria-label').startsWith('beacon / dispatcher'), project.dataset.open === 'true', box.top >= project.querySelector('.swdesk-strip').getBoundingClientRect().bottom, box.bottom <= document.querySelector('.swdesk-projects').getBoundingClientRect().bottom - 18]",
       ),
-    ).toEqual([true, true, true]);
+    ).toEqual([true, true, true, true]);
     await run.driver.screenshot(join(OUTPUT, "us-007-asks-chosen.png"));
 
     await run.driver.click(".swdesk-add");
@@ -1529,6 +1555,14 @@ describe("what waits for the owner in the session workspace", () => {
     await run.driver.resize(1200, 520);
     await run.driver.waitFor<number>("return window.innerHeight", (inner) => inner < 520);
     expect(await scroll(10_000)).toBeGreaterThan(100);
+    // session-workspace::US-002/AC-01: beacon's strip stays at the list's top, over the row that passes under it.
+    await scroll(200);
+    expect(
+      await run.driver.execute<unknown[]>(
+        "const view = document.querySelector('.swdesk-projects').getBoundingClientRect(), strip = document.querySelector('.swdesk-project:nth-of-type(2) .swdesk-strip'), box = strip.getBoundingClientRect(), row = document.querySelector('button.swdesk-row[aria-label^=\"beacon / dispatcher · \"]').getBoundingClientRect(); return [box.top - view.top, row.top < box.bottom, strip.contains(document.elementFromPoint(box.left + box.width / 2, box.bottom - 6))]",
+      ),
+    ).toEqual([0, true, true]);
+    await scroll(10_000);
     const was = await run.driver.execute<number>(top);
     const heights = [await run.driver.execute<number>(height)];
 
@@ -1951,7 +1985,6 @@ describe("the session workspace's known projects", () => {
   });
 });
 
-const SETTINGS_BUTTON = '.swdesk-rail button[aria-label="设置"]';
 const SEARCH = 'input[placeholder="搜索项目名或路径…"]';
 const CREATE = 'section[aria-label="新建会话池"]';
 const START = `${CREATE} .swdesk-actions button:last-child`;
@@ -2020,16 +2053,16 @@ boardScenario("keeps the creation draft under the task-board drawer, and Cancel 
   await expectTerminal(run, "beacon.dispatcher is waiting for the next task");
 });
 
-boardScenario("keeps an empty workspace's creation draft through settings Cancel, workspace and Save", async run => {
+boardScenario("keeps an empty workspace's creation draft through settings Cancel, 设置 chosen again and Save", async run => {
   const folder = await fillDraft(run, true);
   await openDraftSettings(run);
   const selectMax = `const max = [...document.querySelectorAll('${SETTINGS} [role=radio]')].find(r => r.textContent === '最高'); max.click();`;
   await run.driver.execute(selectMax);
   const effort = `return document.querySelector('${SETTINGS} [role=radio][aria-checked=true]')?.textContent`;
   expect(await run.driver.execute(effort)).toBe("最高");
-  await run.driver.click(WORKSPACE_BUTTON);
+  await run.driver.click(SETTINGS_BUTTON);
   await expectDraft(run, folder);
-  for (const exit of [`${SETTINGS} .swdesk-actions button:first-child`, WORKSPACE_BUTTON, `${SETTINGS} .swdesk-actions button:last-child`]) {
+  for (const exit of [`${SETTINGS} .swdesk-actions button:first-child`, SETTINGS_BUTTON, `${SETTINGS} .swdesk-actions button:last-child`]) {
     await openDraftSettings(run);
     expect(await run.driver.execute(effort)).toBe("自动");
     await run.driver.execute(selectMax);
@@ -2049,7 +2082,7 @@ boardScenario("selecting a sidebar row in settings discards the creation draft",
 });
 
 // The task-board drawer of the dispatcher the workspace already has, or settings: what the owner opens while a start is
-// pending, and the attribute that marks it as open.
+// pending with a button that, chosen again, closes it, and the attribute that marks it as open.
 for (const [destination, button, mark] of [["the task-board drawer", boardButton("beacon / dispatcher"), ["aria-pressed", "true"]], ["设置", SETTINGS_BUTTON, ["aria-current", "page"]]] as const) {
   for (const fails of [false, true]) {
     boardScenario(`keeps ${destination} open when a pending start ${fails ? "fails and can be retried" : "succeeds and selects the new dispatcher"}`, async run => {
@@ -2064,7 +2097,7 @@ for (const [destination, button, mark] of [["the task-board drawer", boardButton
         // Wait until the start has actually settled before testing where it left the owner.
         expect(await run.driver.waitFor(`return document.querySelector('${CREATE} .swdesk-error')?.textContent ?? ''`, text => text === reason)).toBe(reason);
         expect(await run.driver.execute(`return document.querySelector(arguments[0]).getAttribute(arguments[1])`, button, mark[0])).toBe(mark[1]);
-        await run.driver.click(WORKSPACE_BUTTON);
+        await run.driver.click(button);
         await expectDraft(run, folder);
         expect(await run.driver.execute(`return document.querySelector('${CREATE}').innerText`)).toContain(reason);
         mkdirSync(folder);
@@ -2075,7 +2108,7 @@ for (const [destination, button, mark] of [["the task-board drawer", boardButton
         // The drawer keeps the board it was opened on, not the new dispatcher's.
         if (button !== SETTINGS_BUTTON) expect(await expectBoardText(run, "beacon / dispatcher")).toContain("任务板");
         expect(await run.driver.execute(`return document.querySelector(arguments[0]).getAttribute(arguments[1])`, button, mark[0])).toBe(mark[1]);
-        await run.driver.click(WORKSPACE_BUTTON);
+        await run.driver.click(button);
       }
       await expectTerminal(run, "draft-01.release");
       expect(await run.driver.execute("return document.querySelector('.swdesk-row[aria-pressed=true]')?.ariaLabel")).toMatch(/^draft-01 \/ release ·/);
@@ -2102,7 +2135,7 @@ describe("the session workspace on a Mac without tmux", () => {
     const rows = await run.driver.waitFor<string[]>(TOOL_ROWS, (shown) => shown.length === 4);
     expect(rows).toEqual(["tmux未找到brew install tmux复制", "Claude Code已安装", "Node已安装", "Git已安装"]);
     expect(await run.driver.execute<string | null>(EMPTY_SIDEBAR)).toBe("找不到 tmux无法列出会话。");
-    expect(await run.driver.execute<string | null>(SUMMARY)).toBeNull();
+    expect(await run.driver.execute<string | null>(ONLINE)).toBeNull();
     // The copy buttons can write to the clipboard: the page is a secure context, which has the clipboard's API.
     expect(await run.driver.execute<unknown[]>("return [window.isSecureContext, typeof navigator.clipboard?.writeText]")).toEqual([
       true,
@@ -2128,7 +2161,8 @@ describe("the session workspace on a Mac without tmux", () => {
     );
     expect(card).toEqual({ title: "新建会话池", buttons: ["选择…", "启动"] });
     expect(await run.driver.execute<string | null>(EMPTY_SIDEBAR)).toBe("还没有项目新建的会话会按项目列在这里。");
-    expect(await run.driver.execute<string | null>(SUMMARY)).toBe("0 在线");
+    // Nothing is counted while no project is listed.
+    expect(await run.driver.execute<string | null>(ONLINE)).toBeNull();
     await run.driver.screenshot(join(OUTPUT, "us-001-tools-rechecked.png"));
   });
 });
@@ -2160,7 +2194,7 @@ describe("the session workspace on a Mac without Claude Code", () => {
     await run.driver.resize(1200, 780);
     const rows = await run.driver.waitFor<string[]>(ROW_LABELS, (shown) => shown.length === 2);
     expect(rows).toEqual(["atlas / dispatcher · atlas", "beacon / dispatcher · beacon"]);
-    expect(await run.driver.execute<string | null>(SUMMARY)).toBe("2 在线");
+    expect(await run.driver.execute<string | null>(ONLINE)).toBe("2 在线");
     const first = await run.driver.waitFor<{ kicker: string | null; name: string | null; terminal: string | null }>(
       DETAIL,
       (shown) => (shown.terminal ?? "").includes("atlas.dispatcher is waiting for the next task"),
@@ -2240,7 +2274,7 @@ describe("the session workspace's worker settings", () => {
     const refused = JSON.stringify({ version: 1, model: "opus", effort: "huge", permissionMode: "auto" });
     writeFileSync(workerSettingsPath(state), refused);
 
-    await run.driver.click('.swdesk-rail button[aria-label="设置"]');
+    await run.driver.click(SETTINGS_BUTTON);
 
     const alert = await run.driver.waitFor<string | null>(
       "return document.querySelector('[role=log][aria-label=\"工作者设置文件无法使用\"]')?.textContent ?? null",
@@ -2308,7 +2342,7 @@ describe("the session workspace's worker settings", () => {
     try {
       writeFileSync(config, JSON.stringify({ env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`, NO_PROXY: "*" } }));
       await run.openApp();
-      const settings = '.swdesk-rail button[aria-label="设置"]';
+      const settings = SETTINGS_BUTTON;
       await run.driver.waitFor(`return !!document.querySelector('${settings}')`, Boolean);
       await expect.poll(() => readdirSync(run.home).includes("login-runs")).toBe(true);
       const requestsBefore = asked.length;
@@ -2379,8 +2413,7 @@ describe("the session workspace's worker settings", () => {
     writeFileSync(join(dir, "settings.json"), JSON.stringify({
       env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${(gateway.address() as AddressInfo).port}`, NO_PROXY: "*" }, apiKeyHelper: "/bin/sleep 6",
     }));
-    await run.driver.click('.swdesk-rail button[aria-label="会话工作区"]');
-    await run.driver.click('.swdesk-rail button[aria-label="设置"]');
+    await run.driver.click(SETTINGS_BUTTON);
     const text = await run.driver.waitFor<string>(modelNote, s => s.includes("未能取得模型列表"));
     expect(text).toBe("未能取得模型列表：apiKeyHelper 运行失败（3 秒内没有结束）。");
 
@@ -2388,7 +2421,7 @@ describe("the session workspace's worker settings", () => {
     writeFileSync(join(dir, "settings.json"), JSON.stringify({
       env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${(gateway.address() as AddressInfo).port}/slow`, NO_PROXY: "*" }, apiKeyHelper: "printf fixture-token",
     }));
-    await run.driver.click('.swdesk-rail button[aria-label="设置"]');
+    await run.driver.click(SETTINGS_BUTTON);
     const slow = await run.driver.waitFor<string>(modelNote, s => s.includes("未能取得模型列表"));
     expect(slow).toBe("未能取得模型列表：模型网关 3 秒内没有应答。");
     expect(asked.at(-1)).toBe("GET /slow/v1/models?limit=1000 Bearer fixture-token");
@@ -2409,13 +2442,12 @@ describe("a part of the window that fails", () => {
   let log: string;
 
   const BOXES =
-    "return [...document.querySelectorAll('.swdesk-fault')].map((box) => ({ where: box.closest('nav.swdesk-rail') ? 'rail' : box.closest('nav.swdesk-nav') ? 'sidebar' : box.closest('main') ? 'main' : 'elsewhere', title: box.querySelector('strong')?.textContent ?? null, line: box.querySelector('code')?.textContent ?? null, select: box.querySelector('code') && getComputedStyle(box.querySelector('code')).webkitUserSelect, buttons: [...box.querySelectorAll('button')].map((button) => button.textContent) }))";
+    "return [...document.querySelectorAll('.swdesk-fault')].map((box) => ({ where: box.closest('.swdesk-foot') ? 'sidebar foot' : box.closest('nav.swdesk-nav') ? 'sidebar' : box.closest('main') ? 'main' : 'elsewhere', title: box.querySelector('strong')?.textContent ?? null, line: box.querySelector('code')?.textContent ?? null, select: box.querySelector('code') && getComputedStyle(box.querySelector('code')).webkitUserSelect, buttons: [...box.querySelectorAll('button')].map((button) => button.textContent) }))";
   /** What each part shows besides failure boxes. */
   const DRAWN =
-    "return { rail: document.querySelectorAll('nav.swdesk-rail button.swdesk-railbtn').length, rows: document.querySelectorAll('nav.swdesk-nav button.swdesk-row').length, session: document.querySelector('main .swdesk-head h2')?.textContent ?? null, card: !!document.querySelector('main section[aria-label=\"新建会话池\"]:not([hidden] *)'), board: !!document.querySelector('main [class^=\"swboard\"]'), settings: document.querySelector('main section[aria-label=\"设置\"] .swdesk-cardtitle')?.textContent ?? null, selected: document.querySelector('button.swdesk-row[aria-pressed=\"true\"]')?.getAttribute('aria-label') ?? null }";
+    "return { foot: document.querySelector('.swdesk-foot button.swdesk-settingsbtn') !== null, rows: document.querySelectorAll('nav.swdesk-nav button.swdesk-row').length, session: document.querySelector('main .swdesk-head h2')?.textContent ?? null, card: !!document.querySelector('main section[aria-label=\"新建会话池\"]:not([hidden] *)'), board: !!document.querySelector('main [class^=\"swboard\"]'), settings: document.querySelector('main section[aria-label=\"设置\"] .swdesk-cardtitle')?.textContent ?? null, selected: document.querySelector('button.swdesk-row[aria-pressed=\"true\"]')?.getAttribute('aria-label') ?? null }";
   type Box = { where: string; title: string | null; line: string | null; select: string | null; buttons: string[] };
-  type Drawn = { rail: number; rows: number; session: string | null; card: boolean; board: boolean; settings: string | null; selected: string | null };
-  const SETTINGS_BUTTON = 'nav[aria-label="主导航"] button[aria-label="设置"]';
+  type Drawn = { foot: boolean; rows: number; session: string | null; card: boolean; board: boolean; settings: string | null; selected: string | null };
   const DISPATCHER_ROW = 'button.swdesk-row[aria-label^="atlas / dispatcher · "]';
   const WORKER_ROW = 'button.swdesk-row[aria-label^="atlas / dispatcher / worker-01 · "]';
   const DISPATCHER_BOARD = boardButton("atlas / dispatcher");
@@ -2450,8 +2482,8 @@ describe("a part of the window that fails", () => {
 
   /** Where each part's box is, and what shows that the part is drawn. */
   const parts = {
-    rail: { where: "rail", isDrawn: (shown: Drawn) => shown.rail === 4 },
     sidebar: { where: "sidebar", isDrawn: (shown: Drawn) => shown.rows === 3 },
+    "sidebar foot": { where: "sidebar foot", isDrawn: (shown: Drawn) => shown.foot },
     session: { where: "main", isDrawn: (shown: Drawn) => shown.session === "dispatcher" },
     "creation card": { where: "main", isDrawn: (shown: Drawn) => shown.card },
     "task board": { where: "main", isDrawn: (shown: Drawn) => shown.board },
@@ -2460,11 +2492,10 @@ describe("a part of the window that fails", () => {
   type PartName = keyof typeof parts;
 
   /**
-   * Chooses the destination of `part`, with the dispatcher selected and the task-board drawer closed, which the rail's
-   * workspace button does; the rail and the sidebar go with its session, and the task board is the dispatcher's.
+   * Chooses the destination of `part`, with the dispatcher selected and the task-board drawer closed, which choosing its
+   * row does; the sidebar and its foot go with its session, and the task board is the dispatcher's.
    */
   async function goTo(part: PartName): Promise<void> {
-    await run.driver.click(WORKSPACE_BUTTON);
     await run.driver.click(DISPATCHER_ROW);
     if (part === "creation card") await run.driver.click("button.swdesk-add");
     if (part === "task board") await run.driver.click(DISPATCHER_BOARD);
@@ -2523,25 +2554,24 @@ describe("a part of the window that fails", () => {
     expect(rest.slice(0, components).some((line) => /:\d+:\d+$/.test(line))).toBe(true);
     expect(rest.slice(components + 1).length).toBeGreaterThan(0);
 
-    // The other parts are drawn and work: a row can be selected, and the rail changes the destination.
+    // The other parts are drawn and work: a row can be selected, and 设置 changes the destination.
     const others = await run.driver.execute<Drawn>(DRAWN);
-    if (part !== "rail") expect(others.rail).toBe(4);
+    expect(others.foot).toBe(part !== "sidebar foot");
     if (part !== "sidebar") {
       expect(others.rows).toBe(3);
       await run.driver.click(WORKER_ROW);
       expect((await drawn((shown) => shown.selected?.startsWith("atlas / dispatcher / worker-01 · ") ?? false)).selected).toMatch(/^atlas \/ dispatcher \/ worker-01 · /);
     }
     if (part === "settings") {
-      await run.driver.click(WORKSPACE_BUTTON);
       expect((await drawn((shown) => shown.session !== null)).session).toBe("worker-01");
-    } else if (part !== "rail") {
+    } else if (part !== "sidebar foot") {
       await run.driver.click(SETTINGS_BUTTON);
       expect((await drawn(parts.settings.isDrawn)).settings).toBe("设置");
     }
 
     // Back at the part, still made to throw: its box again. 重试 while it still throws shows the box with the new error;
     // once it no longer throws, 重试 draws the part.
-    if (part !== "rail" && part !== "sidebar") await goTo(part);
+    if (part !== "sidebar" && part !== "sidebar foot") await goTo(part);
     const again = await boxOf(part);
     await run.driver.click(".swdesk-fault button");
     await boxOf(part, again.line!);
@@ -2556,7 +2586,7 @@ describe("a part of the window that fails", () => {
     await show("session");
     await toggle("throwIn('window')");
     const box = await boxIn("elsewhere", "window");
-    expect(await run.driver.execute<Drawn>(DRAWN)).toMatchObject({ rail: 0, rows: 0, session: null });
+    expect(await run.driver.execute<Drawn>(DRAWN)).toMatchObject({ foot: false, rows: 0, session: null });
     await run.driver.screenshot(join(OUTPUT, "req-005-box-window.png"));
     const entry = await entryFor("window", box.line!);
     expect(entry.split("\n")).toContain("Components:");
@@ -2567,11 +2597,11 @@ describe("a part of the window that fails", () => {
     await toggle("stopThrowing()");
     await run.driver.click(".swdesk-fault button");
     await boxes(0);
-    expect(await drawn((shown) => shown.rail === 4 && shown.rows === 3)).toMatchObject({ rail: 4, rows: 3 });
+    expect(await drawn((shown) => shown.foot && shown.rows === 3)).toMatchObject({ foot: true, rows: 3 });
   });
 
   // session-workspace-part-failures::REQ-005 (preamble): the selection, which the sidebar and the session need, throws within each.
-  it("shows the box of each part that needs a computation they share when it throws, and draws the rail and settings", async () => {
+  it("shows the box of each part that needs a computation they share when it throws, and draws the sidebar's foot and settings", async () => {
     await show("session");
     await toggle("throwIn('selection')");
     const shown = await run.driver.waitFor<Box[]>(BOXES, (all) => all.length === 2);
@@ -2582,13 +2612,13 @@ describe("a part of the window that fails", () => {
     await entryFor("sidebar", line);
     await entryFor("session", line);
 
-    expect((await run.driver.execute<Drawn>(DRAWN)).rail).toBe(4);
+    expect((await run.driver.execute<Drawn>(DRAWN)).foot).toBe(true);
     await run.driver.click(SETTINGS_BUTTON);
     expect((await drawn(parts.settings.isDrawn)).settings).toBe("设置");
     expect(await run.driver.execute<Box[]>(BOXES)).toMatchObject([{ where: "sidebar" }]);
 
     await toggle("stopThrowing()");
-    await run.driver.click(WORKSPACE_BUTTON);
+    await run.driver.click(SETTINGS_BUTTON);
     expect((await drawn(parts.session.isDrawn)).session).toBe("dispatcher");
     await run.driver.click(".swdesk-fault button");
     await boxes(0);
@@ -2596,12 +2626,12 @@ describe("a part of the window that fails", () => {
   });
 
   // session-workspace-part-failures::REQ-005 (preamble) and AC-01: the sidebar's grouping of the sessions is computed within it.
-  it("replaces the sidebar alone when what it computes for itself throws", async () => {
+  it("replaces the sidebar above its foot alone when what it computes for itself throws", async () => {
     await show("session");
     await toggle("throwIn('sidebar projects')");
     const box = await boxIn("sidebar", "sidebar projects");
     await entryFor("sidebar", box.line!);
-    expect(await run.driver.execute<Drawn>(DRAWN)).toMatchObject({ rail: 4, session: "dispatcher" });
+    expect(await run.driver.execute<Drawn>(DRAWN)).toMatchObject({ foot: true, session: "dispatcher" });
     await run.driver.click(SETTINGS_BUTTON);
     expect((await drawn(parts.settings.isDrawn)).settings).toBe("设置");
 
@@ -2633,7 +2663,7 @@ describe("a part of the window that fails", () => {
 
   // session-workspace-part-failures::REQ-005 (preamble): the window's state while the startup check runs and the sidebar is not yet
   // listed. A part made to throw before the page loads throws at its first draw, which is always during the check.
-  it.each(["sidebar", "rail"] as const)("contains the %s when it throws while the startup check runs", async (part) => {
+  it.each(["sidebar", "sidebar foot"] as const)("contains the %s when it throws while the startup check runs", async (part) => {
     await toggle("throwIn(arguments[0])", part);
     await boxOf(part);
     // The page before the reload is marked, so that what follows is read from the reloaded page.
@@ -2641,10 +2671,9 @@ describe("a part of the window that fails", () => {
     expect(await reloadedPage()).toBe(true);
     // The reloaded page: its box again, with the other parts drawn once the check ends.
     await boxOf(part);
-    const others = await drawn((shown) => (part === "rail" ? shown.rows === 3 : shown.rail === 4));
-    if (part === "rail") expect(others.rows).toBe(3);
-    else expect(others.rail).toBe(4);
-    await run.driver.screenshot(join(OUTPUT, `req-005-box-${part}-at-start.png`));
+    const other = part === "sidebar" ? "sidebar foot" : "sidebar";
+    expect(parts[other].isDrawn(await drawn(parts[other].isDrawn))).toBe(true);
+    await run.driver.screenshot(join(OUTPUT, `req-005-box-${part.replace(" ", "-")}-at-start.png`));
     await toggle("stopThrowing()");
     await run.driver.click(".swdesk-fault button");
     await boxes(0);
@@ -2656,7 +2685,7 @@ describe("a part of the window that fails", () => {
     await show("settings");
     await toggle("throwIn('settings')");
     await boxOf("settings");
-    await run.driver.click(WORKSPACE_BUTTON);
+    await run.driver.click(SETTINGS_BUTTON);
     await boxes(0);
     await toggle("stopThrowing()");
     await run.driver.click(SETTINGS_BUTTON);
@@ -2669,7 +2698,7 @@ describe("a part of the window that fails", () => {
     await run.driver.click(SETTINGS_BUTTON);
     await drawn(parts.settings.isDrawn);
     await toggle("stopThrowing()");
-    await run.driver.click(WORKSPACE_BUTTON);
+    await run.driver.click(SETTINGS_BUTTON);
     expect((await drawn(parts["creation card"].isDrawn)).card).toBe(true);
     expect(await run.driver.execute<Box[]>(BOXES)).toEqual([]);
   });

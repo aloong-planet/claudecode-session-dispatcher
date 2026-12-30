@@ -52,22 +52,8 @@ import { useBoards } from "./boards.ts";
 import { checkName, prefilledName, type StartKind, type TakenName } from "./dispatcherName.ts";
 import { Part, shared, testThrow, useTestThrow } from "./fault.tsx";
 import { TaskBoard } from "./TaskBoard.tsx";
-import {
-  BoardIcon,
-  CheckIcon,
-  CloseIcon,
-  CollapseAllIcon,
-  ExpandAllIcon,
-  FolderIcon,
-  LoaderIcon,
-  MessageSquareIcon,
-  NetworkIcon,
-  PlusIcon,
-  RestoreIcon,
-  SearchIcon,
-  SettingsIcon,
-  WorkspaceIcon,
-} from "./icons.tsx";
+import { freeWord } from "./freeWorkers.ts";
+import { CheckIcon, CloseIcon, CollapseAllIcon, ExpandAllIcon, MessageSquareIcon, NetworkIcon, PlusIcon, SettingsIcon } from "./icons.tsx";
 import { matching, moved, sourceLabels } from "./knownProjects.ts";
 import { gatewayNote, modelChoices, type Choice, type GatewayState } from "./modelChoices.ts";
 import { failureText, hibernationReason, missingToolsReason, offlineLabels, offlineReason } from "./offline.ts";
@@ -85,10 +71,11 @@ import {
   viewScope,
   type Restores,
 } from "./restoring.ts";
+import { ProjectCard, SessionRow, Workers, type BoardButton, type InPool, type InRow, type Restore } from "./ProjectCard.tsx";
 import { ProjectList } from "./ProjectList.tsx";
-import { marked, StateDot, StateLabel } from "./SessionState.tsx";
-import { shownOf, subtitleOf, type Shown } from "./shown.ts";
-import { ancestorsOf, joined, onlineCount, sidebarProjects, selectionOf, sessionKey } from "./sidebar.ts";
+import { StateLabel } from "./SessionState.tsx";
+import { heldTask, shownOf, subtitleOf, titleOf } from "./shown.ts";
+import { ancestorsOf, onlineCount, sidebarProjects, selectionOf, sessionKey } from "./sidebar.ts";
 import { TerminalView } from "./TerminalView.tsx";
 import {
   defaultWorkerSettings,
@@ -161,9 +148,9 @@ export function App() {
   // card for, until the card has taken it; the count tells one opening from the next.
   const [kind, setKind] = useState<StartKind>("dispatcher");
   const [seed, setSeed] = useState<{ path: string | null; serial: number }>({ path: null, serial: 0 });
-  // The project whose band's menu is open, and the button it opened from (session-workspace-creation::US-006/AC-02).
+  // The project whose create menu is open, and the button it opened from (session-workspace-creation::US-006/AC-02).
   const [menu, setMenu] = useState<{ key: string; name: string; anchor: HTMLElement } | null>(null);
-  // The rail destination is independent of the workspace selection and its creation draft.
+  // What the terminal area is given to, which is independent of the selection and of the creation draft.
   const [destination, setDestination] = useState<"workspace" | "settings">("workspace");
   const settingsOpen = destination === "settings";
   // The dispatcher whose task board the drawer shows, by what it is known by, so that the drawer stays while the
@@ -287,9 +274,22 @@ export function App() {
     setBoard(null);
   }
 
-  // In an empty workspace the creation card opens implicitly. Keep that draft open while settings shows
-  // even if a session appears before the owner returns.
-  function visitSettings() {
+  // The dispatcher whose board the drawer shows, while it is listed; without it there is no drawer.
+  const boardOf = board === null ? undefined : sessions.find((s) => s.kind === "dispatcher" && sessionKey(s, sessions) === board);
+
+  /**
+   * What 设置 does: it shows the settings, also in place of the task-board drawer over them
+   * (session-workspace-task-board::US-005/AC-01), and leaves them when they are what the terminal area shows
+   * (worker-settings::US-004/AC-01).
+   */
+  function chooseSettings() {
+    if (settingsOpen && !boardOf) {
+      setDestination("workspace");
+      return;
+    }
+    setBoard(null);
+    // In an empty workspace the creation card opens implicitly. Keep that draft open while settings shows
+    // even if a session appears before the owner returns.
     if (destination === "workspace" && tools && (!listable || snapshot?.sessions.length === 0)) setCreating(true);
     setDestination("settings");
   }
@@ -300,20 +300,17 @@ export function App() {
       {() => <SettingsCard onLeave={() => setDestination("workspace")} />}
     </Part>
   );
-  // The rail's buttons close the task-board drawer and then act as without it (session-workspace-task-board::US-005/AC-01).
-  const rail = {
-    destination,
-    onWorkspace: () => {
-      setBoard(null);
-      setDestination("workspace");
-    },
-    onSettings: () => {
-      setBoard(null);
-      visitSettings();
-    },
-  };
+  const foot = () => (
+    <>
+      <button type="button" className="swdesk-settingsbtn" aria-current={settingsOpen ? "page" : undefined} onClick={chooseSettings}>
+        <SettingsIcon size={14} />
+        设置
+      </button>
+      {sessions.length > 0 && <span className="swdesk-online">{onlineCount(sessions)} 在线</span>}
+    </>
+  );
 
-  if (!tools || (listable && !snapshot)) return <Shell {...rail} sidebar={() => null} detail={settingsOpen ? settings : null} />;
+  if (!tools || (listable && !snapshot)) return <Shell sidebar={() => null} foot={foot} detail={settingsOpen ? settings : null} />;
   const projectOrder = snapshot?.projects ?? [];
   // The time of this drawing, in seconds; the window is drawn again at each refresh, so a session's starting seconds end
   // within one refresh of their end (session-workspace::US-002/AC-02).
@@ -357,11 +354,22 @@ export function App() {
   const readOf = (session: Session) => (session.board === null ? undefined : lastReads.get(session.board));
   // A session's dot or icon, its label and its subtitle, the same wherever the window shows it.
   const shown = (session: Session) => shownOf(session, { ended: offlineOf(session)?.label ?? null, read: readOf(session), now, statesKnown });
-  const inRow = (session: Session) => {
+  const inRow = (session: Session): InRow => {
     const at = shown(session);
     return { session, ancestors: ancestorsOf(session, sessions), shown: at, subtitle: subtitleOf(session, at.state, readOf(session)) };
   };
-  // The restore button of a project's band or a session's row, and of an offline session's view, while it is shown
+  const inPool = (worker: Session): InPool => {
+    const row = inRow(worker);
+    const read = readOf(worker);
+    return {
+      ...row,
+      title: titleOf(worker, row.shown.state, read),
+      holds: heldTask(worker, read)?.number ?? null,
+      ended: offlineOf(worker)?.label ?? null,
+      word: freeWord(row.shown, read),
+    };
+  };
+  // The restore button of a project's strip or a session's row, and of an offline session's view, while it is shown
   // (session-workspace::US-003/AC-10).
   const restoreOf = (scope: RestoreScope | null) =>
     scope && restoreShown(scope, sessions, restores, restorable)
@@ -381,7 +389,7 @@ export function App() {
   };
 
   // The selection, which the sidebar, the session and the creation card need: an error in it is thrown within each of
-  // them, and the rail, settings and the task board are drawn (session-workspace-part-failures::REQ-005).
+  // them, and the sidebar's foot, settings and the task board are drawn (session-workspace-part-failures::REQ-005).
   const selection = shared(() => {
     testThrow?.("selection");
     return selectionOf(sessions, projectOrder, selected, shownKey);
@@ -415,65 +423,72 @@ export function App() {
     setCreating(true);
     setDestination("workspace");
   };
+  /** Expands the project with the key `key`. */
+  const expand = (key: string) => setCollapsed((was) => new Set([...was].filter((each) => each !== key)));
+  // The task-board button of a dispatcher's row, whose completion is that of the board's last read
+  // (session-workspace-task-board::US-005/AC-01).
+  const boardButton = (dispatcher: Session): BoardButton => {
+    const key = sessionKey(dispatcher, sessions);
+    const read = readOf(dispatcher);
+    const tasks = read && "board" in read ? read.board.tasks : [];
+    return {
+      shown: key === board,
+      completion: tasks.length > 0 ? { done: tasks.filter((task) => task.status === "completed").length, total: tasks.length } : null,
+      onToggle: () => (key === board ? closeBoard() : setBoard(key)),
+    };
+  };
   const sidebar = () => {
-    const { active } = selection.get();
+    const { active, activeKey } = selection.get();
     testThrow?.("sidebar projects");
-    const projects = sidebarProjects(sessions, projectOrder);
-    const asks = projects.flatMap((project) => asksOf(project, shown, readOf));
+    const projects = sidebarProjects(sessions, projectOrder).map((project) => ({ ...project, asks: asksOf(project, shown, readOf) }));
+    const asks = projects.flatMap((project) => project.asks);
     // Choosing something in 等你处理 does what its session's row does, in a project it expands for it
     // (session-workspace::US-007/AC-04).
     const chooseAsk = (ask: Ask) => {
-      setCollapsed((was) => new Set([...was].filter((key) => key !== ask.session.projectKey)));
+      expand(ask.session.projectKey);
       choose(ask.session);
       setAsksChosen((was) => was + 1);
     };
-    // The sidebar header's button collapses every project while one is open, and expands them all while none is.
+    // The header's button collapses every project while one is open, and expands them all while none is.
     const anyOpen = projects.some((project) => !collapsed.has(project.key));
+    const selectedRow = sessionShown ? active?.id : undefined;
     return (
       <>
         <header className="swdesk-top">
-          <div className="swdesk-brandrow">
-            <h1>会话工作区</h1>
-            {projects.length > 0 && (
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="swdesk-foldall"
-                aria-label={anyOpen ? "折叠所有项目" : "展开所有项目"}
-                title={anyOpen ? "折叠所有项目" : "展开所有项目"}
-                onClick={() => setCollapsed(anyOpen ? new Set(projects.map((project) => project.key)) : new Set())}
-              >
-                {anyOpen ? <CollapseAllIcon size={14} /> : <ExpandAllIcon size={14} />}
-              </Button>
-            )}
+          <span className="swdesk-mark" title="Session Dispatcher" aria-hidden="true" />
+          <h1>会话工作区</h1>
+          {projects.length > 0 && (
             <Button
               variant="ghost"
               size="icon-sm"
-              className="swdesk-add"
-              aria-label="新建会话池"
-              title="新建会话池"
-              aria-expanded={showCard}
-              onClick={() => openCard("dispatcher", null)}
+              aria-label={anyOpen ? "折叠所有项目" : "展开所有项目"}
+              title={anyOpen ? "折叠所有项目" : "展开所有项目"}
+              onClick={() => setCollapsed(anyOpen ? new Set(projects.map((project) => project.key)) : new Set())}
             >
-              <PlusIcon size={14} />
+              {anyOpen ? <CollapseAllIcon size={14} /> : <ExpandAllIcon size={14} />}
             </Button>
-          </div>
-          {/* Without tmux nothing is listed, and nothing is counted (session-workspace-creation::US-001/AC-08). */}
-          {listable && (
-            <span className="swdesk-summary">
-              <b>{onlineCount(sessions)}</b> 在线
-            </span>
           )}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="swdesk-add"
+            aria-label="新建会话池"
+            title="新建会话池"
+            aria-expanded={showCard}
+            onClick={() => openCard("dispatcher", null)}
+          >
+            <PlusIcon size={14} />
+          </Button>
         </header>
         <AskBlock
           asks={asks}
           onChoose={chooseAsk}
           onNext={() => {
-            const next = nextAsk(asks, sessionShown ? active?.id : undefined);
+            const next = nextAsk(asks, selectedRow);
             if (next) chooseAsk(next);
           }}
         />
-        <ProjectList reveal={asksChosen}>
+        <ProjectList selected={active?.id} reveal={`${activeKey} ${asksChosen}`}>
           {!listable ? (
             <div className="swdesk-emptysidebar">
               <strong>找不到 tmux</strong>
@@ -485,90 +500,37 @@ export function App() {
               <span>新建的会话会按项目列在这里。</span>
             </div>
           ) : (
-            projects.map((project) => (
-              <details
-                key={project.key}
-                className="swdesk-project"
-                open={!collapsed.has(project.key)}
-                onToggle={(event) => {
-                  const open = event.currentTarget.open;
-                  setCollapsed((was) => {
-                    if (open !== was.has(project.key)) return was;
-                    const now = new Set(was);
-                    if (open) now.delete(project.key);
-                    else now.add(project.key);
-                    return now;
-                  });
-                }}
+            projects.map(({ key, name, dispatchers, sessions: standalone, asks }) => (
+              <ProjectCard
+                key={key}
+                name={name}
+                open={!collapsed.has(key)}
+                onToggle={() => (collapsed.has(key) ? expand(key) : setCollapsed((was) => new Set([...was, key])))}
+                asks={asks.length}
+                busy={sessions.filter((session) => session.projectKey === key && shown(session).state === "busy").length}
+                restore={restoreOf({ kind: "project", key })}
+                menuOpen={menu?.key === key}
+                onMenu={(anchor) => setMenu((was) => (was?.key === key ? null : { key, name, anchor }))}
               >
-                <summary title={project.name}>
-                  <span className="swdesk-projecticon" aria-hidden="true">
-                    <FolderIcon size={14} />
-                  </span>
-                  <span className="swdesk-projectname">{project.name}</span>
-                  <RestoreButton
-                    restore={restoreOf({ kind: "project", key: project.key })}
-                    name="恢复项目"
-                    path={project.name}
-                    band
-                  />
-                  {/* The band's create button opens its menu and does not collapse the project
-                      (session-workspace-creation::US-006/AC-02). */}
-                  <button
-                    type="button"
-                    className="swdesk-projectadd"
-                    aria-label={`在 ${project.name} 新建会话`}
-                    title="新建会话"
-                    aria-haspopup="menu"
-                    aria-expanded={menu?.key === project.key}
-                    onClick={(event) => {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      const anchor = event.currentTarget;
-                      setMenu((was) => (was?.key === project.key ? null : { key: project.key, name: project.name, anchor }));
-                    }}
-                  >
-                    <PlusIcon size={14} />
-                  </button>
-                </summary>
-                {project.dispatchers.map(({ session, workers }) => (
-                  <div key={session.id} className="swdesk-branch">
+                {dispatchers.map(({ session, workers }) => (
+                  <div key={session.id} className="swdesk-pool">
                     <SessionRow
                       {...inRow(session)}
-                      selected={sessionShown && session.id === active?.id}
+                      selected={session.id === selectedRow}
                       onSelect={() => choose(session)}
                       restore={restoreOf(rowScope(session))}
-                      board={{
-                        shown: sessionKey(session, sessions) === board,
-                        onToggle: () => (sessionKey(session, sessions) === board ? closeBoard() : setBoard(sessionKey(session, sessions))),
-                      }}
+                      board={boardButton(session)}
                     />
-                    {workers.length > 0 && (
-                      <div className="swdesk-rows swdesk-children">
-                        {workers.map((worker) => (
-                          <SessionRow
-                            key={worker.id}
-                            {...inRow(worker)}
-                            selected={sessionShown && worker.id === active?.id}
-                            onSelect={() => choose(worker)}
-                          />
-                        ))}
-                      </div>
-                    )}
+                    <Workers workers={workers.map(inPool)} selected={selectedRow} onSelect={choose} />
                   </div>
                 ))}
                 {/* The project's standalone sessions, each at a dispatcher's level (session-workspace::US-006/AC-06). */}
-                {project.sessions.map((session) => (
-                  <div key={session.id} className="swdesk-branch">
-                    <SessionRow
-                      {...inRow(session)}
-                      selected={sessionShown && session.id === active?.id}
-                      onSelect={() => choose(session)}
-                      restore={restoreOf(rowScope(session))}
-                    />
+                {standalone.map((session) => (
+                  <div key={session.id} className="swdesk-pool">
+                    <SessionRow {...inRow(session)} selected={session.id === selectedRow} onSelect={() => choose(session)} restore={restoreOf(rowScope(session))} />
                   </div>
                 ))}
-              </details>
+              </ProjectCard>
             ))
           )}
         </ProjectList>
@@ -634,10 +596,12 @@ export function App() {
               sessions={sessions}
               sizeRef={sizeRef}
               onCancel={cancel}
-              onStarted={async (id) => {
+              onStarted={async (id, project) => {
                 await refresh();
                 setSelected(id);
                 setCreating(false);
+                // Its row is shown in a project that was collapsed, too (session-workspace::US-002/AC-16).
+                expand(project.key);
               }}
             />
           );
@@ -648,7 +612,6 @@ export function App() {
   // The task-board drawer (session-workspace-task-board::US-005/AC-01), drawn while a listed dispatcher is the one it shows. Its
   // close button is outside the board's part, so that a board that failed can be closed, and the part is drawn anew
   // when the drawer is opened again or changed to another dispatcher's board (session-workspace-part-failures::REQ-005/AC-07).
-  const boardOf = board === null ? undefined : sessions.find((s) => s.kind === "dispatcher" && sessionKey(s, sessions) === board);
   const drawer = boardOf ? (
     <aside className="swdesk-drawer" role="dialog" aria-label={`${boardOf.project} / ${boardOf.name} · 任务板`}>
       <Button variant="ghost" size="icon-sm" className="swdesk-drawerclose" aria-label="关闭任务板" title="关闭任务板" onClick={closeBoard}>
@@ -662,22 +625,19 @@ export function App() {
       </Part>
     </aside>
   ) : null;
-  return <Shell {...rail} sidebar={sidebar} detail={<>{detail}{draft}</>} drawer={drawer} />;
+  return <Shell sidebar={sidebar} foot={foot} detail={<>{detail}{draft}</>} drawer={drawer} />;
 }
 
 function Shell({
-  destination,
-  onWorkspace,
-  onSettings,
   sidebar,
+  foot,
   detail,
   drawer = null,
 }: {
-  destination: "workspace" | "settings";
-  onWorkspace: () => void;
-  onSettings: () => void;
-  /** Draws the sidebar's part. */
+  /** Draws the sidebar above its foot. */
   sidebar: () => ReactNode;
+  /** Draws the sidebar's foot, a part of its own, so that 设置 is there when what is above it has failed. */
+  foot: () => ReactNode;
   /** The terminal area: the part of each destination shown. */
   detail: ReactNode;
   /** The task-board drawer over the terminal area, while it is open. */
@@ -685,44 +645,11 @@ function Shell({
 }) {
   return (
     <div className="swdesk-app">
-      <nav className="swdesk-rail" aria-label="主导航">
-        <Part name="rail">
-          {() => (
-            <>
-              <span className="swdesk-mark" title="Session Dispatcher" aria-hidden="true" />
-              <button
-                type="button"
-                className="swdesk-railbtn"
-                aria-current={destination === "workspace" ? "page" : undefined}
-                aria-label="会话工作区"
-                title="会话工作区"
-                onClick={onWorkspace}
-              >
-                <WorkspaceIcon size={20} />
-              </button>
-              <button type="button" className="swdesk-railbtn" aria-label="项目" title="项目（占位）">
-                <FolderIcon size={17} />
-              </button>
-              <button type="button" className="swdesk-railbtn" aria-label="搜索" title="搜索（占位）">
-                <SearchIcon size={17} />
-              </button>
-              <span className="swdesk-railgap" />
-              <button
-                type="button"
-                className="swdesk-railbtn"
-                aria-current={destination === "settings" ? "page" : undefined}
-                aria-label="设置"
-                title="设置"
-                onClick={onSettings}
-              >
-                <SettingsIcon size={17} />
-              </button>
-            </>
-          )}
-        </Part>
-      </nav>
       <nav className="swdesk-nav" aria-label="会话">
         <Part name="sidebar">{sidebar}</Part>
+        <footer className="swdesk-foot">
+          <Part name="sidebar foot">{foot}</Part>
+        </footer>
       </nav>
       <main className="swdesk-content">
         {/* What the terminal area shows keeps its state under the drawer and takes no input while the drawer is open
@@ -733,134 +660,6 @@ function Shell({
         {drawer}
       </main>
     </div>
-  );
-}
-
-/** What a session's row and its detail header show of it. */
-type InRow = {
-  session: Session;
-  /** The project, and for a worker its dispatcher's name. */
-  ancestors: string[];
-  shown: Shown;
-  subtitle: string | null;
-};
-
-function SessionRow({
-  session,
-  ancestors,
-  shown,
-  subtitle,
-  selected,
-  onSelect,
-  restore = null,
-  board,
-}: InRow & {
-  selected: boolean;
-  onSelect: () => void;
-  /** The row's restore button, while it is shown (session-workspace::US-003/AC-10). */
-  restore?: Restore | null;
-  /** A dispatcher's task-board button (session-workspace-task-board::US-005/AC-01): whether the drawer shows its board, and what the button does. */
-  board?: { shown: boolean; onToggle: () => void };
-}) {
-  const path = [...ancestors, session.name].join(" / ");
-  const row = (
-    <button
-      type="button"
-      className="swdesk-row"
-      data-s={shown.state ?? undefined}
-      title={joined(session.name, subtitle, shown.hint)}
-      aria-pressed={selected}
-      aria-label={joined(path, subtitle, shown.label)}
-      onClick={onSelect}
-    >
-      {/* A dispatcher and a standalone session have their icons, grey without a state, and a turning loader in their
-          place while starting. A worker has its state's dot; without a state the dot's column stays, so that the names
-          line up with those of rows that have one. */}
-      {session.kind !== "worker" ? (
-        <span className="swdesk-rowicon" {...marked(shown)} aria-hidden="true">
-          {shown.state === "starting" ? (
-            <LoaderIcon size={14} />
-          ) : session.kind === "dispatcher" ? (
-            <NetworkIcon size={14} />
-          ) : (
-            <MessageSquareIcon size={14} />
-          )}
-        </span>
-      ) : shown.state ? (
-        <StateDot shown={shown} />
-      ) : (
-        <span aria-hidden="true" />
-      )}
-      <strong>{session.name}</strong>
-      {/* A dispatcher's subtitle is in the detail header and the row's tooltip alone. */}
-      {session.kind === "worker" && subtitle !== null && <small>{subtitle}</small>}
-      <StateLabel shown={shown} />
-    </button>
-  );
-  // A worker's row has neither button. A standalone session's row is laid out on a dispatcher's line, without the
-  // task-board button (session-workspace::US-006/AC-06).
-  if (session.kind === "worker") return row;
-  // The buttons are the row's siblings on the row's own line, between the name and the state's label: a button cannot
-  // hold another.
-  const restoreName = session.kind === "dispatcher" ? "恢复会话池" : "恢复会话";
-  return (
-    <div className="swdesk-rowline">
-      {row}
-      <RestoreButton restore={restore} name={restoreName} path={path} />
-      {board && (
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="swdesk-boardbtn"
-          aria-label={`任务板 · ${path}`}
-          title="任务板"
-          aria-pressed={board.shown}
-          onClick={board.onToggle}
-        >
-          <BoardIcon size={14} />
-        </Button>
-      )}
-    </div>
-  );
-}
-
-/** A restore button: what it does and whether its restore runs or waits (session-workspace::US-003/AC-11). */
-type Restore = { state: "running" | "waiting" | null; onChoose: () => void };
-
-/**
- * The restore button of a project's band or a session's row (session-workspace::US-003/AC-10, AC-11), named `name`, for
- * the project or session at `path`; nothing while `restore` is null. A waiting restore's button takes it off the queue;
- * a running one's cannot be chosen.
- */
-function RestoreButton({ restore, name, path, band = false }: { restore: Restore | null; name: string; path: string; band?: boolean }) {
-  if (!restore) return null;
-  const title = restore.state === "running" ? "正在恢复" : restore.state === "waiting" ? "取消等待" : name;
-  const icon =
-    restore.state === "running" ? <LoaderIcon size={14} /> : restore.state === "waiting" ? <CloseIcon size={14} /> : <RestoreIcon size={14} />;
-  const shared = {
-    "aria-label": `${title} · ${path}`,
-    title,
-    disabled: restore.state === "running",
-    "data-restore": restore.state ?? undefined,
-  };
-  // The band's button does not collapse the project, as its create button does not.
-  return band ? (
-    <button
-      type="button"
-      className="swdesk-projectadd swdesk-projectrestore"
-      {...shared}
-      onClick={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        restore.onChoose();
-      }}
-    >
-      {icon}
-    </button>
-  ) : (
-    <Button variant="ghost" size="icon-sm" className="swdesk-restorebtn" {...shared} onClick={restore.onChoose}>
-      {icon}
-    </Button>
   );
 }
 
@@ -956,9 +755,9 @@ function KindControl({ kind, onKind }: { kind: StartKind; onKind: (kind: StartKi
 const RESIZE_SCROLL_MS = 200;
 
 /**
- * The menu of a project band's create button (session-workspace-creation::US-006/AC-02): 会话池 and 普通会话, each after its row's
- * icon. It is placed under the button by the button's measured box and outside the band, whose glass would otherwise
- * hold it; it follows the button when the window is resized or 等你处理 changes above the list, and closes when the
+ * The menu of a project's create button (session-workspace-creation::US-006/AC-02): 会话池 and 普通会话, each after its row's
+ * icon. It is placed under the button by the button's measured box and outside the list of projects, which would cut it
+ * off; it follows the button when the window is resized or 等你处理 changes above the list, and closes when the
  * sidebar scrolls otherwise, on a press elsewhere, on Tab and on Escape, which returns the focus to the button.
  */
 function CreateMenu({
@@ -1044,7 +843,7 @@ function CreateMenu({
   return (
     <div
       ref={list}
-      className="swdesk-menu"
+      className="swdesk-menu pane-popover shadow-pop"
       role="menu"
       aria-label={label}
       style={at ? { left: at.left, top: at.top } : { visibility: "hidden" }}
@@ -1242,7 +1041,8 @@ function CreateCard({
   sessions: readonly Session[];
   sizeRef: RefObject<TerminalSize>;
   onCancel: (() => void) | undefined;
-  onStarted: (id: string) => Promise<void>;
+  /** A session has started, with the id `id`, in `project`. */
+  onStarted: (id: string, project: Project) => Promise<void>;
 }) {
   // How many times a folder was chosen, so that each choice offers its name selected.
   const [chosen, setChosen] = useState(0);
@@ -1363,7 +1163,7 @@ function CreateCard({
     try {
       const startSession = kind === "dispatcher" ? startDispatcher : startStandalone;
       const id = await startSession(folder.path, checked.name, sizeRef.current);
-      await onStarted(id);
+      await onStarted(id, folder.project);
     } catch (error) {
       setFailure(String(error));
       setStarting(false);

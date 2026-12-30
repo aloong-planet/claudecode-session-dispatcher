@@ -47,7 +47,7 @@ const slotOf = (session: Session, read: BoardRead | undefined): BoardSlot | unde
   read && "board" in read ? read.board.slots.find((each) => each.slot === session.name) : undefined;
 
 /** The task the worker `session` holds, as the read of its dispatcher's board found it (task-board::REQ-007). */
-function heldTask(session: Session, read: BoardRead | undefined): (BoardTask & Omit<NonNullable<BoardSlot["holds"]>, "task">) | undefined {
+export function heldTask(session: Session, read: BoardRead | undefined): (BoardTask & Omit<NonNullable<BoardSlot["holds"]>, "task">) | undefined {
   const holds = slotOf(session, read)?.holds;
   const task = holds && read && "board" in read ? read.board.tasks.find((each) => each.number === holds.task) : undefined;
   return holds && task ? { ...task, reported: holds.reported, dispatchedAt: holds.dispatchedAt } : undefined;
