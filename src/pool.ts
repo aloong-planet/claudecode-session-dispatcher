@@ -550,16 +550,25 @@ export class Pool {
     }
   }
 
-  /** Dispatches the task on the board, in the conversation `sessionId`; `failures`: what else could not be done for the dispatch, which stands. */
+  /**
+   * Dispatches the task on the board, in the conversation `sessionId`, and records that for the slot in the roster, from
+   * which the pool monitor tells a slot that has left the conversation (docs/specs/claude-session-pool.md, "Roster file").
+   * `failures`: what else could not be done for the dispatch, which stands.
+   */
   private recordDispatch(task: number, name: string, sessionId: string | undefined): { text: string; failures: string[] } {
-    const { text, taskName, cleanupFailure } = this.board.dispatch(task, name, sessionId);
+    const { id, text, taskName, cleanupFailure } = this.board.dispatch(task, name, sessionId);
     const failures = cleanupFailure === undefined ? [] : [cleanupFailure];
-    if (this.startedByApp) {
-      try {
-        this.roster.write(this.roster.read().map((slot) => (slot.name === name ? { ...slot, task: taskName } : slot)));
-      } catch (error) {
-        failures.push(`The dispatch stands, but its task name could not be recorded: ${messageOf(error)}`);
-      }
+    const dispatched = (slot: Slot): Slot => {
+      const given = withoutDispatch(slot);
+      // Of a session that the listing gives no ID in form nothing can tell whether it has left the conversation.
+      if (sessionId !== undefined && SESSION_ID_FORM.test(sessionId)) given.dispatch = { id, task, sessionId };
+      if (this.startedByApp) given.task = taskName;
+      return given;
+    };
+    try {
+      this.roster.write(this.roster.read().map((slot) => (slot.name === name ? dispatched(slot) : slot)));
+    } catch (error) {
+      failures.push(`The dispatch stands, but it${this.startedByApp ? " and its task name" : ""} could not be recorded in the roster: ${messageOf(error)}`);
     }
     return { text, failures };
   }

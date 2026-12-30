@@ -207,7 +207,10 @@ describe("the owner's Terminal worker permission switch", () => {
     expect((await pool.dispatch({ task: 1, slot: "w1" })).ok).toBe(true);
 
     expect(mac.launches.slice(launches).map(({ argv }) => argv)).toEqual([["claude", "-n", "w1", "--session-id", NEW_SESSION, "--model", model, "--permission-mode", mode]]);
-    expect(roster.read()).toEqual([{ name: "w1", origin: "opened", pid: mac.session("w1").pid, model, effort: "auto", permissionMode: "auto", ...(omitted ? { permissionModeOmitted: true } : {}) }]);
+    const next = mac.session("w1");
+    expect(roster.read()).toEqual([
+      { name: "w1", origin: "opened", pid: next.pid, model, effort: "auto", permissionMode: "auto", ...(omitted ? { permissionModeOmitted: true } : {}), dispatch: { id: expect.any(String) as string, task: 1, sessionId: next.sessionId } },
+    ]);
   });
 });
 
