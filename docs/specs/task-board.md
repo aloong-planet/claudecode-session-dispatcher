@@ -25,7 +25,7 @@ As a dispatcher session, I put the tasks of a run on my pool's task board with w
 
 As a dispatcher session, I hand a task that can start to a slot I choose, so that the board knows who works on what and whose report counts.
 
-- task-board::US-002/AC-01: `task_dispatch` takes a task number (`task`) and a slot name (`slot`). It dispatches the task when the task is `ready`, `awaiting_acceptance` or `failed`, every dependency of it is `completed`, no gate of it is unanswered, and the slot is in the roster and holds no dispatch in force. The task becomes `dispatched`, and the result gives the dispatch ID and the text the dispatcher session passes to the slot's session: the task's number and title, the dispatch ID, and that the session ends the task with `task_report` naming that dispatch ID.
+- task-board::US-002/AC-01: `task_dispatch` takes a task number (`task`) and a slot name (`slot`). It dispatches the task when the task is `ready`, `awaiting_acceptance` or `failed`, every dependency of it is `completed`, no gate of it is unanswered, and the slot is in the roster and holds no dispatch in force. Exception: another call at work on the slot can make it refuse ([claude-session-pool](claude-session-pool.md), "Failure modes and boundaries", "Two calls arrive at the same time"). The task becomes `dispatched`, and the result gives the dispatch ID and the text the dispatcher session passes to the slot's session: the task's number and title, the dispatch ID, and that the session ends the task with `task_report` naming that dispatch ID.
 - task-board::US-002/AC-02: In any other case `task_dispatch` refuses, leaves the board unchanged, and states which condition of task-board::US-002/AC-01 does not hold; for a slot that holds a dispatch in force it names that dispatch's task.
 - task-board::US-002/AC-03: For a dispatcher session the desktop app started, a dispatch sets the slot's task name ([session-workspace::REQ-002/AC-04](session-workspace.md)) to `#<number> <title>`.
 - task-board::US-002/AC-04: A dispatch sends the slot's session nothing; the dispatcher session sends the work as a cross-session message.
@@ -182,7 +182,7 @@ Task numbers and dependency numbers are positive integers. A dispatch ID is 12 l
 | `reports` | `dispatch` | text, key | The dispatch it ended. |
 | `reports` | `outcome`, `summary`, `reported_at` | text | |
 | `reports` | `session_id` | text or null | The conversation that gave the report, as in `dispatches`. |
-| `reports` | `status_set_at` | text or null | When `task_status` first set the task's status while this report was the task's latest ([task-conversation::US-002/AC-01](task-conversation.md)); null while it has not, or where an earlier version of the plugin did. |
+| `reports` | `status_set_at` | text or null | When `task_status` first set the task's status while this report was the task's latest ([task-conversation::US-002/AC-01](task-conversation.md)); null while it has not. An earlier version of the plugin recorded nothing, so its calls do not count here. |
 | `gates` | `id` | integer, key | |
 | `gates` | `task`, `question`, `options`, `put_at` | integer, text, JSON list or null, text | `task` names a task on this board. |
 | `gates` | `answer`, `answered_at` | text or null | Null while unanswered. |

@@ -104,7 +104,7 @@ Only `clear` has the first way. `compact`, `init`, `open`, `adopt`, `close`, `re
 
 A pool keeps its tasks in a SQLite database of its own: `~/.claude-session-pool/pool-boards/<key>.sqlite`, or `~/.claude-session-pool/group-boards/<key>.sqlite` for a dispatcher session the desktop app started. Listing a missing board returns an empty list. Creating the first task creates the board, and every task stays on it. Only the plugin's servers write it, each change in one transaction through Node's built-in `node:sqlite`. A change that waits 5 seconds for another writer's lock is refused with an error and changes nothing, and so is every change to a file that is not a board this server reads.
 
-A slot holds the task it was last given. It is on the task until its worker session's `task_report`, and has reported it from then on, until the dispatcher session sets the task's status with `task_status`, dispatches it again or gives the slot another task. `clear`, `recycle`, `close` and `release`, and `open` on a slot whose session has ended, also take the task off the slot: a task the slot was on becomes `ready` or `pending` again, and one it has reported keeps its status.
+A slot holds the task it was last given: it is on the task, or, after its worker session's `task_report`, has reported it. The task leaves the slot when the dispatcher session sets its status with `task_status`, and, once it is reported, when it is dispatched again or the slot is given another task. `clear`, `recycle`, `close` and `release`, and `open` on a slot whose session has ended, also take the task off the slot: a task the slot was on becomes `ready` or `pending` again, and one it has reported keeps its status.
 
 ## Worker settings
 

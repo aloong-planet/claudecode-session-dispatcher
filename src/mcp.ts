@@ -212,7 +212,7 @@ function registerPoolTools(server: McpServer, pool: Pool): void {
       "assign",
       {
         description:
-          "Record the task name of the work you give a slot's worker, which the desktop app shows as the worker's title while it works without a task of the board. Call it before you send the worker that work; it sends the worker nothing. clear, recycle and close drop the task name.",
+          "Record the task name of the work you give a slot's worker, which the desktop app shows as the worker's title while it works without a task of the board. Call it before you send the worker that work; it sends the worker nothing. open, clear, recycle and close drop the task name.",
         _meta: placement,
         inputSchema: { name, task: z.string().describe("A short name of the work, shown beside the worker in the desktop app.") },
       },
