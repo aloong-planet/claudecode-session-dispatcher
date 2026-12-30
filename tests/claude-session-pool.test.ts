@@ -350,6 +350,46 @@ describe("open", () => {
     expect((await pool.status()).text).toBe(`w1: idle, session ${mac.session("w1").sessionId}; holds no task`);
   });
 
+  // claude-session-pool::US-001/AC-05, task-board::REQ-002/AC-01
+  it("refuses a gone slot whose worker came back while the call waited for another's step, and leaves the worker its task", async () => {
+    const { mac, pool, directory } = setup();
+    await pool.init({ names: ["w1", "w2"] });
+    pool.board.create({ title: "Ship" });
+    await pool.dispatch({ task: 1, slot: "w1" });
+    const { pid, sessionId } = mac.session("w1");
+    mac.endSession(pid!);
+    mac.endsAfterMs = 5000;
+
+    const closing = pool.close({ name: "w2" });
+    await mac.clock.sleep(1000);
+    const opening = pool.open({ name: "w1" });
+    await mac.clock.sleep(1000);
+    const back = mac.addSession({ name: "w1", cwd: directory, sessionId });
+
+    expect((await closing).ok).toBe(true);
+    expect(await opening).toEqual({ ok: false, text: `A live session already answers to "w1" (pid ${back.pid}, in ${directory}); nothing was opened.` });
+    expect(mac.launches).toHaveLength(2);
+    expect((await pool.status()).text).toBe(`w1: idle, session ${sessionId}; on task #1`);
+  });
+
+  // task-conversation::REQ-004/AC-04
+  it.each<{ order: string; both: (pool: Pool) => ReturnType<Pool["open"]>[] }>([
+    { order: "after", both: (pool) => { const opened = pool.open({ name: "w1" }); return [opened, pool.dispatch({ task: 1, slot: "w1" })]; } },
+    { order: "just before", both: (pool) => { const dispatched = pool.dispatch({ task: 1, slot: "w1" }); return [pool.open({ name: "w1" }), dispatched]; } },
+  ])("refuses a dispatch to the slot that is made $order it, and leaves the task for a dispatch once the session has started", async ({ both }) => {
+    const { mac, pool } = setup();
+    await pool.open({ name: "w1" });
+    mac.endSession(mac.session("w1").pid!);
+    pool.board.create({ title: "Ship" });
+
+    const [opened, dispatched] = await Promise.all(both(pool));
+
+    expect(opened!.ok).toBe(true);
+    expect(dispatched).toEqual({ ok: false, text: 'Another call is at work on the slot "w1": it is starting the slot\'s session. Task #1 was not dispatched, and nothing was changed on the board.' });
+    expect(pool.board.list()).toBe("#1 Ship\n  status: ready");
+    expect((await pool.dispatch({ task: 1, slot: "w1" })).ok).toBe(true);
+  });
+
   it("says that a window was opened when the sessions cannot be listed afterwards", async () => {
     const { mac, pool } = setup();
     mac.at(1000, () => {
@@ -388,6 +428,22 @@ describe("init", () => {
     expect([mac.session("w3").model, mac.session("w3").permissionMode]).toEqual(["sonnet", "plan"]);
     expect((await pool.status()).text).toBe(
       `w1: idle, session ${mac.session("w1").sessionId}; holds no task\nw3: idle, session ${mac.session("w3").sessionId}; holds no task`,
+    );
+  });
+});
+
+// claude-session-pool::US-001/AC-04; docs/specs/task-board.md, "A pool tool acts on a slot while the board's file is unusable in one of those ways"
+describe("init with a task board that cannot be used", () => {
+  it("says of each name that it was opened, and why a dispatch on it could not be ended", async () => {
+    const { mac, pool } = setup();
+    pool.board.create({ title: "Ship" });
+    writeFileSync(pool.board.path, "not a board");
+
+    const outcome = await pool.init({ names: ["w1", "w2"] });
+
+    expect(outcome.ok).toBe(false);
+    expect(outcome.text.split("\n").map((line) => line.replace(/ The task board .*$/, ""))).toEqual(
+      ["w1", "w2"].map((name) => `${name}: opened. Opened "${name}": idle, session ${mac.session(name).sessionId}. Any dispatch on ${name} could not be ended:`),
     );
   });
 });

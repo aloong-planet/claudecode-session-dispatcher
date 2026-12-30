@@ -59,8 +59,12 @@ INSERT INTO tasks VALUES
   (8, 'Its gate answered after its report', NULL, NULL, 'ready', '2026-12-01T09:00:00.000Z'),
   (9, 'Reported failed, then set to failed by hand', NULL, NULL, 'failed', '2026-12-01T09:00:00.000Z'),
   (10, 'Taken from every slot it was given', NULL, NULL, 'ready', '2026-12-01T09:00:00.000Z'),
-  (11, 'Reported by one slot and then by another', NULL, NULL, 'awaiting_acceptance', '2026-12-01T09:00:00.000Z');
-INSERT INTO dependencies VALUES (7, 3), (7, 6);
+  (11, 'Reported by one slot and then by another', NULL, NULL, 'awaiting_acceptance', '2026-12-01T09:00:00.000Z'),
+  (12, 'Reported done, then set to failed by hand', NULL, NULL, 'failed', '2026-12-01T09:00:00.000Z'),
+  (13, 'Reported failed, then set to ready by hand', NULL, NULL, 'ready', '2026-12-01T09:00:00.000Z'),
+  (14, 'Its gate answered before its report, then set to ready by hand', NULL, NULL, 'ready', '2026-12-01T09:00:00.000Z'),
+  (15, 'Its gate answered after its report, and waits for another', NULL, NULL, 'pending', '2026-12-01T09:00:00.000Z');
+INSERT INTO dependencies VALUES (7, 3), (7, 6), (15, 3);
 INSERT INTO dispatches VALUES
   ('000000000001', 1, 'w1', '2026-12-01T10:00:00.000Z', '2026-12-01T11:00:00.000Z', 'report'),
   ('000000000002', 2, 'w2', '2026-12-01T10:00:00.000Z', '2026-12-01T11:00:00.000Z', 'report'),
@@ -76,7 +80,11 @@ INSERT INTO dispatches VALUES
   ('00000000000e', 10, 'w12', '2026-12-01T10:00:00.000Z', '2026-12-01T11:00:00.000Z', 'close'),
   ('00000000000f', 10, 'w13', '2026-12-01T10:00:00.000Z', '2026-12-01T11:00:00.000Z', 'release'),
   ('0000000000b1', 11, 'w14', '2026-12-01T10:00:00.000Z', '2026-12-01T11:00:00.000Z', 'report'),
-  ('0000000000b2', 11, 'w15', '2026-12-01T12:00:00+00:00', '2026-12-01T13:00:00+00:00', 'report');
+  ('0000000000b2', 11, 'w15', '2026-12-01T12:00:00+00:00', '2026-12-01T13:00:00+00:00', 'report'),
+  ('0000000000b3', 12, 'w16', '2026-12-01T10:00:00.000Z', '2026-12-01T11:00:00.000Z', 'report'),
+  ('0000000000b4', 13, 'w17', '2026-12-01T10:00:00.000Z', '2026-12-01T11:00:00.000Z', 'report'),
+  ('0000000000b5', 14, 'w18', '2026-12-01T10:00:00.000Z', '2026-12-01T11:00:00.000Z', 'report'),
+  ('0000000000b6', 15, 'w19', '2026-12-01T10:00:00.000Z', '2026-12-01T11:00:00.000Z', 'report');
 INSERT INTO reports VALUES
   ('000000000001', 'succeeded', 'Merged', '2026-12-01T11:00:00.000Z'),
   ('000000000002', 'succeeded', 'Delivered', '2026-12-01T11:00:00.000Z'),
@@ -85,11 +93,18 @@ INSERT INTO reports VALUES
   ('000000000008', 'failed', 'Needed a decision', '2026-12-01T11:00:00.5Z'),
   ('000000000009', 'failed', 'Could not finish either', '2026-12-01T11:00:00.000Z'),
   ('0000000000b1', 'failed', 'Not mine to finish', '2026-12-01T11:00:00.000Z'),
-  ('0000000000b2', 'succeeded', 'Finished it', '2026-12-01T13:00:00+00:00');
+  ('0000000000b2', 'succeeded', 'Finished it', '2026-12-01T13:00:00+00:00'),
+  ('0000000000b3', 'succeeded', 'Done, it said', '2026-12-01T11:00:00.000Z'),
+  ('0000000000b4', 'failed', 'Could not start', '2026-12-01T11:00:00.000Z'),
+  ('0000000000b5', 'succeeded', 'Done as answered', '2026-12-01T11:00:00.000Z'),
+  ('0000000000b6', 'succeeded', 'Needs another decision', '2026-12-01T11:00:00.000Z');
 INSERT INTO gates VALUES
   (1, 4, 'Which way?', '["left","right"]', '2026-12-01T12:00:00.000Z', NULL, NULL),
   (2, 8, 'Which version?', NULL, '2026-12-01T11:00:00.5Z', 'The next', '2026-12-01T11:00:00.51Z'),
-  (3, 6, 'Now?', '["yes","no"]', '2026-12-01T09:30:00.000Z', 'yes', '2026-12-01T09:40:00.000Z');
+  (3, 6, 'Now?', '["yes","no"]', '2026-12-01T09:30:00.000Z', 'yes', '2026-12-01T09:40:00.000Z'),
+  (4, 1, 'Merge it?', NULL, '2026-12-01T11:10:00.000Z', 'Yes', '2026-12-01T11:20:00.000Z'),
+  (5, 14, 'Which form?', NULL, '2026-12-01T09:30:00.000Z', 'The short one', '2026-12-01T09:40:00.000Z'),
+  (6, 15, 'Before the other?', NULL, '2026-12-01T11:10:00.000Z', 'No', '2026-12-01T11:20:00.000Z');
 `;
 
 /**
@@ -113,6 +128,10 @@ export const EARLIER_HOLDS: Record<string, [task: number, reported: boolean] | n
   w13: null,
   w14: null,
   w15: [11, true],
+  w16: null,
+  w17: null,
+  w18: null,
+  w19: [15, true],
 };
 
 /** Writes the file at `path`: the board of the pool of `directory`, or of the dispatcher session `dispatcher` that the desktop app started there. */
@@ -121,7 +140,7 @@ export function writeEarlierBoard(path: string, directory: string, dispatcher?: 
   const db = new DatabaseSync(path);
   try {
     db.exec(`PRAGMA journal_mode = WAL; BEGIN; ${TABLES} ${ROWS} PRAGMA user_version = 1;`);
-    db.prepare("INSERT INTO board VALUES (?, ?, 12)").run(directory, dispatcher ?? null);
+    db.prepare("INSERT INTO board VALUES (?, ?, 16)").run(directory, dispatcher ?? null);
     db.exec("COMMIT");
   } finally {
     db.close();

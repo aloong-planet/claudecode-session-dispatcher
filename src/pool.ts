@@ -152,9 +152,20 @@ export class Pool {
     return this.deps.app?.sessionName;
   }
 
-  open(args: OpenArgs): Promise<Outcome> {
+  async open(args: OpenArgs): Promise<Outcome> {
+    return (await this.openNamed(args)).outcome;
+  }
+
+  /** The outcome of `open`, and whether it opened the session: a board that cannot be used makes the outcome an error all the same. */
+  private async openNamed(args: OpenArgs): Promise<{ outcome: Outcome; opened: boolean }> {
+    let opened = false;
     // The board has no word of its own for `open` (task-board, "Board file").
-    return this.slotOperation(args.name, "recycle", (change) => this.openSlot(args, change));
+    const outcome = await this.slotOperation(args.name, "recycle", async (change) => {
+      const text = await this.openSlot(args, change);
+      opened = true;
+      return text;
+    });
+    return { outcome, opened };
   }
 
   async init(args: { names: string[] } & StartedWith): Promise<Outcome> {
@@ -162,9 +173,9 @@ export class Pool {
     const lines: string[] = [];
     let ok = true;
     for (const name of args.names) {
-      const outcome = await this.open({ name, model: args.model, effort: args.effort, permissionMode: args.permissionMode });
+      const { outcome, opened } = await this.openNamed({ name, model: args.model, effort: args.effort, permissionMode: args.permissionMode });
       ok &&= outcome.ok;
-      lines.push(`${name}: ${outcome.ok ? "opened" : "failed"}. ${outcome.text}`);
+      lines.push(`${name}: ${opened ? "opened" : "failed"}. ${outcome.text}`);
     }
     return { ok, text: lines.join("\n") };
   }
@@ -251,7 +262,12 @@ export class Pool {
     return this.exclusive(async () => {
       checkSlotName(args.slot);
       if (!this.roster.read().some(({ name }) => name === args.slot)) throw new Refusal(`"${args.slot}" is not a slot in this pool's roster. Nothing was changed.`);
+      // Listed within the step, so that no other call's step changes the session between the listing and the record of it.
       const seen = await this.observe(args.slot);
+      // task-conversation::REQ-004/AC-04. The step of an `open` would take this dispatch from the slot again.
+      if (this.opening.has(args.slot)) {
+        throw new Refusal(`Another call is at work on the slot "${args.slot}": it is starting the slot's session. Task #${args.task} was not dispatched, and nothing was changed on the board.`);
+      }
       const dispatch = this.board.dispatch(args.task, args.slot, seen.state === "live" ? seen.session.sessionId : undefined);
       const failures = dispatch.cleanupFailure ? [dispatch.cleanupFailure] : [];
       if (this.startedByApp) {
@@ -511,13 +527,18 @@ export class Pool {
     this.opening.add(name);
     try {
       const sessionName = this.sessionNameOf(name);
-      const taken = sessionNamed(await this.deps.sessions.list(), sessionName);
-      if (taken) throw new Refusal(nameTaken(sessionName, taken));
+      // claude-session-pool::US-001/AC-05. Looked at within the step, which may have waited behind another call's: the slot
+      // loses its task with it, and a worker that has come back meanwhile is to keep it.
+      const unlessTaken: SlotStep = async (step) => {
+        const taken = sessionNamed(await this.deps.sessions.list(), sessionName);
+        if (taken) throw new Refusal(nameTaken(sessionName, taken));
+        return change(step);
+      };
       const slash = model.indexOf("/");
       const useBypass = !this.startedByApp && args.permissionMode === undefined && permissionMode === "auto" &&
         slash > 0 && slash < model.length - 1 && terminalWorkerBypassEnabled(this.deps.terminalUserSettings);
       const argv = ["claude", "-n", sessionName, "--model", model, "--permission-mode", useBypass ? "bypassPermissions" : permissionMode, ...effortArguments(effort), ...this.workerArguments()];
-      const session = await this.launch(name, argv, { model, effort, permissionMode }, keepsSlot, recycling, change);
+      const session = await this.launch(name, argv, { model, effort, permissionMode }, keepsSlot, recycling, unlessTaken);
       return `Opened "${name}"${this.answersTo(name)}: idle, session ${session.sessionId}.`;
     } finally {
       this.opening.delete(name);

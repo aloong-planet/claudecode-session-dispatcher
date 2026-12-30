@@ -276,7 +276,10 @@ export class TaskBoard {
       const status: Status = requested === "ready" ? (this.allCompleted(db, task.dependsOn) ? "ready" : "pending") : requested;
       const now = new Date().toISOString();
       if (task.status === "dispatched") db.prepare("UPDATE dispatches SET ended_at = ?, ended_by = 'status' WHERE task = ? AND ended_at IS NULL").run(now, task.number);
-      this.leave(db, this.heldBySlots(db).filter((held) => held.task === task.number));
+      // It leaves its slot, also one it had left under an earlier version, which did not record that: with the status set
+      // here the slot could count as holding it again.
+      db.prepare(`UPDATE dispatches SET left_at = ? WHERE left_at IS NULL AND ended_by = 'report' AND rowid =
+        (SELECT max(rowid) FROM dispatches WHERE task = ?)`).run(now, task.number);
       db.prepare(`UPDATE reports SET status_set_at = ? WHERE status_set_at IS NULL AND rowid =
         (SELECT max(reports.rowid) FROM reports JOIN dispatches ON dispatches.id = dispatch WHERE task = ?)`).run(now, task.number);
       db.prepare("UPDATE tasks SET status = ? WHERE number = ?").run(status, task.number);

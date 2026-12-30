@@ -702,6 +702,10 @@ describe("a board file that an earlier version of the plugin created", () => {
       ["#9", "w7 (has reported it)"],
       ["#10", undefined],
       ["#11", "w15 (has reported it)"],
+      ["#12", undefined],
+      ["#13", undefined],
+      ["#14", undefined],
+      ["#15", "w19 (has reported it)"],
     ]);
 
     expect(lacking).toEqual(["dispatches.session_id TEXT", "dispatches.left_at TEXT", "reports.session_id TEXT", "reports.status_set_at TEXT"]);
@@ -752,6 +756,18 @@ describe("a board file that an earlier version of the plugin created", () => {
       ),
     ).toEqual(recorded);
     expect(board.list()).toContain("#1 Accepted");
+  });
+
+  // task-board::REQ-007/AC-02. That version did not record that the task had left its slot.
+  it.each<{ task: number; status: "failed" | "ready"; why: string }>([
+    { task: 13, status: "failed", why: "its report's outcome was failed" },
+    { task: 1, status: "ready", why: "its gate was answered after its report" },
+  ])("does not give a task back to the slot it had left when task_status sets it to $status and $why", ({ task, status }) => {
+    const { board } = setUpEarlier();
+
+    board.setStatus({ task, status });
+
+    expect(heldBy(board)).toEqual(holding(EARLIER_HOLDS));
   });
 
   it("keeps every byte when the first change is refused or its step fails", async () => {
