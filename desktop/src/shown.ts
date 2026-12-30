@@ -97,6 +97,11 @@ export function shownOf(session: Session, known: Known): Shown {
   return { state, work: null, label: stateLabels[state], hint: null };
 }
 
+/** The title of the worker `session`, which the window shows in `state`: its task's or else its subtitle (session-workspace::US-002/AC-11). */
+export function titleOf(session: Session, state: Shown["state"], read: BoardRead | undefined): string | null {
+  return heldTask(session, read)?.title ?? subtitleOf(session, state, read);
+}
+
 /** The subtitle of `session`, which the window shows in `state` (session-workspace::US-002/AC-18). */
 export function subtitleOf(session: Session, state: Shown["state"], read: BoardRead | undefined): string | null {
   if (session.kind !== "worker") return session.title;

@@ -12,8 +12,11 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-/** What a session of the scenario shows and in which state Claude Code lists it. */
-export type SessionScript = { status: "idle" | "busy" | "waiting"; screen: string };
+/**
+ * What a session of the scenario shows, the state in which Claude Code lists it and, while that is `waiting`, what it
+ * waits for: `permission prompt` unless given.
+ */
+export type SessionScript = { status: "idle" | "busy" | "waiting"; waitingFor?: string; screen: string };
 
 export type Scenario = {
   /** The folder in which each started session records itself. */
@@ -70,9 +73,8 @@ function listed(scenario: Scenario): object[] {
     .map((file) => JSON.parse(readFileSync(join(scenario.registry, file), "utf8")) as Recorded)
     .filter((session) => running(session.pid))
     .map(({ pid, name, cwd, startedAt, sessionId }) => {
-      const status = scenario.sessions[name]?.status ?? "idle";
-      const waiting = status === "waiting" ? { waitingFor: "permission" } : {};
-      return { pid, cwd, kind: "interactive", startedAt, sessionId, name, status, ...waiting };
+      const { status = "idle", waitingFor = "permission prompt" } = scenario.sessions[name] ?? {};
+      return { pid, cwd, kind: "interactive", startedAt, sessionId, name, status, ...(status === "waiting" ? { waitingFor } : {}) };
     });
 }
 

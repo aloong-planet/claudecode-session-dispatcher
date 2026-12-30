@@ -5,8 +5,9 @@
 // not ready in time, a standalone session started from a project's menu and restored, a start refused when Claude Code's sessions cannot be
 // listed, the tools the app looks for on a Mac without tmux, the sessions it lists and shows on a Mac without Claude
 // Code, the known projects it lists from Claude Code's and Codex's files, the worker settings it saves for the
-// plugin's server, the sessions the keeper hibernated, with 启动 of one, and the workers by the tasks they hold on a
-// board the plugin's own code writes. The screenshots are saved in e2e/output/.
+// plugin's server, the sessions the keeper hibernated, with 启动 of one, the workers by the tasks they hold on a
+// board the plugin's own code writes, and what waits for the owner in all of them. The screenshots are saved in
+// e2e/output/.
 //
 // Gaps:
 // - A host restart is stood in for by ending the run's tmux server while the app is closed; the plugin's mod and Claude
@@ -57,7 +58,6 @@ const SESSIONS: Record<string, SessionScript> = {
  * beside the sessions it lists (session-workspace-idle-stop::REQ-004/AC-01).
  */
 const NOT_KEEPER = ["-f", "#{==:#{@sw-keeper},}"] as const;
-const COUNTS = "return [...document.querySelectorAll('.swdesk-summary b')].map((count) => count.textContent)";
 const DETAIL =
   "return { kicker: document.querySelector('.swdesk-kicker')?.textContent ?? null, name: document.querySelector('.swdesk-head h2')?.textContent ?? null, terminal: document.querySelector('.xterm-rows')?.innerText ?? null }";
 const TERMINAL_LINES = "return [...document.querySelectorAll('.xterm-rows > div')].map((row) => row.textContent)";
@@ -722,7 +722,7 @@ describe("the session workspace", () => {
       "beacon / dispatcher · beacon · 空闲",
     ];
     expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(expected))).toEqual(expected);
-    expect(await run.driver.execute<string[]>(COUNTS)).toEqual(["6", "1"]);
+    expect(await run.driver.execute<string | null>(SUMMARY)).toBe("6 在线");
     // The app's own start shows the dispatcher it started in the terminal without the window selecting it: the
     // screenshots show a session selected in the window, with its own terminal.
     await run.driver.click('button.swdesk-row[aria-label^="atlas / dispatcher-qa · "]');
@@ -1050,7 +1050,7 @@ describe("the session workspace after a host restart", () => {
       "atlas-2 / dispatcher / worker-01 · 已离线",
     ];
     expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(expected))).toEqual(expected);
-    expect(await run.driver.execute<string[]>(COUNTS)).toEqual(["0", "0"]);
+    expect(await run.driver.execute<string | null>(SUMMARY)).toBe("0 在线");
     // atlas-2 has nothing a restore would bring back: its dispatcher's conversation cannot be found.
     const restores = await run.driver.waitFor<{ buttons: [string, boolean][]; notice: boolean }>(RESTORES, (shown) => shown.buttons.length > 0);
     expect(restores).toEqual({
@@ -1392,6 +1392,191 @@ describe("the session workspace's workers and the tasks they hold", () => {
     await shows(" · 空闲");
     expect(await run.driver.waitFor<string | null>(COLUMN_OF(10), (column) => column === "已完成")).toBe("已完成");
     await run.driver.click(BOARD_CLOSE);
+  });
+});
+
+// session-workspace::US-007 in the app's own web view: what 等你处理 lists of the sessions Claude Code lists and of the boards the
+// plugin's own code writes, the way from an item to its session, and the rows that stay where they are while the block
+// above them changes. The order of its items, their words and which comes next are the rules of desktop/tests/asks.test.ts.
+describe("what waits for the owner in the session workspace", () => {
+  const POOL = "atlas.dispatcher";
+  const beaconWorkers = [1, 2, 3, 4, 5, 6].map((number) => `w${number}`);
+  let run: Run;
+  let board: TaskBoard;
+
+  beforeAll(async () => {
+    run = await Run.start({
+      [POOL]: { status: "idle", screen: "atlas.dispatcher is waiting for the next task" },
+      [`${POOL}.w1`]: { status: "waiting", screen: "Do you want to make this edit to RELEASE.md?\n> 1. Yes\n  2. No" },
+      "beacon.dispatcher": { status: "waiting", waitingFor: "input needed", screen: "Which store should the login service use?\n> 1. Redis\n  2. Postgres" },
+      "notes.session": { status: "waiting", waitingFor: "dialog open", screen: "Press Enter to go on" },
+    });
+    await run.driver.resize(1200, 780);
+    const [atlas, beacon, harbor, notes] = ["atlas", "beacon", "harbor", "notes"].map((name) => run.folder(name)) as [string, string, string, string];
+    board = liveBoard(run, atlas, POOL);
+    board.create({ title: "修改发布说明" });
+    board.create({ title: "选择发布方式" });
+    board.putGate({ task: 2, question: "分批发布，\n还是<b>一次发布</b>？见 https://example.com/plan" });
+    // harbor's dispatcher ends, so the gate on its board waits for nobody.
+    const harborBoard = liveBoard(run, harbor, "harbor.dispatcher");
+    harborBoard.create({ title: "旧任务" });
+    harborBoard.putGate({ task: 1, question: "还做吗？" });
+    for (const folder of [atlas, beacon, harbor]) await startDispatcher(run, folder, "dispatcher");
+    await run.driver.execute("return window.__TAURI_INTERNALS__.invoke('start_standalone', { path: arguments[0], name: 'session', cols: 100, rows: 30 })", notes);
+    await openWorkers(run, atlas, POOL, [["w1", "#1 修改发布说明"]]);
+    await openWorkers(run, beacon, "beacon.dispatcher", beaconWorkers.map((name) => [name, null]));
+    board.dispatch(1, "w1");
+    run.tmuxCommand("kill-session", "-t", dispatcherSession(run, "harbor.dispatcher"));
+  });
+
+  afterAll(async () => {
+    await run?.finish();
+  });
+
+  const HEADING = ".swdesk-askhead";
+  const MORE = ".swdesk-asksmore";
+  const item = (at: number) => `.swdesk-ask:nth-of-type(${at})`;
+  /** The heading's text and each item's: its question, where it waits and what it is. */
+  const ASKS =
+    "return [document.querySelector('.swdesk-askhead')?.textContent ?? null, ...[...document.querySelectorAll('.swdesk-ask')].map((item) => [...item.querySelectorAll('.swdesk-asktext, .swdesk-askline > span')].map((part) => part.textContent).join(' | '))]";
+  const GATE = "分批发布，\n还是<b>一次发布</b>？见 https://example.com/plan | atlas · dispatcher | 闸门 #2";
+  const PROMPTS = ["要你批准一个操作 | atlas · w1 · 修改发布说明 | 终端", "有一个问题要你回答 | beacon · dispatcher | 终端", "终端里有提示等你 | notes · session | 终端"];
+  const expectAsks = async (expected: string[]) => expect(await run.driver.waitFor<(string | null)[]>(ASKS, (asks) => JSON.stringify(asks) === JSON.stringify(expected))).toEqual(expected);
+  /** Waits until the terminal area shows `name` of `kicker` with `screen` in its terminal. */
+  const expectShown = async (kicker: string, name: string, screen: string) =>
+    expect(
+      await run.driver.waitFor<{ kicker: string | null; name: string | null; terminal: string | null }>(DETAIL, (shown) => shown.kicker === kicker && shown.name === name && (shown.terminal ?? "").includes(screen)),
+    ).toMatchObject({ kicker, name, terminal: expect.stringContaining(screen) as unknown });
+  /** The text of the element that has the keyboard focus. */
+  const FOCUSED = "return document.activeElement?.querySelector('.swdesk-asktext')?.textContent ?? document.activeElement?.textContent ?? null";
+
+  // session-workspace::US-007/AC-01, session-workspace::US-007/AC-02, session-workspace::US-007/AC-03
+  it("lists the prompts and gates of every project, with their questions, over the projects", async () => {
+    await expectAsks(["等你处理4", GATE, ...PROMPTS.slice(0, 2)]);
+    // Every dispatcher is listed with its workers, harbor's offline.
+    await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => labels.includes("harbor / dispatcher · harbor · 已离线") && labels.includes("beacon / dispatcher / w6 · 空闲"));
+    await run.driver.click('button.swdesk-row[aria-label^="atlas / dispatcher / w1 · "]');
+    await expectShown("atlas / dispatcher /", "w1", "Do you want to make this edit to RELEASE.md?");
+    await run.driver.screenshot(join(OUTPUT, "us-007-asks-1200.png"));
+
+    // beacon is collapsed; its item stays.
+    await run.driver.click("details.swdesk-project:nth-of-type(2) > summary");
+    await run.driver.waitFor<boolean>("return document.querySelectorAll('details.swdesk-project')[1].open", (open) => !open);
+    await run.driver.click(MORE);
+
+    await expectAsks(["等你处理4", GATE, ...PROMPTS]);
+    expect(await run.driver.execute<string>(FOCUSED)).toBe("收起");
+    expect(await run.driver.execute<number[]>("return [...document.querySelectorAll('.swdesk-asktext')].map((question) => question.offsetHeight + question.childElementCount)")).toEqual([18, 18, 18, 18]);
+    for (const width of [1200, 720]) {
+      await run.driver.resize(width, 780);
+      await run.driver.waitFor<number>("return window.innerWidth", (inner) => inner === width);
+      await run.driver.screenshot(join(OUTPUT, `us-007-asks-all-${width}.png`));
+    }
+    await run.driver.resize(1200, 780);
+    await run.driver.click(MORE);
+    await expectAsks(["等你处理4", GATE, ...PROMPTS.slice(0, 2)]);
+  });
+
+  // session-workspace::US-007/AC-04, session-workspace::US-007/AC-05
+  it("goes from an item to its session's terminal, wherever the owner is, and from its heading to the next", async () => {
+    await run.driver.click('nav[aria-label="主导航"] button[aria-label="设置"]');
+    await run.driver.waitFor<boolean>("return document.querySelector('section[aria-label=\"设置\"]') !== null", (shown) => shown);
+    await run.driver.click(item(3));
+    await expectShown("beacon /", "dispatcher", "Which store should the login service use?");
+    expect(await run.driver.execute<string>(FOCUSED)).toBe("有一个问题要你回答");
+    // Its project, collapsed before, is open, and its row in view.
+    expect(
+      await run.driver.execute<boolean[]>(
+        "const row = document.querySelector('button.swdesk-row[aria-pressed=\"true\"]'), list = document.querySelector('.swdesk-projects'), box = row.getBoundingClientRect(), view = list.getBoundingClientRect(); return [row.getAttribute('aria-label').startsWith('beacon / dispatcher'), row.closest('details').open, box.top >= view.top && box.bottom <= view.bottom]",
+      ),
+    ).toEqual([true, true, true]);
+    await run.driver.screenshot(join(OUTPUT, "us-007-asks-chosen.png"));
+
+    await run.driver.click(".swdesk-add");
+    await run.driver.waitFor<boolean>("return document.querySelector('.swdesk-create') !== null", (shown) => shown);
+    await run.driver.click(item(2));
+    await expectShown("atlas / dispatcher /", "w1", "Do you want to make this edit to RELEASE.md?");
+
+    await openBoard(run, "atlas / dispatcher");
+    await run.driver.click(item(1));
+    expect(await run.driver.waitFor<string>(BOARD_TEXT, (text) => text === "")).toBe("");
+    await expectShown("atlas /", "dispatcher", "atlas.dispatcher is waiting for the next task");
+
+    // From atlas's dispatcher, whose gate is the first item, round to it again.
+    for (const [kicker, name, screen] of [
+      ["atlas / dispatcher /", "w1", "Do you want to make this edit to RELEASE.md?"],
+      ["beacon /", "dispatcher", "Which store should the login service use?"],
+      ["notes /", "session", "Press Enter to go on"],
+      ["atlas /", "dispatcher", "atlas.dispatcher is waiting for the next task"],
+    ] as const) {
+      await run.driver.click(HEADING);
+      await expectShown(kicker, name, screen);
+      expect(await run.driver.execute<string>(FOCUSED)).toBe("等你处理4");
+    }
+  });
+
+  // session-workspace::US-007/AC-06
+  it("changes its height without moving the rows of a list that is scrolled, and leaves one at its top there", async () => {
+    const top = "return document.querySelector('button.swdesk-row[aria-label^=\"beacon / dispatcher / w3\"]').getBoundingClientRect().top";
+    /** Scrolls the list of projects to `scrollTop` and returns once the window has been told of it. */
+    const scroll = (scrollTop: number) =>
+      run.driver.execute<number>(
+        "const list = document.querySelector('.swdesk-projects'); return new Promise((resolve) => { list.addEventListener('scroll', () => resolve(list.scrollTop), { once: true }); list.scrollTop = arguments[0]; })",
+        scrollTop,
+      );
+    const count = (shown: string | null) => run.driver.waitFor<(string | null)[]>(ASKS, (asks) => asks[0] === shown);
+    const height = "return document.querySelector('.swdesk-asks')?.offsetHeight ?? 0";
+    await run.driver.resize(1200, 520);
+    await run.driver.waitFor<number>("return window.innerHeight", (inner) => inner < 520);
+    expect(await scroll(10_000)).toBeGreaterThan(100);
+    const was = await run.driver.execute<number>(top);
+    const heights = [await run.driver.execute<number>(height)];
+
+    board.answerGate({ task: 2, answer: "一次发布" });
+    await count("等你处理3");
+    heights.push(await run.driver.execute<number>(height));
+    expect(Math.abs((await run.driver.execute<number>(top)) - was)).toBeLessThan(1);
+    for (const name of [`${POOL}.w1`, "beacon.dispatcher"]) run.setStatus(name, "busy");
+    await count("等你处理1");
+    heights.push(await run.driver.execute<number>(height));
+    expect(Math.abs((await run.driver.execute<number>(top)) - was)).toBeLessThan(1);
+    run.setStatus("notes.session", "idle");
+    await count(null);
+    heights.push(await run.driver.execute<number>(height));
+    expect(Math.abs((await run.driver.execute<number>(top)) - was)).toBeLessThan(1);
+    // Each time it was lower than before, and at last it was gone.
+    expect(heights).toEqual([...new Set(heights)].sort((one, other) => other - one));
+    expect(heights.at(-1)).toBe(0);
+    for (let task = 3; task <= 12; task++) {
+      board.create({ title: `任务 ${task}` });
+      board.putGate({ task, question: `第 ${task} 个问题？` });
+    }
+    await count("等你处理10");
+    expect(Math.abs((await run.driver.execute<number>(top)) - was)).toBeLessThan(1);
+
+    // All of its items take two fifths of the window's height, which the owner then changes. The list is no longer at
+    // its end by then, where a higher window would have nothing more to show below the rows.
+    const measured = `return [window.innerHeight, (() => { ${height} })(), (() => { ${top} })()]`;
+    await run.driver.click(MORE);
+    const opened = await run.driver.waitFor<[number, number, number]>(measured, ([, now, row]) => now > 200 && Math.abs(row - was) < 1);
+    expect(Math.abs(opened[2] - was)).toBeLessThan(1);
+    expect(await scroll(200)).toBe(200);
+    const before = await run.driver.execute<[number, number, number]>(measured);
+    await run.driver.resize(1200, 620);
+    const after = await run.driver.waitFor<[number, number, number]>(measured, ([inner, , row]) => inner === before[0] + 100 && Math.abs(row - before[2]) < 1);
+    expect(after[1] - before[1]).toBe(40);
+    expect(Math.abs(after[2] - before[2])).toBeLessThan(1);
+    await run.driver.screenshot(join(OUTPUT, "us-007-asks-many.png"));
+
+    expect(await scroll(0)).toBe(0);
+    await run.driver.click(MORE);
+    for (let task = 3; task <= 12; task++) board.answerGate({ task, answer: "好" });
+    await count(null);
+    expect(await run.driver.execute<number>("return document.querySelector('.swdesk-projects').scrollTop")).toBe(0);
+    board.create({ title: "补充截图" });
+    board.putGate({ task: 13, question: "要补几张截图？" });
+    await expectAsks(["等你处理1", "要补几张截图？ | atlas · dispatcher | 闸门 #13"]);
+    expect(await run.driver.execute<number>("return document.querySelector('.swdesk-projects').scrollTop")).toBe(0);
   });
 });
 
@@ -1917,7 +2102,7 @@ describe("the session workspace on a Mac without tmux", () => {
     const rows = await run.driver.waitFor<string[]>(TOOL_ROWS, (shown) => shown.length === 4);
     expect(rows).toEqual(["tmux未找到brew install tmux复制", "Claude Code已安装", "Node已安装", "Git已安装"]);
     expect(await run.driver.execute<string | null>(EMPTY_SIDEBAR)).toBe("找不到 tmux无法列出会话。");
-    expect(await run.driver.execute<string | null>(SUMMARY)).toBe("");
+    expect(await run.driver.execute<string | null>(SUMMARY)).toBeNull();
     // The copy buttons can write to the clipboard: the page is a secure context, which has the clipboard's API.
     expect(await run.driver.execute<unknown[]>("return [window.isSecureContext, typeof navigator.clipboard?.writeText]")).toEqual([
       true,
@@ -1943,7 +2128,7 @@ describe("the session workspace on a Mac without tmux", () => {
     );
     expect(card).toEqual({ title: "新建会话池", buttons: ["选择…", "启动"] });
     expect(await run.driver.execute<string | null>(EMPTY_SIDEBAR)).toBe("还没有项目新建的会话会按项目列在这里。");
-    expect(await run.driver.execute<string | null>(SUMMARY)).toBe("0 在线0 等待处理");
+    expect(await run.driver.execute<string | null>(SUMMARY)).toBe("0 在线");
     await run.driver.screenshot(join(OUTPUT, "us-001-tools-rechecked.png"));
   });
 });

@@ -183,6 +183,7 @@ function backend({
             folder: args.path as string,
             created: 1000,
             state: null,
+            waitingFor: null,
             board: command === "start_dispatcher" ? `${placed?.name ?? ""}.${args.name as string}` : null,
             task: null,
             title: "search-fix",
@@ -260,6 +261,7 @@ const atlasDispatcher: Session = {
   folder: "/work/atlas",
   created: 100,
   state: "idle",
+  waitingFor: null,
   // The key that names its board in board messages: a hash in the app, here the session name.
   board: "atlas.dispatcher",
   task: null,
@@ -279,6 +281,7 @@ const atlasQa: Session = {
   created: 300,
   // Claude Code does not list it yet, so it has no state and no prompt.
   state: null,
+  waitingFor: null,
   board: "atlas.dispatcher-qa",
   task: null,
   title: "search-fix",
@@ -296,6 +299,7 @@ const harborDispatcher: Session = {
   folder: "/work/harbor",
   created: 200,
   state: "busy",
+  waitingFor: null,
   board: "harbor.dispatcher",
   task: null,
   title: "发布调度",
@@ -308,7 +312,7 @@ const workspace = [atlasDispatcher, atlasQa, harborDispatcher];
 
 /** A worker of `owner` with the task name `task`, as the snapshot lists it after its dispatcher. */
 function workerOf(owner: Session, fields: Pick<Session, "id" | "name" | "state" | "task"> & Partial<Session>): Session {
-  return { ...owner, kind: "worker", dispatcherId: owner.id, created: 900, title: null, ...fields };
+  return { ...owner, kind: "worker", dispatcherId: owner.id, created: 900, waitingFor: null, title: null, ...fields };
 }
 
 /** A task of a board: `ready` with no dependency, report or gate, but for `fields`. */
@@ -417,7 +421,7 @@ describe("a Mac missing a tool the workspace needs", () => {
       missing: ["tmux", "node"],
       rows: ["tmux未找到brew install tmux复制", "Claude Code已安装", "Node未找到按 Node 官方安装说明安装，确认终端里能运行 node。", "Git已安装"],
       sidebar: ["找不到 tmux", "无法列出会话。"],
-      summary: "",
+      summary: undefined,
     },
     {
       missing: ["claude", "git"],
@@ -425,7 +429,7 @@ describe("a Mac missing a tool the workspace needs", () => {
       sidebar: ["还没有项目", "新建的会话会按项目列在这里。"],
       summary: "0 在线",
     },
-  ] satisfies { missing: Tool[]; rows: string[]; sidebar: string[]; summary: string }[])(
+  ] satisfies { missing: Tool[]; rows: string[]; sidebar: string[]; summary: string | undefined }[])(
     "with $missing missing, the card lists each tool's state and how to install the missing ones, and offers only Recheck",
     async ({ missing, rows, sidebar, summary }) => {
       backend({ missing: [missing] });
@@ -449,7 +453,7 @@ describe("a Mac missing a tool the workspace needs", () => {
       missing: ["git"],
       sessions: [harborDispatcher, atlasQa],
       rows: ["harbor / dispatcher · 发布调度 · 工作中", "atlas / dispatcher-qa · search-fix · 等你处理"],
-      summary: "2 在线1 等待处理",
+      summary: "2 在线",
       header: "harbor /dispatcher发布调度工作中",
     },
     {
@@ -1160,13 +1164,12 @@ describe("the sidebar", () => {
   });
 
   // session-workspace::US-002/AC-01
-  test("lists dispatchers under their projects with the workspace's counts, and collapsing keeps the selection", async () => {
+  test("lists dispatchers under their projects with the workspace's count, and collapsing keeps the selection", async () => {
     backend({ sessions: workspace });
     const screen = await showApp();
     await screen.getByRole("button", { name: /^atlas \/ dispatcher-qa · / }).click();
 
     await expect.element(screen.getByText(/^3 在线$/)).toBeVisible();
-    await expect.element(screen.getByText(/^1 等待处理$/)).toBeVisible();
     // A project's band has its name alone.
     expect(projectBand(screen, "atlas").element().closest("summary")?.textContent).toBe("atlas");
     await expect.element(projectBand(screen, "harbor")).toBeVisible();
@@ -1228,7 +1231,6 @@ describe("the sidebar", () => {
     await expect.element(row(/^atlas \/ dispatcher \/ worker-02 · 整理发布说明 · 等你处理$/).getByText("等你处理")).toBeVisible();
     await expect.element(row(/^atlas \/ dispatcher-qa \/ worker-01 · 空闲$/)).toBeVisible();
     await expect.element(screen.getByText(/^6 在线$/)).toBeVisible();
-    await expect.element(screen.getByText(/^2 等待处理$/)).toBeVisible();
 
     await projectBand(screen, "atlas").click();
 
@@ -1500,6 +1502,339 @@ describe("the tasks that workers hold", () => {
     for (const text of shown) expect(seen(text), text).not.toContain(false);
     for (const text of hidden) expect(seen(text), text).not.toContain(true);
     for (const text of [...shown, ...hidden]) expect(seen(text).length, text).toBeGreaterThan(0);
+  });
+});
+
+describe("what waits for the owner", () => {
+  type Screen = Awaited<ReturnType<typeof showApp>>;
+  const gate = (number: number, question: string): BoardTask => task(number, `任务 ${number}`, { status: "gated", gate: { question, options: [] } });
+  const board = (...tasks: BoardTask[]): Board => ({ tasks, slots: [] });
+  const gates = (count: number) => board(...Array.from({ length: count }, (_, at) => gate(at + 1, `问题 ${at + 1}？`)));
+  const notes = { project: "notes", projectKey: "/work/notes", folder: "/work/notes" };
+  const notesOffline: Session = { ...atlasDispatcher, ...notes, id: "offline\u001f/work/notes\u001flead", name: "lead", created: 0, state: null, board: "notes.lead", offline: { code: "restorable" } };
+  const notesChat: Session = { ...atlasDispatcher, ...notes, id: "$20", kind: "standalone", name: "chat", board: null, state: "waiting", waitingFor: "input needed", title: "记要点" };
+  // In the sidebar's order: a gate of atlas's first dispatcher, a prompt of its second worker, one of atlas's second
+  // dispatcher, which Claude Code does not list, a gate of harbor's dispatcher and a prompt of a standalone session. The
+  // gate of the offline dispatcher of notes is none of them.
+  const sessions = [
+    atlasDispatcher,
+    atlasWorkers[0]!,
+    { ...atlasWorkers[1]!, waitingFor: "permission prompt" },
+    atlasQa,
+    atlasWorkers[2]!,
+    harborDispatcher,
+    notesOffline,
+    notesChat,
+  ];
+  const boards = { "atlas.dispatcher": board(gate(2, "用哪个数据库？")), "harbor.dispatcher": board(gate(1, "今晚发布吗？")), "notes.lead": board(gate(4, "还做吗？")) };
+  const all = [
+    ["用哪个数据库？", "atlas · dispatcher闸门 #2"],
+    ["要你批准一个操作", "atlas · worker-02 · 整理发布说明终端"],
+    ["终端里有提示等你", "atlas · dispatcher-qa终端"],
+    ["今晚发布吗？", "harbor · dispatcher闸门 #1"],
+    ["有一个问题要你回答", "notes · chat终端"],
+  ];
+
+  const block = (screen: Screen) => screen.getByRole("region", { name: "等你处理", exact: true });
+  const heading = (screen: Screen) => block(screen).getByTitle("跳到下一件", { exact: true });
+  const item = (screen: Screen, question: string) => block(screen).getByRole("button", { name: new RegExp(`^${question}`) });
+  /** Each item's question and the line under it. */
+  const items = (screen: Screen) => [...screen.container.querySelectorAll(".swdesk-ask")].map((each) => [...each.children].map((line) => line.textContent));
+  const list = (screen: Screen) => screen.container.querySelector<HTMLElement>(".swdesk-projects")!;
+  const rowOf = (screen: Screen, path: string) => screen.getByRole("button", { name: new RegExp(`^${path} · `) });
+  /** The path of the session whose row is selected. */
+  const chosen = (screen: Screen) => screen.container.querySelector('.swdesk-row[aria-pressed="true"]')?.getAttribute("aria-label")?.split(" · ")[0];
+  async function change(rust: ReturnType<typeof backend>, name: string, changed: Board) {
+    rust.changeBoard(name, changed);
+    await act(() => emit("board-message", name));
+  }
+
+  // session-workspace::US-007/AC-01, session-workspace::US-007/AC-02; the order within a project and the words are the rule
+  // of tests/asks.test.ts.
+  test("is listed above the projects in their order, a collapsed one's too and an offline dispatcher's gate not, until nothing waits", async () => {
+    const rust = backend({ sessions, boards });
+    const screen = await showApp();
+    await expect.poll(() => heading(screen).query()?.textContent).toBe("等你处理5");
+    expect(block(screen).element().getBoundingClientRect().bottom).toBeLessThanOrEqual(list(screen).getBoundingClientRect().top);
+
+    await projectBand(screen, "harbor").click();
+    await expect.element(rowOf(screen, "harbor / dispatcher")).not.toBeInTheDocument();
+    await block(screen).getByRole("button", { name: "还有 2 件", exact: true }).click();
+
+    expect(items(screen)).toEqual(all);
+    await expect.poll(() => heading(screen).query()?.textContent).toBe("等你处理5");
+    // The dispatcher's row counts the same gate.
+    await expect.element(rowOf(screen, "atlas / dispatcher").getByText("闸门 1", { exact: true })).toBeVisible();
+
+    rust.list([atlasDispatcher, atlasWorkers[0]!]);
+    await expect.element(item(screen, "有一个问题要你回答")).not.toBeInTheDocument();
+    expect(items(screen)).toEqual(all.slice(0, 1));
+    await change(rust, "atlas.dispatcher", board());
+    await expect.poll(() => block(screen).query()).toBeNull();
+  });
+
+  // session-workspace::US-007/AC-02 and docs/specs/session-workspace.md, the failure-mode row "A gate's question … holds line
+  // breaks, markup or a link"
+  test("has a question cut with … on one line and whole in its tooltip, line breaks, markup and links being plain text", async () => {
+    const questions = [
+      `登录服务的会话存在哪里？\n沿用现在的 Redis，\n还是搬到 Postgres？${"搬的话要停机。".repeat(20)}`,
+      "<b>加粗</b> <img src=x onerror=alert(1)>",
+      "照 https://example.com/plan 做吗？",
+    ];
+    backend({ sessions: [atlasDispatcher], boards: { "atlas.dispatcher": board(...questions.map((question, at) => gate(at + 1, question))) } });
+    const screen = await showApp();
+    await expect.poll(() => heading(screen).query()?.textContent).toBe("等你处理3");
+
+    const shown = [...screen.container.querySelectorAll<HTMLElement>(".swdesk-asktext")];
+    expect(shown.map((each) => each.textContent)).toEqual(questions);
+    expect(shown.every((each) => each.childElementCount === 0)).toBe(true);
+    expect(shown.map((each) => each.offsetHeight)).toEqual([18, 18, 18]);
+    expect(shown[0]!.scrollWidth).toBeGreaterThan(shown[0]!.clientWidth);
+    expect(getComputedStyle(shown[0]!).textOverflow).toBe("ellipsis");
+    expect(shown.map((each) => each.closest("button")!.title)).toEqual(questions.map((question, at) => `${question} · atlas / dispatcher · #${at + 1} 任务 ${at + 1}`));
+  });
+
+  // session-workspace::US-007/AC-03
+  test("shows three items of more, all of them on 还有 n 件 in two fifths of the window's height, and three again on 收起 and after there were three", async () => {
+    const rust = backend({ sessions: [atlasDispatcher], boards: { "atlas.dispatcher": gates(3) } });
+    const screen = await showApp();
+    const more = (name: string) => block(screen).getByRole("button", { name, exact: true });
+    await expect.poll(() => items(screen).length).toBe(3);
+    expect(block(screen).getByRole("button", { name: /^(还有|收起)/ }).query()).toBeNull();
+
+    await change(rust, "atlas.dispatcher", gates(4));
+    await more("还有 1 件").click();
+    expect(items(screen)).toHaveLength(4);
+    await expect.element(more("收起")).toHaveFocus();
+
+    await more("收起").click();
+    expect(items(screen).map(([question]) => question)).toEqual(["问题 1？", "问题 2？", "问题 3？"]);
+    await expect.element(more("还有 1 件")).toHaveFocus();
+
+    // All of them are shown, then there are three, then more again.
+    await more("还有 1 件").click();
+    await change(rust, "atlas.dispatcher", gates(3));
+    await expect.poll(() => items(screen).length).toBe(3);
+    await change(rust, "atlas.dispatcher", gates(20));
+    await expect.element(more("还有 17 件")).toBeVisible();
+    expect(items(screen)).toHaveLength(3);
+
+    await more("还有 17 件").click();
+    expect(items(screen)).toHaveLength(20);
+    const shown = screen.container.querySelector(".swdesk-asklist")!;
+    expect(shown.clientHeight).toBe(780 * 0.4);
+    expect(shown.scrollHeight).toBeGreaterThan(shown.clientHeight);
+  });
+
+  // session-workspace::US-007/AC-04
+  test.each([
+    { over: "the settings", open: "设置", part: "region", named: "设置" },
+    { over: "the creation card", open: "新建会话池", part: "region", named: "新建会话池" },
+    { over: "a task board", open: "任务板 · atlas / dispatcher", part: "dialog", named: "atlas / dispatcher · 任务板" },
+  ] as const)("choosing an item over $over shows its session in its terminal and keeps the focus", async ({ open, part, named }) => {
+    const rust = backend({ sessions, boards });
+    const screen = await showApp();
+    await expect.poll(() => rust.calls("select_session").at(-1)?.id).toBe("$1");
+    await screen.getByRole("button", { name: open, exact: true }).click();
+    await expect.element(screen.getByRole(part, { name: named, exact: true })).toBeVisible();
+
+    await item(screen, "要你批准一个操作").click();
+
+    await expect.poll(() => rust.calls("select_session").at(-1)?.id).toBe("$6");
+    await expect.element(screen.getByRole(part, { name: named, exact: true })).not.toBeInTheDocument();
+    expect(chosen(screen)).toBe("atlas / dispatcher / worker-02");
+    await expect.element(item(screen, "要你批准一个操作")).toHaveFocus();
+  });
+
+  // session-workspace::US-007/AC-04, session-workspace::US-002/AC-16
+  test("choosing a gate expands its dispatcher's project and brings the dispatcher's row into view, clear of the band, also when it is selected already", async () => {
+    // Too low for the list, whose last project is out of view.
+    await page.viewport(1200, 520);
+    const harborWorkers = [1, 2, 3, 4, 5, 6].map((n) => workerOf(harborDispatcher, { id: `$3${n}`, name: `worker-0${n}`, state: "idle", task: null }));
+    const rust = backend({ sessions: [...sessions.slice(0, 6), ...harborWorkers], boards });
+    const screen = await showApp();
+    await expect.poll(() => heading(screen).query()?.textContent).toBe("等你处理4");
+    await block(screen).getByRole("button", { name: "还有 1 件", exact: true }).click();
+    await projectBand(screen, "harbor").click();
+    const row = rowOf(screen, "harbor / dispatcher");
+    await expect.element(row).not.toBeInTheDocument();
+    /** The room between the band and the row, and between the row and the list's end: below 0 where the row is not in view. */
+    const room = () => {
+      const [at, band, view] = [row.element(), projectBand(screen, "harbor").element().closest("summary")!, list(screen)].map((each) => each.getBoundingClientRect()) as [DOMRect, DOMRect, DOMRect];
+      return Math.min(at.top - Math.max(view.top, band.bottom), view.bottom - at.bottom);
+    };
+
+    await item(screen, "今晚发布吗？").click();
+
+    await expect.poll(() => rust.calls("select_session").at(-1)?.id).toBe("$2");
+    expect(chosen(screen)).toBe("harbor / dispatcher");
+    expect(room()).toBeGreaterThanOrEqual(0);
+
+    // The owner scrolls past it, then back to the top, and chooses it again each time.
+    for (const scrollTop of [10_000, 0]) {
+      list(screen).scrollTop = scrollTop;
+      await expect.poll(room).toBeLessThan(0);
+      await item(screen, "今晚发布吗？").click();
+      expect(room()).toBeGreaterThanOrEqual(0);
+    }
+    await expect.element(item(screen, "今晚发布吗？")).toHaveFocus();
+  });
+
+  // session-workspace::US-007/AC-05, session-workspace::US-002/AC-17
+  test.each([{ width: 1200 }, { width: 410 }])("the heading goes round through the items' sessions and keeps the focus, at $width px", async ({ width }) => {
+    await page.viewport(width, 780);
+    backend({ sessions: [...sessions.slice(0, 2), harborDispatcher, atlasWorkers[1]!, notesChat], boards: { ...boards, "atlas.dispatcher": gates(2) } });
+    const screen = await showApp();
+    await expect.poll(() => heading(screen).query()?.textContent).toBe("等你处理5");
+    // A narrow sidebar has the heading alone.
+    await expectShown(block(screen).getByText("问题 1？", { exact: true }), width > 480);
+    expect(chosen(screen)).toBe("atlas / dispatcher");
+
+    // From atlas's dispatcher, which is shown and has two items.
+    const seen = [];
+    for (let step = 0; step < 4; step++) {
+      await heading(screen).click();
+      seen.push(chosen(screen));
+      await expect.element(heading(screen)).toHaveFocus();
+    }
+    expect(seen).toEqual(["atlas / dispatcher / worker-02", "harbor / dispatcher", "notes / chat", "atlas / dispatcher"]);
+
+    // While the settings are shown, and after a session without an item: the first.
+    await heading(screen).click();
+    await screen.getByRole("button", { name: "设置", exact: true }).click();
+    await expect.poll(() => chosen(screen)).toBeUndefined();
+    await heading(screen).click();
+    expect(chosen(screen)).toBe("atlas / dispatcher");
+    await rowOf(screen, "atlas / dispatcher / worker-01").click();
+    await heading(screen).click();
+    expect(chosen(screen)).toBe("atlas / dispatcher");
+  });
+
+  describe("above a list of projects that is too long for the window", () => {
+    // notes with six workers is the last project; the list shows some of them only once it is scrolled.
+    const notesLead: Session = { ...notesOffline, id: "$30", created: 700, state: "idle", offline: null };
+    const notesWorkers = [1, 2, 3, 4, 5, 6].map((n) => workerOf(notesLead, { id: `$3${n}`, name: `worker-0${n}`, state: "idle", task: null }));
+    const long = [atlasDispatcher, atlasWorkers[0]!, { ...atlasQa, state: "idle" as const }, harborDispatcher, notesLead, ...notesWorkers];
+    const top = (screen: Screen, path: string) => rowOf(screen, path).element().getBoundingClientRect().top;
+    /** Scrolls the list to `scrollTop`, or as far as it goes, and returns once the window has been told of it. */
+    const scroll = (view: HTMLElement, scrollTop: number) =>
+      new Promise((resolve) => {
+        view.addEventListener("scroll", resolve, { once: true });
+        view.scrollTop = scrollTop;
+      });
+
+    beforeEach(async () => {
+      await page.viewport(1200, 420);
+    });
+
+    // session-workspace::US-007/AC-06
+    test("comes, grows and goes without moving the rows of a list that is scrolled, also at its end", async () => {
+      const rust = backend({ sessions: long });
+      const screen = await showApp();
+      await expect.element(rowOf(screen, "notes / lead / worker-06")).toBeInTheDocument();
+      const view = list(screen);
+      const row = "notes / lead / worker-05";
+
+      // To its end, then a little back.
+      for (const to of [1000, 60]) {
+        await scroll(view, to);
+        expect(view.scrollTop).toBeGreaterThan(50);
+        const was = top(screen, row);
+        for (const [count, shown] of [[1, 1], [2, 2], [5, 3], [0, 0]] as const) {
+          await change(rust, "atlas.dispatcher", gates(count));
+          await expect.poll(() => items(screen).length).toBe(shown);
+          expect(top(screen, row)).toBeCloseTo(was, 0);
+        }
+      }
+    });
+
+    // session-workspace::US-007/AC-06: the rows above change with the block, as they do when a worker comes or goes.
+    test("comes and goes without moving the rows of a list whose earlier rows change at the same time", async () => {
+      const rust = backend({ sessions: long });
+      const screen = await showApp();
+      await expect.element(rowOf(screen, "notes / lead / worker-06")).toBeInTheDocument();
+      await scroll(list(screen), 1000);
+      const row = "notes / lead / worker-05";
+      const was = top(screen, row);
+
+      rust.list([long[0]!, long[1]!, atlasWorkers[1]!, ...long.slice(2)]);
+      await expect.element(rowOf(screen, "atlas / dispatcher / worker-02")).toBeInTheDocument();
+      expect(items(screen)).toHaveLength(1);
+      expect(top(screen, row)).toBeCloseTo(was, 0);
+
+      rust.list(long);
+      await expect.element(rowOf(screen, "atlas / dispatcher / worker-02")).not.toBeInTheDocument();
+      expect(items(screen)).toHaveLength(0);
+      expect(top(screen, row)).toBeCloseTo(was, 0);
+    });
+
+    // session-workspace::US-007/AC-06
+    test("leaves a list at its top there", async () => {
+      const rust = backend({ sessions: long });
+      const screen = await showApp();
+      await expect.element(rowOf(screen, "atlas / dispatcher")).toBeVisible();
+
+      await change(rust, "atlas.dispatcher", gates(3));
+
+      await expect.poll(() => items(screen).length).toBe(3);
+      expect(list(screen).scrollTop).toBe(0);
+      await expect.element(projectBand(screen, "atlas")).toBeVisible();
+    });
+
+    // session-workspace::US-007/AC-06: all of the items take two fifths of the window's height, so the block changes with it.
+    test("changes its height with the window's without moving the rows", async () => {
+      backend({ sessions: long, boards: { "atlas.dispatcher": gates(20) } });
+      const screen = await showApp();
+      await block(screen).getByRole("button", { name: "还有 17 件", exact: true }).click();
+      await scroll(list(screen), 150);
+      const was = top(screen, "notes / lead");
+      const height = block(screen).element().clientHeight;
+
+      await page.viewport(1200, 470);
+
+      await expect.poll(() => [block(screen).element().clientHeight, top(screen, "notes / lead")]).toEqual([height + 20, was]);
+    });
+
+    // session-workspace-creation::US-006/AC-02
+    test.each([{ at: "at its top" }, { at: "scrolled" }])("comes and goes while a project's create menu stays under its button, the list $at", async ({ at }) => {
+      const rust = backend({ sessions: long });
+      const screen = await showApp();
+      const project = at === "scrolled" ? "notes" : "atlas";
+      const create = screen.getByRole("button", { name: `在 ${project} 新建会话`, exact: true });
+      await expect.element(create).toBeInTheDocument();
+      if (at === "scrolled") await scroll(list(screen), 1000);
+      await create.click();
+      const menu = screen.getByRole("menu");
+      await expect.element(menu).toBeVisible();
+      const gap = () => menu.element().getBoundingClientRect().top - create.element().getBoundingClientRect().bottom;
+      expect(gap()).toBe(4);
+
+      for (const count of [3, 0]) {
+        await change(rust, "atlas.dispatcher", gates(count));
+        await expect.poll(() => items(screen).length).toBe(count);
+        // The scroll this makes is told to the menu before the next frame.
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        await expect.element(menu).toBeVisible();
+        expect(gap()).toBe(4);
+      }
+    });
+  });
+
+  // session-workspace-creation::US-001/AC-08
+  test("is the gates alone while Claude Code is missing, and nothing while tmux is", async () => {
+    // Without Claude Code the Rust side lists every session without a state.
+    const stateless = sessions.map((each) => ({ ...each, state: null, waitingFor: null }));
+    backend({ sessions: stateless, boards, missing: [["claude"], ["tmux"]] });
+    const screen = await showApp();
+    await expect.poll(() => heading(screen).query()?.textContent).toBe("等你处理2");
+    expect(items(screen)).toEqual([all[0], all[3]]);
+
+    await screen.getByRole("button", { name: "新建会话池", exact: true }).click();
+    await screen.getByRole("button", { name: "重新检测" }).click();
+
+    await expect.element(screen.getByText("找不到 tmux", { exact: true })).toBeVisible();
+    expect(block(screen).query()).toBeNull();
+    expect(screen.container.querySelector(".swdesk-summary")).toBeNull();
   });
 });
 
@@ -1915,7 +2250,7 @@ describe("a workspace with offline sessions", () => {
     const dot = row.element().querySelector(".swdesk-dot");
     expect(dot && getComputedStyle(dot).borderTopStyle).toBe("dotted");
     await expect.element(screen.getByText(/^1 在线$/)).toBeVisible();
-    await expect.element(screen.getByText(/^0 等待处理$/)).toBeVisible();
+    expect(screen.getByRole("region", { name: "等你处理" }).query()).toBeNull();
   });
 
   // session-workspace::US-002/AC-04, session-workspace::US-003/AC-09
@@ -2604,8 +2939,8 @@ describe("the task-board drawer", () => {
     });
   });
 
-  // session-workspace::US-002/AC-01, session-workspace::US-002/AC-02
-  test("a starting session is shown as waiting for the owner, and counted so, from the first refresh after its 15 seconds", async () => {
+  // session-workspace::US-002/AC-02, session-workspace::US-007/AC-01
+  test("a starting session is shown as waiting for the owner, and is an item of 等你处理, from the first refresh after its 15 seconds", async () => {
     // Only the clock is faked: the window's refresh keeps its real timer.
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
@@ -2615,12 +2950,13 @@ describe("the task-board drawer", () => {
       const screen = await showApp();
       const dispatcherRow = row(screen, /^atlas \/ dispatcher · /);
       await expect.element(dispatcherRow).toHaveAttribute("aria-label", "atlas / dispatcher · 调度与派工");
-      await expect.element(screen.getByText(/^0 等待处理$/)).toBeVisible();
+      const block = screen.getByRole("region", { name: "等你处理" });
+      expect(block.query()).toBeNull();
 
       vi.setSystemTime(new Date((created + 15) * 1000));
 
       await expect.element(dispatcherRow).toHaveAttribute("aria-label", "atlas / dispatcher · 调度与派工 · 等你处理");
-      await expect.element(screen.getByText(/^1 等待处理$/)).toBeVisible();
+      await expect.element(block.getByText("终端里有提示等你", { exact: true })).toBeVisible();
     } finally {
       vi.useRealTimers();
     }

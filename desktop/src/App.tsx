@@ -46,6 +46,8 @@ import {
   type ToolState,
   type WorkerSettings,
 } from "./backend.ts";
+import { AskBlock } from "./AskBlock.tsx";
+import { asksOf, nextAsk, type Ask } from "./asks.ts";
 import { useBoards } from "./boards.ts";
 import { checkName, prefilledName, type StartKind, type TakenName } from "./dispatcherName.ts";
 import { Part, shared, testThrow, useTestThrow } from "./fault.tsx";
@@ -83,9 +85,10 @@ import {
   viewScope,
   type Restores,
 } from "./restoring.ts";
+import { ProjectList } from "./ProjectList.tsx";
 import { marked, StateDot, StateLabel } from "./SessionState.tsx";
 import { shownOf, subtitleOf, type Shown } from "./shown.ts";
-import { ancestorsOf, sidebarProjects, selectionOf, sessionKey, workspaceCounts } from "./sidebar.ts";
+import { ancestorsOf, joined, onlineCount, sidebarProjects, selectionOf, sessionKey } from "./sidebar.ts";
 import { TerminalView } from "./TerminalView.tsx";
 import {
   defaultWorkerSettings,
@@ -167,6 +170,8 @@ export function App() {
   // dispatcher's id changes; null while the drawer is closed (session-workspace-task-board::US-005/AC-01).
   const [board, setBoard] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  // How many times the owner has chosen something in 等你处理: each time its session's row is brought into view.
+  const [asksChosen, setAsksChosen] = useState(0);
   const sizeRef = useRef<TerminalSize>({ cols: 80, rows: 24 });
 
   // A session can be started once every tool its kind needs is found (session-workspace-creation::US-001/AC-08,
@@ -414,7 +419,14 @@ export function App() {
     const { active } = selection.get();
     testThrow?.("sidebar projects");
     const projects = sidebarProjects(sessions, projectOrder);
-    const counts = workspaceCounts(sessions, now);
+    const asks = projects.flatMap((project) => asksOf(project, shown, readOf));
+    // Choosing something in 等你处理 does what its session's row does, in a project it expands for it
+    // (session-workspace::US-007/AC-04).
+    const chooseAsk = (ask: Ask) => {
+      setCollapsed((was) => new Set([...was].filter((key) => key !== ask.session.projectKey)));
+      choose(ask.session);
+      setAsksChosen((was) => was + 1);
+    };
     // The sidebar header's button collapses every project while one is open, and expands them all while none is.
     const anyOpen = projects.some((project) => !collapsed.has(project.key));
     return (
@@ -447,20 +459,21 @@ export function App() {
             </Button>
           </div>
           {/* Without tmux nothing is listed, and nothing is counted (session-workspace-creation::US-001/AC-08). */}
-          <span className="swdesk-summary">
-            {listable && (
-              <span data-alert="false">
-                <b>{counts.online}</b> 在线
-              </span>
-            )}
-            {listable && statesKnown && (
-              <span data-alert={String(counts.waiting > 0)}>
-                <b>{counts.waiting}</b> 等待处理
-              </span>
-            )}
-          </span>
+          {listable && (
+            <span className="swdesk-summary">
+              <b>{onlineCount(sessions)}</b> 在线
+            </span>
+          )}
         </header>
-        <div className="swdesk-projects">
+        <AskBlock
+          asks={asks}
+          onChoose={chooseAsk}
+          onNext={() => {
+            const next = nextAsk(asks, sessionShown ? active?.id : undefined);
+            if (next) chooseAsk(next);
+          }}
+        />
+        <ProjectList reveal={asksChosen}>
           {!listable ? (
             <div className="swdesk-emptysidebar">
               <strong>找不到 tmux</strong>
@@ -558,7 +571,7 @@ export function App() {
               </details>
             ))
           )}
-        </div>
+        </ProjectList>
         {menu && projects.some((project) => project.key === menu.key) && (
           <CreateMenu
             anchor={menu.anchor}
@@ -750,7 +763,6 @@ function SessionRow({
   board?: { shown: boolean; onToggle: () => void };
 }) {
   const path = [...ancestors, session.name].join(" / ");
-  const joined = (...parts: (string | null)[]) => parts.filter((part) => part !== null).join(" · ");
   const row = (
     <button
       type="button"
@@ -946,8 +958,8 @@ const RESIZE_SCROLL_MS = 200;
 /**
  * The menu of a project band's create button (session-workspace-creation::US-006/AC-02): 会话池 and 普通会话, each after its row's
  * icon. It is placed under the button by the button's measured box and outside the band, whose glass would otherwise
- * hold it; it follows the button when the window is resized and closes when the sidebar scrolls, on a press elsewhere,
- * on Tab and on Escape, which returns the focus to the button.
+ * hold it; it follows the button when the window is resized or 等你处理 changes above the list, and closes when the
+ * sidebar scrolls otherwise, on a press elsewhere, on Tab and on Escape, which returns the focus to the button.
  */
 function CreateMenu({
   anchor,
@@ -963,15 +975,24 @@ function CreateMenu({
 }) {
   const list = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState<{ left: number; top: number } | null>(null);
+  // How far the list of projects was scrolled when the sidebar was last drawn.
+  const scrolled = useRef<number>(undefined);
   const close = useEffectEvent(onClose);
+  const place = useEffectEvent(() => {
+    const box = anchor.getBoundingClientRect();
+    const left = Math.max(8, Math.min(box.left, window.innerWidth - (list.current?.offsetWidth ?? 0) - 8));
+    const top = box.bottom + 4;
+    setAt((was) => (was?.left === left && was.top === top ? was : { left, top }));
+  });
+
+  // The sidebar is drawn again with every change of 等你处理, which can move the button.
+  useLayoutEffect(() => {
+    place();
+    scrolled.current = anchor.closest(".swdesk-projects")?.scrollTop;
+  });
 
   useLayoutEffect(() => {
-    const place = () => {
-      const box = anchor.getBoundingClientRect();
-      const width = list.current?.offsetWidth ?? 0;
-      setAt({ left: Math.max(8, Math.min(box.left, window.innerWidth - width - 8)), top: box.bottom + 4 });
-    };
-    place();
+    const projects = anchor.closest(".swdesk-projects");
     let resized = -Infinity;
     const onResize = () => {
       resized = performance.now();
@@ -979,6 +1000,8 @@ function CreateMenu({
     };
     const onScroll = (event: Event) => {
       if (event.target instanceof Node && list.current?.contains(event.target)) return;
+      // The list scrolled as the sidebar was drawn, to keep its rows in their place (session-workspace::US-007/AC-06).
+      if (event.target === projects && projects?.scrollTop === scrolled.current) return;
       if (performance.now() - resized < RESIZE_SCROLL_MS) place();
       else close(false);
     };

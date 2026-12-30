@@ -35,6 +35,11 @@ export interface Session {
   /** Absent while Claude Code does not list the session. */
   state: SessionState | null;
   /**
+   * What a waiting session waits for, in Claude Code's words, where Claude Code says so (docs/specs/session-workspace.md,
+   * "Session state").
+   */
+  waitingFor: string | null;
+  /**
    * For a dispatcher and its workers, the key that names the dispatcher's task board in board messages
    * (docs/specs/task-board.md, "Board messages"); null for a standalone session.
    */

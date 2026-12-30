@@ -56,6 +56,9 @@ export function ancestorsOf(session: Session, sessions: readonly Session[]): str
   return owner ? [session.project, owner.name] : [session.project];
 }
 
+/** The `parts` that are there, as the window writes them on one line. */
+export const joined = (...parts: (string | null)[]): string => parts.filter((part) => part !== null).join(" · ");
+
 /**
  * What a session is known by whatever its id, which is its tmux session's while it runs and names its project,
  * dispatcher and slot while it is offline: a dispatcher or a standalone session by its project and name, a worker by
@@ -122,11 +125,7 @@ export const stateLabels: Record<ShownState, string | null> = {
   starting: null,
 };
 
-/** The sidebar header's counts across the workspace's online sessions at `now`, in seconds (session-workspace::US-002/AC-01). */
-export function workspaceCounts(sessions: readonly Session[], now: number): { online: number; waiting: number } {
-  const online = sessions.filter((session) => session.offline === null);
-  return {
-    online: online.length,
-    waiting: online.filter((session) => shownState(session, now) === "waiting").length,
-  };
+/** How many of the workspace's `sessions` are online (session-workspace::US-002/AC-01). */
+export function onlineCount(sessions: readonly Session[]): number {
+  return sessions.filter((session) => session.offline === null).length;
 }

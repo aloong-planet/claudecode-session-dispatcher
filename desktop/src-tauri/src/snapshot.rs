@@ -41,6 +41,9 @@ pub struct SessionView {
     created: u64,
     /// Absent while Claude Code does not list the session.
     state: Option<SessionState>,
+    /// What a waiting session waits for, in Claude Code's words, where it says so (docs/specs/session-workspace.md,
+    /// "Session state").
+    waiting_for: Option<String>,
     /// For a dispatcher and its workers, the key that names the dispatcher's task board in board messages
     /// (docs/specs/task-board.md, "Board messages").
     board: Option<String>,
@@ -249,6 +252,7 @@ fn offline_view(
         folder: held.folder.clone(),
         created: 0,
         state: None,
+        waiting_for: None,
         board: None,
         task: None,
         title: Some(title),
@@ -290,7 +294,8 @@ fn running_view(
         turn_ended_at: None,
         kind,
         dispatcher_id: None,
-        state: listed.map(|listed| listed.state),
+        state: listed.as_ref().map(|listed| listed.state),
+        waiting_for: listed.and_then(|listed| listed.waiting_for),
         id: dispatcher.id,
         project: dispatcher.project,
         project_key: dispatcher.project_key,
@@ -364,6 +369,7 @@ fn workers(dispatcher: &Listed, sources: &Sources, judged: &Judged) -> Vec<Sessi
         folder: base.folder.clone(),
         created: 0,
         state: None,
+        waiting_for: None,
         board: base.board.clone(),
         task: task_of(name),
         title: None,
@@ -384,7 +390,8 @@ fn workers(dispatcher: &Listed, sources: &Sources, judged: &Judged) -> Vec<Sessi
         };
         SessionView {
             created: pane.created,
-            state: listed.map(|listed| listed.state),
+            state: listed.as_ref().map(|listed| listed.state),
+            waiting_for: listed.and_then(|listed| listed.waiting_for),
             title,
             turn_ended_at,
             ..worker(pane.id.clone(), &pane.slot)

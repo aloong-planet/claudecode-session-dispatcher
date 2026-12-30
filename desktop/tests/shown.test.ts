@@ -21,6 +21,7 @@ function session(fields: Partial<Session>): Session {
     folder: "/work/atlas",
     created: 100,
     state: "idle",
+    waitingFor: null,
     board: "atlas.dispatcher",
     task: null,
     title: null,

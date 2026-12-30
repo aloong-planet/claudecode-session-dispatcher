@@ -12,6 +12,7 @@ function session(id: string, fields: Partial<Session> & Pick<Session, "kind" | "
     folder: fields.projectKey,
     created: 0,
     state: null,
+    waitingFor: null,
     board: null,
     task: null,
     title: fields.name,
