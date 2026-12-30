@@ -1,19 +1,21 @@
 // The sidebar's list of projects as something that scrolls: it leaves its rows where the owner sees them while what stands
-// above it changes, and brings the row of a session the owner chose elsewhere into view.
+// above it changes, and brings the row of a session that was selected into view.
 
-import { useCallback, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useCallback, useEffectEvent, useLayoutEffect, useRef, type ReactNode } from "react";
 
-/** What moves in the window as the list does. A project's band does not: it stays at the list's top. */
+/** What moves in the window as the list does. A project's strip does not: it stays at the list's top. */
 const MOVING = ".swdesk-project, .swdesk-row";
 
 /**
  * The list of projects, under 等你处理. While it is scrolled, its rows stay where they are in the window when that block
  * comes, goes or changes its height, which moves the list's top (session-workspace::US-007/AC-06). Each time `reveal`
- * changes, the selected session's row is brought into view (session-workspace::US-007/AC-04).
+ * changes, the row of the session with the id `selected` is brought into view, whether it shows as selected or not
+ * (session-workspace::US-002/AC-16, session-workspace::US-007/AC-04).
  */
-export function ProjectList({ reveal, children }: { reveal: unknown; children: ReactNode }) {
+export function ProjectList({ selected, reveal, children }: { selected: string | undefined; reveal: unknown; children: ReactNode }) {
   const list = useRef<HTMLDivElement>(null);
-  // Where the list's top was in the window and, unless the list was at its own top, where each thing below that was.
+  // Where the list's top was in the window and, unless the list was at its own top, where each thing was that stood
+  // below the strip at its top.
   const stood = useRef<{ top: number; below: { element: Element; at: number }[] }>({ top: 0, below: [] });
 
   // Called each time the list has been drawn, scrolled or resized. When its top has moved since the last time, it scrolls
@@ -32,14 +34,18 @@ export function ProjectList({ reveal, children }: { reveal: unknown; children: R
       }
     }
     const moving = box.scrollTop === 0 ? [] : [...box.querySelectorAll(MOVING)];
-    stood.current = { top, below: moving.map((element) => ({ element, at: element.getBoundingClientRect().top })).filter(({ at }) => at >= top) };
+    const inView = top + (box.querySelector<HTMLElement>(".swdesk-strip")?.offsetHeight ?? 0);
+    stood.current = { top, below: moving.map((element) => ({ element, at: element.getBoundingClientRect().top })).filter(({ at }) => at >= inView) };
   }, []);
 
-  useLayoutEffect(() => keepRows());
-  useLayoutEffect(() => {
-    list.current?.querySelector('.swdesk-row[aria-pressed="true"]')?.scrollIntoView({ block: "nearest" });
+  const showSelected = useEffectEvent(() => {
+    if (selected === undefined) return;
+    list.current?.querySelector(`[data-session="${CSS.escape(selected)}"]`)?.scrollIntoView({ block: "nearest" });
     keepRows();
-  }, [reveal, keepRows]);
+  });
+
+  useLayoutEffect(() => keepRows());
+  useLayoutEffect(() => showSelected(), [reveal]);
   useLayoutEffect(() => {
     const resized = new ResizeObserver(keepRows);
     if (list.current) resized.observe(list.current);

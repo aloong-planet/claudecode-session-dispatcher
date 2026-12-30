@@ -3,43 +3,27 @@
 // Icons are drawn here, never as emoji, Unicode symbols or single letters: a character's glyph comes from whichever
 // font has it, so its size, weight and baseline differ from font to font and from its neighbours, and it cannot follow
 // the surrounding text colour the way `currentColor` does. An icon is inline rather than an <img> so that it takes the
-// colour of the element it sits in. Lucide icons are copied in as their inner elements, without a runtime icon library;
-// the workspace mark is the app's own drawing.
+// colour of the element it sits in. Lucide icons are copied in as their inner elements, without a runtime icon library.
 
 import type { ReactNode } from "react";
 
 type IconProps = { size: number };
 
-function Icon({
-  size,
-  viewBox = "0 0 24 24",
-  strokeWidth = 2,
-  children,
-}: IconProps & { viewBox?: string; strokeWidth?: number; children: ReactNode }) {
+function Icon({ size, children }: IconProps & { children: ReactNode }) {
   return (
     <svg
-      viewBox={viewBox}
+      viewBox="0 0 24 24"
       width={size}
       height={size}
       fill="none"
       stroke="currentColor"
-      strokeWidth={strokeWidth}
+      strokeWidth={2}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
     >
       {children}
     </svg>
-  );
-}
-
-/** The session workspace: a terminal window with a prompt. */
-export function WorkspaceIcon({ size }: IconProps) {
-  return (
-    <Icon size={size} viewBox="0 0 20 20" strokeWidth={1.6}>
-      <rect x="2.5" y="3.5" width="15" height="13" rx="2.5" />
-      <path d="M6 8l2.5 2L6 12M10.5 12.5h3.5" />
-    </Icon>
   );
 }
 
@@ -64,16 +48,6 @@ export function FolderIcon({ size }: IconProps) {
   );
 }
 
-/** Lucide `search`. */
-export function SearchIcon({ size }: IconProps) {
-  return (
-    <Icon size={size}>
-      <path d="m21 21-4.34-4.34" />
-      <circle cx="11" cy="11" r="8" />
-    </Icon>
-  );
-}
-
 /** Lucide `settings`. */
 export function SettingsIcon({ size }: IconProps) {
   return (
@@ -93,6 +67,15 @@ export function NetworkIcon({ size }: IconProps) {
       <rect x="9" y="2" width="6" height="6" rx="1" />
       <path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3" />
       <path d="M12 12V8" />
+    </Icon>
+  );
+}
+
+/** Lucide `chevron-right`. */
+export function ChevronRightIcon({ size }: IconProps) {
+  return (
+    <Icon size={size}>
+      <path d="m9 18 6-6-6-6" />
     </Icon>
   );
 }
