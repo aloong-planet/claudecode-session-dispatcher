@@ -20,7 +20,7 @@
      of a project's card; its strip, solid as rows pass under it, the line under the strip, its text, and what is under
      the pointer on it. */
   --tint: #8b67c9;
-  --nav-light: radial-gradient(330px 760px at 0 46%, color-mix(in srgb, var(--tint) 10%, transparent), transparent);
+  --nav-light: radial-gradient(100% 760px at 0 46%, color-mix(in srgb, var(--tint) 10%, transparent), transparent);
   --glass: rgba(255, 255, 255, 0.64);
   --strip: color-mix(in srgb, var(--tint) 12%, var(--card));
   --strip-hover: color-mix(in srgb, var(--tint) 20%, var(--card));
@@ -142,13 +142,15 @@
 /* A project's card, made as a task's card on the board is: flat, with a thin edge and hardly a shadow. Its strip stays at
    the top of the list while the project's rows pass under it, over whatever is in them; a collapsed project is its strip
    alone. The strip is a grid of name, counts, restore button and create button; the button that collapses the project
-   spans it and lays its own parts on the same columns. The folder icon stands over the icons of the rows. */
+   spans it and lays its own parts on the same columns. Its box, which the focus ring is drawn in, leaves the strip's edge
+   free, and what lies behind it takes the pointer there. The folder icon stands over the icons of the rows. */
 .swdesk-project + .swdesk-project { margin-top: 8px; }
 .swdesk-strip { position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; height: 35px; padding-right: 6px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--strip); box-shadow: 0 1px 2px var(--lift-soft); color: var(--strip-ink); }
 .swdesk-project[data-open="true"] > .swdesk-strip { border-radius: var(--radius-card) var(--radius-card) 0 0; border-bottom-color: var(--strip-line); box-shadow: none; }
 .swdesk-strip:has(> .swdesk-projecttoggle:hover) { background: var(--strip-hover); }
 .swdesk-projectbody { padding: 4px; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 var(--radius-card) var(--radius-card); background: var(--glass); box-shadow: 0 1px 2px var(--lift-soft); }
 .swdesk-projecttoggle { grid-area: 1 / 1 / 2 / -1; align-self: stretch; display: grid; grid-template-columns: subgrid; align-items: center; margin: 3px -3px 3px 3px; border: 0; border-radius: var(--radius-inner); background: transparent; color: inherit; text-align: left; }
+.swdesk-projecttoggle::before { content: ""; position: absolute; z-index: -1; inset: -1px; }
 .swdesk-projecttitle { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0 8px 0 9px; font-weight: 600; }
 .swdesk-projecttitle > svg { flex: none; }
 .swdesk-projectname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

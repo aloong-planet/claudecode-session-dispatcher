@@ -1214,7 +1214,6 @@ describe("the sidebar", () => {
     await expect.element(row(/^atlas \/ dispatcher \/ worker-02 · 整理发布说明 · 等你处理$/).getByText("等你处理")).toBeVisible();
     await expect.element(row(/^atlas \/ dispatcher-qa \/ worker-01 · 空闲$/)).toBeVisible();
     await expect.element(screen.getByText(/^6 在线$/)).toBeVisible();
-
   });
 
   // session-workspace::US-002/AC-01, worker-settings::US-004/AC-01
@@ -1321,6 +1320,23 @@ describe("the sidebar", () => {
     // An offline session's title is grey (session-workspace::US-002/AC-15).
     const colour = (at: number) => getComputedStyle(rows[at]!.querySelector(".swdesk-workertitle")!).color;
     expect([colour(0), colour(4), colour(5)]).toEqual(["rgb(27, 23, 38)", "rgb(94, 91, 105)", "rgb(94, 91, 105)"]);
+  });
+
+  // docs/specs/session-workspace.md, the failure-mode row "A gate's question, a task's title, a task name or a prompt … holds line
+  // breaks, markup or a link"
+  test("a worker's task title, task name and prompt are plain text on one line, whatever is in them", async () => {
+    const [title, name, prompt] = ["核对清单\n逐条核对", "<b>整理</b>发布说明 <img src=x onerror=alert(1)>", "看看 https://example.com/log 里的记录"] as const;
+    const worker = (n: number, fields: Partial<Session>) => workerOf(atlasDispatcher, { id: `$2${n}`, name: `worker-0${n}`, state: "busy", task: null, ...fields });
+    backend({
+      sessions: [atlasDispatcher, worker(1, {}), worker(2, { task: name }), worker(3, { title: prompt })],
+      boards: { "atlas.dispatcher": { tasks: [task(1, title, { status: "dispatched" })], slots: [holding("worker-01", 1)] } },
+    });
+    const screen = await showApp();
+    await expect.element(screen.getByText("worker-01 · #1", { exact: true })).toBeVisible();
+
+    const shown = [...screen.container.querySelectorAll<HTMLElement>(".swdesk-workertitle")];
+    expect(shown.map((each) => each.textContent)).toEqual([title, name, prompt]);
+    expect(shown.map((each) => [each.childElementCount, each.offsetHeight])).toEqual([[0, 18], [0, 18], [0, 18]]);
   });
 
   // session-workspace::US-002/AC-12; which word stands before a name, their order and whose dot the line has are the rule of
@@ -2090,6 +2106,13 @@ describe("what waits for the owner", () => {
       await expect.element(rowOf(screen, "atlas / dispatcher / worker-02")).not.toBeInTheDocument();
       expect(items(screen)).toHaveLength(0);
       expect(top(screen, row)).toBeCloseTo(was, 0);
+
+      // Between a row that has passed under its project's strip and the first one below the strip.
+      expect(top(screen, "notes / lead")).toBeLessThan(boxOf(projectStrip(screen, "notes").element().parentElement!).bottom);
+      rust.list([...long.slice(0, 5), workerOf(notesLead, { id: "$39", name: "worker-09", state: "waiting", task: null }), ...notesWorkers]);
+      await expect.element(rowOf(screen, "notes / lead / worker-09")).toBeInTheDocument();
+      expect(items(screen)).toHaveLength(1);
+      expect(top(screen, row)).toBeCloseTo(was, 0);
     });
 
     // session-workspace::US-007/AC-06
@@ -2527,7 +2550,7 @@ describe("a workspace with offline sessions", () => {
 
   // session-workspace::US-003/AC-10, session-workspace::US-002/AC-08, session-workspace::US-006/AC-06
   test.each([1200, 720, 400])(
-    "at %i px the parts of a row and of a strip stand on one line in their order, and each button takes the pointer",
+    "at %i px the parts of a row and of a strip stand on one line in their order, and each button takes the pointer, a strip's own up to the strip's edge",
     async (width) => {
       await page.viewport(width, 780);
       const scratch = offline({ ...atlasDispatcher, kind: "standalone", name: "scratch" }, "offline\u001f/work/atlas\u001fscratch", { code: "restorable" });
@@ -2562,6 +2585,11 @@ describe("a workspace with offline sessions", () => {
       }
       for (const button of [pool, own, project]) expect([boxOf(button).width, boxOf(button).height]).toEqual([22, 22]);
       for (const button of [pool, own, project, board, create]) expect(takesPointer(button)).toBe(true);
+      // Outside its buttons the strip collapses the project, up to its edge (session-workspace::US-002/AC-01).
+      const { left, right, top, bottom } = boxOf(strip.parentElement!);
+      for (const [x, y] of [[left + 0.5, top + 17], [right - 0.5, top + 17], [left + 60, top + 0.5], [left + 60, bottom - 0.5]] as const) {
+        expect(strip.contains(document.elementFromPoint(x, y)), `${x} ${y}`).toBe(true);
+      }
     },
   );
 
