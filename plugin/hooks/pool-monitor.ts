@@ -140,7 +140,7 @@ export function actingStarts(monitor: Monitor, names: readonly string[]): void {
   for (const name of names) monitor.acting.set(name, (monitor.acting.get(name) ?? 0) + 1);
 }
 
-/** That call has returned: the slots count as not seen live, so a slot the call left `gone` is not reported. */
+/** That call has returned: the slots count as not seen live, so a slot the call left `gone` is not reported (but see `seenAfterCall`). */
 export function actingEnds(monitor: Monitor, names: readonly string[]): void {
   for (const name of names) {
     const left = (monitor.acting.get(name) ?? 1) - 1;
@@ -148,6 +148,22 @@ export function actingEnds(monitor: Monitor, names: readonly string[]): void {
     else monitor.acting.delete(name);
     monitor.returned.set(name, (monitor.returned.get(name) ?? 0) + 1);
     leaveOut(monitor, name);
+  }
+}
+
+/**
+ * What the mod found, right after a call to a pool tool had returned, of the slots whose entries it wrote anew
+ * (claude-session-pool-monitor::REQ-004/AC-03): one it found live counts as seen live, as at a look, so that it is
+ * reported when it is `gone` by the next look. Nothing else is judged by it.
+ */
+export function seenAfterCall(monitor: Monitor, sight: Sight): void {
+  if (sight.seen !== "slots") return;
+  for (const { slot: { name }, resolved } of sight.slots) {
+    if (resolved.state !== "live" || monitor.acting.has(name)) continue;
+    const slot = monitor.slots.get(name) ?? newSlot();
+    monitor.slots.set(name, slot);
+    if (!slot.live) slot.livened += 1;
+    slot.live = true;
   }
 }
 

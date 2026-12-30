@@ -76,7 +76,8 @@ export type SlotSight = {
 };
 /**
  * What a look found: nothing, in a session that is not a dispatcher session; that it judged no slot, and why
- * (claude-session-pool-monitor::REQ-003/AC-01); or each slot of the roster, in its order, at the time of the look.
+ * (claude-session-pool-monitor::REQ-003/AC-01); or each slot of the roster that it looked at, in its order, at the time of
+ * the look.
  */
 export type Sight = { seen: "nothing" } | { seen: "no slot"; reason: "listing" | "roster" } | { seen: "slots"; at: number; slots: SlotSight[] };
 const NOTHING: Sight = { seen: "nothing" };
@@ -98,53 +99,45 @@ async function poolDirectoryOf($: PoolEngine): Promise<string | undefined> {
 }
 
 const POOL_TOOL = "mcp__plugin_cc-session-pool_pool__";
-/** The pool tools whose return has the mod write the entries of the slots they name anew (claude-session-pool-monitor::REQ-004/AC-03). */
-const POOL_TOOLS: readonly string[] = ["clear", "open", "recycle", "restore"].map((tool) => `${POOL_TOOL}${tool}`);
-/** The pool tools that act on the slots they name, which looks leave out of the reports while the call runs (claude-session-pool-monitor, "A pool tool"). */
-const ACTING_TOOLS: readonly string[] = ["init", "open", "recycle", "close", "clear", "compact", "restore"].map((tool) => `${POOL_TOOL}${tool}`);
+/** The pool tools that act on the slots they name, which looks leave out of the reports while the call runs (claude-session-pool-monitor, "A pool tool"), each with its argument that names them. */
+const ACTING_TOOLS: Readonly<Record<string, "name" | "names" | "slot">> = {
+  init: "names",
+  open: "name",
+  recycle: "name",
+  close: "name",
+  clear: "name",
+  compact: "name",
+  restore: "names",
+  task_dispatch: "slot",
+};
+/** Those of them whose return has the mod write the entries of the slots they name anew (claude-session-pool-monitor::REQ-004/AC-03). */
+const WRITTEN_AFTER: readonly string[] = ["clear", "open", "recycle", "restore", "task_dispatch"];
 
-/** A pool tool's call: its name, and the arguments that name slots, as fields beside it. */
+/** A tool's call: its name, and the arguments that name slots, as fields beside it (measured on Claude Code 2.1.327). */
 type PoolCall = { tool: string; name?: unknown; names?: unknown; slot?: unknown };
+
+/** The name of the pool tool that `call` calls, without what Claude Code puts before it; undefined for another tool. */
+const poolToolOf = ({ tool }: PoolCall): string | undefined => (tool.startsWith(POOL_TOOL) ? tool.slice(POOL_TOOL.length) : undefined);
 
 /**
  * The slots that the call `call` acts on while it runs (claude-session-pool-monitor, "A pool tool of the dispatcher session
- * is acting on the slot"): those it names, under `names` for `init` and `restore`, under `name` for the others. A `restore`
- * without names names none. A `task_dispatch` is judged by `slotBroughtBack`.
+ * is acting on the slot"): those it names. A `restore` without names names none.
  */
 export function slotsActedOn(call: PoolCall): readonly string[] {
-  if (!ACTING_TOOLS.includes(call.tool)) return [];
-  if (call.tool === `${POOL_TOOL}init` || call.tool === `${POOL_TOOL}restore`)
-    return Array.isArray(call.names) ? call.names.filter((name): name is string => typeof name === "string") : [];
-  return typeof call.name === "string" ? [call.name] : [];
-}
-
-/**
- * The slot that the call `call` brings back: the one a `task_dispatch` names under `slot`, when it is hibernated as the call
- * starts, before the server removes its mark (session-workspace-idle-stop::REQ-003/AC-01). Such a call acts on the slot as
- * `restore` does; a dispatch to a slot that is not hibernated acts on none.
- */
-export async function slotBroughtBack($: PoolEngine, poolLook: PoolLook, call: PoolCall): Promise<readonly string[]> {
-  if (call.tool !== `${POOL_TOOL}task_dispatch` || typeof call.slot !== "string") return [];
-  try {
-    const pool = await dispatcherPool($, poolLook);
-    return pool !== undefined && (await isHibernated($, pool, call.slot)) ? [call.slot] : [];
-  } catch {
-    return [];
-  }
+  const argument = ACTING_TOOLS[poolToolOf(call) ?? ""];
+  if (argument === undefined) return [];
+  const named = call[argument];
+  return (Array.isArray(named) ? named : [named]).filter((name): name is string => typeof name === "string");
 }
 
 /**
  * Which entries the return of the call `call` has the mod write anew (claude-session-pool-monitor::REQ-004/AC-03): those
- * of the slots it names, every one for a `restore` without names, or none (undefined). The call's arguments are fields
- * beside `tool`, as measured on Claude Code 2.1.327.
+ * of the slots it names, every one for a `restore` without names, or none (undefined).
  */
 export function entriesWrittenAfter(call: PoolCall): readonly string[] | "every slot" | undefined {
-  if (!POOL_TOOLS.includes(call.tool)) return undefined;
-  if (call.tool === `${POOL_TOOL}restore`) {
-    if (call.names === undefined) return "every slot";
-    return Array.isArray(call.names) ? call.names.filter((name): name is string => typeof name === "string") : undefined;
-  }
-  return typeof call.name === "string" ? [call.name] : undefined;
+  const tool = poolToolOf(call);
+  if (tool === undefined || !WRITTEN_AFTER.includes(tool)) return undefined;
+  return tool === "restore" && call.names === undefined ? "every slot" : slotsActedOn(call);
 }
 
 const STATE_DIRECTORY = ".claude-session-pool";
@@ -175,11 +168,13 @@ export function lookAtPool($: PoolEngine, pool: PoolLook): Promise<Sight> {
 
 /**
  * Writes the entries of the slots `only` anew, once the writes queued before have finished, after a pool tool that named
- * them has returned (claude-session-pool-monitor::REQ-004/AC-03); without `only`, the whole record, as a look does.
+ * them has returned (claude-session-pool-monitor::REQ-004/AC-03); without `only`, the whole record, as a look does. Answers
+ * what it found of those slots.
  */
-export function recordPool($: PoolEngine, pool: PoolLook, only?: readonly string[]): Promise<unknown> {
-  pool.queue = pool.queue.then(() => look($, pool, only));
-  return pool.queue;
+export function recordPool($: PoolEngine, pool: PoolLook, only?: readonly string[]): Promise<Sight> {
+  const looked = pool.queue.then(() => look($, pool, only));
+  pool.queue = looked;
+  return looked;
 }
 
 async function look($: PoolEngine, poolLook: PoolLook, only: readonly string[] | undefined): Promise<Sight> {
@@ -236,10 +231,11 @@ async function look($: PoolEngine, poolLook: PoolLook, only: readonly string[] |
     } catch {
       // Nothing is written; the next look writes the record again. What the look found stands.
     }
-    if (named !== undefined) return NOTHING;
     const slots: SlotSight[] = [];
     for (const slot of roster) {
-      const { resolved, record } = found.get(slot.name)!;
+      const seen = found.get(slot.name);
+      if (seen === undefined) continue;
+      const { resolved, record } = seen;
       const restorable = judgeRestore(slot, sessions, pool.directory, canonical, entries, sessionNameOf(pool, slot.name)).verdict === "restore";
       const hibernated = resolved.state === "gone" && (await isHibernated($, pool, slot.name));
       slots.push({ slot, resolved, record, restorable, hibernated });

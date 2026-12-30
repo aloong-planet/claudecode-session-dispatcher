@@ -356,7 +356,7 @@ describe("the entries of the look record", () => {
 describe("the entry of a slot a pool tool acted on", () => {
   const ERROR_RESULT = { result: "w1 was not cleared", text: "w1 was not cleared", isError: true };
   it.each<[string, string, string, unknown, string | undefined]>([
-    ...["clear", "open", "recycle"].flatMap((name): [string, string, string, unknown, string | undefined][] => [
+    ...["clear", "open", "recycle", "task_dispatch"].flatMap((name): [string, string, string, unknown, string | undefined][] => [
       [name, "the main conversation", "its result", FROM_SERVER, undefined],
       [name, "the main conversation", "an error", ERROR_RESULT, undefined],
     ]),
@@ -368,7 +368,7 @@ describe("the entry of a slot a pool tool acted on", () => {
     const lookedAt = new Date(mod.time.now).toISOString();
     // w3 leaves the roster, as after a release, before the next look.
     new RosterStore(stateDirectory, real).write(["w1", "w2"].map((slot): Slot => ({ name: slot, origin: "adopted" })));
-    const call = await mod.startsCall(tool(name), agentId, { name: "w1" }, fromCore);
+    const call = await mod.startsCall(tool(name), agentId, name === "task_dispatch" ? { task: 1, slot: "w1" } : { name: "w1" }, fromCore);
     mod.listing.text = JSON.stringify([entry(601, "w1", W3, "idle"), entry(502, "w2", W2, "idle")]);
     mod.time.now += 20_000;
 
@@ -458,7 +458,8 @@ describe("the entry of a slot a pool tool acted on", () => {
     ["a call to clear that names no slot of the roster", tool("clear"), undefined, { name: "w9" }],
     ["a call to open whose slot is not live and has no entry", tool("open"), undefined, { name: "w2" }],
     ["a call to status", tool("status"), undefined, {}],
-    ["a call to task_dispatch for a slot that is not hibernated", tool("task_dispatch"), undefined, { task: 1, slot: "w1" }],
+    ["a call to task_dispatch that names no slot of the roster", tool("task_dispatch"), undefined, { task: 1, slot: "w9" }],
+    ["a call to task_dispatch without a slot", tool("task_dispatch"), undefined, { task: 1, name: "w1" }],
   ])("leaves the record as it was after %s", async (_, called, agentId, args) => {
     const { mod, entry, lookRecordText } = await dispatcher(["w1", "w2"]);
     mod.listing.text = JSON.stringify([entry(501, "w1", W1, "busy")]);
@@ -1470,6 +1471,7 @@ describe("a slot a pool tool is acting on (claude-session-pool-monitor, \"A pool
     ["clear", "the main conversation", undefined, { name: "wa" }],
     ["compact", "the main conversation", undefined, { name: "wa" }],
     ["restore", "the main conversation", undefined, { names: ["wa"] }],
+    ["task_dispatch", "the main conversation", undefined, { task: 1, slot: "wa" }],
     ["clear", "a subagent", "agent-1", { name: "wa" }],
   ])("is in no line while a call to %s from %s that names it runs, and its entry is still written", async (name, _, agentId, args) => {
     const pool = await waiting();
@@ -1481,26 +1483,58 @@ describe("a slot a pool tool is acting on (claude-session-pool-monitor, \"A pool
     expect(pool.lookRecord()).toMatchObject({ slots: [{ name: "wa", state: "waiting", seenAt: iso(pool.mod.time.now) }] });
   });
 
-  it("is not left out for a call to task_dispatch for it while it is not hibernated", async () => {
-    const pool = await waiting();
-    await pool.mod.startsCall(tool("task_dispatch"), undefined, { task: 1, slot: "wa" });
-
-    await pool.looks(2);
-
-    expect(pool.mod.prompts).toEqual([report("- wa: waiting for permission prompt.")]);
-  });
-
-  it("is reported gone when it ends after a call to task_dispatch for it, before a look sees it again", async () => {
+  // claude-session-pool-monitor::REQ-004/AC-03: its entry is written once the call has returned, by which it is seen live.
+  it.each([
+    ["clear", { name: "wa" }],
+    ["open", { name: "wa" }],
+    ["recycle", { name: "wa" }],
+    ["restore", { names: ["wa"] }],
+    ["task_dispatch", { task: 1, slot: "wa" }],
+  ])("is reported gone when a call to %s with %j has left it live and it ends before the next look", async (name, args) => {
     const pool = await dispatcher(["wa"]);
     await (await pool.worker(W1)).loads();
     pool.mod.listing.text = JSON.stringify([pool.entry(501, "wa", W1, "idle")]);
     await pool.looks();
-    await (await pool.mod.startsCall(tool("task_dispatch"), undefined, { task: 1, slot: "wa" })).returns();
+    await (await pool.mod.startsCall(tool(name), undefined, args)).returns();
     pool.mod.listing.text = "[]";
 
     await pool.looks(2);
 
     expect(pool.mod.prompts).toEqual([report("- wa: gone. No live session in the pool directory answers to this name any more.")]);
+  });
+
+  it("is reported gone when a call to restore without names has brought it back and it ends before the next look", async () => {
+    const pool = await dispatcher(["wa"]);
+    await (await pool.worker(W1)).loads();
+    pool.mod.listing.text = "[]";
+    await pool.looks();
+    const call = await pool.mod.startsCall(tool("restore"), undefined, {});
+    pool.mod.listing.text = JSON.stringify([pool.entry(601, "wa", W1, "idle")]);
+    await call.returns();
+    pool.mod.listing.text = "[]";
+
+    await pool.looks(2);
+
+    expect(pool.mod.prompts).toEqual([
+      report("- No live session in the pool directory answers to these slots of the roster: wa."),
+      report("- wa: gone. No live session in the pool directory answers to this name any more."),
+    ]);
+  });
+
+  it("does not count as seen live by one call's return while another call acts on it", async () => {
+    const pool = await dispatcher(["wa"]);
+    await (await pool.worker(W1)).loads();
+    pool.mod.listing.text = JSON.stringify([pool.entry(501, "wa", W1, "idle")]);
+    await pool.looks();
+    const first = await pool.mod.startsCall(tool("open"), undefined, { name: "wa" });
+    const second = await pool.mod.startsCall(tool("close"), undefined, { name: "wa" });
+    await first.returns();
+    pool.mod.listing.text = "[]";
+    await second.returns();
+
+    await pool.looks(2);
+
+    expect(pool.mod.prompts).toEqual([]);
   });
 
   it("is not left out for a call to restore without names", async () => {
@@ -1515,12 +1549,13 @@ describe("a slot a pool tool is acting on (claude-session-pool-monitor, \"A pool
   it.each([
     ["close that returned and left no session", FROM_SERVER],
     ["recycle whose open step failed", { result: "wa was closed, but its new session did not start", text: "wa was closed, but its new session did not start", isError: true }],
+    ["task_dispatch whose new session did not start", { result: "Session of wa was ended, but no other started", text: "Session of wa was ended, but no other started", isError: true }],
   ])("is not reported gone after a call to %s", async (name, fromCore) => {
     const pool = await dispatcher(["wa"]);
     await (await pool.worker(W1)).loads();
     pool.mod.listing.text = JSON.stringify([pool.entry(501, "wa", W1, "idle")]);
     await pool.looks();
-    const call = await pool.mod.startsCall(tool(name.split(" ")[0]!), undefined, { name: "wa" }, fromCore);
+    const call = await pool.mod.startsCall(tool(name.split(" ")[0]!), undefined, name.startsWith("task_dispatch") ? { task: 1, slot: "wa" } : { name: "wa" }, fromCore);
     pool.mod.listing.text = "[]";
     await pool.looks();
     await call.returns();

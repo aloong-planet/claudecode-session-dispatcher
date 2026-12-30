@@ -32,9 +32,9 @@
 // (measured on 2.1.327).
 //
 // In a dispatcher session it also writes the pool's look record at every look, with what the look found of each slot of
-// the roster, and writes a slot's entry anew when the session's call to `clear`, `open`, `recycle` or `restore` that names
-// the slot has returned, and the whole record when its call to `restore` without names has (pool-look.ts). From what
-// each look found it starts a turn with a report when a slot needs attention (pool-monitor.ts).
+// the roster, and writes a slot's entry anew when the session's call to `clear`, `open`, `recycle`, `restore` or
+// `task_dispatch` that names the slot has returned, and the whole record when its call to `restore` without names has
+// (pool-look.ts). From what each look found it starts a turn with a report when a slot needs attention (pool-monitor.ts).
 //
 // The module imports nothing but the files of the plugin beside it, which Claude Code 2.1.327 loads with it: Claude Code
 // gives a mod neither Node's modules nor the repository's packages. The types
@@ -45,8 +45,8 @@
 import { callReturned, callStarted, loadActivity, lookAtActivity, newActivity, turnEnded, turnStarted, writeActivity, type Activity, type ActivityEngine } from "./activity.ts";
 import { FLOOR_OPTION, compactionRefusal, floorOf, optionRefusal, type Floor } from "./compaction-limit.ts";
 import { markReported, newNotices, scanNotices, taskReportText } from "./task-notices.ts";
-import { dispatcherPool, entriesWrittenAfter, lookAtPool, newPoolLook, recordPool, slotBroughtBack, slotsActedOn, takePoolDirectory, type PoolEngine, type PoolLook } from "./pool-look.ts";
-import { actingEnds, actingNow, actingStarts, judgePool, monitorReport, newMonitor, type Monitor, type MonitorEngine } from "./pool-monitor.ts";
+import { dispatcherPool, entriesWrittenAfter, lookAtPool, newPoolLook, recordPool, slotsActedOn, takePoolDirectory, type PoolEngine, type PoolLook } from "./pool-look.ts";
+import { actingEnds, actingNow, actingStarts, judgePool, monitorReport, newMonitor, seenAfterCall, type Monitor, type MonitorEngine } from "./pool-monitor.ts";
 import { lookAtSubagents, reportText, type Watch, type WatchEngine } from "./subagent-watch.ts";
 
 /** The context window's figures as the status line has them; `tokens` and `percent` are absent until the window's first response. */
@@ -77,7 +77,7 @@ type Engine = WatchEngine & PoolEngine & MonitorEngine & {
   ui: { log: (text: string, options?: { to?: "transcript" | "debug" }) => void };
 };
 /** A call's arguments are fields of the event beside `tool` (measured on 2.1.327). */
-type ToolCall = { tool: string; agentId?: string; name?: unknown; names?: unknown };
+type ToolCall = { tool: string; agentId?: string; name?: unknown; names?: unknown; slot?: unknown };
 type Hook<Input, Answer = unknown> = ($: Engine, e: Input, next: (e: Input) => Promise<Answer>) => Promise<unknown>;
 /** Why a turn ended: with the model's answer, by the user's interrupt, on a refusal by the model, or on an API error. `turnId` is that of its `turn.start`. */
 type TurnEnd = { agentId?: string; turnId: string; reason: "answer" | "aborted" | "refusal" | "error" };
@@ -379,17 +379,15 @@ async function startActivity($: Engine, state: State): Promise<void> {
  */
 async function trackCall($: Engine, state: State, e: ToolCall, next: (e: ToolCall) => Promise<unknown>): Promise<unknown> {
   const call = e.agentId === undefined ? callStarted($, state.activity, e.tool) : undefined;
-  const broughtBack = await slotBroughtBack($, state.pool, e);
-  const acted = [...slotsActedOn(e), ...broughtBack];
+  const acted = slotsActedOn(e);
   actingStarts(state.monitor, acted);
   try {
     return await answerCall($, state, e, next);
   } finally {
     if (call !== undefined) callReturned($, state.activity, call);
     actingEnds(state.monitor, acted);
-    const written = entriesWrittenAfter(e) ?? (broughtBack.length > 0 ? broughtBack : undefined);
-    if (written === "every slot") void recordPool($, state.pool);
-    else if (written !== undefined) void recordPool($, state.pool, written);
+    const written = entriesWrittenAfter(e);
+    if (written !== undefined) void recordPool($, state.pool, written === "every slot" ? undefined : written).then((sight) => seenAfterCall(state.monitor, sight));
   }
 }
 
