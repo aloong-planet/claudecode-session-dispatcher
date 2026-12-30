@@ -242,7 +242,7 @@ export class Pool {
     this.deps = deps;
     this.directory = canonical(deps.directory);
     this.roster = new RosterStore(deps.rosterRoot, this.directory, deps.app?.sessionName);
-    this.board = new TaskBoard(boardPath(deps.rosterRoot, this.directory, deps.app?.sessionName), this.directory, deps.app?.sessionName, deps.boardSocket);
+    this.board = new TaskBoard(boardPath(deps.rosterRoot, this.directory, deps.app?.sessionName), this.directory, deps.app?.sessionName, deps.boardSocket, (task) => this.forgetDispatch(({ dispatch }) => dispatch?.task === task));
     this.lookRecords = new LookRecordStore(deps.rosterRoot, this.directory, deps.app?.sessionName);
     this.workerSettings = workerSettingsPath(deps.rosterRoot);
     this.host = deps.app === undefined ? HOSTS.terminal : HOSTS.tmux;
@@ -430,13 +430,30 @@ export class Pool {
     });
   }
 
-  /** Keep each call's board error until its normal pool result (or failure) is known. */
+  /** Keep each call's board or roster error until its normal pool result (or failure) is known. */
   private async slotOperation(name: string, action: SlotAction, run: (change: SlotStep) => Promise<string>): Promise<Outcome> {
-    let boardFailure: string | undefined;
-    const outcome = await attempt(() => run(step => this.board.changeSlot(name, action, step, error => {
-      boardFailure = `Any dispatch on ${name} could not be ended: ${messageOf(error)}`;
-    })));
-    return boardFailure === undefined ? outcome : { ok: false, text: `${outcome.text} ${boardFailure}` };
+    let failure: string | undefined;
+    const outcome = await attempt(() => run(async (step) => {
+      const done = await this.board.changeSlot(name, action, step, error => {
+        failure = `Any dispatch on ${name} could not be ended: ${messageOf(error)}`;
+      });
+      // A dispatch that the board still has in force stays in the roster too.
+      if (failure !== undefined) return done;
+      try {
+        this.forgetDispatch((slot) => slot.name === name);
+      } catch (error) {
+        failure = `The roster still records the last dispatch to ${name}: ${messageOf(error)}`;
+      }
+      return done;
+    }));
+    return failure === undefined ? outcome : { ok: false, text: `${outcome.text} ${failure}` };
+  }
+
+  /** Drops the dispatch that the roster records for each slot of which `has` says that it has ended or that the notice of its report goes (docs/specs/claude-session-pool.md, "Roster file"). */
+  private forgetDispatch(has: (slot: Slot) => boolean): void {
+    const slots = this.roster.read();
+    if (!slots.some((slot) => slot.dispatch !== undefined && has(slot))) return;
+    this.roster.write(slots.map((slot) => (has(slot) ? withoutDispatch(slot) : slot)));
   }
 
   clear(args: { name: string }): Promise<Outcome> {
@@ -1592,6 +1609,8 @@ export class Pool {
       // The task name holds for the conversation, which `restore` resumes and `open` replaces (session-workspace::REQ-002/AC-07).
       const task = resumes === undefined ? undefined : before?.task;
       if (task !== undefined) slot.task = task;
+      // Where the call has ended the dispatch, its step has dropped it already.
+      if (before?.dispatch !== undefined) slot.dispatch = before.dispatch;
       return at === -1 ? [...slots, slot] : slots.with(at, slot);
     });
   }
@@ -1712,6 +1731,12 @@ export class Pool {
 function withoutTask(slot: Slot): Slot {
   const rest = { ...slot };
   delete rest.task;
+  return rest;
+}
+
+function withoutDispatch(slot: Slot): Slot {
+  const rest = { ...slot };
+  delete rest.dispatch;
   return rest;
 }
 

@@ -101,13 +101,19 @@ export class TaskBoard {
   private readonly directory: string;
   private readonly dispatcher: string | undefined;
   private readonly boardSocket: string | undefined;
+  private readonly noticesGo: ((task: number) => void) | undefined;
 
-  /** `boardSocket` is the path of the desktop app's board socket, where the session has one (task-board, "Board messages"). */
-  constructor(path: string, directory: string, dispatcher?: string, boardSocket?: string) {
+  /**
+   * `boardSocket` is the path of the desktop app's board socket, where the session has one (task-board, "Board messages").
+   * `noticesGo` is called with a task's number once a change has been committed that removes the task's notices, right
+   * before it removes them (task-board::REQ-003/AC-02): none of the task's dispatches before the change is in force then.
+   */
+  constructor(path: string, directory: string, dispatcher?: string, boardSocket?: string, noticesGo?: (task: number) => void) {
     this.path = path;
     this.directory = directory;
     this.dispatcher = dispatcher;
     this.boardSocket = boardSocket;
+    this.noticesGo = noticesGo;
   }
 
   /** task-board::US-001/AC-01 and AC-02. */
@@ -417,6 +423,9 @@ export class TaskBoard {
       const reports = db.prepare("SELECT id FROM dispatches WHERE task = ? AND ended_by = 'report'").all(task);
       return { result, reports };
     }, task);
+    const failed: string[] = [];
+    try { this.noticesGo?.(task); }
+    catch (error) { failed.push(`The change stands, but the roster still records the task’s last dispatch for its slot: ${error instanceof Error ? error.message : String(error)}`); }
     // Only remove reports preceding this commit. A new dispatch may have reported since.
     const failures: string[] = [];
     for (const { id } of reports) {
@@ -429,7 +438,8 @@ export class TaskBoard {
         }
       }
     }
-    return { result, cleanupFailure: failures.length ? `The change stands. The task’s earlier notices could not be removed: ${failures.join("; ")}. An earlier task report may still be reported.` : undefined };
+    if (failures.length > 0) failed.push(`The change stands. The task’s earlier notices could not be removed: ${failures.join("; ")}. An earlier task report may still be reported.`);
+    return { result, cleanupFailure: failed.length > 0 ? failed.join(" ") : undefined };
   }
 
   /** Runs `action` in one transaction on the board, created if it is missing, and commits it unless it throws. */
