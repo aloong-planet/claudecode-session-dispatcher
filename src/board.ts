@@ -276,10 +276,8 @@ export class TaskBoard {
       const status: Status = requested === "ready" ? (this.allCompleted(db, task.dependsOn) ? "ready" : "pending") : requested;
       const now = new Date().toISOString();
       if (task.status === "dispatched") db.prepare("UPDATE dispatches SET ended_at = ?, ended_by = 'status' WHERE task = ? AND ended_at IS NULL").run(now, task.number);
-      // It leaves its slot, also one it had left under an earlier version, which did not record that: with the status set
-      // here the slot could count as holding it again.
-      db.prepare(`UPDATE dispatches SET left_at = ? WHERE left_at IS NULL AND ended_by = 'report' AND rowid =
-        (SELECT max(rowid) FROM dispatches WHERE task = ?)`).run(now, task.number);
+      // It leaves its slot, or had left it under an earlier version.
+      this.recordLeft(db, task.number, now);
       db.prepare(`UPDATE reports SET status_set_at = ? WHERE status_set_at IS NULL AND rowid =
         (SELECT max(reports.rowid) FROM reports JOIN dispatches ON dispatches.id = dispatch WHERE task = ?)`).run(now, task.number);
       db.prepare("UPDATE tasks SET status = ? WHERE number = ?").run(status, task.number);
@@ -312,7 +310,10 @@ export class TaskBoard {
       const question = gateText(args.question, "question");
       if (args.options !== undefined && args.options.length < 2) throw new Refusal("Give at least two options or omit them. Nothing was changed.");
       const options = args.options?.map((option) => gateText(option, "option"));
-      db.prepare("INSERT INTO gates (task, question, options, put_at) VALUES (?, ?, ?, ?)").run(task.number, question, options === undefined ? null : JSON.stringify(options), new Date().toISOString());
+      const now = new Date().toISOString();
+      // A gate takes no reported task from its slot, nor gives one back that had left it under an earlier version.
+      if (!this.heldBySlots(db).some((held) => held.task === task.number)) this.recordLeft(db, task.number, now);
+      db.prepare("INSERT INTO gates (task, question, options, put_at) VALUES (?, ?, ?, ?)").run(task.number, question, options === undefined ? null : JSON.stringify(options), now);
       db.prepare("UPDATE tasks SET status = 'gated' WHERE number = ?").run(task.number);
       return `Task #${task.number} is now gated.`;
     });
@@ -601,6 +602,16 @@ export class TaskBoard {
     for (const { dispatch, reported } of held) {
       if (reported) db.prepare("UPDATE dispatches SET left_at = ? WHERE id = ?").run(new Date().toISOString(), dispatch);
     }
+  }
+
+  /**
+   * Records that a task whose latest dispatch ended by its report has left that dispatch's slot, where nothing records it
+   * yet. An earlier version did not: after a change to the task that this version makes, its slot could count as holding
+   * it again.
+   */
+  private recordLeft(db: DatabaseSync, task: number, at: string): void {
+    db.prepare(`UPDATE dispatches SET left_at = ? WHERE left_at IS NULL AND ended_by = 'report' AND rowid =
+      (SELECT max(rowid) FROM dispatches WHERE task = ?)`).run(at, task);
   }
 
   /** Whether every task in `numbers` is `completed`. */

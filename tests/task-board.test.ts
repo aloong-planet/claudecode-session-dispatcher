@@ -770,6 +770,17 @@ describe("a board file that an earlier version of the plugin created", () => {
     expect(heldBy(board)).toEqual(holding(EARLIER_HOLDS));
   });
 
+  // task-board::REQ-007/AC-02
+  it.each([12, 13, 14])("does not give the task %i back to the slot it had left when a gate is put on it, nor when that is answered", (task) => {
+    const { board } = setUpEarlier();
+
+    board.putGate({ task, question: "Now?" });
+    expect(heldBy(board)).toEqual(holding(EARLIER_HOLDS));
+    board.answerGate({ task, answer: "Yes" });
+
+    expect(heldBy(board)).toEqual(holding(EARLIER_HOLDS));
+  });
+
   it("keeps every byte when the first change is refused or its step fails", async () => {
     const { board, path, refusal } = setUpEarlier();
     const bytes = readFileSync(path);
