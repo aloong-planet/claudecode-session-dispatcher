@@ -16,6 +16,7 @@ import { modSetup } from "./support/mod-engine.ts";
 import { writeLookRecord } from "./support/look-record.ts";
 import { appVariables, callText, standIns, startedByStartupCommand, withServer } from "./support/plugin-processes.ts";
 import { connect } from "./support/mcp-client.ts";
+import { modelTurn } from "./support/sessions.ts";
 import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
 
 afterEach(cleanUpTemporaryDirectories);
@@ -375,7 +376,8 @@ describe("the MCP server", () => {
     expect((await call("board")).text).toContain("#2 Next\n  status: ready");
   });
 
-  it("does not dispatch from the same server between the clear's board check and its typed step", async () => {
+  // task-conversation::REQ-004/AC-04: the dispatch would name the conversation that is about to go.
+  it("refuses a dispatch from the same server between the clear's board check and its typed step", async () => {
     const { call, mac } = await connect();
     mac.hooks = undefined;
     await call("open", { name: "a" });
@@ -389,8 +391,8 @@ describe("the MCP server", () => {
       await type(...args);
     };
     expect((await call("clear", { name: "a" })).isError).toBe(false);
-    expect((await dispatch).isError).toBe(false);
-    expect((await call("board")).text).toContain("slot: a");
+    expect(await dispatch).toEqual({ isError: true, text: 'Another call is at work on the slot "a": it is clearing the slot\'s conversation. Task #1 was not dispatched, and nothing was changed on the board.' });
+    expect((await call("board")).text).toBe("#1 Ship\n  status: ready");
   });
 
   // The slot holds no task in either case, so no lock of another writer stands in the way.
@@ -535,7 +537,7 @@ describe("the MCP server", () => {
     expect((await call("adopt", { name: "a" })).isError).toBe(false);
     await call("task_create", { title: "Resume" });
     const id = (await call("task_dispatch", { task: 1, slot: "a" })).text.match(/Dispatch ([a-f0-9]{12})/)![1]!;
-    mac.appendTurnRecord(initial.sessionId!);
+    mac.appendTurnRecord(initial.sessionId!, modelTurn(initial.sessionId!));
     mac.endSession(initial.pid!);
     writeLookRecord(join(home, "rosters"), directory, { version: 1, directory, slots: [{ name: "a", sessionId: initial.sessionId!, state: "idle", worked: true, seenAt: "2026-12-01T00:00:00.000Z" }] });
     expect((await call("board")).text).toContain("slot: a");

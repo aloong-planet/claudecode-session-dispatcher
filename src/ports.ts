@@ -21,8 +21,9 @@ export interface PluginLister {
   installed(): Promise<InstalledPlugin[]>;
 }
 
-/** What a newly opened Terminal window runs: change to `directory`, then start `argv`. */
+/** What a worker's window runs: change to `directory`, then start `argv`. */
 export type Launch = {
+  /** The pool directory. */
   directory: string;
   /** `claude` and its arguments. */
   argv: string[];
@@ -50,8 +51,16 @@ export interface NextStart {
 }
 
 export interface Terminal {
-  /** Opens a new window, starts `launch` in it, and puts the previously frontmost window back in front. */
-  open(launch: Launch): Promise<{ windowId: number; tty: string }>;
+  /**
+   * Opens a new window, starts `launch` in it, and puts the previously frontmost window back in front. Undefined when the
+   * session was started and the window that hosts it could not be told.
+   */
+  open(launch: Launch): Promise<{ windowId: number; tty: string } | undefined>;
+  /**
+   * How many seconds ago a session was started for the slot, by whatever process, that may be coming up while Claude Code
+   * does not list it yet; undefined where none may.
+   */
+  startedLately(slot: Pick<Launch, "directory" | "slot">): Promise<number | undefined>;
   /**
    * Makes the place where the session process `pid` runs, whose terminal device is `tty`, ready for `launch` to start
    * there after it (task-conversation::REQ-002/AC-01): no window opens, closes or comes to the front. Undefined where
@@ -67,8 +76,8 @@ export interface Terminal {
   typeCommand(tab: TabRef, command: string): Promise<void>;
   /** Types `text` followed by Return and leaves the program's input box as it is. */
   typeText(tab: TabRef, text: string): Promise<void>;
-  /** The last non-empty lines visible in the window's first tab. */
-  lastLines(windowId: number): Promise<string>;
+  /** The last non-empty lines visible in the tab. */
+  lastLines(tab: Pick<TabRef, "windowId" | "tab">): Promise<string>;
   close(windowId: number): Promise<void>;
 }
 

@@ -63,7 +63,7 @@ async function recordPath($: ActivityEngine, sessionId: string): Promise<string 
 
 const isTime = (value: unknown): boolean => typeof value === "string" && TIME.test(value) && !Number.isNaN(Date.parse(value));
 
-/** An activity record in the form the spec states ("State files"), as the dispatcher session's mod reads it. */
+/** An activity record in the form the spec states ("State files"), as the dispatcher session's mod and the server read it. */
 export type ActivityRecord = {
   version: 1;
   sessionId: string;
@@ -94,6 +94,18 @@ export function isRecordOf(value: unknown, sessionId: string): value is Activity
         typeof (toolCall as Record<string, unknown>).tool === "string" &&
         isTime((toolCall as Record<string, unknown>).startedAt)))
   );
+}
+
+/** claude-session-pool-monitor::REQ-001/AC-02: an activity record counts when written less than 3 minutes before the look. */
+const RECORD_COUNTS_MS = 180_000;
+
+/**
+ * `value`, the content of the file of an activity record, where it is one of `sessionId` that counts at `now`, in
+ * milliseconds since the epoch (claude-session-pool-monitor::REQ-001/AC-02). The dispatcher session's mod and the server
+ * judge a record by this one function.
+ */
+export function countingRecordOf(value: unknown, sessionId: string, now: number): ActivityRecord | undefined {
+  return isRecordOf(value, sessionId) && now - Date.parse(value.writtenAt) < RECORD_COUNTS_MS ? value : undefined;
 }
 
 /** When Claude Code loads the mod: the time of loading stands as the time of progress until the mod finds some. */

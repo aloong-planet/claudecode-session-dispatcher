@@ -70,6 +70,8 @@ export class FakeMac {
   terminalFailure: string | undefined;
   /** Makes opening a window fail with this message, while the rest of Terminal keeps working. */
   openFailure: string | undefined;
+  /** How many seconds ago a session was started for a slot that is not listed yet, as the app's tmux server gives it. */
+  startedLatelySeconds: number | undefined;
   /** Makes reading a window's contents fail with this message. */
   contentsFailure: string | undefined;
   /** Makes closing a window fail with this message, while the rest of Terminal keeps working. */
@@ -192,7 +194,8 @@ export class FakeMac {
       (session.queued ??= []).push(submitted);
       if (this.recordsQueue) this.appendQueueRecord(session.sessionId!, "enqueue", submitted);
     }),
-    lastLines: (windowId) =>
+    startedLately: () => soon(() => this.startedLatelySeconds),
+    lastLines: ({ windowId }) =>
       soon(() => {
         if (this.contentsFailure) throw new Error(this.contentsFailure);
         return this.windows.find((window) => window.id === windowId)?.text ?? "";

@@ -142,7 +142,7 @@ function registerPoolTools(server: McpServer, pool: Pool): void {
   server.registerTool(
     "status",
     {
-      description: `List every slot with its state: idle, busy, waiting (and for what), gone${pool.startedByApp ? " (and whether hibernated)" : ""} or ambiguous; and with the task of the task board it is on or has reported, if it holds one.`,
+      description: `List every slot with its state: idle, busy, waiting (and for what), gone${pool.startedByApp ? " (and whether hibernated)" : ""} or ambiguous; and with the task of the task board it is on or has reported, if it holds one, and whether its session has gone to another conversation than that task's.`,
       _meta: placement,
       inputSchema: {},
     },
@@ -189,10 +189,11 @@ function registerPoolTools(server: McpServer, pool: Pool): void {
     "restore",
     {
       description:
-        `Bring back the conversations of slots whose sessions are gone: each in a new ${window} under the slot's name, resuming the conversation the pool's look record names, when that conversation had work in it. Without names, acts on every such slot${pool.startedByApp ? " that is not hibernated" : ""} and names the other gone slots as not restored. A restored session starts idle and is sent nothing.`,
+        `Bring back the conversations of slots whose sessions are gone: each in a new ${window} under the slot's name, resuming the conversation of the task the slot holds or, when it holds none, the one the pool's look record names, when that conversation had work in it. Without names, acts on every such slot${pool.startedByApp ? " that is not hibernated" : ""} and names the other gone slots as not restored. With names, also ends the session of a live slot that has gone to another conversation than its task's, and resumes the task's where that session ran. A restored session starts idle and is sent nothing.`,
       _meta: placement,
       inputSchema: {
         names: z.array(z.string()).optional().describe("Slot names to restore, in order. Default: every gone slot whose conversation had work in it."),
+        force: z.boolean().optional().describe("End a named slot's session for its task's conversation even while a turn runs in it. Default: false."),
         model: z.string().optional().describe("Model for the restored sessions. Default: the one the roster records for the slot, else none is passed."),
         effort: z
           .string()

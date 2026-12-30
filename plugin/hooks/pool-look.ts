@@ -14,7 +14,7 @@
 // with no shell, and resolves with its exit code and output; `$.fs.stat` with `resolve` gives where a path lands. `$.fs`
 // has no rename, so the record is not replaced atomically; a reader treats a record it cannot read whole as absent.
 
-import { isRecordOf, type ActivityRecord } from "./activity.ts";
+import { countingRecordOf, type ActivityRecord } from "./activity.ts";
 import {
   LOOK_STATES,
   SESSION_ID_FORM,
@@ -150,8 +150,6 @@ export function entriesWrittenAfter(call: PoolCall): readonly string[] | "every 
 const STATE_DIRECTORY = ".claude-session-pool";
 /** The start-up command's mark, which the server reads too (docs/specs/claude-session-pool.md, "Which session is the dispatcher session"). */
 const PROCESS_ID = /^[1-9][0-9]*$/;
-/** claude-session-pool-monitor::REQ-001/AC-02: an activity record counts when written less than 3 minutes before the look. */
-const RECORD_COUNTS_MS = 180_000;
 
 /**
  * A dispatcher session's pool: the user's home directory, the pool directory and the paths of its roster and look record;
@@ -390,8 +388,7 @@ async function countingRecord($: PoolEngine, pool: Pool, resolved: Resolved, now
   const { sessionId } = resolved.session;
   if (sessionId === undefined || !SESSION_ID_FORM.test(sessionId)) return undefined;
   try {
-    const record: unknown = JSON.parse(await $.fs.read(`${pool.home}/${STATE_DIRECTORY}/activity/${sessionId}.json`));
-    return isRecordOf(record, sessionId) && now - Date.parse(record.writtenAt) < RECORD_COUNTS_MS ? record : undefined;
+    return countingRecordOf(JSON.parse(await $.fs.read(`${pool.home}/${STATE_DIRECTORY}/activity/${sessionId}.json`)), sessionId, now);
   } catch {
     return undefined;
   }

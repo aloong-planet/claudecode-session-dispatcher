@@ -697,7 +697,7 @@ describe("a dispatch to a hibernated worker", () => {
 
     expect(await second).toEqual({
       ok: false,
-      text: 'Another call is bringing back the hibernated slot "w1", so task #2 was not dispatched and nothing was changed on the board.',
+      text: 'Another call is at work on the slot "w1": it is starting the slot\'s session. Task #2 was not dispatched, and nothing was changed on the board.',
     });
     expect(first.ok).toBe(true);
     expect(group.launched()).toHaveLength(1);

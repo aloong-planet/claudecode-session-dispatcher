@@ -6,8 +6,8 @@
 //   being a dispatcher session's session name and `folder` the folder it was started in. Prints `{"groups": [...]}`,
 //   for each group in turn `{"slots": <SlotJudgement[]>}` or, where its roster cannot be read, `{"error": <text>}`.
 // - `restore`: `{"folder", "dispatcher", "tmux", "socket", "names"}`, `tmux` and `socket` naming the app's tmux server.
-//   Prints the `SlotRestore` of each slot named, on a line of its own as soon as it is done with; when it acts on none,
-//   ends with status 1 and the reason on standard error.
+//   Restores those of the slots named that are gone, and ends no session. Prints the `SlotRestore` of each slot named, on
+//   a line of its own as soon as it is done with; when it acts on none, ends with status 1 and the reason on standard error.
 import { readFileSync } from "node:fs";
 import { parseSessionListing } from "../plugin/hooks/pool-rule.ts";
 import { appParts, macAdapters } from "./app-pool.ts";
@@ -84,7 +84,8 @@ if (mode === "judge") {
   if (!Array.isArray(names) || !names.every((name) => typeof name === "string")) fail("The request's names is not a list of texts.");
   const pool = poolOf(each.folder, appParts({ tmux: text(request.tmux, "tmux"), socket: text(request.socket, "socket") }, each.dispatcher));
   try {
-    for await (const slot of pool.restoreSlots({ names })) process.stdout.write(`${JSON.stringify(slot)}\n`);
+    // session-workspace::US-003/AC-03: a worker that runs by now keeps its session, whatever conversation it is in.
+    for await (const slot of pool.restoreSlots({ names }, { goneOnly: true })) process.stdout.write(`${JSON.stringify(slot)}\n`);
   } catch (error) {
     fail(messageOf(error));
   }

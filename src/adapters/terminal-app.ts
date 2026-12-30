@@ -57,7 +57,7 @@ const TYPE_TEXT = typing("(item 3 of argv)");
 const CONTENTS = `on run argv
   with timeout of 30 seconds
     tell application "Terminal"
-      return contents of tab 1 of window id ((item 1 of argv) as integer)
+      return contents of tab ((item 2 of argv) as integer) of window id ((item 1 of argv) as integer)
     end tell
   end timeout
 end run`;
@@ -100,7 +100,7 @@ export class TerminalApp implements Terminal {
     this.orders = orders;
   }
 
-  async open(launch: Launch): Promise<{ windowId: number; tty: string }> {
+  async open(launch: Launch): Promise<{ windowId: number; tty: string } | undefined> {
     const [program = "", ...args] = launch.argv;
     const order = this.orders.first(args);
     try {
@@ -111,10 +111,16 @@ export class TerminalApp implements Terminal {
       if (!windowId || !/^\d+$/.test(windowId) || !tty) throw new Error(`Terminal gave an unexpected reply when opening a window: ${reply}`);
       return { windowId: Number(windowId), tty };
     } catch (error) {
-      // A window that comes up after all then finds no order and starts no session.
-      this.orders.withdraw(order);
-      throw error;
+      // A window that comes up after all then finds no order and starts no session. Without an order to take back, its program
+      // has started the session already.
+      if (this.orders.withdraw(order)) throw error;
+      return undefined;
     }
+  }
+
+  /** Terminal knows its windows by no slot, and only the pool itself opens one for a slot. */
+  startedLately(): Promise<undefined> {
+    return Promise.resolve(undefined);
   }
 
   async prepare(session: { pid: number; tty: string }, launch: Launch): Promise<NextStart | undefined> {
@@ -145,8 +151,8 @@ export class TerminalApp implements Terminal {
     await this.script(TYPE_TEXT, String(tab.windowId), String(tab.tab), text);
   }
 
-  async lastLines(windowId: number): Promise<string> {
-    return lastNonEmptyLines(await this.script(CONTENTS, String(windowId)));
+  async lastLines({ windowId, tab }: Pick<TabRef, "windowId" | "tab">): Promise<string> {
+    return lastNonEmptyLines(await this.script(CONTENTS, String(windowId), String(tab)));
   }
 
   async close(windowId: number): Promise<void> {

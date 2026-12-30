@@ -216,22 +216,26 @@ export function parseHibernationMark(text: string, folder: string, name: string)
   return { name, folder, hibernatedAt, afterHours };
 }
 
-/** Whether `restore` resumes a slot's conversation, and if not, why not (claude-session-pool::US-008/AC-04). */
+/**
+ * Whether `restore` resumes a slot's conversation, and if not, why not (claude-session-pool::US-008/AC-04). `sessionId` is
+ * that conversation, and `entry` the slot's entry in the look record where that is what names it.
+ */
 export type RestoreJudgement =
-  | { verdict: "restore"; entry: LookEntry }
+  | { verdict: "restore"; sessionId: string; entry?: LookEntry }
   | { verdict: "not gone"; resolved: Exclude<Resolved, { state: "gone" }> }
   | { verdict: "name taken"; session: LiveSession }
   | { verdict: "no look record" }
   | { verdict: "no entry" }
-  | { verdict: "no work"; entry: LookEntry }
-  | { verdict: "ended by recycle"; entry: LookEntry }
-  | { verdict: "conversation held"; entry: LookEntry; session: LiveSession };
+  | { verdict: "no work"; sessionId: string; entry?: LookEntry }
+  | { verdict: "ended by recycle"; sessionId: string; entry: LookEntry }
+  | { verdict: "conversation held"; sessionId: string; entry?: LookEntry; session: LiveSession };
 
 /**
  * Whether `restore` acts on the roster's slot `slot`, from the sessions listed on this Mac and the entries of the pool's
  * look record (undefined: the pool has none). The slot's session answers to `sessionName`, which is the slot's name but
- * in the pool of a dispatcher session the desktop app started (claude-session-pool::REQ-010/AC-02). The transcript of
- * the conversation is not looked at here.
+ * in the pool of a dispatcher session the desktop app started (claude-session-pool::REQ-010/AC-02). `conversation`, the
+ * session ID of the conversation of the task the slot holds, goes before the look record (task-conversation::US-003/AC-01).
+ * The transcript of the conversation is not looked at here.
  */
 export function judgeRestore(
   slot: RosterSlot,
@@ -240,20 +244,28 @@ export function judgeRestore(
   canonical: (path: string) => string,
   look: readonly LookEntry[] | undefined,
   sessionName = slot.name,
+  conversation?: string,
 ): RestoreJudgement {
   const resolved = resolveSlot(sessions, sessionName, directory, canonical);
   if (resolved.state !== "gone") return { verdict: "not gone", resolved };
   const taken = sessionNamed(sessions, sessionName);
   if (taken) return { verdict: "name taken", session: taken };
+  const named = conversation === undefined ? namedByLook(slot, look) : { sessionId: conversation };
+  if ("verdict" in named) return named;
+  // A resumed session keeps its session ID, so two live sessions would share the state files kept per session ID.
+  const holder = sessions.find((session): session is LiveSession => session.pid !== undefined && session.sessionId === named.sessionId);
+  return holder ? { verdict: "conversation held", ...named, session: holder } : { verdict: "restore", ...named };
+}
+
+/** The conversation that the look record names for `slot`, or why `restore` does not resume it. */
+function namedByLook(slot: RosterSlot, look: readonly LookEntry[] | undefined): { sessionId: string; entry: LookEntry } | RestoreJudgement {
   if (look === undefined) return { verdict: "no look record" };
   const entry = look.find((candidate) => candidate.name === slot.name);
   if (!entry) return { verdict: "no entry" };
-  if (!entry.worked) return { verdict: "no work", entry };
-  if (slot.endedSessionId === entry.sessionId) return { verdict: "ended by recycle", entry };
-  // A resumed session keeps its session ID, so two live sessions would share the state files kept per session ID.
-  const holder = sessions.find((session): session is LiveSession => session.pid !== undefined && session.sessionId === entry.sessionId);
-  if (holder) return { verdict: "conversation held", entry, session: holder };
-  return { verdict: "restore", entry };
+  const { sessionId } = entry;
+  if (!entry.worked) return { verdict: "no work", sessionId, entry };
+  if (slot.endedSessionId === sessionId) return { verdict: "ended by recycle", sessionId, entry };
+  return { sessionId, entry };
 }
 
 /**

@@ -317,6 +317,17 @@ describe("Terminal", () => {
     expect(left()).toEqual([]);
   });
 
+  // docs/specs/claude-session-pool.md, "Failure modes and boundaries": the window came up, and its program has taken the order.
+  it("counts the session as started when Terminal fails after the window's program has taken its start order", async () => {
+    const orders = new StartOrders(temporaryDirectory(), () => Date.now());
+    const terminal = new TerminalApp(() => {
+      for (const order of readdirSync(orders.folder)) rmSync(join(orders.folder, order));
+      return Promise.reject(new Error("Terminal got an error: AppleEvent timed out. (-1712)"));
+    }, noParent, orders);
+
+    expect(await terminal.open({ directory: "/", argv: ["claude"], slot: "w1" })).toBeUndefined();
+  });
+
   it("finds the tab that owns a device, and reports none when Terminal has no such tab", async () => {
     expect(await recording("148580 2 3\n").terminal.findTab("/dev/ttys023")).toEqual({ windowId: 148580, tab: 2, tabCount: 3 });
     expect(await recording("\n").terminal.findTab("/dev/ttys999")).toBeUndefined();
@@ -332,11 +343,12 @@ describe("Terminal", () => {
 
   it("returns the last non-empty lines of what a window shows", async () => {
     const lines = Array.from({ length: 20 }, (_, index) => `line ${index + 1}   `);
-    const { terminal } = recording(`${lines.join("\n")}\n\n\n`);
+    const { calls, terminal } = recording(`${lines.join("\n")}\n\n\n`);
 
-    const visible = await terminal.lastLines(165153);
+    const visible = await terminal.lastLines({ windowId: 165153, tab: 2 });
 
     expect(visible.split("\n")).toEqual(Array.from({ length: 15 }, (_, index) => `line ${index + 6}`));
+    expect(calls[0]!.args.slice(-2)).toEqual(["165153", "2"]);
   });
 
   it("fails when Terminal reports that the window is still open", async () => {
@@ -425,7 +437,7 @@ describe.skipIf(TMUX === undefined)("the app's tmux server", () => {
 
     expect(keys(first.lines)).toBe(`03${Buffer.from("/clear").toString("hex")}0d${Buffer.from("plain;").toString("hex")}0d`);
     expect(keys(second.lines)).toBe("");
-    expect(await terminal.lastLines(first.opened.windowId)).toContain("keylogger ready");
+    expect(await terminal.lastLines(tab)).toContain("keylogger ready");
     await terminal.close(first.opened.windowId);
     await terminal.close(second.opened.windowId);
   }, 20_000);
@@ -555,17 +567,18 @@ describe.skipIf(TMUX === undefined)("the app's tmux server", () => {
   }, 30_000);
 
   // docs/specs/task-conversation.md, "Failure modes and boundaries": the server ends between the end of a session and the start of the next
-  it("closes a tmux session of the slot in which no program has run for 15 seconds when it opens another, and counts it as none", async () => {
+  it("gives a tmux session of the slot in which no program runs as a start for 15 seconds, counts it as none after that, and closes it when it opens another", async () => {
     const server = new TmuxAppServer(tmux, { tmux: TMUX!, socket });
     const next = { directory: home, argv: ["/bin/sleep", "61"], slot: "worker-06" };
     const left = await sleeping("worker-06");
     await terminal.prepare(left.session, next);
     await left.end();
 
-    await expect(terminal.open(next)).rejects.toThrow(/A session was started for the slot "worker-06" \d seconds ago and Claude Code does not list it yet, so no other was started\./);
+    expect(await terminal.startedLately(next)).toBeLessThan(10);
     expect((await server.sessions()).map((row) => row.id)).toContain(left.target);
 
     await left.set("@sw-started", secondsAgo(16));
+    expect(await terminal.startedLately(next)).toBeUndefined();
     expect((await server.sessions()).map((row) => row.id)).not.toContain(left.target);
     const opened = await terminal.open(next);
 
@@ -573,17 +586,22 @@ describe.skipIf(TMUX === undefined)("the app's tmux server", () => {
     await terminal.close(opened.windowId);
   }, 30_000);
 
-  it("opens no second session of a slot within 60 seconds after one was started, and does after that", async () => {
+  it("says for 60 seconds after it that a session of the slot was started, the youngest where it has several, and nothing of other slots", async () => {
     const running = await sleeping("worker-07");
-    const again = { directory: home, argv: ["/bin/sleep", "61"], slot: "worker-07" };
+    const slot = { directory: home, slot: "worker-07" };
 
-    await expect(terminal.open(again)).rejects.toThrow('A session was started for the slot "worker-07"');
-    // The same slot of another dispatcher, and another slot, are no reason.
-    const other = await new TmuxTerminal(tmux, { tmux: TMUX!, socket, shell: "/bin/zsh" }, "atlas.d2").open(again);
+    expect(await terminal.startedLately(slot)).toBeLessThan(10);
+    expect(await terminal.startedLately({ ...slot, slot: "worker-09" })).toBeUndefined();
+    expect(await terminal.startedLately({ ...slot, directory: "/" })).toBeUndefined();
+    expect(await new TmuxTerminal(tmux, { tmux: TMUX!, socket, shell: "/bin/zsh" }, "atlas.d2").startedLately(slot)).toBeUndefined();
+
     await running.set("@sw-started", secondsAgo(61));
-    const second = await terminal.open(again);
+    expect(await terminal.startedLately(slot)).toBeUndefined();
+    const second = await sleeping("worker-07");
+    await second.set("@sw-started", secondsAgo(30));
+    expect(await terminal.startedLately(slot)).toBeGreaterThanOrEqual(30);
 
-    for (const { windowId } of [running, other, second]) await terminal.close(windowId);
+    for (const { windowId } of [running, second]) await terminal.close(windowId);
   }, 30_000);
 
   // task-conversation::REQ-002: the keeper ends a session whose pool starts another in the same place meanwhile.

@@ -43,7 +43,7 @@ describe.skipIf(process.env.CLAUDE_SESSION_POOL_LIVE !== "1")("Terminal, live", 
     const frontBefore = await frontWindowId();
     let windowId: number | undefined;
     try {
-      const opened = await terminal.open({ directory, argv: [process.execPath, keylogger, log], slot: "w1" });
+      const opened = (await terminal.open({ directory, argv: [process.execPath, keylogger, log], slot: "w1" }))!;
       windowId = opened.windowId;
       expect(await frontWindowId()).toBe(frontBefore);
       expect(windowId).not.toBe(frontBefore);
@@ -70,7 +70,7 @@ describe.skipIf(process.env.CLAUDE_SESSION_POOL_LIVE !== "1")("Terminal, live", 
       }, "the typed text");
       expect(text.slice(0, -2)).toBe(Buffer.from("/compact").toString("hex"));
 
-      expect(await terminal.lastLines(windowId)).toContain("keylogger ready");
+      expect(await terminal.lastLines(tab!)).toContain("keylogger ready");
 
       await terminal.typeCommand(tab!, "quit");
       await eventually(() => (lines().join("").includes(Buffer.from("quit").toString("hex")) ? true : undefined), "the program to end");
@@ -92,7 +92,7 @@ describe.skipIf(process.env.CLAUDE_SESSION_POOL_LIVE !== "1")("Terminal, live", 
     const terminal = terminalWithOrdersIn(home);
     const processes = new SystemProcesses(run);
     const launch = { directory: home, argv: [process.execPath, keylogger, log], slot: "w1" };
-    const { windowId, tty } = await terminal.open(launch);
+    const { windowId, tty } = (await terminal.open(launch))!;
     const facts = async () =>
       (await run("osascript", ["-e", `tell application "Terminal" to {tty of tab 1 of window id ${windowId}, bounds of window id ${windowId}, index of window id ${windowId}, count of windows, id of front window}`])).trim();
     const keyloggerPid = async () => (await processes.onTty(tty)).find((left) => left.command.endsWith("node"))?.pid;
@@ -131,11 +131,11 @@ describe.skipIf(process.env.CLAUDE_SESSION_POOL_LIVE !== "1")("Terminal, live", 
     const opened: { windowId: number; tty: string }[] = [];
     let keyloggerPid: number | undefined;
     try {
-      const ended = await terminal.open({ directory: home, argv: ["/usr/bin/true"], slot: "w1" });
+      const ended = (await terminal.open({ directory: home, argv: ["/usr/bin/true"], slot: "w1" }))!;
       opened.push(ended);
       await eventuallyAsync(async () => ((await processes.onTty(ended.tty)).length === 0 ? true : undefined), "the first window's program to end");
 
-      const live = await terminal.open({ directory: home, argv: [process.execPath, keylogger, log], slot: "w2" });
+      const live = (await terminal.open({ directory: home, argv: [process.execPath, keylogger, log], slot: "w2" }))!;
       opened.push(live);
       await eventually(() => lines()[0], "the program to start");
       keyloggerPid = (await processes.onTty(live.tty)).find((left) => left.command !== "login")?.pid;

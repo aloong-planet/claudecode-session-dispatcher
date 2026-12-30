@@ -45,7 +45,7 @@ import { WakeState } from "../src/wake.ts";
 import { FakeMac } from "./support/fake-mac.ts";
 import { writeLookRecord } from "./support/look-record.ts";
 import { AFTER_CLEAR, modSetup, settle } from "./support/mod-engine.ts";
-import { OTHER_SESSION, SESSION, THIRD_SESSION } from "./support/sessions.ts";
+import { OTHER_SESSION, SESSION, THIRD_SESSION, modelTurn } from "./support/sessions.ts";
 import { appVariables, callText, pluginDirectory, repository, standIns, startedByStartupCommand, withServer } from "./support/plugin-processes.ts";
 import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
 
@@ -345,7 +345,7 @@ describe("open", () => {
     const outcomes = await Promise.all([pool.open({ name: "w1" }), pool.open({ name: "w1" })]);
 
     expect(outcomes.map((outcome) => outcome.ok).sort()).toEqual([false, true]);
-    expect(outcomes.find((outcome) => !outcome.ok)!.text).toBe('Another call is already opening "w1"; nothing was opened.');
+    expect(outcomes.find((outcome) => !outcome.ok)!.text).toBe('Another call is at work on the slot "w1": it is starting the slot\'s session. Nothing was ended or opened.');
     expect(mac.launches).toHaveLength(1);
     expect((await pool.status()).text).toBe(`w1: idle, session ${mac.session("w1").sessionId}; holds no task`);
   });
@@ -426,7 +426,7 @@ describe("calls that meet at a slot", () => {
     await pool.init({ names: ["w1", "w2", "w3"] });
     pool.board.create({ title: "Ship" });
     const slots = ["w1", "w2", "w3"].map((name) => ({ name, sessionId: mac.session(name).sessionId!, state: "idle", seenAt: "2026-12-01T00:00:00.000Z", worked: true }));
-    for (const { sessionId } of slots) mac.appendTurnRecord(sessionId);
+    for (const { sessionId } of slots) mac.appendTurnRecord(sessionId, modelTurn(sessionId));
     writeLookRecord(rosterRoot, directory, { version: 1, directory, slots });
     /** Ends the session of the slot, as when the owner closes its window. */
     const end = (name: string) => mac.endSession(mac.session(name).pid!);
@@ -559,7 +559,7 @@ describe("calls that meet at a slot", () => {
     const at = mac.now;
     const opened = await pool.open({ name: "w1" });
 
-    expect([opened, mac.now]).toEqual([{ ok: false, text: 'Another call is already opening "w1"; nothing was opened.' }, at]);
+    expect([opened, mac.now]).toEqual([{ ok: false, text: 'Another call is at work on the slot "w1": it is replacing the slot\'s session. Nothing was ended or opened.' }, at]);
     expect((await recycling).ok).toBe(true);
     expect(mac.session("w1").model).toBe("sonnet");
   });
@@ -2150,8 +2150,8 @@ describe("restore", () => {
   });
 
   it.each([
-    ["another session ID", OTHER_SESSION, (entry: string) => `Session ${OTHER_SESSION} answers to "w1", not session ${entry}, which the look record names; the conversation was not resumed.`],
-    ["no session ID", undefined, (entry: string) => `A session that the listing gives no session ID answers to "w1", so it is not confirmed that it resumed session ${entry}, which the look record names.`],
+    ["another session ID", OTHER_SESSION, (entry: string) => `Session ${OTHER_SESSION} answers to "w1", not session ${entry}, which the look record names for "w1"; the conversation was not resumed.`],
+    ["no session ID", undefined, (entry: string) => `A session that the listing gives no session ID answers to "w1", so it is not confirmed that it resumed session ${entry}, which the look record names for "w1".`],
   ])("says what answers instead, ends nothing and records no session, when only a session with %s answers at the limit", async (_, listedAs, answers) => {
     const { mac, pool, ended, rosterPath } = await endedPool([{ name: "w1" }]);
     mac.resumedUnder = OTHER_SESSION;
@@ -2364,7 +2364,7 @@ describe("restore", () => {
 
     expect(mac.launches).toHaveLength(launchesBefore + 1);
     expect([opened.ok, restored.ok]).toContain(false);
-    expect([opened.text, restored.text].join("\n")).toMatch(/Another call is already opening "w1"; nothing was opened\./);
+    expect([opened.text, restored.text].join("\n")).toContain('Another call is at work on the slot "w1": it is starting the slot\'s session. Nothing was ended or opened.');
   });
 });
 
@@ -2377,7 +2377,7 @@ describe("which slot restore acts on", () => {
   const live = (overrides: Partial<SessionEntry>): SessionEntry => ({ kind: "interactive", cwd: POOL, pid: 6000, name: "w1", sessionId: OTHER_SESSION, status: "idle", ...overrides });
 
   it("resumes the conversation of a gone slot whose entry says it had work in it", () => {
-    expect(judgeRestore(slot, [live({ name: "w2" })], POOL, same, [worked])).toEqual({ verdict: "restore", entry: worked });
+    expect(judgeRestore(slot, [live({ name: "w2" })], POOL, same, [worked])).toEqual({ verdict: "restore", sessionId: SESSION, entry: worked });
   });
 
   it.each([
@@ -2408,11 +2408,11 @@ describe("which slot restore acts on", () => {
   it("refuses a slot whose entry says its conversation had no work in it", () => {
     const cleared = { ...worked, worked: false };
 
-    expect(judgeRestore(slot, [], POOL, same, [cleared])).toEqual({ verdict: "no work", entry: cleared });
+    expect(judgeRestore(slot, [], POOL, same, [cleared])).toEqual({ verdict: "no work", sessionId: SESSION, entry: cleared });
   });
 
   it("refuses a slot whose entry names the conversation that recycle ended for it", () => {
-    expect(judgeRestore({ ...slot, endedSessionId: SESSION }, [], POOL, same, [worked])).toEqual({ verdict: "ended by recycle", entry: worked });
+    expect(judgeRestore({ ...slot, endedSessionId: SESSION }, [], POOL, same, [worked])).toEqual({ verdict: "ended by recycle", sessionId: SESSION, entry: worked });
   });
 
   it("resumes the entry's conversation when recycle ended another one for the slot", () => {
@@ -2422,7 +2422,33 @@ describe("which slot restore acts on", () => {
   it("refuses a slot whose entry's conversation a live session already holds, naming that session", () => {
     const holder = live({ name: "other", cwd: "/elsewhere", sessionId: SESSION });
 
-    expect(judgeRestore(slot, [holder], POOL, same, [worked])).toEqual({ verdict: "conversation held", entry: worked, session: holder });
+    expect(judgeRestore(slot, [holder], POOL, same, [worked])).toEqual({ verdict: "conversation held", sessionId: SESSION, entry: worked, session: holder });
+  });
+
+  // task-conversation::US-003/AC-01
+  describe("a slot that holds a task whose conversation is recorded", () => {
+    const judge = (sessions: SessionEntry[], look: LookEntry[] | undefined, of: RosterSlot = slot) => judgeRestore(of, sessions, POOL, same, look, "w1", OTHER_SESSION);
+
+    it.each<{ look: string; entries: LookEntry[] | undefined }>([
+      { look: "names another conversation", entries: [worked] },
+      { look: "names the task's conversation as one without work", entries: [{ ...worked, sessionId: OTHER_SESSION, worked: false }] },
+      { look: "has no entry for the slot", entries: [] },
+      { look: "is missing", entries: undefined },
+    ])("is restored to the task's conversation when the look record $look", ({ entries }) => {
+      expect(judge([], entries)).toEqual({ verdict: "restore", sessionId: OTHER_SESSION });
+    });
+
+    it("is restored to it also when recycle ended it for the slot", () => {
+      expect(judge([], [worked], { ...slot, endedSessionId: OTHER_SESSION }).verdict).toBe("restore");
+    });
+
+    it("is refused while it is not gone, while its name is taken, and while a live session holds the task's conversation", () => {
+      const holder = live({ name: "other", cwd: "/elsewhere" });
+
+      expect(judge([live({})], [worked]).verdict).toBe("not gone");
+      expect(judge([live({ cwd: "/elsewhere" })], [worked]).verdict).toBe("name taken");
+      expect(judge([holder], [worked])).toEqual({ verdict: "conversation held", sessionId: OTHER_SESSION, session: holder });
+    });
   });
 });
 
@@ -3040,7 +3066,7 @@ describe("the plugin's server, as a process, for a dispatcher session the deskto
     const listing = join(home, "worker.json");
     writeFileSync(listing, JSON.stringify([worker]));
     const { path, directory } = standIns([], {
-      tmux: `printf '%s\\n' "$@" > '${tmuxLog}'\ntouch '${opened}'\necho '$7 /dev/ttys001'`,
+      tmux: `case " $* " in *" new-session "*) printf '%s\\n' "$@" > '${tmuxLog}'; touch '${opened}'; echo '$7 /dev/ttys001';; esac`,
       claude: `if [ -f '${opened}' ]; then cat '${listing}'; else echo '[]'; fi`,
     });
 
@@ -3154,7 +3180,7 @@ describe("the command with which the desktop app judges and restores a dispatche
     const listing = join(home, "worker.json");
     writeFileSync(listing, JSON.stringify([{ kind: "interactive", pid: 99_999, cwd: project, name: "atlas.d1.w1", sessionId: SESSION, status: "idle" }]));
     const { path, directory } = standIns([], {
-      tmux: `printf '%s\\n' "$@" > '${tmuxLog}'\ntouch '${opened}'\necho '$7 /dev/ttys001'`,
+      tmux: `case " $* " in *" new-session "*) printf '%s\\n' "$@" > '${tmuxLog}'; touch '${opened}'; echo '$7 /dev/ttys001';; esac`,
       claude: `if [ -f '${opened}' ]; then cat '${listing}'; else echo '[]'; fi`,
     });
 

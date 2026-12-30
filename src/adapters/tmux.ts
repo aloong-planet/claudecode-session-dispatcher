@@ -46,7 +46,7 @@ export class TmuxTerminal implements Terminal {
   }
 
   async open(launch: Launch): Promise<{ windowId: number; tty: string }> {
-    const empty = await this.emptySessionsOf(launch);
+    const empty = (await this.sessionsOf(launch)).filter(({ dead }) => dead);
     // The options are set in the same tmux call that creates the session.
     const reply = (
       await this.tmux(
@@ -63,28 +63,26 @@ export class TmuxTerminal implements Terminal {
     ).trim();
     const match = /^\$(\d+) (\/dev\/\S+)$/.exec(reply);
     if (!match) throw new Error(`tmux gave an unexpected reply when opening a session: ${reply}`);
-    // Once the new one is there: the server ends with the last tmux session it has. One that is not closed now counts as none all the same.
-    for (const id of empty) await this.tmux("if-shell", "-F", "-t", id, "#{pane_dead}", `kill-session -t '${id}'`).catch(() => undefined);
+    // What a server that ended while it replaced the slot's session has left. Closed once the new one is there, as the tmux
+    // server ends with its last session; one that is not closed now counts as none all the same.
+    for (const { id } of empty) await this.tmux("if-shell", "-F", "-t", id, "#{pane_dead}", `kill-session -t '${id}'`).catch(() => undefined);
     return { windowId: Number(match[1]), tty: match[2]! };
   }
 
-  /**
-   * The slot's tmux sessions in which no program runs, as a server that ended while it replaced the slot's session leaves
-   * them. Throws when one may be about to become the slot's session: its program was started so shortly before that
-   * Claude Code need not list it yet, as when the app has just restored the slot, or its session is being replaced.
-   */
-  private async emptySessionsOf(launch: Launch): Promise<string[]> {
+  /** As when the app has just restored the slot, or its session is being replaced (docs/specs/session-workspace.md, "A worker's tmux session"). */
+  async startedLately(slot: Pick<Launch, "directory" | "slot">): Promise<number | undefined> {
+    const now = Date.now();
+    const lately = (await this.sessionsOf(slot)).filter(({ dead, started }) => now - started < (dead ? EMPTY_COUNTS_MS : COMING_UP_MS));
+    return lately.length === 0 ? undefined : Math.max(0, Math.round((now - Math.max(...lately.map(({ started }) => started))) / 1000));
+  }
+
+  /** The tmux sessions of the slot: when the session in each was started, in milliseconds since the epoch, and whether no program runs in it. */
+  private async sessionsOf({ directory, slot }: Pick<Launch, "directory" | "slot">): Promise<{ id: string; started: number; dead: boolean }[]> {
     const fields = ["#{session_id}", "#{pane_dead}", "#{session_created}", "#{@sw-started}", "#{@sw-worker-of}", "#{@sw-worker-folder}", "#{@sw-slot}"];
-    const empty: string[] = [];
-    for (const [id = "", dead, created, started, workerOf, folder, slot] of await rowsOf(() => this.tmux("list-sessions", "-F", fields.join(FIELD_SEPARATOR)))) {
-      if (workerOf !== this.dispatcher || folder !== launch.directory || slot !== launch.slot) continue;
-      const age = Date.now() - (secondsOf(started) ?? secondsOf(created) ?? 0);
-      if (age < (dead === "1" ? EMPTY_COUNTS_MS : COMING_UP_MS)) {
-        throw new Error(`A session was started for the slot ${JSON.stringify(launch.slot)} ${Math.max(0, Math.round(age / 1000))} seconds ago and Claude Code does not list it yet, so no other was started.`);
-      }
-      if (dead === "1") empty.push(id);
-    }
-    return empty;
+    const rows = await rowsOf(() => this.tmux("list-sessions", "-F", fields.join(FIELD_SEPARATOR)));
+    return rows.flatMap(([id = "", dead, created, started, workerOf, folder, ofSlot]) =>
+      workerOf === this.dispatcher && folder === directory && ofSlot === slot ? [{ id, started: secondsOf(started) ?? secondsOf(created) ?? 0, dead: dead === "1" }] : [],
+    );
   }
 
   async prepare(session: { pid: number; tty: string }, launch: Launch): Promise<NextStart | undefined> {
@@ -149,7 +147,7 @@ export class TmuxTerminal implements Terminal {
     await this.tmux(...typing(`$${tab.windowId}`, text));
   }
 
-  async lastLines(windowId: number): Promise<string> {
+  async lastLines({ windowId }: Pick<TabRef, "windowId" | "tab">): Promise<string> {
     return lastNonEmptyLines(await this.tmux("capture-pane", "-p", "-t", `$${windowId}`));
   }
 
