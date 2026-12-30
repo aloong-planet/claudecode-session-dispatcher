@@ -168,13 +168,13 @@ fn each_dispatcher_has_its_listed_state_and_its_latest_prompt_or_folder_as_title
         serde_json::to_value(views).unwrap(),
         json!([
             {"id": "$1", "kind": "dispatcher", "dispatcherId": null, "project": "atlas", "projectKey": "/work/atlas",
-             "name": "dispatcher", "folder": "/work/atlas", "created": 1796263449, "state": "busy", "board": board("/work/atlas", "atlas.dispatcher"),
+             "name": "dispatcher", "folder": "/work/atlas", "created": 1796263449, "state": "busy", "waitingFor": null, "board": board("/work/atlas", "atlas.dispatcher"),
              "task": null, "title": "启动 2 个 worker", "turnEndedAt": null, "offline": null, "hibernated": null},
             {"id": "$2", "kind": "dispatcher", "dispatcherId": null, "project": "atlas", "projectKey": "/work/atlas",
-             "name": "dispatcher-qa", "folder": "/wt/atlas/search-fix", "created": 1796263449, "state": "idle", "board": board("/wt/atlas/search-fix", "atlas.dispatcher-qa"),
+             "name": "dispatcher-qa", "folder": "/wt/atlas/search-fix", "created": 1796263449, "state": "idle", "waitingFor": null, "board": board("/wt/atlas/search-fix", "atlas.dispatcher-qa"),
              "task": null, "title": "search-fix", "turnEndedAt": null, "offline": null, "hibernated": null},
             {"id": "$3", "kind": "dispatcher", "dispatcherId": null, "project": "notes", "projectKey": "/work/notes",
-             "name": "dispatcher", "folder": "/work/notes", "created": 1796263449, "state": null, "board": board("/work/notes", "notes.dispatcher"),
+             "name": "dispatcher", "folder": "/work/notes", "created": 1796263449, "state": null, "waitingFor": null, "board": board("/work/notes", "notes.dispatcher"),
              "task": null, "title": "notes", "turnEndedAt": null, "offline": null, "hibernated": null},
         ])
     );
@@ -238,8 +238,8 @@ fn each_dispatcher_is_followed_by_the_workers_its_pool_opened_in_the_app_server(
           {{"pid":37993,"cwd":"{folder_text}","kind":"interactive","sessionId":"0c46968e-f033-4a32-bcc4-dcbcfe4040c6","name":"atlas.dispatcher","status":"idle"}},
           {{"pid":50001,"cwd":"{folder_text}","kind":"interactive","sessionId":"0b6f4c1e-3d2a-4f5b-9c8d-7e6f5a4b3c21","name":"atlas.dispatcher.worker-01","status":"busy"}},
           {{"pid":50002,"cwd":"{folder_text}","kind":"interactive","sessionId":"2b6f4c1e-3d2a-4f5b-9c8d-7e6f5a4b3c21","name":"atlas.dispatcher.worker-02","status":"idle"}},
-          {{"pid":50003,"cwd":"{folder_text}","kind":"interactive","sessionId":"{PROMPTED}","name":"atlas.dispatcher-qa.worker-01","status":"waiting","waitingFor":"permission"}},
-          {{"pid":50006,"cwd":"{folder_text}","kind":"interactive","sessionId":"6b6f4c1e-3d2a-4f5b-9c8d-7e6f5a4b3c21","name":"atlas.dispatcher-qa.worker-02","status":"waiting","waitingFor":"permission"}}
+          {{"pid":50003,"cwd":"{folder_text}","kind":"interactive","sessionId":"{PROMPTED}","name":"atlas.dispatcher-qa.worker-01","status":"waiting","waitingFor":"permission prompt"}},
+          {{"pid":50006,"cwd":"{folder_text}","kind":"interactive","sessionId":"6b6f4c1e-3d2a-4f5b-9c8d-7e6f5a4b3c21","name":"atlas.dispatcher-qa.worker-02","status":"waiting","waitingFor":"permission prompt"}}
         ]"#
     ))
     .unwrap();
@@ -358,6 +358,56 @@ fn each_dispatcher_is_followed_by_the_workers_its_pool_opened_in_the_app_server(
                 null,
                 null
             ]),
+        ]
+    );
+}
+
+// docs/specs/session-workspace.md, "Session state"
+#[test]
+fn a_waiting_dispatcher_worker_or_standalone_session_has_what_claude_code_says_it_waits_for() {
+    let folder = Path::new("/work/atlas");
+    let state = tempfile::tempdir().unwrap();
+    let (_root, transcripts) = transcripts_with(PROMPTED, &[]);
+    let agents = json!([
+        {"pid": 37993, "kind": "interactive", "sessionId": PROMPTED, "status": "waiting", "waitingFor": "input needed"},
+        {"pid": 50001, "kind": "interactive", "sessionId": NO_TRANSCRIPT, "status": "waiting", "waitingFor": "permission prompt"},
+        {"pid": 50002, "kind": "interactive", "sessionId": NO_TRANSCRIPT, "status": "waiting"},
+        {"pid": 60000, "kind": "interactive", "sessionId": NO_TRANSCRIPT, "status": "waiting", "waitingFor": "dialog open"},
+    ]);
+    let pane = |id, pid, slot| worker_pane(id, pid, 1796263500, ("atlas.dispatcher", folder), slot);
+
+    let views = views_of(
+        vec![
+            dispatcher("$1", "atlas", "dispatcher", "/work/atlas", 37993),
+            standalone("$9", "atlas", "chat", 60000, 1796263600),
+        ],
+        &Saved::default(),
+        (
+            &[
+                pane("$5", 50001, "worker-01"),
+                pane("$6", 50002, "worker-02"),
+            ],
+            &Agents::parse(&agents.to_string()).unwrap(),
+            &transcripts,
+            state.path(),
+        ),
+        nothing_to_judge,
+    );
+
+    let waiting_for: Vec<serde_json::Value> = serde_json::to_value(views)
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|view| json!([view["name"], view["waitingFor"]]))
+        .collect();
+    assert_eq!(
+        waiting_for,
+        [
+            json!(["dispatcher", "input needed"]),
+            json!(["worker-01", "permission prompt"]),
+            json!(["worker-02", null]),
+            json!(["chat", "dialog open"]),
         ]
     );
 }

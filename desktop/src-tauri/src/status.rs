@@ -4,6 +4,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -17,6 +18,9 @@ pub enum SessionState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListedSession {
     pub state: SessionState,
+    /// What it waits for, in Claude Code's words, where Claude Code says so (docs/specs/session-workspace.md,
+    /// "Session state").
+    pub waiting_for: Option<String>,
     /// Names the current conversation's transcript.
     pub session_id: String,
 }
@@ -27,6 +31,8 @@ struct Entry {
     pid: Option<u32>,
     session_id: Option<String>,
     status: Option<String>,
+    /// Of any form: one that is no text says nothing, and leaves the listing readable.
+    waiting_for: Option<Value>,
     name: Option<String>,
     cwd: Option<String>,
 }
@@ -98,8 +104,10 @@ impl Agents {
             "waiting" => SessionState::Waiting,
             _ => return None,
         };
+        let waiting_for = entry.waiting_for.as_ref().and_then(Value::as_str);
         Some(ListedSession {
             state,
+            waiting_for: waiting_for.map(str::to_string),
             session_id: entry.session_id.clone()?,
         })
     }

@@ -7,7 +7,7 @@ const AGENTS: &str = r#"[
   {"id":"dae87c04","cwd":"/Users/owner/code/harbor","kind":"background","startedAt":1794891452862,"sessionId":"dae87c04-080c-444e-98f5-38902e6915f9","name":"nightly","state":"blocked"},
   {"pid":37993,"cwd":"/Users/owner/code/atlas","kind":"interactive","startedAt":1796263449647,"sessionId":"5848f792-6091-4f71-b52f-898b2cf6064e","name":"atlas.dispatcher","status":"idle"},
   {"pid":98519,"cwd":"/Users/owner/code/harbor","kind":"interactive","startedAt":1796265186009,"sessionId":"0c46968e-f033-4a32-bcc4-dcbcfe4040c6","name":"harbor.dispatcher","status":"busy"},
-  {"pid":41210,"cwd":"/Users/owner/code/atlas","kind":"interactive","startedAt":1796265190112,"sessionId":"9a1f3c2e-5b7d-4e08-a6c4-1d2e3f405162","name":"atlas.dispatcher-qa","status":"waiting","waitingFor":"permission"}
+  {"pid":41210,"cwd":"/Users/owner/code/atlas","kind":"interactive","startedAt":1796265190112,"sessionId":"9a1f3c2e-5b7d-4e08-a6c4-1d2e3f405162","name":"atlas.dispatcher-qa","status":"waiting","waitingFor":"permission prompt"}
 ]"#;
 
 // session-workspace::US-002/AC-02
@@ -60,5 +60,35 @@ fn a_session_listed_without_a_status_or_with_one_the_app_does_not_know_has_no_st
 
     for pid in [10325, 10326, 10327] {
         assert!(agents.by_pid(pid).is_none(), "pid {pid}");
+    }
+}
+
+// docs/specs/session-workspace.md, "Session state"
+#[test]
+fn a_waiting_session_has_what_claude_code_says_it_waits_for_and_another_form_of_it_leaves_the_listing_readable()
+ {
+    let listed = |waiting_for: &str| {
+        let session = r#""pid":41210,"kind":"interactive","sessionId":"9a1f3c2e-5b7d-4e08-a6c4-1d2e3f405162","status":"waiting""#;
+        Agents::parse(&format!("[{{{session}{waiting_for}}}]"))
+            .unwrap()
+            .by_pid(41210)
+            .unwrap()
+    };
+
+    for (waiting_for, given) in [
+        (
+            r#","waitingFor":"permission prompt""#,
+            Some("permission prompt"),
+        ),
+        (r#","waitingFor":"input needed""#, Some("input needed")),
+        // One this app has no words for.
+        (r#","waitingFor":"goal proposal""#, Some("goal proposal")),
+        ("", None),
+        (r#","waitingFor":null"#, None),
+        (r#","waitingFor":{"kind":"permission prompt"}"#, None),
+    ] {
+        let listed = listed(waiting_for);
+        assert_eq!(listed.state, SessionState::Waiting, "{waiting_for}");
+        assert_eq!(listed.waiting_for.as_deref(), given, "{waiting_for}");
     }
 }
