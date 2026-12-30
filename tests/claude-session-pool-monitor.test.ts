@@ -1521,6 +1521,18 @@ describe("a slot a pool tool is acting on (claude-session-pool-monitor, \"A pool
     ]);
   });
 
+  // claude-session-pool-plugin::REQ-006, claude-session-pool-monitor::US-001/AC-03
+  it("is reported gone once, in the first look's line, when a call has left it live before that look and it has ended by then", async () => {
+    const pool = await dispatcher(["wa"]);
+    pool.mod.listing.text = JSON.stringify([pool.entry(501, "wa", W1, "idle")]);
+    await (await pool.mod.startsCall(tool("open"), undefined, { name: "wa" })).returns();
+    pool.mod.listing.text = "[]";
+
+    await pool.looks(3);
+
+    expect(pool.mod.prompts).toEqual([report("- No live session in the pool directory answers to these slots of the roster: wa.")]);
+  });
+
   it("does not count as seen live by one call's return while another call acts on it", async () => {
     const pool = await dispatcher(["wa"]);
     await (await pool.worker(W1)).loads();

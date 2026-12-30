@@ -154,10 +154,11 @@ export function actingEnds(monitor: Monitor, names: readonly string[]): void {
 /**
  * What the mod found, right after a call to a pool tool had returned, of the slots whose entries it wrote anew
  * (claude-session-pool-monitor::REQ-004/AC-03): one it found live counts as seen live, as at a look, so that it is
- * reported when it is `gone` by the next look. Nothing else is judged by it.
+ * reported when it is `gone` by the next look. Nothing else is judged by it. Before the first look none counts so: its line
+ * names every slot that is `gone` by then (claude-session-pool-monitor::US-001/AC-03).
  */
 export function seenAfterCall(monitor: Monitor, sight: Sight): void {
-  if (sight.seen !== "slots") return;
+  if (sight.seen !== "slots" || monitor.firstLook === "not made") return;
   for (const { slot: { name }, resolved } of sight.slots) {
     if (resolved.state !== "live" || monitor.acting.has(name)) continue;
     const slot = monitor.slots.get(name) ?? newSlot();
