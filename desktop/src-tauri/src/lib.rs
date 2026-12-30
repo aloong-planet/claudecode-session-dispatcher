@@ -1,3 +1,4 @@
+pub mod activity;
 mod app;
 pub mod board_socket;
 pub mod dispatcher;
@@ -68,7 +69,6 @@ pub fn run() {
             app::check_tools,
             app::workspace_snapshot,
             app::read_task_board,
-            app::task_board_key,
             app::known_projects,
             app::resolve_folder,
             app::start_dispatcher,

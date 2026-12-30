@@ -5,10 +5,19 @@ use std::{fs, io, path::Path, time::Duration};
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 
+mod held;
 mod records;
 
+/// A dispatcher's board as the window reads it.
+#[derive(Debug, Default, Serialize)]
+pub struct Board {
+    tasks: Vec<Task>,
+    /// The slots a task was ever dispatched to, each with the task it holds now.
+    slots: Vec<held::Slot>,
+}
+
 #[derive(Debug, Serialize)]
-pub struct Task {
+struct Task {
     number: i64,
     title: String,
     tier: Option<String>,
@@ -39,16 +48,16 @@ fn open(path: &Path) -> rusqlite::Result<Connection> {
     Ok(db)
 }
 
-pub fn read(state: &Path, folder: &Path, dispatcher: &str) -> Result<Vec<Task>, String> {
+pub fn read(state: &Path, folder: &Path, dispatcher: &str) -> Result<Board, String> {
     let folder = fs::canonicalize(folder).unwrap_or_else(|_| folder.to_owned());
     let key = crate::group::group_key(&folder, dispatcher);
     let path = state.join("group-boards").join(format!("{key}.sqlite"));
     load(&path, &folder, dispatcher).map_err(|err| format!("{}: {err}", path.display()))
 }
 
-fn load(path: &Path, folder: &Path, dispatcher: &str) -> Result<Vec<Task>, Error> {
+fn load(path: &Path, folder: &Path, dispatcher: &str) -> Result<Board, Error> {
     match fs::symlink_metadata(path) {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Board::default()),
         Err(err) => return Err(err.into()),
         Ok(meta) if !meta.is_file() => return Err("not a regular file".into()),
         Ok(_) => (),
@@ -148,7 +157,8 @@ fn load(path: &Path, folder: &Path, dispatcher: &str) -> Result<Vec<Task>, Error
             gate,
         });
     }
-    Ok(tasks)
+    let slots = held::slots(&tx)?;
+    Ok(Board { tasks, slots })
 }
 
 #[cfg(test)]

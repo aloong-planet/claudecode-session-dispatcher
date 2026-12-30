@@ -5,7 +5,8 @@
 // not ready in time, a standalone session started from a project's menu and restored, a start refused when Claude Code's sessions cannot be
 // listed, the tools the app looks for on a Mac without tmux, the sessions it lists and shows on a Mac without Claude
 // Code, the known projects it lists from Claude Code's and Codex's files, the worker settings it saves for the
-// plugin's server, and the sessions the keeper hibernated, with 启动 of one. The screenshots are saved in e2e/output/.
+// plugin's server, the sessions the keeper hibernated, with 启动 of one, and the workers by the tasks they hold on a
+// board the plugin's own code writes. The screenshots are saved in e2e/output/.
 //
 // Gaps:
 // - A host restart is stood in for by ending the run's tmux server while the app is closed; the plugin's mod and Claude
@@ -101,10 +102,10 @@ async function terminalAndPane(run: Run, id: string, line: string, wider: boolea
 }
 
 /**
- * Opens workers of `dispatcher` as its pool does: their tmux sessions, and its roster with their task names. Returns the
- * id of each worker's tmux session by its slot.
+ * Opens workers of `dispatcher` as its pool does: their tmux sessions, and its roster with their task names, null for a
+ * slot without one. Returns the id of each worker's tmux session by its slot.
  */
-async function openWorkers(run: Run, folder: string, dispatcher: string, slots: [string, string][]): Promise<Record<string, string>> {
+async function openWorkers(run: Run, folder: string, dispatcher: string, slots: [string, string | null][]): Promise<Record<string, string>> {
   const terminal = new TmuxTerminal(runWith({ env: run.env }), { tmux: run.tmux, socket: run.socket, shell: run.shell }, dispatcher);
   const roster = [];
   const ids: Record<string, string> = {};
@@ -112,7 +113,7 @@ async function openWorkers(run: Run, folder: string, dispatcher: string, slots: 
     const { windowId } = await terminal.open({ directory: folder, argv: [run.claude, "-n", `${dispatcher}.${slot}`], slot });
     ids[slot] = `$${windowId}`;
     const pid = Number(run.tmuxCommand("display-message", "-p", "-t", `$${windowId}`, "#{pane_pid}").trim());
-    roster.push({ name: slot, origin: "opened" as const, pid, task });
+    roster.push({ name: slot, origin: "opened" as const, pid, ...(task === null ? {} : { task }) });
   }
   new RosterStore(join(run.home, ".claude-session-pool"), folder, dispatcher).write(roster);
   return ids;
@@ -236,12 +237,13 @@ boardScenario("shows each card of the selected pool and keeps report controls re
   await startDispatcher(run, atlas, "dispatcher");
   await openWorkers(run, atlas, "atlas.dispatcher", [["worker-01", "搜索回归"]]);
   await run.driver.resize(1200, 780);
-  const workerLabel = "atlas / dispatcher / worker-01 · 搜索回归 · 工作中";
+  const workerLabel = "atlas / dispatcher / worker-01 · #3 运行搜索回归 · 工作中";
   expect(await run.driver.waitFor<string[]>(ROW_LABELS, labels => labels.includes(workerLabel))).toContain(workerLabel);
   await openBoard(run, "atlas / dispatcher");
   const main = await expectBoardText(run, "1/8 已完成，当前进度 12%");
   expect(main).toMatch(/atlas\s*\/\s*dispatcher/);
-  expect(main).toContain("空闲");
+  // The dispatcher is idle, and its board has a gate without an answer (session-workspace::US-002/AC-13).
+  expect(main).toContain("闸门 1");
   expect(await run.driver.execute("return document.querySelector('.swboard-view h2')?.textContent")).toBe("任务板");
   // The rail has no task-board entry, and stays on the workspace; the drawer covers the terminal area alone, with the
   // selected session under it.
@@ -661,6 +663,17 @@ describe("the app when another app answers on its board socket", () => {
     await openBoard(run, "atlas / dispatcher");
 
     expect(await run.driver.waitFor<string | null>(COLUMN_OF(1), (column) => column === "失败")).toBe("失败");
+    // The sidebar and the open drawer go on showing what that read found, over the window's next refreshes too, until
+    // the drawer starts to show the board again.
+    const dispatcherRow = "return document.querySelector('button.swdesk-row').getAttribute('aria-label')";
+    expect(await run.driver.execute<string>(dispatcherRow)).toBe("atlas / dispatcher · atlas · 空闲");
+    board.putGate({ task: 1, question: "重跑还是放弃？" });
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    expect([await run.driver.execute<string>(dispatcherRow), await run.driver.execute<string | null>(COLUMN_OF(1))]).toEqual(["atlas / dispatcher · atlas · 空闲", "失败"]);
+    await run.driver.click(BOARD_CLOSE);
+    await openBoard(run, "atlas / dispatcher");
+    expect(await run.driver.waitFor<string>(dispatcherRow, (label) => label.endsWith("闸门 1"))).toBe("atlas / dispatcher · atlas · 闸门 1");
+    expect(await run.driver.waitFor<string | null>(COLUMN_OF(1), (column) => column === "闸门")).toBe("闸门");
     expect(run.appLog()).toContain(`The board socket ${socket} was not opened: another app answers on it`);
     expect(statSync(socket).ino).toBe(ino);
     // The app's own look, then the messages of the two changes, all reached the other app's socket.
@@ -696,15 +709,16 @@ describe("the session workspace", () => {
     expect(shown).toBe(width);
   }
 
-  // session-workspace::US-002/AC-01, session-workspace::US-002/AC-02 and session-workspace::REQ-002/AC-02.
-  it("lists each dispatcher the app started with the workers its pool opened, their task names and states", async () => {
+  // session-workspace::US-002/AC-01, session-workspace::US-002/AC-02, session-workspace::US-002/AC-18 and
+  // session-workspace::REQ-002/AC-02.
+  it("lists each dispatcher the app started with the workers its pool opened, their states and, while they work or wait, their task names", async () => {
     await showAt(1200);
     const expected = [
       "atlas / dispatcher · atlas · 空闲",
       "atlas / dispatcher / worker-01 · 搜索回归 · 工作中",
       "atlas / dispatcher / worker-02 · 发布说明 · 等你处理",
       "atlas / dispatcher-qa · atlas · 空闲",
-      "atlas / dispatcher-qa / worker-01 · 键盘验收 · 空闲",
+      "atlas / dispatcher-qa / worker-01 · 空闲",
       "beacon / dispatcher · beacon · 空闲",
     ];
     expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(expected))).toEqual(expected);
@@ -823,7 +837,7 @@ describe("the session workspace when the owner closes the app and opens it again
     const listed = [
       "atlas / dispatcher · atlas · 空闲",
       "atlas / dispatcher / worker-01 · 搜索回归 · 工作中",
-      "atlas / dispatcher / worker-02 · 发布说明 · 空闲",
+      "atlas / dispatcher / worker-02 · 空闲",
       "beacon / dispatcher · beacon · 空闲",
     ];
     expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(listed))).toEqual(listed);
@@ -847,7 +861,7 @@ describe("the session workspace when the owner closes the app and opens it again
     const expected = [
       "atlas / dispatcher · atlas · 空闲",
       "atlas / dispatcher / worker-01 · 搜索回归 · 工作中",
-      "atlas / dispatcher / worker-02 · 发布说明 · 已离线",
+      "atlas / dispatcher / worker-02 · 已离线",
       "beacon / dispatcher · beacon · 空闲",
     ];
     expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(expected))).toEqual(expected);
@@ -896,7 +910,7 @@ describe("the session workspace when the owner closes the app and opens it again
     const expected = [
       "atlas / dispatcher · atlas · 已离线",
       "atlas / dispatcher / worker-01 · 搜索回归 · 工作中",
-      "atlas / dispatcher / worker-02 · 发布说明 · 已离线",
+      "atlas / dispatcher / worker-02 · 已离线",
       "beacon / dispatcher · beacon · 空闲",
     ];
     expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(expected))).toEqual(expected);
@@ -1028,12 +1042,12 @@ describe("the session workspace after a host restart", () => {
   it("lists every saved session offline with its reason before any starts, and offers the restore of each project, pool and standalone session it would bring back", async () => {
     const expected = [
       "atlas / dispatcher · 启动 3 个 worker · 已离线",
-      "atlas / dispatcher / worker-01 · 搜索回归 · 已离线",
-      "atlas / dispatcher / worker-02 · 整理文档 · 已离线",
-      "atlas / dispatcher / worker-03 · 发布说明 · 已离线",
+      "atlas / dispatcher / worker-01 · 已离线",
+      "atlas / dispatcher / worker-02 · 已离线",
+      "atlas / dispatcher / worker-03 · 已离线",
       "atlas / notes · 记要点 · 已离线",
       "atlas-2 / dispatcher · atlas · 已离线",
-      "atlas-2 / dispatcher / worker-01 · 键盘验收 · 已离线",
+      "atlas-2 / dispatcher / worker-01 · 已离线",
     ];
     expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(expected))).toEqual(expected);
     expect(await run.driver.execute<string[]>(COUNTS)).toEqual(["0", "0"]);
@@ -1095,12 +1109,12 @@ describe("the session workspace after a host restart", () => {
     // is covered by neither restore.
     const expected = [
       "atlas / dispatcher · 启动 3 个 worker · 空闲",
-      "atlas / dispatcher / worker-02 · 整理文档 · 已跳过",
-      "atlas / dispatcher / worker-03 · 发布说明 · 恢复失败",
-      "atlas / dispatcher / worker-01 · 搜索回归 · 空闲",
+      "atlas / dispatcher / worker-02 · 已跳过",
+      "atlas / dispatcher / worker-03 · 恢复失败",
+      "atlas / dispatcher / worker-01 · 空闲",
       "atlas / notes · 记要点 · 空闲",
       "atlas-2 / dispatcher · atlas · 已离线",
-      "atlas-2 / dispatcher / worker-01 · 键盘验收 · 已离线",
+      "atlas-2 / dispatcher / worker-01 · 已离线",
     ];
     expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(expected), 90_000)).toEqual(expected);
     expect(await run.driver.waitFor<{ buttons: [string, boolean][]; notice: boolean }>(RESTORES, (shown) => shown.buttons.length === 0)).toEqual({ buttons: [], notice: false });
@@ -1203,8 +1217,8 @@ describe("the session workspace's hibernated sessions", () => {
   it("lists the hibernated sessions as 已休眠 with their reasons, offers 启动 only in a dispatcher's or standalone session's view and the pool's restore only for the worker that ended otherwise, and starts nothing", async () => {
     const expected = [
       "atlas / dispatcher · 启动 2 个 worker · 已休眠",
-      "atlas / dispatcher / worker-01 · 搜索回归 · 已休眠",
-      "atlas / dispatcher / worker-02 · 发布说明 · 已离线",
+      "atlas / dispatcher / worker-01 · 已休眠",
+      "atlas / dispatcher / worker-02 · 已离线",
       "atlas / notes · 记要点 · 已休眠",
     ];
     expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(expected))).toEqual(expected);
@@ -1243,22 +1257,141 @@ describe("the session workspace's hibernated sessions", () => {
     expect(await run.driver.execute(VIEW_BUTTON)).toEqual(["正在恢复…", true]);
     const labels = await run.driver.execute<string[]>(ROW_LABELS);
     expect(labels).toContain("atlas / dispatcher · 启动 2 个 worker · 恢复中");
-    expect(labels).toContain("atlas / dispatcher / worker-01 · 搜索回归 · 已休眠");
-    expect(labels).toContain("atlas / dispatcher / worker-02 · 发布说明 · 已离线");
+    expect(labels).toContain("atlas / dispatcher / worker-01 · 已休眠");
+    expect(labels).toContain("atlas / dispatcher / worker-02 · 已离线");
     await run.driver.screenshot(join(OUTPUT, "hibernation-starting.png"));
     await run.driver.click('button.swdesk-row[aria-label^="atlas / notes · "]');
     await run.driver.click(".swdesk-offline button");
 
     const expected = [
       "atlas / dispatcher · 启动 2 个 worker · 空闲",
-      "atlas / dispatcher / worker-01 · 搜索回归 · 已休眠",
-      "atlas / dispatcher / worker-02 · 发布说明 · 已离线",
+      "atlas / dispatcher / worker-01 · 已休眠",
+      "atlas / dispatcher / worker-02 · 已离线",
       "atlas / notes · 记要点 · 空闲",
     ];
     expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(expected), 90_000)).toEqual(expected);
     expect(run.sessionsResumed()).toEqual([`atlas.dispatcher ${DISPATCHER}`, `atlas.notes ${notes}`]);
     expect(marked()).toEqual(["atlas.dispatcher.worker-01"]);
     await run.driver.screenshot(join(OUTPUT, "hibernation-started.png"));
+  });
+});
+
+// The labels of workers by the tasks they hold on a board the plugin's own code writes, told of its changes over the
+// board socket: which session shows what is the rule of desktop/tests/shown.test.ts, and which task a slot holds that of
+// desktop/src-tauri/tests/task_board.rs.
+describe("the session workspace's workers and the tasks they hold", () => {
+  const POOL = "atlas.dispatcher";
+  const TITLES = ["整理验收步骤", "运行搜索回归", "下载依赖", "选择发布方式", "补充截图", "核对清单", "键盘验收", "修改发布说明", "复查文档", "整理截图"];
+  const slot = (number: number) => `worker-${String(number).padStart(2, "0")}`;
+  let run: Run;
+  let atlas: string;
+  let board: TaskBoard;
+
+  beforeAll(async () => {
+    run = await Run.start({
+      [POOL]: { status: "idle", screen: "atlas.dispatcher is waiting for the next task" },
+      [`${POOL}.${slot(7)}`]: { status: "busy", screen: "worker-07 is running the keyboard acceptance" },
+      [`${POOL}.${slot(8)}`]: { status: "waiting", screen: "Do you want to make this edit to RELEASE.md?\n> 1. Yes\n  2. No" },
+    });
+    await run.driver.resize(1200, 780);
+    atlas = run.folder("atlas");
+    board = liveBoard(run, atlas, POOL);
+    for (const title of TITLES) board.create({ title });
+    await startDispatcher(run, atlas, "dispatcher");
+    // The roster names each slot's work after the task last dispatched to it, as the pool does.
+    const ids = await openWorkers(run, atlas, POOL, TITLES.map((title, index) => [slot(index + 1), index === 9 ? null : `#${index + 1} ${title}`]));
+    const dispatched = Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((number) => [number, board.dispatch(number, slot(number)).id]));
+    const report = (number: number, outcome: "succeeded" | "failed") => board.report({ dispatch: dispatched[number]!, outcome, summary: "已交报告" }, slot(number), null);
+    report(1, "succeeded");
+    report(3, "failed");
+    for (const number of [4, 5]) {
+      report(number, "succeeded");
+      board.putGate({ task: number, question: number === 4 ? "分批发布还是一次发布？" : "要补几张截图？" });
+    }
+    board.answerGate({ task: 5, answer: "三张" });
+    report(6, "succeeded");
+    board.setStatus({ task: 6, status: "completed" });
+    // worker-02 took its task up and ended its turn without a report, as its mod's activity record says.
+    expect(await waitUntil(() => run.conversation(`${POOL}.${slot(2)}`) !== undefined)).toBe(true);
+    const now = new Date().toISOString();
+    const conversation = run.conversation(`${POOL}.${slot(2)}`)!;
+    const activity = join(run.home, ".claude-session-pool", "activity");
+    mkdirSync(activity, { recursive: true });
+    writeFileSync(join(activity, `${conversation}.json`), JSON.stringify({ version: 1, sessionId: conversation, writtenAt: now, turnRunning: false, worked: true, progressAt: now, lastTurnEndedAt: now }));
+    // worker-09 was hibernated on its task, its mark written as the keeper writes it.
+    run.tmuxCommand("kill-session", "-t", ids[slot(9)]!);
+    writeHibernationMark(join(run.home, ".claude-session-pool"), { name: `${POOL}.${slot(9)}`, folder: realpathSync(atlas), hibernatedAt: now, afterHours: 2 });
+  });
+
+  afterAll(async () => {
+    await run?.finish();
+  });
+
+  // session-workspace::US-002/AC-09, session-workspace::US-002/AC-10, session-workspace::US-002/AC-13,
+  // session-workspace::US-002/AC-18, session-workspace-idle-stop::US-002/AC-01
+  it("labels each worker by what became of its task, and the dispatcher by its board's gate", async () => {
+    const expected = [
+      "atlas / dispatcher · atlas · 闸门 1",
+      "atlas / dispatcher / worker-01 · #1 整理验收步骤 · 待验收",
+      "atlas / dispatcher / worker-02 · #2 运行搜索回归 · 已停下",
+      "atlas / dispatcher / worker-03 · #3 下载依赖 · 失败",
+      "atlas / dispatcher / worker-04 · #4 选择发布方式 · 闸门",
+      "atlas / dispatcher / worker-05 · #5 补充截图 · 待派工",
+      "atlas / dispatcher / worker-06 · 空闲",
+      "atlas / dispatcher / worker-07 · #7 键盘验收 · 工作中",
+      "atlas / dispatcher / worker-08 · #8 修改发布说明 · 等你处理",
+      "atlas / dispatcher / worker-09 · #9 复查文档 · 已休眠",
+      "atlas / dispatcher / worker-10 · 空闲",
+    ];
+    expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(expected))).toEqual(expected);
+    await run.driver.click('button.swdesk-row[aria-label^="atlas / dispatcher / worker-01 · "]');
+    expect(await run.driver.waitFor<string>("return document.querySelector('.swdesk-head').textContent", (text) => text.includes("worker-01"))).toBe("atlas / dispatcher /worker-01#1 整理验收步骤待验收");
+    await run.driver.waitFor<string | null>("return document.querySelector('.xterm-rows')?.innerText ?? null", (text) => (text ?? "").includes("atlas.dispatcher.worker-01"));
+    for (const width of [1200, 720]) {
+      await run.driver.resize(width, 780);
+      await run.driver.waitFor<number>("return window.innerWidth", (inner) => inner === width);
+      await run.driver.screenshot(join(OUTPUT, `us-002-held-tasks-${width}.png`));
+    }
+    await run.driver.resize(1200, 780);
+    await openBoard(run, "atlas / dispatcher");
+    await expectBoardText(run, "1/10 已完成，当前进度 10%");
+    const slots = "return [...document.querySelectorAll('[aria-label=\"进行中\"] .swboard-meta')].map((line) => line.textContent)";
+    expect(await run.driver.execute<string[]>(slots)).toEqual(["工位 worker-02已停下", "工位 worker-07工作中", "工位 worker-08等你处理", "工位 worker-09已休眠"]);
+    await run.driver.screenshot(join(OUTPUT, "us-002-held-tasks-board.png"));
+    await run.driver.click(BOARD_CLOSE);
+  });
+
+  // session-workspace::US-002/AC-09, session-workspace::US-002/AC-10, task-board::REQ-007/AC-01, task-board::REQ-007/AC-02,
+  // session-workspace-task-board::US-005/AC-04, session-workspace-task-board::US-005/AC-07
+  it("follows a worker from the dispatch of its task to the task's acceptance, with the drawer closed and open", async () => {
+    const worker = `${POOL}.${slot(10)}`;
+    const row = `return document.querySelector('button.swdesk-row[aria-label^="atlas / dispatcher / worker-10"]').getAttribute('aria-label')`;
+    const shows = async (rest: string) => expect(await run.driver.waitFor<string>(row, (label) => label === `atlas / dispatcher / worker-10${rest}`)).toBe(`atlas / dispatcher / worker-10${rest}`);
+    await shows(" · 空闲");
+
+    const { id } = board.dispatch(10, slot(10));
+
+    await shows(" · #10 整理截图");
+    expect(await run.driver.execute<boolean>(`return document.querySelector('button.swdesk-row[aria-label^="atlas / dispatcher / worker-10"] .swdesk-starting') !== null`)).toBe(true);
+    run.setStatus(worker, "busy");
+    await shows(" · #10 整理截图 · 工作中");
+    await openBoard(run, "atlas / dispatcher");
+    const card = "return document.querySelector('[data-task=\"10\"]')?.textContent ?? null";
+    expect(await run.driver.waitFor<string | null>(card, (text) => text !== null)).toBe("#10整理截图工位 worker-10工作中");
+
+    board.report({ dispatch: id, outcome: "succeeded", summary: "截图已整理" }, slot(10), null);
+
+    expect(await run.driver.waitFor<string | null>(COLUMN_OF(10), (column) => column === "待验收")).toBe("待验收");
+    // It reported in the turn that still runs.
+    await shows(" · #10 整理截图 · 工作中");
+    run.setStatus(worker, "idle");
+    await shows(" · #10 整理截图 · 待验收");
+
+    board.setStatus({ task: 10, status: "completed" });
+
+    await shows(" · 空闲");
+    expect(await run.driver.waitFor<string | null>(COLUMN_OF(10), (column) => column === "已完成")).toBe("已完成");
+    await run.driver.click(BOARD_CLOSE);
   });
 });
 
@@ -1524,7 +1657,7 @@ describe("the session workspace when a restored dispatcher is not ready in time"
 
     await run.driver.click('button[aria-label="恢复会话池 · atlas / dispatcher"]');
 
-    const expected = ["atlas / dispatcher · 启动 1 个 worker · 工作中", "atlas / dispatcher / worker-01 · 搜索回归 · 恢复失败"];
+    const expected = ["atlas / dispatcher · 启动 1 个 worker · 工作中", "atlas / dispatcher / worker-01 · 恢复失败"];
     expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(expected), 90_000)).toEqual(expected);
     expect(run.tmuxCommand("list-sessions", ...NOT_KEEPER, "-F", "#{@sw-project}.#{@sw-dispatcher}").trim().split("\n")).toEqual(["atlas.dispatcher"]);
     expect(run.sessionsResumed()).toEqual([`atlas.dispatcher ${DISPATCHER}`]);

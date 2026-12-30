@@ -1,8 +1,8 @@
 //! The workspace's sessions as the window is told about them: in the shape the window reads, the dispatchers of the
 //! workspace file in its order, running or offline, each followed by its workers, with the state Claude Code lists for
-//! each running one's process and the reason of each offline one, a dispatcher titled by its latest prompt or its folder,
-//! and a worker by its task name or else as a dispatcher is; and after them the standalone sessions, listed as
-//! dispatchers are.
+//! each running one's process and the reason of each offline one, a dispatcher with its latest prompt or its folder's
+//! name, a worker with its task name and, while it works or waits, its latest prompt; and after them the standalone
+//! sessions, listed as dispatchers are.
 //!
 //! Gap: a dispatcher or worker whose process tmux does not name is shown as unlisted; tmux names one for every pane, and
 //! no case covers it.
@@ -162,20 +162,25 @@ fn each_dispatcher_has_its_listed_state_and_its_latest_prompt_or_folder_as_title
         nothing_to_judge,
     );
 
+    // The key that names each one's task board in board messages (docs/specs/task-board.md, "Board messages").
+    let board = |folder: &str, session_name: &str| group_key(Path::new(folder), session_name);
     assert_eq!(
         serde_json::to_value(views).unwrap(),
         json!([
             {"id": "$1", "kind": "dispatcher", "dispatcherId": null, "project": "atlas", "projectKey": "/work/atlas",
-             "name": "dispatcher", "folder": "/work/atlas", "created": 1796263449, "state": "busy", "title": "启动 2 个 worker", "offline": null, "hibernated": null},
+             "name": "dispatcher", "folder": "/work/atlas", "created": 1796263449, "state": "busy", "board": board("/work/atlas", "atlas.dispatcher"),
+             "task": null, "title": "启动 2 个 worker", "turnEndedAt": null, "offline": null, "hibernated": null},
             {"id": "$2", "kind": "dispatcher", "dispatcherId": null, "project": "atlas", "projectKey": "/work/atlas",
-             "name": "dispatcher-qa", "folder": "/wt/atlas/search-fix", "created": 1796263449, "state": "idle", "title": "search-fix", "offline": null, "hibernated": null},
+             "name": "dispatcher-qa", "folder": "/wt/atlas/search-fix", "created": 1796263449, "state": "idle", "board": board("/wt/atlas/search-fix", "atlas.dispatcher-qa"),
+             "task": null, "title": "search-fix", "turnEndedAt": null, "offline": null, "hibernated": null},
             {"id": "$3", "kind": "dispatcher", "dispatcherId": null, "project": "notes", "projectKey": "/work/notes",
-             "name": "dispatcher", "folder": "/work/notes", "created": 1796263449, "state": null, "title": "notes", "offline": null, "hibernated": null},
+             "name": "dispatcher", "folder": "/work/notes", "created": 1796263449, "state": null, "board": board("/work/notes", "notes.dispatcher"),
+             "task": null, "title": "notes", "turnEndedAt": null, "offline": null, "hibernated": null},
         ])
     );
 }
 
-/// The id, kind, dispatcher, name, state, title and offline reason of each view.
+/// The id, kind, dispatcher, name, state, task name, title and offline reason of each view.
 fn rows(views: Vec<SessionView>) -> Vec<serde_json::Value> {
     serde_json::to_value(views)
         .unwrap()
@@ -189,6 +194,7 @@ fn rows(views: Vec<SessionView>) -> Vec<serde_json::Value> {
                 view["dispatcherId"],
                 view["name"],
                 view["state"],
+                view["task"],
                 view["title"],
                 view["offline"]
             ])
@@ -304,19 +310,30 @@ fn each_dispatcher_is_followed_by_the_workers_its_pool_opened_in_the_app_server(
                 null,
                 "dispatcher",
                 "idle",
+                null,
                 folder_name,
                 null
             ]),
-            json!(["$5", "worker", "$1", "worker-01", "busy", "修复登录", null]),
-            json!(["$6", "worker", "$1", "worker-02", "idle", folder_name, null]),
-            json!(["offline\u{1f}/work/atlas\u{1f}dispatcher\u{1f}worker-03", "worker", "$1", "worker-03", null, "已结束", {"code": "restorable"}]),
-            json!(["$11", "worker", "$1", "worker-05", null, folder_name, null]),
-            json!(["$8", "worker", "$1", "worker-04", null, folder_name, null]),
+            json!([
+                "$5",
+                "worker",
+                "$1",
+                "worker-01",
+                "busy",
+                "修复登录",
+                null,
+                null
+            ]),
+            json!(["$6", "worker", "$1", "worker-02", "idle", null, null, null]),
+            json!(["offline\u{1f}/work/atlas\u{1f}dispatcher\u{1f}worker-03", "worker", "$1", "worker-03", null, "已结束", null, {"code": "restorable"}]),
+            json!(["$11", "worker", "$1", "worker-05", null, null, null, null]),
+            json!(["$8", "worker", "$1", "worker-04", null, null, null, null]),
             json!([
                 "$2",
                 "dispatcher",
                 null,
                 "dispatcher-qa",
+                null,
                 null,
                 folder_name,
                 null
@@ -327,6 +344,7 @@ fn each_dispatcher_is_followed_by_the_workers_its_pool_opened_in_the_app_server(
                 "$2",
                 "worker-01",
                 "waiting",
+                null,
                 "跑一遍回归",
                 null
             ]),
@@ -336,11 +354,73 @@ fn each_dispatcher_is_followed_by_the_workers_its_pool_opened_in_the_app_server(
                 "$2",
                 "worker-02",
                 "waiting",
-                folder_name,
+                null,
+                null,
                 null
             ]),
         ]
     );
+}
+
+// session-workspace::US-002/AC-10, session-workspace::US-002/AC-18
+#[test]
+fn a_worker_has_the_end_of_its_last_turn_while_idle_and_its_latest_prompt_while_busy_or_waiting() {
+    let folder = Path::new("/work/atlas");
+    let state = tempfile::tempdir().unwrap();
+    let (_root, transcripts) = transcripts_with(
+        PROMPTED,
+        &[
+            r#"{"type":"last-prompt","lastPrompt":"跑一遍回归","leafUuid":"u1","sessionId":"5848f792-6091-4f71-b52f-898b2cf6064e"}"#,
+        ],
+    );
+    fs::create_dir(state.path().join("activity")).unwrap();
+    fs::write(
+        state.path().join("activity").join(format!("{PROMPTED}.json")),
+        json!({"version": 1, "sessionId": PROMPTED, "writtenAt": "2026-12-30T09:01:00.000Z", "turnRunning": false, "worked": true,
+               "progressAt": "2026-12-30T09:00:05.000Z", "lastTurnEndedAt": "2026-12-30T09:00:05.000Z"})
+        .to_string(),
+    )
+    .unwrap();
+
+    for (status, title, turn_ended_at) in [
+        ("idle", json!(null), json!("2026-12-30T09:00:05.000Z")),
+        ("busy", json!("跑一遍回归"), json!(null)),
+        ("waiting", json!("跑一遍回归"), json!(null)),
+    ] {
+        let agents = json!([{"pid": 50001, "kind": "interactive", "sessionId": PROMPTED, "name": "atlas.dispatcher.worker-01", "status": status}]);
+        let views = views_of(
+            vec![dispatcher(
+                "$1",
+                "atlas",
+                "dispatcher",
+                "/work/atlas",
+                37993,
+            )],
+            &Saved::default(),
+            (
+                &[worker_pane(
+                    "$5",
+                    50001,
+                    1796263500,
+                    ("atlas.dispatcher", folder),
+                    "worker-01",
+                )],
+                &Agents::parse(&agents.to_string()).unwrap(),
+                &transcripts,
+                state.path(),
+            ),
+            nothing_to_judge,
+        );
+
+        let views = serde_json::to_value(views).unwrap();
+        let worker = &views[1];
+        // A worker's task is on its dispatcher's board.
+        assert_eq!(worker["board"], views[0]["board"]);
+        assert_eq!(
+            [&worker["state"], &worker["title"], &worker["turnEndedAt"]],
+            [&json!(status), &title, &turn_ended_at]
+        );
+    }
 }
 
 // session-workspace::REQ-002/AC-01, session-workspace::US-002/AC-03, session-workspace::US-003/AC-08
@@ -405,9 +485,27 @@ fn a_slot_whose_session_ended_is_offline_and_not_shown_with_the_session_that_too
     assert_eq!(
         rows(views),
         [
-            json!(["$1", "dispatcher", null, "d1", null, folder_name, null]),
-            json!(["offline\u{1f}/work/atlas\u{1f}d1\u{1f}worker-01", "worker", "$1", "worker-01", null, "fix login", {"code": "emptySlot"}]),
-            json!(["$2", "dispatcher", null, "d2", null, folder_name, null]),
+            json!([
+                "$1",
+                "dispatcher",
+                null,
+                "d1",
+                null,
+                null,
+                folder_name,
+                null
+            ]),
+            json!(["offline\u{1f}/work/atlas\u{1f}d1\u{1f}worker-01", "worker", "$1", "worker-01", null, "fix login", null, {"code": "emptySlot"}]),
+            json!([
+                "$2",
+                "dispatcher",
+                null,
+                "d2",
+                null,
+                null,
+                folder_name,
+                null
+            ]),
             json!([
                 "$9",
                 "worker",
@@ -415,6 +513,7 @@ fn a_slot_whose_session_ended_is_offline_and_not_shown_with_the_session_that_too
                 "worker-07",
                 "busy",
                 "release notes",
+                null,
                 null
             ]),
         ]
@@ -459,10 +558,9 @@ fn a_roster_that_names_another_dispatcher_gives_its_workers_no_task_names() {
         nothing_to_judge,
     );
 
-    let folder_name = folder.file_name().unwrap().to_str().unwrap();
     assert_eq!(
         rows(views)[1],
-        json!(["$5", "worker", "$1", "worker-01", null, folder_name, null])
+        json!(["$5", "worker", "$1", "worker-01", null, null, null, null])
     );
 }
 
@@ -712,38 +810,58 @@ fn the_sessions_of_the_workspace_file_are_listed_in_its_order_running_or_offline
     assert_eq!(
         rows(views),
         [
-            json!([qa, "dispatcher", null, "qa", null, "整理发布说明", {"code": "restorable"}]),
-            json!([
-                "$7",
-                "worker",
-                qa,
-                "worker-01",
-                "busy",
-                "atlas_app.v2",
-                null
-            ]),
-            json!([format!("{qa}\u{1f}worker-02"), "worker", qa, "worker-02", null, "写测试", {"code": "restorable"}]),
+            json!([qa, "dispatcher", null, "qa", null, null, "整理发布说明", {"code": "restorable"}]),
+            json!(["$7", "worker", qa, "worker-01", "busy", null, null, null]),
+            json!([format!("{qa}\u{1f}worker-02"), "worker", qa, "worker-02", null, "写测试", null, {"code": "restorable"}]),
             json!([
                 "$1",
                 "dispatcher",
                 null,
                 "dispatcher",
                 "idle",
+                null,
                 "atlas_app.v2",
                 null
             ]),
-            json!(["offline\u{1f}/work/atlas\u{1f}dispatcher\u{1f}worker-01", "worker", "$1", "worker-01", null, "修复登录", {"code": "restorable"}]),
-            json!(["offline\u{1f}/work/notes\u{1f}lead", "dispatcher", null, "lead", null, "notes", {"code": "noConversation"}]),
-            json!(["offline\u{1f}/work/notes\u{1f}scribe", "dispatcher", null, "scribe", null, "notes", {"code": "noTranscript"}]),
-            json!(["offline\u{1f}/work/notes\u{1f}review", "dispatcher", null, "review", null, "复查发布", {"code": "restorable"}]),
-            json!(["$9", "dispatcher", null, "draft", null, "notes", null]),
-            json!(["offline\u{1f}/work/atlas\u{1f}scratch", "standalone", null, "scratch", null, "atlas_app.v2", {"code": "noConversation"}]),
-            json!(["$10", "standalone", null, "chat", "busy", "notes", null]),
-            json!(["offline\u{1f}/work/notes\u{1f}memo", "standalone", null, "memo", null, "记要点", {"code": "restorable"}]),
-            json!(["offline\u{1f}/work/notes\u{1f}lost", "standalone", null, "lost", null, "notes", {"code": "noTranscript"}]),
-            json!(["offline\u{1f}/work/atlas\u{1f}taken", "standalone", null, "taken", null, "记要点", {"code": "nameTaken", "sessionName": "atlas.taken"}]),
-            json!(["$11", "standalone", null, "early", null, "notes", null]),
-            json!(["$12", "standalone", null, "extra", null, "notes", null]),
+            json!(["offline\u{1f}/work/atlas\u{1f}dispatcher\u{1f}worker-01", "worker", "$1", "worker-01", null, null, null, {"code": "restorable"}]),
+            json!(["offline\u{1f}/work/notes\u{1f}lead", "dispatcher", null, "lead", null, null, "notes", {"code": "noConversation"}]),
+            json!(["offline\u{1f}/work/notes\u{1f}scribe", "dispatcher", null, "scribe", null, null, "notes", {"code": "noTranscript"}]),
+            json!(["offline\u{1f}/work/notes\u{1f}review", "dispatcher", null, "review", null, null, "复查发布", {"code": "restorable"}]),
+            json!(["$9", "dispatcher", null, "draft", null, null, "notes", null]),
+            json!(["offline\u{1f}/work/atlas\u{1f}scratch", "standalone", null, "scratch", null, null, "atlas_app.v2", {"code": "noConversation"}]),
+            json!([
+                "$10",
+                "standalone",
+                null,
+                "chat",
+                "busy",
+                null,
+                "notes",
+                null
+            ]),
+            json!(["offline\u{1f}/work/notes\u{1f}memo", "standalone", null, "memo", null, null, "记要点", {"code": "restorable"}]),
+            json!(["offline\u{1f}/work/notes\u{1f}lost", "standalone", null, "lost", null, null, "notes", {"code": "noTranscript"}]),
+            json!(["offline\u{1f}/work/atlas\u{1f}taken", "standalone", null, "taken", null, null, "记要点", {"code": "nameTaken", "sessionName": "atlas.taken"}]),
+            json!([
+                "$11",
+                "standalone",
+                null,
+                "early",
+                null,
+                null,
+                "notes",
+                null
+            ]),
+            json!([
+                "$12",
+                "standalone",
+                null,
+                "extra",
+                null,
+                null,
+                "notes",
+                null
+            ]),
         ]
     );
 }

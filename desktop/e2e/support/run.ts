@@ -21,6 +21,7 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -297,6 +298,25 @@ export class Run {
   async restartApp(): Promise<void> {
     await this.closeApp();
     await this.openApp();
+  }
+
+  /** From now on the session `name` is in the state `status`, as when a turn of it starts, asks or ends. */
+  setStatus(name: string, status: SessionScript["status"]): void {
+    const path = join(this.root, "scenario.json");
+    const scenario = JSON.parse(readFileSync(path, "utf8")) as Scenario;
+    scenario.sessions[name] = { screen: name, ...scenario.sessions[name], status };
+    // Replaced at once, as the stand-in may be reading it.
+    writeFileSync(`${path}.new`, JSON.stringify(scenario));
+    renameSync(`${path}.new`, path);
+  }
+
+  /** The ID of the conversation of the session `name`, started once in this run; undefined until it runs. */
+  conversation(name: string): string | undefined {
+    const registry = join(this.root, "registry");
+    const files = existsSync(registry) ? readdirSync(registry) : [];
+    return files
+      .map((file) => JSON.parse(readFileSync(join(registry, file), "utf8")) as { name: string; sessionId: string })
+      .find((session) => session.name === name)?.sessionId;
   }
 
   /** Each Claude Code session the stand-in `claude` was started for in this run, ended or not, as `<name> <process id>`. */

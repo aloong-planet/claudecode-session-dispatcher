@@ -1,20 +1,21 @@
 import { Alert } from "@aloong-planet/ui";
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { onBoardMessage, readTaskBoard, taskBoardKey, type BoardTask, type Session } from "./backend.ts";
+import type { BoardTask, Session } from "./backend.ts";
 import { BAR, DOT, FLIGHT, along, countsOf, dotStart, easeInOut, heldCounts, motionReduced, movesBetween, tween, type Counts, type Move, type Point, type Status } from "./boardMotion.ts";
-import { BoardReads } from "./boardReads.ts";
-import { LoaderIcon } from "./icons.tsx";
-import type { ShownState } from "./sidebar.ts";
+import type { Boards, Watch } from "./boards.ts";
+import { StateDot, StateLabel } from "./SessionState.tsx";
+import type { Shown } from "./shown.ts";
 import "./TaskBoard.css";
 
 type Props = {
   dispatcher: Session;
-  stateLabel: string | null;
-  state: ShownState | "offline" | null;
+  /** What the window shows of the dispatcher. */
+  shown: Shown;
   workers: Session[];
-  /** The state a worker's row shows, or null while none is known. */
-  workerState: (worker: Session) => ShownState | "offline" | null;
-  workerStateLabel: (worker: Session) => string | null;
+  /** What the window shows of a worker, as its row does. */
+  workerShown: (worker: Session) => Shown;
+  /** The boards the window follows, the dispatcher's among them. */
+  boards: Boards;
 };
 
 const statusLabels = {
@@ -63,7 +64,7 @@ function Fill({ done, total, motion }: { done: number; total: number; motion: bo
   return <div className="swboard-fill" ref={fill}><span className="swboard-sheen" /></div>;
 }
 
-function Header({ dispatcher, state, stateLabel, total, done, motion }: Pick<Props, "dispatcher" | "state" | "stateLabel"> & { total: number; done: number; motion: boolean }) {
+function Header({ dispatcher, shown, total, done, motion }: Pick<Props, "dispatcher" | "shown"> & { total: number; done: number; motion: boolean }) {
   const row = useRef<HTMLDivElement>(null);
   const [wrapped, setWrapped] = useState(false);
   useLayoutEffect(() => {
@@ -80,7 +81,7 @@ function Header({ dispatcher, state, stateLabel, total, done, motion }: Pick<Pro
     const observer = new ResizeObserver(fit);
     for (const part of [element, title, text, pill]) if (part) observer.observe(part);
     return () => observer.disconnect();
-  }, [total, stateLabel]);
+  }, [total, shown.label]);
   const percent = total ? Math.floor(100 * done / total) : 0;
   return <header>
     <div className="swdesk-kicker">{dispatcher.project} / {dispatcher.name}</div>
@@ -92,7 +93,7 @@ function Header({ dispatcher, state, stateLabel, total, done, motion }: Pick<Pro
         </div>
         <span className="swboard-progress-text"><strong>{done}/{total}</strong> 已完成，当前进度 {percent}%</span>
       </div>}
-      {stateLabel && <span className="swdesk-pill" data-s={state}><span className="swdesk-dot" data-s={state} />{stateLabel}</span>}
+      <StateLabel shown={shown} header />
     </div>
   </header>;
 }
@@ -120,17 +121,13 @@ function Report({ report }: { report: NonNullable<BoardTask["report"]> }) {
   </>;
 }
 
-type CardProps = Pick<Props, "workers" | "workerState" | "workerStateLabel"> & { task: BoardTask; byNumber: Map<number, BoardTask> };
+type CardProps = Pick<Props, "workers" | "workerShown"> & { task: BoardTask; byNumber: Map<number, BoardTask> };
 
 /** A task's card; the copy that flies over the board for a moving card is `flyer`, and a reader skips it. */
-function Card({ task, byNumber, workers, workerState, workerStateLabel, flyer = false }: CardProps & { flyer?: boolean }) {
+function Card({ task, byNumber, workers, workerShown, flyer = false }: CardProps & { flyer?: boolean }) {
+  // A task in progress has the dot and the label of its worker's row (session-workspace-task-board::US-005/AC-04).
   const worker = task.status === "dispatched" ? workers.find(w => w.name === task.slot) : undefined;
-  const state = worker && workerState(worker);
-  const label = worker && workerStateLabel(worker);
-  // A starting worker has a turning loader in its dot's place and no label, as its row (session-workspace-task-board::US-005/AC-04).
-  const mark = state === "starting"
-    ? <span className="swdesk-starting" aria-hidden="true"><LoaderIcon size={10} /></span>
-    : label && <span className="swdesk-dot" data-s={state ?? undefined} />;
+  const shown = worker && workerShown(worker);
   return <article className={flyer ? "swboard-card swboard-flyer" : "swboard-card"} data-status={task.status} data-task={flyer ? undefined : task.number} data-flyer={flyer ? task.number : undefined} aria-hidden={flyer || undefined}>
     <div className="swboard-task-title"><span className="swboard-number">#{task.number}</span>{task.tier && <span className="swboard-tier" data-tier={task.tier}>{tierLabels[task.tier]}</span>}{task.title}</div>
     {task.status === "pending" && <div className="swboard-meta">等待 {task.dependencies.map(number => {
@@ -138,7 +135,7 @@ function Card({ task, byNumber, workers, workerState, workerStateLabel, flyer = 
       if (dependency?.status === "completed") return null;
       return <span className="swboard-dep" key={number} title={dependency && `#${number} ${dependency.title} · ${statusLabels[dependency.status]}`}>#{number}</span>;
     })}</div>}
-    {task.status === "dispatched" && task.slot && <div className="swboard-meta">工位 {mark}<span className="swboard-slot">{task.slot}</span>{label}</div>}
+    {task.status === "dispatched" && task.slot && <div className="swboard-meta">工位 {shown?.state && <StateDot shown={shown} />}<span className="swboard-slot">{task.slot}</span>{shown && <StateLabel shown={shown} />}</div>}
     {(task.status === "awaiting_acceptance" || task.status === "failed") && task.report && <Report report={task.report} />}
     {task.status === "gated" && task.gate && <div className="swboard-gate"><strong>{task.gate.question}</strong><ol>{task.gate.options.map((option, i) => <li key={i}>{option}</li>)}</ol></div>}
   </article>;
@@ -209,9 +206,8 @@ function sendEnergy(board: HTMLElement, card: HTMLElement, grow: () => void): ()
   };
 }
 
-export function TaskBoard({ dispatcher, stateLabel, state, workers, workerState, workerStateLabel }: Props) {
-  const { folder } = dispatcher;
-  const sessionName = `${dispatcher.project}.${dispatcher.name}`;
+export function TaskBoard({ dispatcher, shown, workers, workerShown, boards }: Props) {
+  const { board: key } = dispatcher;
   const [result, setResult] = useState<{ tasks: BoardTask[] } | { error: string } | null>(null);
   const [flight, setFlight] = useState<Flight | null>(null);
   // The completion shown once cards have landed, while energy is on its way; null shows what the read found.
@@ -221,7 +217,7 @@ export function TaskBoard({ dispatcher, stateLabel, state, workers, workerState,
   const columnsRef = useRef<HTMLDivElement>(null);
   const shownTasks = useRef<BoardTask[] | null>(null);
   const energies = useRef(new Set<() => void>());
-  const reads = useRef<BoardReads | null>(null);
+  const watch = useRef<Watch | null>(null);
   const flights = useRef(0);
 
   const dropEnergy = useCallback(() => {
@@ -244,42 +240,27 @@ export function TaskBoard({ dispatcher, stateLabel, state, workers, workerState,
     setShownDone(null);
     setLanding(null);
     if (moves.length) {
-      reads.current?.hold();
+      watch.current?.hold();
       setFlight({ id: (flights.current += 1), moves, held: heldCounts(countsOf(tasks), moves) });
     } else setFlight(null);
     setResult({ tasks });
   }, [dropEnergy]);
 
   useEffect(() => {
-    let current = true;
-    let key: string | undefined;
-    const early: string[] = [];
-    const queue = new BoardReads(() => readTaskBoard(folder, sessionName).then(tasks => {
-      if (current) show([...tasks].sort((a, b) => a.number - b.number));
-    }, error => {
-      if (!current) return;
+    if (key === null) return;
+    const watching = boards.watch(key, (read) => {
+      if ("board" in read) {
+        show([...read.board.tasks].sort((a, b) => a.number - b.number));
+        return;
+      }
       dropEnergy();
       shownTasks.current = null;
       setFlight(null);
-      setResult({ error: error instanceof Error ? error.message : String(error) });
-    }));
-    reads.current = queue;
-    // Listening starts before the first read, so that no change between the two goes unread.
-    const listening = onBoardMessage((board) => {
-      if (key === undefined) early.push(board);
-      else if (board === key) queue.message();
-    }).catch(() => undefined);
-    queue.start();
-    taskBoardKey(folder, sessionName).then((found) => {
-      key = found;
-      if (early.includes(found)) queue.message();
-    }, () => undefined);
-    return () => {
-      current = false;
-      queue.stop();
-      void listening.then((unlisten) => unlisten?.());
-    };
-  }, [folder, sessionName, show, dropEnergy]);
+      setResult({ error: read.error });
+    });
+    watch.current = watching;
+    return () => watching.close();
+  }, [boards, key, show, dropEnergy]);
 
   useEffect(() => dropEnergy, [dropEnergy]);
 
@@ -320,7 +301,7 @@ export function TaskBoard({ dispatcher, stateLabel, state, workers, workerState,
       setDoneMotion(true);
       setShownDone(countsOf(tasks).completed - arrivals.length);
       setLanding(arrivals.length ? { id: flight.id, numbers: arrivals } : null);
-      reads.current?.release();
+      watch.current?.release();
     });
     return () => run.cancel();
   }, [flight]);
@@ -346,7 +327,7 @@ export function TaskBoard({ dispatcher, stateLabel, state, workers, workerState,
   const done = flight ? flight.held.completed : (shownDone ?? countsOf(tasks).completed);
   const moving = new Map(flight?.moves.map((move) => [move.number, move]));
   const renderCard = (task: BoardTask) => {
-    const card = <Card key={task.number} task={task} byNumber={byNumber} workers={workers} workerState={workerState} workerStateLabel={workerStateLabel} />;
+    const card = <Card key={task.number} task={task} byNumber={byNumber} workers={workers} workerShown={workerShown} />;
     return moving.has(task.number) ? <div key={task.number} className="swboard-opening" data-opening={task.number}>{card}</div> : card;
   };
   /** A list's cards in number order, with the old places of the cards leaving it, closing, among them; `none` marks an empty list. */
@@ -361,7 +342,7 @@ export function TaskBoard({ dispatcher, stateLabel, state, workers, workerState,
     return <>{items.map(([, item]) => item)}{none && !cards.length && <div className="swboard-none" data-waiting={leaving.length > 0 || undefined}>无</div>}</>;
   };
   return <div className="swboard-view" aria-busy={!result}>
-    <Header dispatcher={dispatcher} state={state} stateLabel={stateLabel} total={tasks.length} done={done} motion={doneMotion} />
+    <Header dispatcher={dispatcher} shown={shown} total={tasks.length} done={done} motion={doneMotion} />
     {result && (tasks.length ? <div className="swboard-columns" ref={columnsRef}>{columns.map(column => {
       const statuses: Status[] = column === "todo" ? ["ready", "pending"] : [column];
       const title = column === "todo" ? "待开工" : statusLabels[column];
@@ -372,7 +353,7 @@ export function TaskBoard({ dispatcher, stateLabel, state, workers, workerState,
         <div className="swboard-cards">{column !== "todo" ? list(statuses, true) : !anyShown ? <div className="swboard-none">无</div> : (["ready", "pending"] as const).map(status =>
           <Fragment key={status}><h4>{statusLabels[status]} {counts[status]}</h4>{list([status], false)}</Fragment>)}</div>
       </section>;
-    })}{flight?.moves.map(move => <Card key={`flyer-${flight.id}-${move.number}`} task={move.old} byNumber={byNumber} workers={workers} workerState={workerState} workerStateLabel={workerStateLabel} flyer />)}</div>
+    })}{flight?.moves.map(move => <Card key={`flyer-${flight.id}-${move.number}`} task={move.old} byNumber={byNumber} workers={workers} workerShown={workerShown} flyer />)}</div>
       : <div className="swboard-message">{"error" in result ? <Alert aria-label="无法读取任务板" messages={[{id: "read-error", text: `无法读取任务板（${result.error}）。`}]} /> : <><strong>还没有任务</strong><span>主会话建立的任务会按状态列在这里。</span></>}</div>)}
   </div>;
 }

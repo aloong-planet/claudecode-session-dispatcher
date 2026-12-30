@@ -28,18 +28,27 @@
   --lift: rgba(40, 30, 60, 0.08);
   --lift-soft: rgba(40, 30, 60, 0.06);
   --lift-deep: rgba(40, 30, 60, 0.35);
-  --green: #2c8a57;
-  --green-ink: #236b45;
-  --green-wash: #e2f2e8;
-  --green-pulse: rgba(44, 138, 87, 0.45);
-  --green-pulse-end: rgba(44, 138, 87, 0);
-  --amber: #b06a0c;
-  --amber-dot: #d98a1c;
-  --amber-ink: #7d4c0c;
-  --amber-wash: #fbedd3;
-  --idle-ring: #b4b0bb;
+  /* Each state's colour is one in the whole window, the task board included: of its dots, marks and icons, then of its
+     labels, then of the ground a label has in a header (docs/specs/session-workspace.md, "The sidebar's look"). */
+  --green: #1e8e55;
+  --green-ink: #136339;
+  --green-wash: #e2f0e9;
+  --green-pulse: rgba(30, 142, 85, 0.45);
+  --green-pulse-end: rgba(30, 142, 85, 0);
+  --amber-dot: #d9780f;
+  --amber-ink: #8f3f06;
+  --amber-wash: #f8eadf;
+  --review-dot: #8a63b8;
+  --review-ink: #684891;
+  --review-wash: #ece5f4;
+  --fail-dot: #d9453d;
+  --fail-ink: #991b1b;
+  --fail-wash: #fee2e2;
+  --idle-ring: #a5a1b0;
   --pill: #e9e7ec;
-  --pill-ink: #5b5662;
+  --pill-ink: #5e5b69;
+  --offline-icon: #827f8e;
+  --amber: #b06a0c;
   --mark-dot: #fff;
   --mark-halo: rgba(255, 255, 255, 0.28);
   --dash: #d6d1dd;
@@ -48,7 +57,6 @@
   --term-shadow: rgba(30, 20, 50, 0.45);
   --output: #e9e7ee;
   --dim: #928e9c;
-  --offline-ring: #aaa5b1;
   --offline-mark: #6a6674;
   --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
@@ -133,24 +141,26 @@
 .swdesk-row { width: 100%; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 7px 8px; border: 0; border-radius: 7px; background: transparent; color: var(--ink); text-align: left; cursor: pointer; }
 .swdesk-row > :first-child { flex: none; width: 8px; }
 /* A dispatcher's row and a standalone session's have an icon where a worker's has its dot, coloured by the state. */
-.swdesk-row > .swdesk-rowicon { display: grid; place-items: center; width: 14px; height: 14px; color: var(--muted); }
+.swdesk-row > .swdesk-rowicon { display: grid; place-items: center; width: 14px; height: 14px; }
+.swdesk-rowicon { color: var(--pill-ink); }
 .swdesk-rowicon[data-s="busy"] { color: var(--green); }
-.swdesk-rowicon[data-s="waiting"] { color: var(--amber); }
-.swdesk-rowicon[data-s="offline"] { color: var(--faint); }
+/* A dispatcher whose board has gates waits for the owner as one with a prompt does; while it works its icon stays green
+   (session-workspace::US-002/AC-13). */
+.swdesk-rowicon[data-s="waiting"], .swdesk-rowicon[data-s="idle"][data-work="gates"] { color: var(--amber-dot); }
+.swdesk-rowicon[data-s="offline"] { color: var(--offline-icon); }
 .swdesk-rowicon[data-s="starting"] { color: var(--purple); }
 .swdesk-row:hover { background: var(--accent); }
 /* The selected row keeps its ground under the pointer: this rule comes after the hover rule, with the same specificity. */
 .swdesk-row[aria-pressed="true"] { background: var(--accent-strong); }
-/* An offline session's row is muted (session-workspace::US-002/AC-02). */
+/* An offline session's name is grey, as its title is (session-workspace::US-002/AC-15). */
 .swdesk-row[data-s="offline"] strong { color: var(--muted); }
-.swdesk-row[data-s="offline"] small { color: var(--faint); }
 .swdesk-row strong { flex: 0 1 auto; min-width: 0; font: 500 12.5px/1.45 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .swdesk-branch > .swdesk-rowline strong { font-weight: 650; }
-/* A worker's task name takes what its name leaves. */
+/* A worker's subtitle takes what its name and its label leave. */
 .swdesk-row small { flex: 1 1 0; min-width: 0; font-size: 11.5px; line-height: 1.4; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .swdesk-row strong:has(+ small) { max-width: 70%; }
 /* Grey text is a step darker on the selected ground. */
-.swdesk-row[aria-pressed="true"] small, .swdesk-row[aria-pressed="true"] .swdesk-pill[data-s="idle"] { color: var(--pill-ink); }
+.swdesk-row[aria-pressed="true"] small, .swdesk-row[aria-pressed="true"][data-s="offline"] strong { color: var(--pill-ink); }
 
 /* A dispatcher's row shares its line with its restore button (session-workspace::US-003/AC-10) and its task-board button
    (session-workspace-task-board::US-005/AC-01), and a standalone session's with its restore button; the buttons are the
@@ -194,22 +204,30 @@
 .swdesk-rowicon[data-s="starting"] svg, .swdesk-starting svg { animation: swdesk-spin 1s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .swdesk-rowicon[data-s="starting"] svg, .swdesk-starting svg { animation: none; } }
 
-/* A worker's dot: idle is hollow, busy a pulsing green one, waiting an amber one (session-workspace::US-002/AC-02). */
-.swdesk-dot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--idle-ring); background: transparent; }
+/* A session's dot: hollow and grey while idle, pulsing green while busy, amber while it waits (session-workspace::US-002/AC-02).
+   The task a worker holds gives it the board's colour for the task's status, hollow while the worker has stopped on it;
+   a dispatcher's gates make it amber. An offline session's is dotted, in the same colours. */
+.swdesk-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--idle-ring); background: transparent; }
 .swdesk-dot[data-s="busy"] { border-color: var(--green); background: var(--green); animation: swdesk-pulse 1.8s ease-out infinite; }
-.swdesk-dot[data-s="waiting"] { border-color: var(--amber-dot); background: var(--amber-dot); }
-/* An offline session has a dotted hollow dot. */
-.swdesk-dot[data-s="offline"] { border-style: dotted; border-color: var(--offline-ring); }
+.swdesk-dot[data-s="waiting"], .swdesk-dot[data-work="gate"], .swdesk-dot[data-work="gates"] { border-color: var(--amber-dot); background: var(--amber-dot); }
+.swdesk-dot[data-work="stopped"] { border-color: var(--green); }
+.swdesk-dot[data-work="review"] { border-color: var(--review-dot); background: var(--review-dot); }
+.swdesk-dot[data-work="failed"] { border-color: var(--fail-dot); background: var(--fail-dot); }
+.swdesk-dot[data-s="offline"] { border-style: dotted; background: transparent; }
 @keyframes swdesk-pulse { 0% { box-shadow: 0 0 0 0 var(--green-pulse); } 100% { box-shadow: 0 0 0 6px var(--green-pulse-end); } }
 @media (prefers-reduced-motion: reduce) { .swdesk-dot { animation: none !important; } }
 
+/* A session's label, on a ground of its colour in a header. */
 .swdesk-pill { display: inline-flex; align-items: center; gap: 6px; font: 600 11px/1.6 var(--sans); border-radius: 999px; padding: 1px 8px; background: var(--pill); color: var(--pill-ink); white-space: nowrap; }
 .swdesk-pill[data-s="busy"] { background: var(--green-wash); color: var(--green-ink); }
-.swdesk-pill[data-s="waiting"] { background: var(--amber-wash); color: var(--amber-ink); }
-.swdesk-row .swdesk-pill { flex: none; margin-left: auto; font-size: 10.5px; padding: 0 7px; }
-/* Idle and busy are plain text; waiting and the offline labels keep the pill's ground. */
-.swdesk-row .swdesk-pill[data-s="idle"] { background: transparent; padding: 0; color: var(--muted); font-weight: 500; }
-.swdesk-row .swdesk-pill[data-s="busy"] { background: transparent; padding: 0; color: var(--green-ink); font-weight: 500; }
+.swdesk-pill[data-s="waiting"], .swdesk-pill[data-work="gate"], .swdesk-pill[data-work="gates"] { background: var(--amber-wash); color: var(--amber-ink); }
+.swdesk-pill[data-work="review"] { background: var(--review-wash); color: var(--review-ink); }
+.swdesk-pill[data-work="failed"] { background: var(--fail-wash); color: var(--fail-ink); }
+/* In a row and on a task's card it is plain text of that colour; what waits for the owner, a prompt or a gate, keeps its
+   ground (session-workspace::US-002/AC-15). */
+.swdesk-small { flex: none; padding: 0 7px; font-size: inherit; }
+.swdesk-small:not([data-s="waiting"], [data-work="gate"], [data-work="gates"]) { padding: 0; background: transparent; font-weight: 500; }
+.swdesk-row .swdesk-small { margin-left: auto; font-size: 10.5px; }
 
 /* ---------- Detail ---------- */
 .swdesk-content { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 16px clamp(12px, 2vw, 26px) 18px; }
@@ -323,7 +341,8 @@
   .swdesk-rowline > .swdesk-row > .swdesk-rowicon { margin-right: 7px; }
   .swdesk-rowline > .swdesk-row > .swdesk-pill, .swdesk-boardbtn, .swdesk-restorebtn { margin-left: 7px; }
   .swdesk-rowline:not(:has(> .swdesk-boardbtn)) > .swdesk-restorebtn { margin-right: 29px; }
-  .swdesk-row .swdesk-pill[data-s="busy"], .swdesk-row .swdesk-pill[data-s="idle"] { display: none; }
+  /* 工作中 and 空闲 alone, not what is said of a task or of gates. */
+  .swdesk-row .swdesk-small[data-s="busy"]:not([data-work]), .swdesk-row .swdesk-small[data-s="idle"]:not([data-work]) { display: none; }
   .swdesk-children { padding-left: 10px; }
   .swdesk-content { padding: 12px 10px; gap: 10px; }
   .swdesk-drawer { padding: 12px 10px; gap: 10px; }
@@ -339,6 +358,6 @@
   /* The tools that list a known project (session-workspace-creation::US-001/AC-09) are left out. */
   .swdesk-chips { display: none; }
   .swdesk-row small { display: none; }
-  .swdesk-row .swdesk-pill { display: none; }
+  .swdesk-row .swdesk-small { display: none; }
   .swdesk-task { font-size: 13px; }
 }

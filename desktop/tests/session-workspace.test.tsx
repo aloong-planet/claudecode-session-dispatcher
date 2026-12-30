@@ -19,6 +19,8 @@ import { cdp, page, userEvent, type Locator } from "vitest/browser";
 import { cleanup, render } from "vitest-browser-react";
 import { App } from "../src/App.tsx";
 import type {
+  Board,
+  BoardSlot,
   BoardTask,
   GatewayFailure,
   GatewayModel,
@@ -57,11 +59,12 @@ function toolsWithout(missing: Tool[]) {
  * runs, which waits until it does, change the worker settings file as from outside the app, make saves fail or succeed, and hold
  * saves until it answers them. Its model settings are `modelSource`, and its model gateway, which `modelSource` says is
  * set or not, answers a request for the models with `gatewayAnswer` at once, or when the test answers it after
- * `holdGateway`. Every dispatcher's task board holds `board`.
+ * `holdGateway`. The task board of the dispatcher with the session name `name` is `boards[name]`, a text where it cannot be
+ * read for that reason, and without tasks where `boards` has none; a test can change it, as the plugin's server does.
  */
 function backend({
   sessions = [],
-  board = [],
+  boards = {},
   projectOrder,
   waitForSnapshot,
   known = [],
@@ -75,7 +78,7 @@ function backend({
   gatewayAnswer = [],
 }: {
   sessions?: Session[];
-  board?: BoardTask[];
+  boards?: Record<string, Board | string>;
   projectOrder?: string[];
   waitForSnapshot?: Promise<void>;
   known?: KnownProject[];
@@ -89,6 +92,7 @@ function backend({
   gatewayAnswer?: GatewayModel[] | GatewayFailure;
 }) {
   const listed = [...sessions];
+  const held = { ...boards };
   let projects = known;
   let file = settingsFile;
   let hibernation = hibernationFile;
@@ -116,8 +120,12 @@ function backend({
             sessions: [...listed],
             projects: projectOrder ?? [...new Set(listed.filter((each) => each.kind !== "worker").map((each) => each.projectKey))],
           }));
-        case "read_task_board":
-          return [...board];
+        case "read_task_board": {
+          const board = held[args.dispatcher as string] ?? { tasks: [], slots: [] };
+          // The Rust side rejects with the error's text.
+          // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+          return typeof board === "string" ? Promise.reject(board) : structuredClone(board);
+        }
         case "known_projects":
           // A new list each time, as from the Rust side.
           return [...projects];
@@ -175,7 +183,10 @@ function backend({
             folder: args.path as string,
             created: 1000,
             state: null,
+            board: command === "start_dispatcher" ? `${placed?.name ?? ""}.${args.name as string}` : null,
+            task: null,
             title: "search-fix",
+            turnEndedAt: null,
             offline: null,
             hibernated: null,
           });
@@ -191,6 +202,7 @@ function backend({
     calls: (command: string) => calls.filter((call) => call.command === command).map((call) => call.args),
     end: (id: string) => listed.splice(listed.findIndex((session) => session.id === id), 1),
     list: (sessions: Session[]) => listed.splice(0, listed.length, ...sessions),
+    changeBoard: (name: string, board: Board | string) => (held[name] = board),
     listKnown: (changed: KnownProject[]) => (projects = changed),
     resolveTo: (outcome: Project | Error) => (resolved = outcome),
     answerRestore: (result: RestoreResult) => answerRestore?.(result),
@@ -248,7 +260,11 @@ const atlasDispatcher: Session = {
   folder: "/work/atlas",
   created: 100,
   state: "idle",
+  // The key that names its board in board messages: a hash in the app, here the session name.
+  board: "atlas.dispatcher",
+  task: null,
   title: "调度与派工",
+  turnEndedAt: null,
   offline: null,
   hibernated: null,
 };
@@ -263,7 +279,10 @@ const atlasQa: Session = {
   created: 300,
   // Claude Code does not list it yet, so it has no state and no prompt.
   state: null,
+  board: "atlas.dispatcher-qa",
+  task: null,
   title: "search-fix",
+  turnEndedAt: null,
   offline: null,
   hibernated: null,
 };
@@ -277,22 +296,35 @@ const harborDispatcher: Session = {
   folder: "/work/harbor",
   created: 200,
   state: "busy",
+  board: "harbor.dispatcher",
+  task: null,
   title: "发布调度",
+  turnEndedAt: null,
   offline: null,
   hibernated: null,
 };
 // In the order the app first started or found them.
 const workspace = [atlasDispatcher, atlasQa, harborDispatcher];
 
-/** A worker of `owner`, as the snapshot lists it after its dispatcher. */
-function workerOf(owner: Session, fields: Pick<Session, "id" | "name" | "state" | "title">): Session {
-  return { ...owner, kind: "worker", dispatcherId: owner.id, created: 900, ...fields };
+/** A worker of `owner` with the task name `task`, as the snapshot lists it after its dispatcher. */
+function workerOf(owner: Session, fields: Pick<Session, "id" | "name" | "state" | "task"> & Partial<Session>): Session {
+  return { ...owner, kind: "worker", dispatcherId: owner.id, created: 900, title: null, ...fields };
 }
+
+/** A task of a board: `ready` with no dependency, report or gate, but for `fields`. */
+const task = (number: number, title: string, fields: Partial<BoardTask> = {}): BoardTask => ({ number, title, tier: null, status: "ready", dependencies: [], slot: null, report: null, gate: null, ...fields });
+
+/** What a board says of `slot`, which holds the task `number`, dispatched long ago unless `dispatchedAt` says when. */
+const holding = (slot: string, number: number, reported = false, dispatchedAt = "2026-12-01T09:00:00.000Z"): BoardSlot => ({
+  slot,
+  dispatched: [number],
+  holds: { task: number, reported, dispatchedAt },
+});
 // Two dispatchers of one project, each with a worker-01; one worker waits on a permission prompt.
 const atlasWorkers = [
-  workerOf(atlasDispatcher, { id: "$5", name: "worker-01", state: "busy", title: "修复登录" }),
-  workerOf(atlasDispatcher, { id: "$6", name: "worker-02", state: "waiting", title: "整理发布说明" }),
-  workerOf(atlasQa, { id: "$7", name: "worker-01", state: "idle", title: "键盘验收" }),
+  workerOf(atlasDispatcher, { id: "$5", name: "worker-01", state: "busy", task: "修复登录" }),
+  workerOf(atlasDispatcher, { id: "$6", name: "worker-02", state: "waiting", task: "整理发布说明" }),
+  workerOf(atlasQa, { id: "$7", name: "worker-01", state: "idle", task: "键盘验收" }),
 ];
 const workspaceWithWorkers = [atlasDispatcher, ...atlasWorkers.slice(0, 2), atlasQa, atlasWorkers[2]!, harborDispatcher];
 
@@ -1031,7 +1063,7 @@ describe("a dispatcher created beside others", () => {
   // session-workspace-creation::US-001/AC-01, session-workspace-creation::US-001/AC-03
   test("takes only the names of the project's dispatchers as taken, not the slot names of their workers", async () => {
     // A slot may be named anything the dispatcher's pool opened it under.
-    const slot = workerOf(atlasDispatcher, { id: "$8", name: "dispatcher-2", state: "idle", title: "复查" });
+    const slot = workerOf(atlasDispatcher, { id: "$8", name: "dispatcher-2", state: "idle", task: "复查" });
     const rust = backend({ sessions: [...workspaceWithWorkers, slot], chosen: "/wt/atlas/release", project: atlasJoined });
     const screen = await showApp();
     await plus(screen).click();
@@ -1180,20 +1212,21 @@ describe("the sidebar", () => {
     await expectShown(waiting.getByText("等你处理"), labelsAndTasks);
     await expectShown(worker.getByText("修复登录"), labelsAndTasks);
     // A dispatcher's row leaves its latest prompt to the detail header.
-    expect(waiting.getByText(atlasQa.title).query()).toBeNull();
+    expect(waiting.getByText("search-fix").query()).toBeNull();
     // The header keeps the selected session's state at every width.
     await expect.element(screen.getByRole("main").getByText("空闲")).toBeVisible();
   });
 
-  // session-workspace::US-002/AC-01, session-workspace::US-002/AC-02, session-workspace::US-002/AC-04
-  test("lists each dispatcher's workers under it, each with its task name and state, and counts them", async () => {
+  // session-workspace::US-002/AC-01, session-workspace::US-002/AC-02, session-workspace::US-002/AC-04,
+  // session-workspace::US-002/AC-18
+  test("lists each dispatcher's workers under it, each with its state and, while it works or waits, its task name, and counts them", async () => {
     backend({ sessions: workspaceWithWorkers });
     const screen = await showApp();
     const row = (name: RegExp) => screen.getByRole("button", { name });
 
     await expect.element(row(/^atlas \/ dispatcher \/ worker-01 · 修复登录 · 工作中$/)).toBeVisible();
     await expect.element(row(/^atlas \/ dispatcher \/ worker-02 · 整理发布说明 · 等你处理$/).getByText("等你处理")).toBeVisible();
-    await expect.element(row(/^atlas \/ dispatcher-qa \/ worker-01 · 键盘验收 · 空闲$/)).toBeVisible();
+    await expect.element(row(/^atlas \/ dispatcher-qa \/ worker-01 · 空闲$/)).toBeVisible();
     await expect.element(screen.getByText(/^6 在线$/)).toBeVisible();
     await expect.element(screen.getByText(/^2 等待处理$/)).toBeVisible();
 
@@ -1218,7 +1251,9 @@ describe("the sidebar", () => {
     await screen.getByRole("button", { name: /^atlas \/ dispatcher-qa \/ worker-01 · / }).click();
 
     await expect.element(screen.getByLabelText("当前会话位置")).toHaveTextContent("atlas / dispatcher-qa /");
-    await expect.element(screen.getByRole("main").getByText("键盘验收")).toBeVisible();
+    // Idle and without a task, it has no subtitle.
+    await expect.element(screen.getByRole("main").getByText("空闲")).toBeVisible();
+    expect(screen.getByText("键盘验收").query()).toBeNull();
     await expect.poll(() => rust.calls("select_session").at(-1)?.id).toBe("$7");
   });
 
@@ -1234,6 +1269,237 @@ describe("the sidebar", () => {
     await expect.element(screen.getByRole("heading", { name: "dispatcher", exact: true })).toBeVisible();
     await expect.element(screen.getByRole("main").getByText("发布调度")).toBeVisible();
     await expect.poll(() => rust.calls("select_session").at(-1)?.id).toBe("$2");
+  });
+});
+
+describe("the tasks that workers hold", () => {
+  type Screen = Awaited<ReturnType<typeof showApp>>;
+  const worker = (number: number, fields: Partial<Session> = {}) => workerOf(atlasDispatcher, { id: `$2${number}`, name: `worker-0${number}`, state: "idle", task: `#${number} 旧的任务名`, ...fields });
+  const asleep: Partial<Session> = { state: null, created: 0, offline: { code: "restorable" }, hibernated: { afterHours: 2 } };
+  // A worker of atlas's dispatcher for each thing that can become of its task: the board is what counts, not the task
+  // name the roster has.
+  const pool = [
+    atlasDispatcher,
+    worker(1),
+    worker(2),
+    worker(3),
+    worker(4),
+    worker(5),
+    // Its task was accepted.
+    worker(6),
+    worker(7, asleep),
+    worker(8, asleep),
+    worker(9, { state: "busy" }),
+  ];
+  const atlasBoard: Board = {
+    tasks: [
+      task(1, "修复登录", { status: "dispatched", slot: "worker-01" }),
+      task(2, "整理发布说明", { status: "awaiting_acceptance", report: { slot: "worker-02", summary: "写好了" } }),
+      task(3, "下载依赖", { status: "failed", report: { slot: "worker-03", summary: "超时" } }),
+      task(4, "选择发布方式", { status: "gated", gate: { question: "怎样发布？", options: [] } }),
+      task(5, "补充截图"),
+      task(6, "核对清单", { status: "completed" }),
+      task(7, "键盘验收", { status: "dispatched", slot: "worker-07" }),
+      task(8, "复查文档", { status: "awaiting_acceptance", report: { slot: "worker-08", summary: "复查过" } }),
+      task(9, "搜索回归", { status: "dispatched", slot: "worker-09" }),
+    ],
+    slots: [
+      holding("worker-01", 1),
+      ...[2, 3, 4, 5].map((number) => holding(`worker-0${number}`, number, true)),
+      { slot: "worker-06", dispatched: [6], holds: null },
+      holding("worker-07", 7),
+      holding("worker-08", 8, true),
+      holding("worker-09", 9),
+    ],
+  };
+  const boards = { "atlas.dispatcher": atlasBoard };
+  const row = (screen: Screen, name: string) => screen.getByRole("button", { name: new RegExp(`^atlas / ${name === "dispatcher" ? name : `dispatcher / ${name}`}( ·|$)`) });
+  const drawer = (screen: Screen) => screen.getByRole("dialog", { name: "atlas / dispatcher · 任务板", exact: true });
+  const header = (screen: Screen) => screen.getByRole("main").getByLabelText("当前会话位置").element().closest("header")!;
+  /** The dot in `element`: how it is drawn, and in which colour. */
+  const dot = (element: Element) => {
+    const style = getComputedStyle(element.querySelector(".swdesk-dot")!);
+    const filled = style.backgroundColor !== "rgba(0, 0, 0, 0)";
+    return `${filled ? "filled" : style.borderTopStyle === "dotted" ? "dotted" : "hollow"} ${style.borderTopColor}`;
+  };
+  const green = "rgb(30, 142, 85)";
+  const amber = "rgb(217, 120, 15)";
+  const purple = "rgb(138, 99, 184)";
+  const red = "rgb(217, 69, 61)";
+  const grey = "rgb(165, 161, 176)";
+  const clear = "rgba(0, 0, 0, 0)";
+
+  // session-workspace::US-002/AC-09, session-workspace::US-002/AC-13, session-workspace::US-002/AC-15,
+  // session-workspace::US-002/AC-18, session-workspace-idle-stop::US-002/AC-01; which session shows what is the rule of
+  // tests/shown.test.ts.
+  test("each row shows its session's label, dot and tooltip in the colours of what became of the task", async () => {
+    backend({ sessions: pool, boards });
+    const screen = await showApp();
+    await expect.element(row(screen, "worker-01").getByText("已停下")).toBeVisible();
+
+    const rows = ["dispatcher", ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((number) => `worker-0${number}`)].map((name) => {
+      const element = row(screen, name).element();
+      const label = element.querySelector(".swdesk-pill")!;
+      const { color, backgroundColor } = getComputedStyle(label);
+      return [element.getAttribute("aria-label")!.replace("atlas / dispatcher / ", ""), element.getAttribute("title")!.split(" · ").slice(2).join(" · "), color, backgroundColor];
+    });
+    expect(rows).toEqual([
+      ["atlas / dispatcher · 调度与派工 · 闸门 1", "任务板上有 1 个闸门等你决定", "rgb(143, 63, 6)", "rgb(248, 234, 223)"],
+      ["worker-01 · #1 修复登录 · 已停下", "没有在运行，任务还没有交报告", "rgb(94, 91, 105)", clear],
+      ["worker-02 · #2 整理发布说明 · 待验收", "已交报告，等验收", "rgb(104, 72, 145)", clear],
+      ["worker-03 · #3 下载依赖 · 失败", "报告没能做完，等处理", "rgb(153, 27, 27)", clear],
+      ["worker-04 · #4 选择发布方式 · 闸门", "任务有一个闸门没有答复", "rgb(143, 63, 6)", "rgb(248, 234, 223)"],
+      ["worker-05 · #5 补充截图 · 待派工", "闸门已答复，等任务派回来", "rgb(94, 91, 105)", clear],
+      ["worker-06 · 空闲", "", "rgb(94, 91, 105)", clear],
+      ["worker-07 · #7 键盘验收 · 已休眠", "已休眠，任务还没有交报告", "rgb(94, 91, 105)", clear],
+      ["worker-08 · #8 复查文档 · 待验收", "已交报告，等验收，会话已休眠", "rgb(104, 72, 145)", clear],
+      ["worker-09 · #9 搜索回归 · 工作中", "", "rgb(19, 99, 57)", clear],
+    ]);
+    expect([1, 2, 3, 4, 5, 6, 7, 8, 9].map((number) => dot(row(screen, `worker-0${number}`).element()))).toEqual([
+      `hollow ${green}`,
+      `filled ${purple}`,
+      `filled ${red}`,
+      `filled ${amber}`,
+      `hollow ${grey}`,
+      `hollow ${grey}`,
+      `dotted ${green}`,
+      `dotted ${purple}`,
+      `filled ${green}`,
+    ]);
+  });
+
+  // session-workspace::US-002/AC-02, session-workspace::US-002/AC-04, session-workspace::US-002/AC-09,
+  // session-workspace-task-board::US-005/AC-02, session-workspace-task-board::US-005/AC-04
+  test("the detail header, the board's header and the cards show what the rows do, and an offline selection how its session ended", async () => {
+    backend({ sessions: pool, boards });
+    const screen = await showApp();
+
+    await row(screen, "worker-02").click();
+    await expect.element(screen.getByRole("heading", { name: "worker-02", exact: true })).toBeVisible();
+    expect(header(screen).textContent).toBe("atlas / dispatcher /worker-02#2 整理发布说明待验收");
+    expect(dot(header(screen))).toBe(`filled ${purple}`);
+    expect(getComputedStyle(header(screen).querySelector(".swdesk-pill")!).backgroundColor).toBe("rgb(236, 229, 244)");
+
+    await row(screen, "worker-08").click();
+    const ended = screen.getByRole("region", { name: "离线会话" });
+    await expect.element(ended.getByText("已休眠", { exact: true })).toBeVisible();
+    await expect.element(ended.getByText("空闲超过 2 小时，已自动休眠。主会话给它派活时会自动接回。")).toBeVisible();
+    expect(header(screen).textContent).toBe("atlas / dispatcher /worker-08#8 复查文档待验收");
+
+    await screen.getByRole("button", { name: "任务板 · atlas / dispatcher", exact: true }).click();
+    const boardHeader = () => drawer(screen).getByRole("heading", { name: "任务板" }).element().closest("header")!;
+    await expect.element(drawer(screen).getByText("闸门 1", { exact: true })).toBeVisible();
+    expect(dot(boardHeader())).toBe(`filled ${amber}`);
+    const card = (number: number) => drawer(screen).getByRole("article").filter({ hasText: `#${number}` }).getByText(/^工位/).element();
+    expect([1, 7, 9].map((number) => [card(number).textContent, dot(card(number))])).toEqual([
+      ["工位 worker-01已停下", `hollow ${green}`],
+      ["工位 worker-07已休眠", `dotted ${green}`],
+      ["工位 worker-09工作中", `filled ${green}`],
+    ]);
+  });
+
+  // session-workspace::US-002/AC-13
+  test.each([
+    { state: "idle", icon: amber, label: "闸门 1", dotIs: amber },
+    { state: "busy", icon: green, label: "闸门 1", dotIs: amber },
+    { state: "waiting", icon: amber, label: "等你处理", dotIs: amber },
+  ] as const)("a dispatcher that is $state with a gate on its board has $label, its dot amber", async ({ state, icon, label, dotIs }) => {
+    backend({ sessions: [{ ...atlasDispatcher, state }], boards });
+    const screen = await showApp();
+    await expect.element(row(screen, "dispatcher").getByText(label, { exact: true })).toBeVisible();
+
+    expect(getComputedStyle(row(screen, "dispatcher").element().querySelector(".swdesk-rowicon")!).color).toBe(icon);
+    expect(header(screen).textContent).toBe(`atlas /dispatcher调度与派工${label}`);
+    expect(dot(header(screen))).toBe(`filled ${dotIs}`);
+  });
+
+  // session-workspace-task-board::US-005/AC-07, task-board::REQ-007/AC-02
+  test("a change of the board reaches the sidebar with the drawer closed, and both by one read while it is open", async () => {
+    const rust = backend({ sessions: [...pool.slice(0, 3), harborDispatcher], boards });
+    const screen = await showApp();
+    const reads = () => rust.calls("read_task_board").map(({ dispatcher }) => dispatcher);
+    await expect.element(row(screen, "worker-02").getByText("待验收")).toBeVisible();
+    expect(reads()).toEqual(["atlas.dispatcher", "harbor.dispatcher"]);
+
+    const accepted = { ...atlasBoard, tasks: atlasBoard.tasks.map((each) => (each.number === 2 ? { ...each, status: "completed" as const } : each)), slots: atlasBoard.slots.map((each) => (each.slot === "worker-02" ? { ...each, holds: null } : each)) };
+    rust.changeBoard("atlas.dispatcher", accepted);
+    await act(() => emit("board-message", "a board of no dispatcher here"));
+    await act(() => emit("board-message", "atlas.dispatcher"));
+
+    await expect.element(row(screen, "worker-02").getByText("空闲")).toBeVisible();
+    expect(row(screen, "worker-02").element().getAttribute("aria-label")).toBe("atlas / dispatcher / worker-02 · 空闲");
+    expect(reads()).toEqual(["atlas.dispatcher", "harbor.dispatcher", "atlas.dispatcher"]);
+
+    await screen.getByRole("button", { name: "任务板 · atlas / dispatcher", exact: true }).click();
+    await expect.element(drawer(screen).getByRole("article").filter({ hasText: "#1" }).getByText(/^工位/)).toBeVisible();
+    rust.changeBoard("atlas.dispatcher", { ...accepted, tasks: accepted.tasks.map((each) => (each.number === 1 ? { ...each, title: "修好登录" } : each)) });
+    await act(() => emit("board-message", "atlas.dispatcher"));
+
+    await expect.element(drawer(screen).getByRole("article").filter({ hasText: "修好登录" })).toBeVisible();
+    expect(row(screen, "worker-01").element().getAttribute("aria-label")).toBe("atlas / dispatcher / worker-01 · #1 修好登录 · 已停下");
+    expect(reads().slice(3)).toEqual(["atlas.dispatcher", "atlas.dispatcher"]);
+  });
+
+  // session-workspace::US-002/AC-14 and docs/specs/session-workspace.md, the failure-mode row "A dispatcher's board cannot be read"
+  test("while a board cannot be read its idle workers have no label and its dispatcher no gates, until a read finds it again", async () => {
+    const rust = backend({ sessions: pool.slice(0, 3), boards: { "atlas.dispatcher": "invalid task board records" } });
+    const screen = await showApp();
+    const without = row(screen, "worker-01");
+    await expect.element(without).toHaveAttribute("title", "worker-01 · 任务板读不出来，不知道它手上有没有任务");
+    await expect.element(without).toHaveAttribute("aria-label", "atlas / dispatcher / worker-01");
+    await expect.element(row(screen, "dispatcher")).toHaveAttribute("aria-label", "atlas / dispatcher · 调度与派工 · 空闲");
+
+    await without.click();
+    await expect.element(screen.getByRole("heading", { name: "worker-01", exact: true })).toBeVisible();
+    expect(header(screen).textContent).toBe("atlas / dispatcher /worker-01");
+    expect(header(screen).querySelector(".swdesk-dot")).toBeNull();
+
+    rust.changeBoard("atlas.dispatcher", atlasBoard);
+    await act(() => emit("board-message", "atlas.dispatcher"));
+    await expect.element(without.getByText("已停下")).toBeVisible();
+    await expect.element(row(screen, "dispatcher").getByText("闸门 1")).toBeVisible();
+  });
+
+  // session-workspace::US-002/AC-10, session-workspace-task-board::US-005/AC-04
+  test("a worker just dispatched turns a loader in its row and on its card, and has stopped at the first refresh after 15 seconds", async () => {
+    // Only the clock is faked: the window's refresh keeps its real timer.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const dispatchedAt = Date.parse("2026-12-30T09:00:00.000Z");
+      vi.setSystemTime(new Date(dispatchedAt + 10_000));
+      const board = { tasks: atlasBoard.tasks.slice(0, 1), slots: [holding("worker-01", 1, false, new Date(dispatchedAt).toISOString())] };
+      backend({ sessions: pool.slice(0, 2), boards: { "atlas.dispatcher": board } });
+      const screen = await showApp();
+      await expect.element(row(screen, "worker-01")).toHaveAttribute("aria-label", "atlas / dispatcher / worker-01 · #1 修复登录");
+      await screen.getByRole("button", { name: "任务板 · atlas / dispatcher", exact: true }).click();
+      const slot = drawer(screen).getByRole("article").getByText(/^工位/);
+      await expect.element(slot).toBeVisible();
+      expect([icon(row(screen, "worker-01")), icon(slot), slot.element().textContent]).toEqual([[loaderCircle, true], [loaderCircle, true], "工位 worker-01"]);
+
+      vi.setSystemTime(new Date(dispatchedAt + 15_000));
+
+      await expect.element(row(screen, "worker-01").getByText("已停下")).toBeVisible();
+      expect(slot.element().textContent).toBe("工位 worker-01已停下");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // session-workspace::US-002/AC-17, as far as the sidebar has it before it shows a card per project
+  test.each([
+    { width: 720, shown: ["闸门 1", "已停下", "待验收", "已休眠"], hidden: ["空闲", "工作中"] },
+    { width: 410, shown: [], hidden: ["闸门 1", "已停下", "待验收", "已休眠", "空闲", "工作中"] },
+  ])("at $width px the rows leave out $hidden", async ({ width, shown, hidden }) => {
+    await page.viewport(width, 780);
+    backend({ sessions: pool, boards });
+    const screen = await showApp();
+    await expect.element(row(screen, "worker-01")).toHaveAttribute("aria-label", "atlas / dispatcher / worker-01 · #1 修复登录 · 已停下");
+
+    const labels = [...screen.getByRole("navigation", { name: "会话" }).element().querySelectorAll(".swdesk-pill")];
+    const seen = (text: string) => labels.filter((label) => label.textContent === text).map((label) => label.checkVisibility());
+    for (const text of shown) expect(seen(text), text).not.toContain(false);
+    for (const text of hidden) expect(seen(text), text).not.toContain(true);
+    for (const text of [...shown, ...hidden]) expect(seen(text).length, text).toBeGreaterThan(0);
   });
 });
 
@@ -1306,7 +1572,7 @@ describe("the terminal", () => {
         return { subtitle, height: subtitle.getBoundingClientRect().height, top: terminal.element().getBoundingClientRect().top };
       };
 
-      const short = await measure(/^atlas \/ dispatcher · /, atlasDispatcher.title);
+      const short = await measure(/^atlas \/ dispatcher · /, "调度与派工");
       const cut = await measure(/^harbor \/ dispatcher · /, long);
 
       expect(cut.top).toBe(short.top);
@@ -1344,16 +1610,16 @@ describe("a workspace with offline sessions", () => {
   }
   // atlas's dispatcher has ended with its workers, as after a restart; harbor's runs, with one worker ended.
   const atlasOffline = offline(atlasDispatcher, "offline\u001f/work/atlas\u001fdispatcher", { code: "restorable" });
-  const atlasWorker = (name: string, title: string, reason: NonNullable<Session["offline"]>) =>
-    offline(workerOf(atlasOffline, { id: "", name, state: null, title }), `${atlasOffline.id}\u001f${name}`, reason);
+  const atlasWorker = (name: string, task: string | null, reason: NonNullable<Session["offline"]>) =>
+    offline(workerOf(atlasOffline, { id: "", name, state: null, task }), `${atlasOffline.id}\u001f${name}`, reason);
   const atlasEnded = [
     atlasOffline,
     atlasWorker("worker-01", "修复登录", { code: "restorable" }),
-    atlasWorker("worker-02", "atlas", { code: "emptySlot" }),
+    atlasWorker("worker-02", null, { code: "emptySlot" }),
     atlasWorker("worker-03", "整理发布说明", { code: "noTranscript" }),
   ];
   // An offline worker's id names its project, dispatcher and slot, whether or not its dispatcher runs.
-  const harborWorker = offline(workerOf(harborDispatcher, { id: "", name: "worker-01", state: null, title: "发版检查" }), "offline\u001f/work/harbor\u001fdispatcher\u001fworker-01", {
+  const harborWorker = offline(workerOf(harborDispatcher, { id: "", name: "worker-01", state: null, task: "发版检查" }), "offline\u001f/work/harbor\u001fdispatcher\u001fworker-01", {
     code: "restorable",
   });
   const restarted = [...atlasEnded, harborDispatcher, harborWorker];
@@ -1368,7 +1634,7 @@ describe("a workspace with offline sessions", () => {
       .elements()
       .map((each) => each.getAttribute("aria-label"));
   const rowOf = (screen: Screen, path: string, label: string) =>
-    screen.getByRole("button", { name: new RegExp(`^${path} · .* · ${label}$`) });
+    screen.getByRole("button", { name: new RegExp(`^${path} · (.* · )?${label}$`) });
   const atlasPool = { kind: "pool", key: "/work/atlas", name: "dispatcher" };
   const harborPool = { kind: "pool", key: "/work/harbor", name: "dispatcher" };
 
@@ -1393,7 +1659,7 @@ describe("a workspace with offline sessions", () => {
     backend({
       sessions: [
         { ...atlasOffline, offline: { code: "noConversation" } },
-        atlasWorker("worker-02", "atlas", { code: "emptySlot" }),
+        atlasWorker("worker-02", null, { code: "emptySlot" }),
         atlasWorker("worker-03", "整理发布说明", { code: "noTranscript" }),
       ],
     });
@@ -1457,7 +1723,7 @@ describe("a workspace with offline sessions", () => {
     rust.list([
       atlasBack,
       underRestored(atlasWorker("worker-01", "修复登录", { code: "restorable" })),
-      underRestored(atlasWorker("worker-02", "atlas", { code: "emptySlot" })),
+      underRestored(atlasWorker("worker-02", null, { code: "emptySlot" })),
       underRestored(atlasWorker("worker-03", "整理发布说明", { code: "noTranscript" })),
       harborDispatcher,
       harborWorker,
@@ -1637,14 +1903,15 @@ describe("a workspace with offline sessions", () => {
     },
   );
 
-  // session-workspace::US-002/AC-02, session-workspace::US-002/AC-01
-  test("shows an offline row with a dotted dot, its title and 已离线, and counts only online sessions", async () => {
+  // session-workspace::US-002/AC-02, session-workspace::US-002/AC-01, session-workspace::US-002/AC-18
+  test("shows an offline row with a dotted dot and 已离线, a dispatcher's with its title, and counts only online sessions", async () => {
     backend({ sessions: restarted });
     const screen = await showApp();
-    const row = screen.getByRole("button", { name: "atlas / dispatcher / worker-01 · 修复登录 · 已离线" });
+    // The roster still has the task name 修复登录; the board says that the worker holds no task.
+    const row = screen.getByRole("button", { name: "atlas / dispatcher / worker-01 · 已离线", exact: true });
 
     await expect.element(row.getByText("已离线")).toBeVisible();
-    await expect.element(row.getByText("修复登录")).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "atlas / dispatcher · 调度与派工 · 已离线", exact: true })).toBeVisible();
     const dot = row.element().querySelector(".swdesk-dot");
     expect(dot && getComputedStyle(dot).borderTopStyle).toBe("dotted");
     await expect.element(screen.getByText(/^1 在线$/)).toBeVisible();
@@ -1853,7 +2120,7 @@ describe("standalone sessions", () => {
       "atlas / dispatcher / worker-01 · 修复登录 · 工作中",
       "atlas / dispatcher / worker-02 · 整理发布说明 · 等你处理",
       "atlas / dispatcher-qa · search-fix · 等你处理",
-      "atlas / dispatcher-qa / worker-01 · 键盘验收 · 空闲",
+      "atlas / dispatcher-qa / worker-01 · 空闲",
       "atlas / session · atlas · 工作中",
       "harbor / dispatcher · 发布调度 · 工作中",
     ]);
@@ -1978,7 +2245,7 @@ describe("standalone sessions", () => {
   // session-workspace-creation::US-006/AC-02: the menu is placed by its button's measured box.
   test("the create menu follows its button when the window is resized, and closes when the sidebar scrolls", async () => {
     // Workers enough for the list to be taller than a low window's sidebar.
-    const harborWorkers = [1, 2, 3, 4, 5, 6].map((n) => workerOf(harborDispatcher, { id: `$3${n}`, name: `worker-0${n}`, state: "idle", title: "发版检查" }));
+    const harborWorkers = [1, 2, 3, 4, 5, 6].map((n) => workerOf(harborDispatcher, { id: `$3${n}`, name: `worker-0${n}`, state: "idle", task: "发版检查" }));
     backend({ sessions: [...workspaceWithWorkers, ...harborWorkers, atlasSession], project: atlasJoined });
     const screen = await showApp();
     await createIn(screen, "harbor").click();
@@ -2002,7 +2269,7 @@ describe("standalone sessions", () => {
 
   // session-workspace-creation::US-006/AC-02
   test("the create menu stays open and follows its button when resizing the window scrolls the sidebar", async () => {
-    const harborWorkers = [1, 2, 3, 4, 5, 6].map((n) => workerOf(harborDispatcher, { id: `$3${n}`, name: `worker-0${n}`, state: "idle", title: "发版检查" }));
+    const harborWorkers = [1, 2, 3, 4, 5, 6].map((n) => workerOf(harborDispatcher, { id: `$3${n}`, name: `worker-0${n}`, state: "idle", task: "发版检查" }));
     backend({ sessions: [...workspaceWithWorkers, ...harborWorkers, atlasSession], project: atlasJoined });
     const screen = await showApp();
     // Too low for the list, which is scrolled to its end before the menu is opened.
@@ -2280,12 +2547,12 @@ describe("the task-board drawer", () => {
     // tmux's creation time, in seconds: now, so that the sessions are well within their 15 starting seconds.
     const now = Math.floor(Date.now() / 1000);
     const dispatcher: Session = { ...atlasDispatcher, created: now, state: null };
-    const worker: Session = { ...workerOf(dispatcher, { id: "$5", name: "worker-01", state: null, title: "修复登录" }), created: now };
+    const worker = workerOf(dispatcher, { id: "$5", name: "worker-01", state: null, task: "#4 修复登录", created: now });
     // Listed already, with its dot.
-    const listed: Session = { ...workerOf(dispatcher, { id: "$6", name: "worker-02", state: "idle", title: "整理发布说明" }), created: now };
+    const listed = workerOf(dispatcher, { id: "$6", name: "worker-02", state: "idle", task: null, created: now });
     const standalone: Session = { ...atlasDispatcher, id: "$9", kind: "standalone", name: "scratch", title: "scratch", created: now, state: null };
-    const task: BoardTask = { number: 4, title: "修复登录", tier: null, status: "dispatched", dependencies: [], slot: "worker-01", report: null, gate: null };
-    backend({ sessions: [dispatcher, worker, listed, standalone], board: [task] });
+    const board = { tasks: [task(4, "修复登录", { status: "dispatched", slot: "worker-01" })], slots: [holding("worker-01", 4)] };
+    backend({ sessions: [dispatcher, worker, listed, standalone], boards: { "atlas.dispatcher": board } });
     const screen = await showApp();
     const dispatcherRow = row(screen, /^atlas \/ dispatcher · /);
     const workerRow = row(screen, /^atlas \/ dispatcher \/ worker-01 · /);
@@ -2297,17 +2564,17 @@ describe("the task-board drawer", () => {
 
     // No state's label in any of the rows.
     await expect.element(dispatcherRow).toHaveAttribute("aria-label", "atlas / dispatcher · 调度与派工");
-    await expect.element(workerRow).toHaveAttribute("aria-label", "atlas / dispatcher / worker-01 · 修复登录");
+    await expect.element(workerRow).toHaveAttribute("aria-label", "atlas / dispatcher / worker-01 · #4 修复登录");
     await expect.element(standaloneRow).toHaveAttribute("aria-label", "atlas / scratch · scratch");
     for (const each of [dispatcherRow, workerRow, standaloneRow]) {
       expect(icon(each)).toEqual([loaderCircle, true]);
       expect(colour(each)).toBe(purple);
     }
     expect(dispatcherRow.element().textContent).toBe("dispatcher");
-    expect(workerRow.element().textContent).toBe("worker-01修复登录");
+    expect(workerRow.element().textContent).toBe("worker-01#4 修复登录");
     expect(standaloneRow.element().textContent).toBe("scratch");
     // The loader takes the dot's place: the worker's name lines up with that of a worker with a dot.
-    const nameLeft = (name: string) => row(screen, new RegExp(`/ ${name} · `)).getByText(name, { exact: true }).element().getBoundingClientRect().left;
+    const nameLeft = (name: string) => row(screen, new RegExp(`/ ${name}( · |$)`)).getByText(name, { exact: true }).element().getBoundingClientRect().left;
     expect(nameLeft("worker-01")).toBe(nameLeft("worker-02"));
     // And its middle is the dot's, within the row.
     const middle = (mark: Element, inRow: Element) => {
@@ -2423,7 +2690,8 @@ describe("the task-board drawer", () => {
 
     await expect.element(drawer(screen).getByRole("heading", { name: "任务板" })).toBeVisible();
     await expect.element(drawer(screen).getByText("atlas / dispatcher", { exact: true })).toBeVisible();
-    expect(boardsRead(rust)).toEqual(["/work/atlas atlas.dispatcher"]);
+    // Every listed dispatcher's board was read as it was listed, and this one again as the drawer opened.
+    expect(boardsRead(rust)).toEqual(["/work/atlas atlas.dispatcher", "/wt/atlas/search-fix atlas.dispatcher-qa", "/work/harbor harbor.dispatcher", "/work/atlas atlas.dispatcher"]);
     await expect.element(boardButton(screen, "atlas / dispatcher")).toHaveAttribute("aria-pressed", "true");
     await expect.element(boardButton(screen, "atlas / dispatcher-qa")).toHaveAttribute("aria-pressed", "false");
     // The selection is the session under the drawer, not the board's dispatcher.
