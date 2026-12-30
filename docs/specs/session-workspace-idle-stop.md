@@ -43,7 +43,6 @@ As the owner, I choose how long a session may stay idle before it is hibernated,
 As a dispatcher session the app started, I dispatch a task to a hibernated worker as to a running one, so that I need not wake it first.
 
 - session-workspace-idle-stop::US-004/AC-01: `task_dispatch` to a hibernated slot starts the slot's session, as for any slot whose session does not run ([task-conversation::US-001/AC-02](task-conversation.md), [task-conversation::US-002/AC-02](task-conversation.md)).
-  > Pending: a dispatch gives its task a conversation of its own.
 - session-workspace-idle-stop::US-004/AC-03: The server's instructions to a dispatcher session the app started tell it to `restore` a hibernated worker before it sends that worker any message other than a dispatch's text.
 
 ### session-workspace-idle-stop::US-005 Start a hibernated dispatcher or standalone session
