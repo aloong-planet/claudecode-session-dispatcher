@@ -102,8 +102,8 @@ export function selectionOf(
 export type ShownState = SessionState | "starting";
 
 /**
- * How long, in seconds, a session is starting: one Claude Code does not list, from its tmux session's creation, and an
- * idle worker, from a dispatch to it (session-workspace::US-002/AC-10).
+ * How long, in seconds, a session is starting: one Claude Code does not list, from its start, and an idle worker, from a
+ * dispatch to it (session-workspace::US-002/AC-10).
  */
 export const STARTING_SECONDS = 15;
 

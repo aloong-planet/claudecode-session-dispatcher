@@ -30,7 +30,7 @@ export interface Session {
   /** The name of the dispatcher or standalone session, or the worker's slot name. */
   name: string;
   folder: string;
-  /** When tmux created the session, in seconds; 0 for an offline one. */
+  /** When the session started, in seconds: for a worker whose session was replaced in its tmux session, that moment; 0 for an offline one. */
   created: number;
   /** Absent while Claude Code does not list the session. */
   state: SessionState | null;

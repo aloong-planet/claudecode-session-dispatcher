@@ -280,7 +280,7 @@ export class Pool {
   }
 
   /**
-   * Gives the slot `name` to the calling call for `work`, until it deletes the claim from `claims`; refuses as
+   * Gives the slot `name` to the calling call for `work`, until it takes the claim out of `claims`; refuses as
    * `unlessTaken` does. Two calls that only clear, close or release a slot do not keep each other out. `judge` says whether
    * the call acts on the slot at all: with its refusal the slot is free again.
    */
