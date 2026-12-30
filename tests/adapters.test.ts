@@ -580,6 +580,16 @@ describe.skipIf(TMUX === undefined)("the app's tmux server", () => {
 
     expect(await isThere(refused.target)).toBe(false);
     expect(await terminal.startedLately(next)).toBeUndefined();
+
+    // Nor does a tmux session that another pane keeps count as one that was started just now.
+    const kept = await sleeping("worker-11");
+    await kept.set("@sw-started", "1234567890");
+    await tmux(TMUX!, ["-L", socket, "split-window", "-t", kept.target, "--", "/bin/sleep", "62"]);
+    const third = await refusing.prepare(kept.session, next);
+    process.kill(kept.pid, "SIGTERM");
+    await expect(third!.start()).rejects.toThrow("respawn pane failed");
+    expect([await kept.ask("#{window_panes}|#{@sw-started}"), await terminal.startedLately(next)]).toEqual(["1|1234567890", undefined]);
+    await terminal.close(kept.windowId);
   }, 30_000);
 
   it("waits until the last program has ended before it starts the next, for up to 5 seconds", async () => {
@@ -661,14 +671,15 @@ describe.skipIf(TMUX === undefined)("the app's tmux server", () => {
   }, 30_000);
 
   // docs/specs/session-workspace-idle-stop.md, "Failure modes and boundaries": the pool replaces a session while the keeper ends it.
-  it("gives as a worker's start the time of its pool, and ends its tmux session by that time alone: not once the pool has set out to start another session in it, and also while another program runs beside", async () => {
+  it("gives as a worker's start the time of its pool and as its process that of the worker's own pane, and ends its tmux session by that time alone: not once the pool has set out to start another session in it, and also while another program runs beside", async () => {
     const server = new TmuxAppServer(tmux, { tmux: TMUX!, socket });
     const next = { directory: home, argv: ["/bin/sleep", "61"], slot: "worker-08" };
     const started = async (target: string) => (await server.sessions()).find((row) => row.id === target)!.started;
     const last = await sleeping("worker-08");
     const replaced = await sleeping("worker-08");
     // As at a look an hour or more after the start.
-    for (const each of [last, replaced]) await each.set("@sw-started", secondsAgo(7200));
+    const twoHoursAgo = secondsAgo(7200);
+    for (const each of [last, replaced]) await each.set("@sw-started", twoHoursAgo);
     const seen = await started(replaced.target);
 
     const prepared = await terminal.prepare(replaced.session, next);
@@ -682,6 +693,8 @@ describe.skipIf(TMUX === undefined)("the app's tmux server", () => {
     // A next session that was taken back leaves the time as it was.
     await (await terminal.prepare(last.session, next))!.cancel();
     await tmux(TMUX!, ["-L", socket, "split-window", "-t", last.target, "--", "/bin/sleep", "62"]);
+    expect(Number(await last.ask("#{pane_pid}"))).not.toBe(last.pid);
+    expect((await server.sessions()).find((row) => row.id === last.target)!.panePid).toBe(last.pid);
     process.kill(last.pid, "SIGTERM");
     await eventuallyAsync(async () => ((await last.ask("#{window_panes}")) === "1" ? true : undefined), "the worker's pane to close");
     expect(await isThere(last.target)).toBe(true);

@@ -302,7 +302,7 @@ describe("a turn that has started in the conversation", () => {
 });
 
 // The mod is told of no turn that began before Claude Code loaded it, and who reads the record ends sessions by it (task-conversation::REQ-003).
-describe("a turn that may have begun before Claude Code loaded the mod (claude-session-pool-plugin::REQ-008/AC-02)", () => {
+describe("a turn that the mod may not have been told of, or not in time (claude-session-pool-plugin::REQ-008/AC-02)", () => {
   const turnRunning = (mod: Mod) => (mod.activity() as { turnRunning: boolean }).turnRunning;
 
   it.each<{ what: string; status: Mod["doing"]["status"] }>([
@@ -338,6 +338,22 @@ describe("a turn that may have begun before Claude Code loaded the mod (claude-s
     await mod.look();
 
     expect([loaded, idle, turnRunning(mod)]).toEqual([true, false, true]);
+  });
+
+  // Who reads the record ends sessions by it (task-conversation::REQ-003).
+  it("counts as running, also at a look, when another plugin's hook holds the end of the turn before it until then", async () => {
+    const mod = await modSetup();
+    await mod.turnStarts();
+    const end = await mod.turnEndsHeld();
+    await mod.turnStarts();
+
+    await end.letGo();
+    const told = turnRunning(mod);
+    await mod.look();
+    const looked = turnRunning(mod);
+    await mod.turnEnds();
+
+    expect([told, looked, turnRunning(mod)]).toEqual([true, true, false]);
   });
 
   it("is not taken for none when it begins while the mod asks what the session is doing", async () => {

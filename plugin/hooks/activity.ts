@@ -176,9 +176,9 @@ export async function turnStarted($: ActivityEngine, activity: Activity): Promis
   await writeActivity($, activity);
 }
 
-/** A turn of the main conversation ended: progress, and the end of the last turn of its conversation. */
-export async function turnEnded($: ActivityEngine, activity: Activity): Promise<void> {
-  activity.turn = "none";
+/** A turn of the main conversation ended: progress, and the end of the last turn of its conversation. `nextRuns`: the next turn was running by then. */
+export async function turnEnded($: ActivityEngine, activity: Activity, nextRuns: boolean): Promise<void> {
+  activity.turn = nextRuns ? "running" : "none";
   try {
     const at = await $.clock.now();
     activity.progressAt = Math.max(activity.progressAt, at);

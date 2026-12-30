@@ -284,6 +284,7 @@ export async function modSetup({
   };
   if (told) await start();
   let callsMade = 0;
+  let turnsMade = 0;
 
   return {
     session,
@@ -419,15 +420,35 @@ export async function modSetup({
     },
     /** A turn starts: of the main conversation, or of the subagent `agentId`. */
     turnStarts: async (agentId?: string) => {
-      if (agentId === undefined) doing.status &&= "busy";
-      await tell("turn.start", { text: "", turnId: "t", ...(agentId === undefined ? {} : { agentId }) });
+      if (agentId === undefined) {
+        doing.status &&= "busy";
+        turnsMade += 1;
+      }
+      await tell("turn.start", { text: "", ...(agentId === undefined ? { turnId: `t${turnsMade}` } : { turnId: "of an agent", agentId }) });
       await settle();
     },
-    /** A turn ends (of the main conversation, or of the subagent `agentId`); then whatever the mod set a timer of no delay for runs. */
+    /** A turn ends (that of the main conversation that started last, or of the subagent `agentId`); then whatever the mod set a timer of no delay for runs. */
     turnEnds: async (reason = "answer", agentId?: string) => {
       if (agentId === undefined) doing.status &&= "idle";
-      await tell("turn.complete", { reason, turnId: "t", answer: "", ...(agentId === undefined ? {} : { agentId }) }, { text: "" });
+      await tell("turn.complete", { reason, answer: "", ...(agentId === undefined ? { turnId: `t${turnsMade}` } : { turnId: "of an agent", agentId }) }, { text: "" });
       await runTimers(0);
+    },
+    /**
+     * The turn of the main conversation that started last ends, and another plugin's hook under this one holds the event.
+     * `letGo` has that hook return; then whatever the mod set a timer of no delay for runs.
+     */
+    turnEndsHeld: async () => {
+      let release = () => {};
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const told = tell("turn.complete", { reason: "answer", answer: "", turnId: `t${turnsMade}` }, { text: "" }, held);
+      await settle();
+      return {
+        letGo: async () => {
+          release();
+          await told;
+          await runTimers(0);
+        },
+      };
     },
     /** Runs the timers set with this delay, in the order they were set. */
     runTimers,

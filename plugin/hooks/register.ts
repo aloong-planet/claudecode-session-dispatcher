@@ -79,14 +79,14 @@ type Engine = WatchEngine & PoolEngine & MonitorEngine & {
 /** A call's arguments are fields of the event beside `tool` (measured on 2.1.327). */
 type ToolCall = { tool: string; agentId?: string; name?: unknown; names?: unknown };
 type Hook<Input, Answer = unknown> = ($: Engine, e: Input, next: (e: Input) => Promise<Answer>) => Promise<unknown>;
-/** Why a turn ended: with the model's answer, by the user's interrupt, on a refusal by the model, or on an API error. */
-type TurnEnd = { agentId?: string; reason: "answer" | "aborted" | "refusal" | "error" };
+/** Why a turn ended: with the model's answer, by the user's interrupt, on a refusal by the model, or on an API error. `turnId` is that of its `turn.start`. */
+type TurnEnd = { agentId?: string; turnId: string; reason: "answer" | "aborted" | "refusal" | "error" };
 type On = {
   (event: "session.start", hook: Hook<{ isInteractive: boolean }>): void;
   (event: "tool.describe", matcher: { tool: string }, hook: Hook<{ tool: string }, { isDeferred?: boolean; breakPromptCache?: boolean }>): void;
   /** `next` resolves when the tool has returned; Claude Code tells of calls made side by side before either returns (measured on 2.1.327). */
   (event: "tool.call", hook: Hook<ToolCall>): void;
-  (event: "turn.start", hook: Hook<{ agentId?: string }>): void;
+  (event: "turn.start", hook: Hook<{ agentId?: string; turnId: string }>): void;
   (event: "turn.complete", hook: Hook<TurnEnd>): void;
   /** Claude Code's `SessionStart` hooks, which may name paths to watch; `next` resolves to what the hooks before this one returned. */
   (event: "classic.SessionStart", hook: Hook<{ source?: string }, { watchPaths?: string[] } | undefined>): void;
@@ -143,6 +143,8 @@ type State = {
   floor: Floor;
   isInteractive: boolean;
   isTurnRunning: boolean;
+  /** The ID of the turn of the main conversation that started last; undefined while the mod has been told of none. */
+  lastTurn: string | undefined;
   request: Request | undefined;
   /** Counts the turn ends at which a compaction was due, so that an attempt left over from an earlier one stops. */
   due: number;
@@ -434,6 +436,7 @@ export const register = (on: On, options?: Readonly<Record<string, unknown>>): v
     floor: floorOf(options?.[FLOOR_OPTION]),
     isInteractive: false,
     isTurnRunning: false,
+    lastTurn: undefined,
     request: undefined,
     due: 0,
     clearing: undefined,
@@ -500,6 +503,7 @@ export const register = (on: On, options?: Readonly<Record<string, unknown>>): v
   on("turn.start", ($, e, next) => {
     if (e.agentId === undefined) {
       state.isTurnRunning = true;
+      state.lastTurn = e.turnId;
       if (state.isInteractive) void turnStarted($, state.activity);
     }
     return next(e);
@@ -508,8 +512,10 @@ export const register = (on: On, options?: Readonly<Record<string, unknown>>): v
   on("turn.complete", async ($, e, next) => {
     const answered = await next(e);
     if (e.agentId !== undefined) return answered;
-    state.isTurnRunning = false;
-    if (state.isInteractive) void turnEnded($, state.activity);
+    // Another plugin's hook under this one can hold the end of a turn until the next one is running.
+    const nextRuns = state.lastTurn !== undefined && state.lastTurn !== e.turnId;
+    state.isTurnRunning = nextRuns;
+    if (state.isInteractive) void turnEnded($, state.activity, nextRuns);
     $.clock.after(0, () => void clearIfOrdered($, state, 0));
     const asked = state.request;
     if (asked === undefined) return answered;

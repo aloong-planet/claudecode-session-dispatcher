@@ -102,17 +102,16 @@ export class TmuxTerminal implements Terminal {
     // The pane stays when its program ends, and tmux writes nothing of its own on it.
     await this.tmux("set-option", ...ofPane, "remain-on-exit", "on", ";", "set-option", "-q", ...ofPane, "remain-on-exit-format", "", ";", ...setStarted(now()));
     const closesAgain = ["set-option", "-u", ...ofPane, "remain-on-exit", ";", "set-option", "-q", "-u", ...ofPane, "remain-on-exit-format"];
-    const asBefore = [...closesAgain, ";", ...(/^\d+$/.test(before) ? setStarted(before) : ["set-option", "-u", "-t", target, "@sw-started"])]
-      .map((word) => (word === ";" ? word : `'${word}'`))
-      .join(" ");
+    const startedAsBefore = /^\d+$/.test(before) ? setStarted(before) : ["set-option", "-u", "-t", target, "@sw-started"];
+    const asBefore = asOneArgument([...closesAgain, ";", ...startedAsBefore]);
     return {
       start: async () => {
         try {
           await this.foundDead(pane);
           await this.tmux(...setStarted(now()), ";", "respawn-pane", "-t", pane, ...this.program(launch), ";", ...closesAgain);
         } catch (error) {
-          // What stays as it was made ready would count as a session of the slot that is coming up.
-          await this.tmux("if-shell", "-F", "-t", pane, "#{pane_dead}", `kill-pane -t '${pane}'`, asBefore).catch(() => undefined);
+          // What stays as it was made ready would count as a session of the slot that is coming up, as would its tmux session, which another pane can keep.
+          await this.tmux("if-shell", "-F", "-t", pane, "#{pane_dead}", asOneArgument(["kill-pane", "-t", pane, ";", ...startedAsBefore]), asBefore).catch(() => undefined);
           throw error;
         }
       },
@@ -204,6 +203,11 @@ export class TmuxTerminal implements Terminal {
   }
 }
 
+/** Commands of tmux, separated by `;`, as the one argument in which `if-shell` takes them. */
+function asOneArgument(words: string[]): string {
+  return words.map((word) => (word === ";" ? word : `'${word}'`)).join(" ");
+}
+
 /** The tmux commands that type `text` as it is into `target`, followed by Return. */
 function typing(target: string, text: string): string[] {
   return ["send-keys", "-t", target, "-l", "--", literal(text), ";", "send-keys", "-t", target, "Enter"];
@@ -249,7 +253,7 @@ function secondsOf(field: string | undefined): number | undefined {
   return /^\d+$/.test(field ?? "") ? Number(field) * 1000 : undefined;
 }
 
-/** The fields of a tmux session that the keeper reads, in the order of `TmuxSessionRow`'s options. */
+/** The fields of a tmux session, and of its pane, that the keeper reads, in the order of `TmuxSessionRow`'s options. */
 const SESSION_FIELDS = [
   "#{session_id}",
   "#{session_created}",
@@ -280,7 +284,13 @@ export class TmuxAppServer implements AppServer {
   }
 
   async sessions(): Promise<TmuxSessionRow[]> {
-    return (await this.rows("list-sessions", SESSION_FIELDS)).flatMap((fields): TmuxSessionRow[] => {
+    // A session can open panes beside its own, and one of those can be the active one, which `list-sessions` would give.
+    // tmux counts panes up, so the one that a tmux session was created with has the lowest number of its panes.
+    const numberOf = ([pane = ""]: string[]) => Number(pane.slice(1));
+    const panes = (await this.rows("list-panes", ["#{pane_id}", ...SESSION_FIELDS], "-a")).toSorted((one, other) => numberOf(one) - numberOf(other));
+    const own = new Map<string, string[]>();
+    for (const [, id = "", ...fields] of panes) if (!own.has(id)) own.set(id, [id, ...fields]);
+    return [...own.values()].flatMap((fields): TmuxSessionRow[] => {
       const [id, created, started, dead, pid, project, dispatcher, standalone, folder, workerOf, workerFolder, slot] = fields;
       const startedAt = secondsOf(started) ?? secondsOf(created);
       if (id === undefined || slot === undefined || startedAt === undefined) return [];
@@ -289,7 +299,7 @@ export class TmuxAppServer implements AppServer {
         {
           id,
           started: startedAt,
-          panePid: /^\d+$/.test(pid ?? "") ? Number(pid) : undefined,
+          panePid: dead !== "1" && /^\d+$/.test(pid ?? "") ? Number(pid) : undefined,
           project: project!,
           dispatcher: dispatcher!,
           standalone: standalone!,
@@ -315,8 +325,8 @@ export class TmuxAppServer implements AppServer {
   }
 
   /** The rows tmux prints for `command` with `fields`; none when no server runs. */
-  private rows(command: string, fields: string[]): Promise<string[][]> {
-    return rowsOf(() => this.tmux(command, "-F", fields.join(FIELD_SEPARATOR)));
+  private rows(command: string, fields: string[], ...options: string[]): Promise<string[][]> {
+    return rowsOf(() => this.tmux(command, ...options, "-F", fields.join(FIELD_SEPARATOR)));
   }
 
   private tmux(...args: string[]): Promise<string> {

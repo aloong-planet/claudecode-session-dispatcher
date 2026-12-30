@@ -521,6 +521,38 @@ describe("calls that meet at a slot", () => {
     expect(await w1()).toBe(`w1: busy, session ${worker.sessionId}; on task #1`);
   });
 
+  // task-conversation::REQ-002/AC-03, claude-session-pool::US-006/AC-04: as when the owner closes the window of the slot's session and starts another by hand.
+  it.each([
+    { name: "recycle", call: (pool: Pool, force: boolean) => pool.recycle({ name: "w1", force }), before: "" },
+    { name: "close", call: (pool: Pool, force: boolean) => pool.close({ name: "w1", force }), before: "" },
+    { name: "restore", call: (pool: Pool, force: boolean) => pool.restore({ names: ["w1"], force }), before: "w1: not restored. " },
+  ].flatMap((each) => [{ ...each, when: "Terminal was asked for its window" }, { ...each, when: "the call waited for its turn" }]))("$name ends no session, also with force, that has taken the place of the slot's while $when", async ({ call, before, when }) => {
+    for (const force of [false, true]) {
+      const { mac, pool, directory, end, busyWithAnother } = await threeSlots();
+      await pool.dispatch({ task: 1, slot: "w1" });
+      const worker = mac.session("w1");
+      // Away from its task's conversation, for which `restore` would end it.
+      worker.sessionId = OTHER_SESSION;
+      const other = when.startsWith("Terminal") ? undefined : (await busyWithAnother()).closing;
+      if (other === undefined) mac.tabLookupMs = 5000;
+      const started = mac.launches.length;
+      const ended = [...mac.terminated];
+
+      const calling = call(pool, force);
+      await mac.clock.sleep(2000);
+      end("w1");
+      const next = mac.addSession({ name: "w1", cwd: directory });
+
+      expect(await calling).toEqual({
+        ok: false,
+        text: `${before}The slot "w1" is now idle, session ${next.sessionId}, in another process (pid ${next.pid}, not ${worker.pid}): that session came after this call had begun. Nothing was done.`,
+      });
+      await other;
+      expect([mac.terminated, mac.launches.length, mac.session("w1").pid]).toEqual([ended, started, next.pid]);
+      expect(pool.board.list()).toBe("#1 Ship\n  status: dispatched\n  slot: w1 (on it)");
+    }
+  });
+
   // task-conversation::REQ-004/AC-04, task-board::REQ-002/AC-01: the step of the call would take the dispatch from the slot again.
   it.each<{ name: string; call: Call; gone: string[]; does: string }>([
     { name: "open", call: open, gone: ["w1"], does: "starting" },
@@ -3451,6 +3483,20 @@ describe("a clear order that the server left for the session", () => {
       expect(context.session.id).toBe(AFTER_CLEAR);
     },
   );
+
+  it("makes the mod wait for the end of the turn that runs, not of the one before it, which another plugin's hook held until then", async () => {
+    const context = await modSetup();
+    await context.turnStarts();
+    const end = await context.turnEndsHeld();
+    await context.turnStarts();
+    leave(context);
+
+    await end.letGo();
+    expect(context.commands).toEqual([]);
+    await context.turnEnds();
+
+    expect(context.commands).toEqual(["clear"]);
+  });
 
   it("does not make the mod run /clear when the order was removed while the turn was running", async () => {
     const context = await modSetup();

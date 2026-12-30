@@ -119,8 +119,10 @@ type Claim = {
   work: SlotWork;
   /** While the call judges whether it acts on the slot at all: settled, never rejected, once it knows, with the claim gone when it does not. */
   judging?: Promise<unknown>;
-  /** Whether the call has begun to change the slot: until then it waits for its turn, in which it judges the slot anew. */
-  begun: boolean;
+  /** The `close` that was at work on the slot as the call began, which the call does not keep from the slot. */
+  readonly after?: Claim;
+  /** The slot's session as the call judged the slot at its beginning, the only one that it ends; undefined where it has not judged, as behind a `close`. */
+  found?: { session?: LiveSession };
 };
 
 /** Which calls keep another one from a slot: not its `own` claim; with `any`, also those that clear, close or release the slot. */
@@ -244,7 +246,7 @@ export class Pool {
     if (args.names.length === 0) return { ok: false, text: "init needs at least one slot name." };
     const lines: string[] = [];
     let ok = true;
-    const claims = await this.claimAll(args.names, (name, sessions) => Promise.resolve(sessionNamed(sessions, this.sessionNameOf(name)) ? undefined : "starts"));
+    const claims = await this.claimAll(args.names, (name, sessions) => Promise.resolve(sessionNamed(sessions, this.sessionNameOf(name)) ? undefined : {}));
     try {
       for (const name of args.names) {
         const { outcome, opened } = await this.openNamed({ name, model: args.model, effort: args.effort, permissionMode: args.permissionMode }, claims.get(name));
@@ -272,17 +274,16 @@ export class Pool {
     return act();
   }
 
-  /**
-   * Refuses, as `unlessTaken` does, in a call that has waited since it began: beside a call that has begun to change the
-   * slot. One that still waits for its turn judges the slot once this call is done with it.
-   */
-  private refuseBeside(name: string, nothing: string, own?: Claim): void {
-    const other = this.claimBeside(name, { own });
-    if (other?.begun) throw takenBy(other, nothing);
+  private claimBeside(name: string, { own, any = false }: Beside = {}): Claim | undefined {
+    const beside = [...this.claims].filter((claim) => claim.name === name && claim !== own && (own === undefined || claim.after !== own));
+    return beside.find(({ work }) => any || work === "starts" || work === "replaces");
   }
 
-  private claimBeside(name: string, { own, any = false }: Beside = {}): Claim | undefined {
-    return [...this.claims].find((claim) => claim.name === name && claim !== own && (any || claim.work === "starts" || claim.work === "replaces"));
+  private addClaim(name: string, work: SlotWork): Claim {
+    const after = [...this.claims].find((claim) => claim.name === name && claim.work === "closes");
+    const claim: Claim = { name, work, after };
+    this.claims.add(claim);
+    return claim;
   }
 
   /**
@@ -292,8 +293,7 @@ export class Pool {
    */
   private claim<J>(name: string, work: SlotWork, nothing: string, judge: (claim: Claim) => Promise<J>, beside: Beside = {}): Promise<{ claim: Claim; judged: J }> {
     return this.unlessTaken(name, nothing, beside, () => {
-      const claim: Claim = { name, work, begun: false };
-      this.claims.add(claim);
+      const claim = this.addClaim(name, work);
       const judging = (async () => {
         try {
           return { claim, judged: await judge(claim) };
@@ -321,24 +321,23 @@ export class Pool {
 
   /**
    * Takes, before a call that goes through several slots does anything, each of `names` that no other call is at work on:
-   * what is dispatched to a later one meanwhile would be taken from it again in its turn. Keeps those that `workOn` gives
-   * work on by the sessions listed, and all of them when they cannot be listed; the call judges each in its turn.
+   * what is dispatched to a later one meanwhile would be taken from it again in its turn. Keeps those in which `startIn`
+   * gives something to start by the sessions listed, and all of them when they cannot be listed; the call judges each in
+   * its turn.
    */
-  private async claimAll(names: readonly string[], workOn: (name: string, sessions: SessionEntry[]) => Promise<SlotWork | undefined>): Promise<Map<string, Claim>> {
+  private async claimAll(names: readonly string[], startIn: (name: string, sessions: SessionEntry[]) => Promise<Pick<Start, "ends"> | undefined>): Promise<Map<string, Claim>> {
     const claims = new Map<string, Claim>();
     for (const name of new Set(names)) {
       if (this.claimBeside(name)) continue;
-      const claim: Claim = { name, work: "starts", begun: false };
-      this.claims.add(claim);
-      claims.set(name, claim);
+      claims.set(name, this.addClaim(name, "starts"));
     }
     const judging = (async () => {
       const sessions = await this.deps.sessions.list().catch(() => undefined);
       if (sessions === undefined) return;
       for (const [name, claim] of claims) {
-        const work = await workOn(name, sessions);
-        if (work === undefined) this.letGo(claims, name);
-        else claim.work = work;
+        const start = await startIn(name, sessions);
+        if (start === undefined) this.letGo(claims, name);
+        else noteJudged(claim, start);
       }
     })();
     for (const claim of claims.values()) claim.judging = judging;
@@ -414,11 +413,10 @@ export class Pool {
       const nothing = `No task name was recorded for "${args.name}".`;
       await this.unlessTaken(args.name, nothing, {}, () => undefined);
       // Any slot of the roster, also one whose session has ended (session-workspace::REQ-002/AC-04).
-      await this.updateRoster((slots) => {
-        this.refuseBeside(args.name, nothing);
-        if (!slots.some((slot) => slot.name === args.name)) throw new Refusal(`"${args.name}" is not a slot in this pool's roster; nothing was done.`);
-        return slots.map((slot) => (slot.name === args.name ? { ...slot, task } : slot));
-      });
+      await this.exclusive(() => this.unlessTaken(args.name, nothing, {}, () => {
+        this.requireSlot(args.name);
+        this.roster.write(this.roster.read().map((slot) => (slot.name === args.name ? { ...slot, task } : slot)));
+      }));
       return `Recorded the task name "${task}" for "${args.name}"; nothing was sent to its session.`;
     });
   }
@@ -514,7 +512,7 @@ export class Pool {
   close(args: { name: string; force?: boolean }): Promise<Outcome> {
     const { name, force = false } = args;
     return this.slotOperation(name, "close", (change) =>
-      this.during(name, "closes", `"${name}" was not closed.`, () => this.closable(name, force), (claim, { session }) => this.closeSlot(claim, force, session === undefined, change)),
+      this.during(name, "closes", `"${name}" was not closed.`, async (claim) => { claim.found = await this.closable(name, force); }, (claim) => this.closeSlot(claim, force, change)),
     );
   }
 
@@ -523,8 +521,8 @@ export class Pool {
     return this.slotOperation(name, "recycle", async (change) => {
       checkSlotName(name);
       const startWith = this.startValues(args);
-      return this.during(name, "replaces", NOTHING_DONE, () => this.closable(name, force), async (claim, { session }) => {
-        const closed = await this.afterNewConversation(name, await this.closeSlot(claim, force, session === undefined, change));
+      return this.during(name, "replaces", NOTHING_DONE, async (claim) => { claim.found = await this.closable(name, force); }, async (claim) => {
+        const closed = await this.afterNewConversation(name, await this.closeSlot(claim, force, change));
         try {
           // The close step has taken from the slot what it held.
           return `${closed}\n${await this.openSlot(args, stepAlone, claim, startWith)}`;
@@ -570,7 +568,7 @@ export class Pool {
     const acted = turns.filter(({ named }) => named === undefined).map(({ name }) => name);
     const claims = await this.claimAll(acted, async (name, sessions) => {
       try {
-        return workOf(await this.settleRestore(name, args, each, sessions));
+        return await this.settleRestore(name, args, each, sessions);
       } catch {
         // Refused, with its reason, in the slot's turn, unless it can be restored by then.
         return undefined;
@@ -786,10 +784,7 @@ export class Pool {
       this.during(name, "releases", nothing, unjudged, async (claim) => {
         checkSlotName(name);
         this.requireSlot(name);
-        await this.exclusive(() => {
-          this.refuseBeside(name, nothing, claim);
-          return change(() => this.dropRosterSlot(name));
-        });
+        await this.exclusive(() => this.unlessTaken(name, nothing, { own: claim }, () => change(() => this.dropRosterSlot(name))));
         return `Released "${name}": it was removed from the roster. Its session was not touched.`;
       }),
     );
@@ -845,14 +840,10 @@ export class Pool {
   private async launch<S extends Start>(name: string, settle: Settle<S>, change: SlotStep, given?: Claim): Promise<Started<S>> {
     const claim = given ?? (await this.claimToStart(name, settle));
     try {
-      const settleInTurn = async () => {
-        const start = await settle();
-        claim.begun = true;
-        return start;
-      };
       const first = await this.exclusive(async () => {
-        const { judged: start, host } = await this.lastLook(settleInTurn, ({ ends }) => ends, (session) => this.hostOf(name, session, true));
+        const { judged: start, host } = await this.lastLook(claim, settle, ({ ends }) => ends, (session) => this.hostOf(name, session, true));
         const { ends } = start;
+        if (ends !== undefined) claim.work = "replaces";
         return { start, host, ...(await change<Place>(() => (ends === undefined || host === undefined ? this.openWindow(name, start) : this.replace(name, start, ends, host)))) };
       });
       let { start, tab } = first;
@@ -866,7 +857,7 @@ export class Pool {
         left = ` ${await this.leaveWindow(`Session ${ends.sessionId} (pid ${ends.pid}) was ended for it.${why}`, host).catch(messageOf)}`;
         try {
           ({ start, tab } = await this.exclusive(async () => {
-            const start = await settleInTurn();
+            const start = await settle();
             if (start.ends) throw new Refusal(nameTaken(this.sessionNameOf(name), start.ends));
             return { start, ...(await this.openWindow(name, start)) };
           }));
@@ -885,10 +876,9 @@ export class Pool {
 
   /** Takes the slot `name` for a call that starts what `settle` gives, unless that refuses. */
   private async claimToStart(name: string, settle: Settle<Start>): Promise<Claim> {
-    // A `close` at work is about to end the session that has the name now, so this call judges in its turn alone.
-    const closing = [...this.claims].some((claim) => claim.name === name && claim.work === "closes");
     const { claim } = await this.claim(name, "starts", NOTHING_DONE, async (claim) => {
-      if (!closing) claim.work = workOf(await settle());
+      // A `close` at work is about to end the session that has the name now, so this call judges in its turn alone.
+      if (claim.after === undefined) noteJudged(claim, await settle());
     });
     return claim;
   }
@@ -901,20 +891,29 @@ export class Pool {
   }
 
   /**
-   * What `judge` says, in the call's turn, of the session that the call is to end, and what hosts that session by `find`.
-   * Terminal can take long to say what does, so the session is judged once more after that: no turn it has started
-   * meanwhile is cut off unseen.
+   * What `judge` says, in the turn of the call that `claim` is of, of the slot's session that the call is to end, and what
+   * hosts that session by `find`. Terminal can take long to say what does, so the session is judged once more after that:
+   * no turn it has started meanwhile is cut off unseen.
    */
-  private async lastLook<J>(judge: () => Promise<J>, endsIn: (judged: J) => LiveSession | undefined, find: (session: LiveSession) => Promise<Host>): Promise<{ judged: J; host?: Host }> {
-    let judged = await judge();
-    let host: Host | undefined;
-    let found: number | undefined;
-    for (let ends = endsIn(judged); ends !== undefined && ends.pid !== found; ends = endsIn(judged)) {
-      host = await find(ends);
-      found = ends.pid;
-      judged = await judge();
-    }
+  private async lastLook<J>({ name, found, after }: Claim, judge: () => Promise<J>, endsIn: (judged: J) => LiveSession | undefined, find: (session: LiveSession) => Promise<Host>): Promise<{ judged: J; host?: Host }> {
+    const first = await judge();
+    const session = endsIn(first);
+    if (session === undefined) return { judged: first };
+    this.refuseAnother(name, found ?? after?.found, session);
+    const host = await find(session);
+    const judged = await judge();
+    this.refuseAnother(name, { session }, endsIn(judged));
     return { judged, host };
+  }
+
+  /** Refuses to end `session`, where the call has `found` another one in the slot `name`, or none: the owner may have started it since, whom nothing tells of the call. */
+  private refuseAnother(name: string, found: Claim["found"], session: LiveSession | undefined): void {
+    if (found === undefined || session === undefined || found.session?.pid === session.pid) return;
+    const now: Resolved = { state: "live", session };
+    const came = found.session === undefined
+      ? `was gone and is now ${this.describeResolved(now)}: its session came back while this call waited its turn`
+      : `is now ${this.describeReplaced(now, found.session)}: that session came after this call had begun`;
+    throw new Refusal(`The slot "${name}" ${came}. Nothing was done.`);
   }
 
   /**
@@ -1043,10 +1042,10 @@ export class Pool {
     if (!(await this.findTab(session.pid))) {
       throw new Refusal(`The session "${name}" (pid ${session.pid}) does not run in a Terminal window; it was not adopted.`);
     }
-    await this.updateRoster((slots) => {
-      this.refuseBeside(name, nothing);
-      return slots.some((slot) => slot.name === name) ? slots : [...slots, { name, origin: "adopted" }];
-    });
+    await this.exclusive(() => this.unlessTaken(name, nothing, {}, () => {
+      const slots = this.roster.read();
+      if (!slots.some((slot) => slot.name === name)) this.roster.write([...slots, { name, origin: "adopted" }]);
+    }));
     return `Adopted "${name}": ${describeSession(session)}, session ${session.sessionId}.`;
   }
 
@@ -1065,10 +1064,7 @@ export class Pool {
 
   /** Leaves a clear order for the mod in the idle session `before`, and waits for the session ID to change. */
   private async clearByOrder(name: string, before: LiveSession, sessionId: string, change: SlotStep): Promise<string> {
-    await this.exclusive(() => {
-      this.refuseBeside(name, "No clear order was written.");
-      return change(() => this.deps.wake.writeClearOrder(sessionId, this.deps.clock.now()));
-    });
+    await this.exclusive(() => this.unlessTaken(name, "No clear order was written.", {}, () => change(() => this.deps.wake.writeClearOrder(sessionId, this.deps.clock.now()))));
     let removal: string | undefined;
     const removeOrder = () =>
       (removal ??= ((): string => {
@@ -1162,27 +1158,19 @@ export class Pool {
 
   /**
    * Ends the session of the slot that `claim` is of and closes its window; takes the slot from the roster, unless the
-   * call replaces its session. `wasGone`: the slot had no session when the call began.
+   * call replaces its session.
    */
-  private async closeSlot(claim: Claim, force: boolean, wasGone: boolean, change: SlotStep): Promise<string> {
+  private async closeSlot(claim: Claim, force: boolean, change: SlotStep): Promise<string> {
     const { name } = claim;
     const keepSlot = claim.work === "replaces";
     const closed = await this.exclusive(async () => {
-      this.refuseBeside(name, `"${name}" was not closed.`, claim);
+      await this.unlessTaken(name, `"${name}" was not closed.`, { own: claim }, () => undefined);
       // Judged when the call began, so that a refusal does not wait for the call's turn, and again in its turn: another call's
       // step before it can take up to 15 seconds, and meanwhile the session can end, start a turn or come back.
-      const judge = async () => {
-        const judged = await this.closable(name, force);
-        claim.begun = true;
-        return judged;
-      };
-      const { judged: { session }, host } = await this.lastLook(judge, ({ session }) => session, (session) => this.hostOf(name, session));
+      const { judged: { session }, host } = await this.lastLook(claim, () => this.closable(name, force), ({ session }) => session, (session) => this.hostOf(name, session));
       if (session === undefined || host === undefined) {
         await change(() => { if (!keepSlot) this.dropRosterSlot(name); });
         return undefined;
-      }
-      if (wasGone) {
-        throw new Refusal(`The slot "${name}" was gone and is now ${describeSession(session)}, session ${session.sessionId}: its session came back while this call waited its turn. Nothing was done.`);
       }
       if (host.failure !== undefined) throw new Error(host.failure);
       const ended = `Closed "${name}": its session (pid ${session.pid}) ended.`;
@@ -1319,12 +1307,11 @@ export class Pool {
     }
     beforeTyping?.(session);
     const type = () => this.deps.terminal.typeCommand(tab, command);
-    await this.exclusive(() => {
-      this.refuseBeside(name, "Nothing was typed.");
+    await this.exclusive(() => this.unlessTaken(name, "Nothing was typed.", {}, () => {
       // The tab can host the slot's next session by now, for which the command is not.
       if (!this.deps.processes.isAlive(session.pid)) throw new Refusal(`The session of the slot "${name}" (pid ${session.pid}) ended before the command could be typed; nothing was typed.`);
       return change ? change(type) : type();
-    });
+    }));
   }
 
   private refuseDispatcher(session: LiveSession, name: string, consequence: string): void {
@@ -1523,9 +1510,10 @@ function takenBy({ name, work }: Claim, nothing: string): Refusal {
   return new Refusal(`Another call is at work on the slot "${name}": it is ${WORK[work]}. ${nothing}`);
 }
 
-/** What a call that starts what `start` says does with the slot. */
-function workOf(start: Start): SlotWork {
-  return start.ends === undefined ? "starts" : "replaces";
+/** Notes on the claim of a call that starts a session what it does with the slot, as it judged that at its beginning. */
+function noteJudged(claim: Claim, { ends }: Pick<Start, "ends">): void {
+  claim.work = ends === undefined ? "starts" : "replaces";
+  claim.found = { session: ends };
 }
 
 /** The live session of the slot that holds the task `held`, where it runs another conversation than the task's; none where the board or the listing does not say which it runs. */

@@ -420,6 +420,24 @@ describe("restore of a live slot whose session has left its task's conversation"
     expect(w.mac.terminated).toEqual(ended ? [pid] : []);
   });
 
+  // task-conversation::REQ-002/AC-03: whoever called did not know of that session.
+  it("ends no session that came for the gone slot while the call waited for its turn, and ends it when it is called again", async () => {
+    const w = await workers();
+    w.end();
+    const other = w.pool.close({ name: "w3" });
+    await w.mac.clock.sleep(500);
+
+    const restoring = restore(w.pool);
+    await w.mac.clock.sleep(500);
+    const come = w.mac.addSession({ name: "w1", cwd: w.directory, sessionId: OTHER_SESSION });
+
+    expect(await restoring).toEqual({ ok: false, text: `w1: not restored. The slot "w1" was gone and is now idle, session ${OTHER_SESSION}: its session came back while this call waited its turn. Nothing was done.` });
+    await other;
+    expect(w.mac.terminated).not.toContain(come.pid);
+    expect((await restore(w.pool)).ok).toBe(true);
+    expect([w.mac.terminated.includes(come.pid!), w.worker().sessionId]).toEqual([true, w.given]);
+  });
+
   /** Has each place that is made ready for another session take part of its `NextStart` from `change`. */
   function changeNext({ mac }: Workers, change: (next: NextStart) => Partial<NextStart>): void {
     const prepare = mac.terminal.prepare.bind(mac.terminal);
@@ -706,6 +724,54 @@ describe("a call beside another that is at work on the slot", () => {
     expect(await clearing).toEqual({ ok: false, text: says(left.pid!) });
     expect((await restored).ok).toBe(true);
     expect([w.state().typed, w.worker().sessionId]).toEqual([[], w.given]);
+  });
+
+  // The first has done nothing to the slot yet, for all that it has found it idle (task-conversation::REQ-004/AC-04).
+  it.each<{ when: string; prepare: (w: Workers) => Promise<unknown> | void; nothing: string }>([
+    { when: "asks for the slot's tab", prepare: (w) => void (w.mac.tabLookupMs = 3000), nothing: "Nothing was typed." },
+    {
+      when: "waits for its turn to write its order",
+      prepare: (w) => {
+        const { pid, sessionId } = w.mac.session("w2");
+        new WakeState(w.root).writeHookRecord(pid!, sessionId!);
+        return w.pool.close({ name: "w3" });
+      },
+      nothing: "No clear order was written.",
+    },
+  ])("clear is refused, and changes nothing, when a restore of several slots begins while it $when, and restore brings the slot back", async ({ prepare, nothing }) => {
+    const w = await workers();
+    const second = w.mac.session("w2");
+    const { sessionId } = second;
+    await w.pool.dispatch({ task: 2, slot: "w2" });
+    w.mac.appendTurnRecord(sessionId!, modelTurn(sessionId!));
+    w.leave();
+    second.sessionId = THIRD_SESSION;
+    const before = prepare(w);
+
+    const clearing = w.pool.clear({ name: "w2" });
+    await w.mac.clock.sleep(500);
+    w.mac.tabLookupMs = 0;
+    const restoring = w.pool.restore({ names: ["w1", "w2"] });
+
+    expect(await clearing).toEqual({ ok: false, text: `Another call is at work on the slot "w2": it is replacing the slot's session. ${nothing}` });
+    expect((await restoring).ok).toBe(true);
+    await before;
+    expect([w.state().typed, w.mac.session("w2").sessionId, w.pool.board.held().get("w2")]).toEqual([[], sessionId, expect.objectContaining({ task: 2, reported: false })]);
+  });
+
+  it("open, called while a close of the slot waits for its turn, does not keep that one from it, and opens the slot after it", async () => {
+    const w = await workers();
+    const last = w.worker();
+    const other = w.pool.close({ name: "w3" });
+    await w.mac.clock.sleep(500);
+
+    const closing = w.pool.close({ name: "w1" });
+    await w.mac.clock.sleep(100);
+    const opening = w.pool.open({ name: "w1" });
+
+    expect([(await other).ok, (await closing).ok, (await opening).ok]).toEqual([true, true, true]);
+    expect(w.worker().pid).not.toBe(last.pid);
+    expect(w.state().roster.map(({ name, pid }) => ({ name, pid }))).toEqual(["w2", "w1"].map((name) => ({ name, pid: w.mac.session(name).pid })));
   });
 
   // Its step would take the task from the slot again, or have it recorded with the conversation that is about to go.
