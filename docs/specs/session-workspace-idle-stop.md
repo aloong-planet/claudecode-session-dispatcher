@@ -8,7 +8,7 @@ The app's dispatcher, worker and standalone sessions keep running while nobody u
 
 ## Solution
 
-Once a session of the workspace has stayed idle for the time the owner sets, the keeper ends it and the sidebar shows it hibernated. Its conversation is kept: a dispatch brings a hibernated worker back, and the owner starts a hibernated dispatcher or standalone session from its detail.
+Once a session of the workspace has stayed idle for the time the owner sets, the keeper ends it and the sidebar shows it hibernated. Its conversation is kept: a dispatch starts a hibernated worker again, and the owner starts a hibernated dispatcher or standalone session from its detail.
 
 ## User Stories
 
@@ -21,7 +21,7 @@ As the owner, I have the sessions I left idle ended on their own, so that they s
 - session-workspace-idle-stop::US-001/AC-03: The keeper looks at the workspace's sessions every 60 seconds, whether the app is open or closed. At a look it hibernates each session that is due: it writes the session's hibernation mark, then ends the session's Claude Code process and its tmux session. A session that Claude Code no longer lists as `idle` when the keeper is about to end it is not ended, and its mark is removed. At a look the keeper ends the due workers before it judges their dispatchers, so that a dispatcher whose workers were all ended at that look is judged by session-workspace-idle-stop::US-001/AC-02 at the same look.
 - session-workspace-idle-stop::US-001/AC-04: Hibernating a worker keeps its slot in the roster with its task name, and keeps its dispatch and its task's status as they were ([task-board::REQ-002/AC-02](task-board.md)). Hibernating any session keeps its conversation.
 - session-workspace-idle-stop::US-001/AC-05: A session stays hibernated while it does not run, also across a restart of the app or of the host. Once a session runs in the app's tmux server under its session name and folder, it is no longer hibernated.
-- session-workspace-idle-stop::US-001/AC-06: A session without a conversation is hibernated as any other. A session is without a conversation when its transcript does not exist or holds no prompt or response ("Prompts and responses"), and a worker also when its pool's look record entry says that its conversation had no work in it ([claude-session-pool::US-008/AC-04](claude-session-pool.md)). Bringing such a session back (session-workspace-idle-stop::US-004, session-workspace-idle-stop::US-005) starts it under its name with a new conversation, a worker with the worker settings ([worker-settings](worker-settings.md)).
+- session-workspace-idle-stop::US-001/AC-06: A session without a conversation is hibernated as any other. A session is without a conversation when its transcript does not exist or holds no prompt or response ("Prompts and responses"). Starting such a dispatcher or standalone session again (session-workspace-idle-stop::US-005) starts it under its name with a new conversation.
 
 ### session-workspace-idle-stop::US-002 See which sessions are hibernated
 
@@ -38,15 +38,13 @@ As the owner, I choose how long a session may stay idle before it is hibernated,
 - session-workspace-idle-stop::US-003/AC-02: The hibernation timeout is the value of the hibernation settings file at the keeper's look, so that a change applies at the next look to running sessions too. Without the file, or while the file cannot be used (session-workspace-idle-stop::US-003/AC-03), it is 1 hour. With 不自动停止 no session is due.
 - session-workspace-idle-stop::US-003/AC-03: A hibernation settings file that cannot be read, is not JSON, not a JSON object, has a `version` other than 1, or a `hibernateAfterHours` other than those of "Hibernation settings file" makes the group say 休眠设置文件 ~/.claude-session-pool/session-settings.json 无法使用：<reason>。会话按 1 小时休眠，直到在这里保存。保存时原文件会改名留在原处。 and show 1 小时. <reason> is the first of these that applies: 无法读取（<text>）, <text> being the error's own text; 不是有效的 JSON; 不是 JSON 对象; version 不是 1; hibernateAfterHours 缺失或不是允许的取值. A save renames the file to `session-settings.json.unreadable-<time>` beside it, `<time>` as for the workspace file ([session-workspace](session-workspace.md), "The workspace file").
 
-### session-workspace-idle-stop::US-004 Bring a hibernated worker back with its next task
+### session-workspace-idle-stop::US-004 Give a hibernated worker its next task
 
 As a dispatcher session the app started, I dispatch a task to a hibernated worker as to a running one, so that I need not wake it first.
 
-- session-workspace-idle-stop::US-004/AC-01: `task_dispatch` for a hibernated slot whose task and slot meet [task-board::US-002/AC-01](task-board.md) first brings the slot back as `restore` brings back a slot ([claude-session-pool::US-008/AC-01](claude-session-pool.md), [claude-session-pool::US-008/AC-02](claude-session-pool.md)), waiting until its session is idle, and then dispatches the task.
-- session-workspace-idle-stop::US-004/AC-02: When the slot cannot be brought back, for a reason of [claude-session-pool::US-008/AC-04](claude-session-pool.md) that session-workspace-idle-stop::US-001/AC-06 does not answer with a new conversation, or because its session is not idle within the time `restore` allows, `task_dispatch` refuses, changes nothing on the board, and states the reason. A dispatch that [task-board::US-002/AC-02](task-board.md) refuses before the slot is brought back starts nothing.
+- session-workspace-idle-stop::US-004/AC-01: `task_dispatch` to a hibernated slot starts the slot's session, as for any slot whose session does not run ([task-conversation::US-001/AC-02](task-conversation.md), [task-conversation::US-002/AC-02](task-conversation.md)).
+  > Pending: a dispatch gives its task a conversation of its own.
 - session-workspace-idle-stop::US-004/AC-03: The server's instructions to a dispatcher session the app started tell it to `restore` a hibernated worker before it sends that worker any message other than a dispatch's text.
-- session-workspace-idle-stop::US-004/AC-04: While one `task_dispatch` brings a hibernated slot back, a `task_dispatch` for the same slot is refused at once: it starts nothing, changes nothing on the board, and states that another call is bringing the slot back.
-- session-workspace-idle-stop::US-004/AC-05: When [task-board::US-002/AC-02](task-board.md), or the roster, refuses the dispatch after the slot was brought back, the slot's session keeps running, and `task_dispatch` refuses, stating that the slot was brought back and the reason of the refusal.
 
 ### session-workspace-idle-stop::US-005 Start a hibernated dispatcher or standalone session
 
@@ -59,7 +57,7 @@ As the owner, I start a hibernated dispatcher or standalone session when I want 
 
 ### session-workspace-idle-stop::REQ-001 Idle time
 
-- session-workspace-idle-stop::REQ-001/AC-01: A session's idle time runs from the latest of the creation of its tmux session, the time of the last prompt or response in its conversation's transcript ("Prompts and responses"), and the last keystroke the owner sent it through a client of the app's tmux server.
+- session-workspace-idle-stop::REQ-001/AC-01: A session's idle time runs from the latest of its start ([session-workspace::US-002/AC-02](session-workspace.md)), the time of the last prompt or response in its conversation's transcript ("Prompts and responses"), and the last keystroke the owner sent it through a client of the app's tmux server.
 - session-workspace-idle-stop::REQ-001/AC-02: A keystroke counts for the session that the client showed at the look at which the keeper first finds it.
 - session-workspace-idle-stop::REQ-001/AC-03: When looking for, opening or reading a session's transcript fails for any reason other than that it does not exist, the transcript file's modification time takes the place of the time of the last prompt or response in session-workspace-idle-stop::REQ-001/AC-01. When no file was found, or its modification time cannot be read either, the session is not judged at that look. Looking for it fails when the transcript is in none of the project folders that can be searched and a folder that holds transcripts, or the directory that holds those folders, cannot be searched.
 
@@ -92,8 +90,6 @@ As the owner, I start a hibernated dispatcher or standalone session when I want 
 | No keeper runs: after a host restart before the app is opened, after the keeper ended, or while the app finds no Node | No session is hibernated until the app starts one (session-workspace-idle-stop::REQ-004/AC-01) |
 | The app cannot compute the keeper's identity as it starts: the `src` folder or one of the keeper's files cannot be read, or an import leads out of the folder holding the plugin | Until it is started again, the app neither ends nor starts a keeper: a keeper already running keeps running, and with none no session is hibernated |
 | A worker under a hibernated dispatcher ended otherwise, and the owner restores its project or pool | session-workspace-idle-stop::REQ-002/AC-02 |
-| A dispatch is given for a hibernated slot whose dispatcher's pool cannot bring it back | session-workspace-idle-stop::US-004/AC-02 |
-| `task_dispatch` brings back a hibernated slot that no look of the pool monitor saw hibernated: the mark is removed before the slot's new session is listed | While the call runs, the slot is left out of the reports, and once it has returned its look record entry is written anew, as for a call to `restore` that names it ([claude-session-pool-monitor](claude-session-pool-monitor.md), "A pool tool of the dispatcher session is acting on the slot"; [claude-session-pool-monitor::REQ-004/AC-03](claude-session-pool-monitor.md)). A `task_dispatch` for a slot that has no hibernation mark in its form as the call starts acts on no slot |
 | A session is started under the name and folder of a hibernated one | session-workspace-idle-stop::US-001/AC-05 |
 | The app or the plugin's server cannot remove a session's hibernation mark before it starts the session | Nothing is started: the restore that set out for the session, 启动 included, leaves it 恢复失败 with the error ([session-workspace::US-003/AC-09](session-workspace.md); for the label of a hibernated session, session-workspace-idle-stop::US-002/AC-01), and `task_dispatch` refuses and states it |
 | A hibernated session's transcript exists but cannot be opened or read | It is not without a conversation (session-workspace-idle-stop::US-001/AC-06): 启动 resumes its conversation, and a resume that fails leaves it 恢复失败 (session-workspace-idle-stop::US-005/AC-01) |

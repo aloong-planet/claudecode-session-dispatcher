@@ -230,7 +230,7 @@ export class Pool {
       try {
         return `${broughtBack}\n${await this.dispatchNow(args)}`;
       } catch (error) {
-        // session-workspace-idle-stop::US-004/AC-05: the worker stays back whatever stopped the dispatch, and the refusal says so.
+        // task-conversation::REQ-004/AC-03: the worker stays back whatever stopped the dispatch, and the refusal says so.
         throw new Refusal(`${broughtBack}\n${messageOf(error)}`);
       }
     });
@@ -257,7 +257,7 @@ export class Pool {
    * once the board would take the dispatch, as `restore` brings it back, or with a new conversation where it had none
    * (session-workspace-idle-stop::US-001/AC-06). Says what it did; does nothing for a slot that is not hibernated. Refuses,
    * starting nothing, a dispatch the board would refuse, and a dispatch for a slot that another dispatch is bringing back
-   * (session-workspace-idle-stop::US-004/AC-04); refuses with the reason when the slot cannot be brought back. The board is
+   * (task-conversation::REQ-004/AC-04); refuses with the reason when the slot cannot be brought back. The board is
    * not changed in any of these.
    */
   private async bringBackToDispatch(task: number, slot: string): Promise<string | undefined> {

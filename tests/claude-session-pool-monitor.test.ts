@@ -12,7 +12,7 @@
  * needs a real dispatcher session; it was checked by hand on Claude Code 2.1.327 (the delivery notes of the changes that
  * added the look record and the reports).
  *
- * Gaps: two dispatcher sessions in the same directory (claude-session-pool-monitor, "Two dispatcher sessions") need two
+ * Gaps: two dispatcher sessions in the same directory (claude-session-pool, "Two dispatcher sessions") need two
  * mods sharing one home directory and one roster, which the fake engine does not set up; each mod keeps its own state,
  * reads its own transcript and reports to its own session. Two dispatcher sessions the desktop app started in one
  * directory are not driven either: their mods take the key of their files from `groupKey` in pool-rule.ts, whose result

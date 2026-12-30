@@ -26,6 +26,7 @@ Each record states one decision that is in force in this project, with the optio
 | [0013](0013-the-worker-settings-card-lists-models-as-claude-codes-model-picker-does.md) | The worker settings card lists models as Claude Code's /model picker does, asking the model gateway itself | Accepted (2026-12-07) |
 | [0014](0014-the-app-learns-of-board-changes-through-a-queue-of-its-own.md) | The desktop app learns of task board changes through a queue of its own, fed over a local socket by the plugin's servers | Accepted (2026-12-07) |
 | [0015](0015-a-keeper-in-the-apps-tmux-server-hibernates-idle-sessions.md) | A keeper in the app's tmux server hibernates the app's idle sessions | Accepted (2026-12-12) |
+| [0016](0016-a-conversation-for-each-task.md) | Each task is worked on in a conversation of its own, which its dispatch opens in a new session of the slot | Accepted (2026-12-30) |
 
 ## Retired numbers
 

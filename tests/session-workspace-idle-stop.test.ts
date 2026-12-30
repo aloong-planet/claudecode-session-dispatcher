@@ -595,7 +595,7 @@ describe("a dispatch to a hibernated worker", () => {
     expect(new RosterStore(group.root, group.directory, "atlas.d1").read().map(({ name, task }) => ({ name, task }))).toEqual([{ name: "w1", task: "#1 Ship it" }]);
   });
 
-  // session-workspace-idle-stop::US-001/AC-06 (the worker's part)
+  // task-conversation::US-001/AC-02, for a hibernated worker without a conversation
   it.each([
     { what: "its look record says it had no work, and it has no transcript", worked: false, recordedWorked: false, transcript: undefined },
     { what: "its look record says it had no work, though its transcript has a prompt and a response", worked: true, recordedWorked: false, transcript: undefined },
@@ -625,8 +625,7 @@ describe("a dispatch to a hibernated worker", () => {
     expect(group.pool.board.list()).toBe("#1 Ship it\n  status: dispatched\n  slot: w1");
   });
 
-  // session-workspace-idle-stop::US-004/AC-02; the failure rows "A dispatch is given for a hibernated slot whose dispatcher's pool cannot bring it back"
-  // and "The app or the plugin's server cannot remove a session's hibernation mark before it starts the session" (the server's part).
+  // task-conversation::REQ-004/AC-02; the failure row "The app or the plugin's server cannot remove a session's hibernation mark before it starts the session" (the server's part).
   it.each([
     {
       what: "whether its transcript exists cannot be told",
@@ -681,7 +680,7 @@ describe("a dispatch to a hibernated worker", () => {
     expect(group.launched()).toHaveLength(started);
   });
 
-  // session-workspace-idle-stop::US-004/AC-04
+  // task-conversation::REQ-004/AC-04
   it("refuses a second dispatch to the slot while the first brings the worker back, starting nothing for it", async () => {
     const group = await hibernatedGroup([{ name: "w1", worked: true, hibernated: true }]);
     group.pool.board.create({ title: "Ship more" });
@@ -706,7 +705,7 @@ describe("a dispatch to a hibernated worker", () => {
     expect(await group.pool.dispatch({ task: 2, slot: "w1" })).toEqual({ ok: false, text: "Slot w1 already holds task #1. Nothing was changed." });
   });
 
-  // session-workspace-idle-stop::US-004/AC-05; the task-board failure row "Two writers change the board at the same moment".
+  // task-conversation::REQ-004/AC-03; the task-board failure row "Two writers change the board at the same moment".
   it("says that the worker was brought back when the board, changed meanwhile, refuses the dispatch", async () => {
     const group = await hibernatedGroup([{ name: "w1", worked: true, hibernated: true }]);
     const open = group.mac.terminal.open.bind(group.mac.terminal);
@@ -723,7 +722,7 @@ describe("a dispatch to a hibernated worker", () => {
     expect(group.launched()).toHaveLength(1);
   });
 
-  // session-workspace-idle-stop::US-004/AC-02: a dispatch the board refuses starts nothing.
+  // task-conversation::REQ-004/AC-01: a dispatch the board refuses starts nothing.
   it("starts nothing, and keeps the mark, when the board refuses the dispatch", async () => {
     const group = await hibernatedGroup([{ name: "w1", worked: true }]);
     // w1 holds #1, as a worker hibernated with its dispatch in force does (session-workspace-idle-stop::US-001/AC-04).
