@@ -84,7 +84,7 @@ What the server leaves for a worker session so that the plugin's mod, running in
 _Avoid_: clear request (a wake request is left for a conversation too), clear message (it is not a cross-session message)
 
 **Start order**:
-What the server leaves for the program that runs in a worker session's Terminal window, so that the program starts the slot's next session there once the present one has ended. It is not a clear order, on which the plugin's mod acts inside a session that goes on.
+What the server leaves for the program that runs in a worker session's Terminal window, so that the program starts a session of the slot there: the window's first, or the next once the present one has ended. It is not a clear order, on which the plugin's mod acts inside a session that goes on.
 _Avoid_: start request, launch file
 
 **Wake request**:

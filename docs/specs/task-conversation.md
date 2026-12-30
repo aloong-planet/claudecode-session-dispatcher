@@ -2,8 +2,6 @@
 
 > Related: [ADR-0016 — Each task is worked on in a conversation of its own, which its dispatch opens in a new session of the slot](../adr/0016-a-conversation-for-each-task.md); [task-board](task-board.md), which holds the tasks and their dispatches; [claude-session-pool](claude-session-pool.md), whose slots they are dispatched to.
 
-> Pending: a dispatch gives its task a conversation of its own.
-
 ## Problem Statement
 
 A worker session that takes one task after another carries the conversation of the earlier ones into the next, with the settings changed in it and the programs left running in it. A task that comes back for a correction finds its worker without the conversation in which it was done, or with that conversation mixed with other work.
@@ -18,6 +16,8 @@ Each task is worked on in a conversation of its own. Dispatching a new task star
 
 As a dispatcher session, I dispatch a task to a worker that has done others without preparing the worker first, so that nothing of an earlier task reaches the new one.
 
+> Pending: a dispatch gives its task a conversation of its own.
+
 - task-conversation::US-001/AC-01: `task_dispatch` ([task-board::US-002](task-board.md)) gives a task a new conversation, unless it sends the task back (task-conversation::US-002). A new conversation is one that is empty and that no task was given before (task-conversation::REQ-001).
 - task-conversation::US-001/AC-02: When the slot's session is listed as `idle` and its conversation is such a one, as that of a session just opened is, the task gets that conversation and the session goes on. Otherwise the slot's session is replaced (task-conversation::REQ-002) or, when none runs, as for a hibernated slot, one is started.
 - task-conversation::US-001/AC-03: A session started for a new conversation has the model, the effort and the permission mode that the roster records for the slot ([claude-session-pool](claude-session-pool.md), "Roster file"), to which [claude-session-pool::REQ-009/AC-03](claude-session-pool.md) applies. A value the roster does not record is not passed, and Claude Code starts the session with its own. A recorded value that [claude-session-pool::CON-003](claude-session-pool.md) does not allow makes `task_dispatch` refuse.
@@ -28,6 +28,8 @@ As a dispatcher session, I dispatch a task to a worker that has done others with
 ### task-conversation::US-002 Send a task back to the conversation that reported it
 
 As a dispatcher session, I dispatch a task again to the worker that reported it, so that the worker corrects its work knowing what it did.
+
+> Pending: a dispatch gives its task a conversation of its own.
 
 - task-conversation::US-002/AC-01: `task_dispatch` sends a task back when the slot gave the task's latest report and `task_status` has not set the task's status since ([task-board](task-board.md), "Board file"). The task then goes on in the conversation that reported it, also when the slot has taken another task since, was cleared, or was closed and opened again under its name.
 - task-conversation::US-002/AC-02: When the slot's session runs that conversation, nothing is ended or started, whether or not a turn runs in it. When it runs another one, the session is replaced (task-conversation::REQ-002), and when none runs, one is started; either resumes the conversation, with the values of [claude-session-pool::US-008/AC-02](claude-session-pool.md).
@@ -50,6 +52,7 @@ As a dispatcher session, I bring back the conversation of the task a worker hold
 
 - task-conversation::REQ-001/AC-01: A conversation is empty while no turn has started in it: its activity record, where one counts ([claude-session-pool-monitor::REQ-001/AC-02](claude-session-pool-monitor.md)), does not say that one has, and its transcript does not exist or holds no prompt or response. A transcript that cannot be looked for or read counts as holding one.
 - task-conversation::REQ-001/AC-02: A conversation was given to a task when a dispatch on the pool's task board names it ([task-board](task-board.md), "Board file"), whatever became of that dispatch: a message for that task can still be on its way to it.
+  > Pending: a dispatch gives its task a conversation of its own.
 
 ### task-conversation::REQ-002 Replacing a slot's session
 
@@ -66,9 +69,13 @@ A slot's session is in a turn unless the session listing gives it as `idle`, or 
 ### task-conversation::REQ-004 A dispatch without its conversation dispatches nothing
 
 - task-conversation::REQ-004/AC-01: `task_dispatch` ends and starts nothing until it has checked everything else that would make it refuse ([task-board::US-002/AC-02](task-board.md), task-conversation::US-001/AC-03, task-conversation::US-002/AC-04, task-conversation::REQ-002/AC-03).
+  > Pending: a dispatch gives its task a conversation of its own.
 - task-conversation::REQ-004/AC-02: The task is dispatched once the session with its conversation is idle, or at once when it goes on where it is. When the slot's session cannot be ended, or the new one cannot be started or is not idle in time, `task_dispatch` refuses and the board is unchanged; the error states what was done and the slot's state at that moment. The next dispatch to the slot sets out from what it finds then.
+  > Pending: a dispatch gives its task a conversation of its own.
 - task-conversation::REQ-004/AC-03: When the board or the roster refuses the dispatch after the session was started, the session keeps running, and the refusal says so with its reason.
-- task-conversation::REQ-004/AC-04: While a call replaces or starts a slot's session, every other call of the dispatcher session that would change that slot or its session is refused at once, changes nothing, and states that another call is at work on the slot.
+  > Pending: a dispatch gives its task a conversation of its own.
+- task-conversation::REQ-004/AC-04: From the beginning of a call that replaces or starts a slot's session until that call is done with the slot, every other call of the dispatcher session that would change that slot or its session is refused at once, changes nothing, and states that another call is at work on the slot. A `clear` or `compact` that was already waiting for the slot's session to become idle is refused so too. `init`, and a `restore` of several slots, are at work on every slot they act on from their beginning.
+- task-conversation::REQ-004/AC-05: `task_dispatch` is refused in the same way from the beginning of a `clear`, `close` or `release` of the slot until that call has ended.
 
 ## Failure modes and boundaries
 
@@ -84,11 +91,13 @@ A slot's session is in a turn unless the session listing gives it as `idle`, or 
 | The task board cannot be used | `task_dispatch` refuses before it ends or starts anything ([task-board](task-board.md), "An existing board file is unusable") |
 | The server ends after it ended a session in the app's tmux server and before it started the next | The tmux session stays with no program in it, which the app shows as [session-workspace](session-workspace.md), "A worker's tmux session", states. The next start of the slot's session closes it |
 
+> Pending: a dispatch gives its task a conversation of its own.
+
 ## Implementation Decisions
 
 - **What ends with a session.** At the termination signal Claude Code ends the commands it runs in the background, their child processes included, and its subagents, and exits. It knows nothing of a program that a command detached from it. Measured on Claude Code 2.1.354 for background commands, not documented.
-- **A worker's window in Terminal.** The server opens a Terminal window with a program of the plugin that starts the worker session and, once that has ended, the session of the window's start order; without an order it ends, and nothing is left in the tab. A window in which the owner started the session by hand, and one that an earlier version of the plugin opened, have no such program and cannot start another session. Terminal itself starts nothing in a tab whose program has ended, and the command it types into a new tab is cut at 1,024 bytes when it arrives before the tab's shell reads it (both measured on Terminal 2.15, macOS 27.2.1).
-- **Start order.** The file `~/.claude-session-pool/next-starts/<pid>`, `<pid>` being the process ID of the window's program, which is the parent process of the session's. The server writes it before it ends the session, and removes it when the session has not ended in time. It is a text of lines: `1`, the version; the time it was written, in whole seconds since 1970-01-01 UTC; then the arguments of `claude` for the next session, each on a line of its own. The window's program removes the order as it reads it, and takes none of another version or older than 60 seconds.
+- **A worker's window in Terminal.** The server opens a Terminal window with a program of the plugin that starts the session of a start order and, once that session has ended, the one of the order left for the window since; without an order it ends, and nothing is left in the tab. The shell command typed into the new tab starts this program and names the first order. A window in which the owner started the session by hand, and one that an earlier version of the plugin opened, have no such program and cannot start another session. Terminal itself starts nothing in a tab whose program has ended, and the command it types into a new tab is cut at 1,024 bytes when it arrives before the tab's shell reads it (both measured on Terminal 2.15, macOS 27.2.1); the server opens no window for a pool directory whose path would make the command that long.
+- **Start order.** A file in `~/.claude-session-pool/next-starts/`. That of a window's next session is `<pid>`, the process ID of the window's program, which is the parent process of the session's: the server writes it before it ends the session, and removes it when the session has not ended in time. That of a window's first session has a name of its own, which the window's command gives: the server writes it before it opens the window, and removes it when no window opens. An order is a text of lines: `1`, the version; the time it was written, in whole seconds since 1970-01-01 UTC; then the arguments of `claude`, each on a line of its own. The window's program removes the order as it reads it, and takes none of another version, nor one for a next session that is older than 60 seconds.
 
 ## Out of Scope
 

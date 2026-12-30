@@ -82,6 +82,7 @@ As the owner, I start a hibernated dispatcher or standalone session when I want 
 | Situation | Governing condition |
 |---|---|
 | A session's state changes from `idle` between the look that finds it due and the end of the session | session-workspace-idle-stop::US-001/AC-03 |
+| A worker's pool replaces its session ([task-conversation::REQ-002](task-conversation.md)) while the keeper hibernates it | The session that the pool starts in its place runs on, and the worker is not hibernated (session-workspace-idle-stop::US-001/AC-05) |
 | The owner types into a session in the moment between the keeper's last check and the end of the session | The input not yet submitted is lost; the conversation is kept (session-workspace-idle-stop::US-001/AC-04) |
 | The keeper cannot write a session's hibernation mark | The session is not ended at that look |
 | A hibernation mark cannot be read or is not in its form | The session it would name is not hibernated: it is listed as an offline session that ended otherwise |

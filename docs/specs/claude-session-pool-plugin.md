@@ -87,8 +87,6 @@ The files of the plugin lie under `~/.claude-session-pool/`: `pools/` holds rost
 
 > Pending: the pool of a dispatcher the app started has a worker limit.
 
-> Pending: a slot's session is replaced in the window it runs in.
-
 - A hook record is the file `~/.claude-session-pool/hooks/<pid>.json`, where `<pid>` is the process ID of the session, which is the hook's parent process. Content: a JSON object with `version` (the number `1`), `pid` and `sessionId`, the session ID the hook received, and, in a dispatcher session that the start-up command started, `poolDirectory`, the absolute path of its pool directory, its symbolic links resolved ([claude-session-pool-startup::REQ-003/AC-03](claude-session-pool-startup.md)).
 - A hook record, wake request or clear order, files that a hook, the server and the mod write for one another, that is not valid JSON, whose `version` is not `1`, or whose other fields are not in the form stated for it, is treated as absent; the tool that would write such a file writes over it. A session ID that contains anything but letters, digits and hyphens names no wake request, no clear order and no activity record.
 - Each file of those three kinds is replaced atomically when it is written.
