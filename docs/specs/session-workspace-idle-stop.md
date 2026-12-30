@@ -82,7 +82,7 @@ As the owner, I start a hibernated dispatcher or standalone session when I want 
 |---|---|
 | A session's state changes from `idle` between the look that finds it due and the end of the session | session-workspace-idle-stop::US-001/AC-03 |
 | A worker's pool replaces its session ([task-conversation::REQ-002](task-conversation.md)) while the keeper hibernates it | The session that the pool starts in its place runs on, and the worker is not hibernated (session-workspace-idle-stop::US-001/AC-05) |
-| A task is dispatched to a worker while the keeper hibernates it | The worker is no longer due (session-workspace-idle-stop::REQ-001/AC-01) and runs on, or `task_dispatch` refuses ([task-conversation::REQ-004/AC-06](task-conversation.md)) or replaces its session, for which the row above holds |
+| A task that goes on in a worker's session ([task-conversation::US-001/AC-02](task-conversation.md), [task-conversation::US-002/AC-02](task-conversation.md)) is dispatched while the keeper hibernates the worker | The worker is no longer due (session-workspace-idle-stop::REQ-001/AC-01) and runs on, or `task_dispatch` refuses ([task-conversation::REQ-004/AC-06](task-conversation.md)) |
 | Other programs run in panes beside a session's own, as Claude Code opens them for its teammates | The session is the one in the pane that its tmux session was created with, whichever pane is the active one; the others end with the tmux session |
 | The owner types into a session in the moment between the keeper's last check and the end of the session | The input not yet submitted is lost; the conversation is kept (session-workspace-idle-stop::US-001/AC-04) |
 | The keeper cannot write a session's hibernation mark | The session is not ended at that look |
