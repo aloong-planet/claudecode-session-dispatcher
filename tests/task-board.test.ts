@@ -341,6 +341,93 @@ describe("the records of a dispatch and its report", () => {
   });
 });
 
+describe("the conversation that a dispatch gives its task", () => {
+  const boardFailed = (error: unknown) => { throw error; };
+  /** Dispatches `task` to `slot` in the conversation `gave` and has the slot report it from `reported`. */
+  const done = (board: TaskBoard, { task = 1, slot = "a", gave = SESSION, reported = SESSION, outcome = "succeeded" }: { task?: number; slot?: string; gave?: string | null; reported?: string | null; outcome?: string } = {}) =>
+    board.report({ dispatch: board.dispatch(task, slot, gave).id, outcome, summary: "done" }, slot, reported);
+  const both = () => {
+    const made = setUp();
+    made.board.create({ title: "Ship" });
+    made.board.create({ title: "Another" });
+    return made;
+  };
+
+  // task-conversation::US-001/AC-01, task-conversation::US-002/AC-01: `back` is the conversation the task #1 goes back to in the slot a, and undefined where it gets a new one.
+  it.each<{ after: string; steps: (board: TaskBoard) => unknown; back: string | undefined }>([
+    { after: "nothing", steps: () => undefined, back: undefined },
+    { after: "the slot reported it done", steps: (board) => done(board, { reported: OTHER_SESSION }), back: OTHER_SESSION },
+    { after: "the slot reported it failed", steps: (board) => done(board, { outcome: "failed" }), back: SESSION },
+    { after: "the slot reported it twice", steps: (board) => { done(board); done(board, { reported: OTHER_SESSION }); }, back: OTHER_SESSION },
+    { after: "a gate put on the reported task was answered", steps: (board) => { done(board); board.putGate({ task: 1, question: "Now?" }); board.answerGate({ task: 1, answer: "Yes" }); }, back: SESSION },
+    { after: "the slot has taken and reported another task since", steps: (board) => { done(board); done(board, { task: 2, gave: OTHER_SESSION, reported: OTHER_SESSION }); }, back: SESSION },
+    { after: "the slot was cleared since", steps: async (board) => { done(board); await board.changeSlot("a", "clear", () => undefined, boardFailed); }, back: SESSION },
+    { after: "the slot was closed since", steps: async (board) => { done(board); await board.changeSlot("a", "close", () => undefined, boardFailed); }, back: SESSION },
+    { after: "a later dispatch of it to the slot that a pool tool ended", steps: async (board) => { done(board); board.dispatch(1, "a", SESSION); await board.changeSlot("a", "clear", () => undefined, boardFailed); }, back: SESSION },
+    { after: "a later dispatch of it to another slot that a pool tool ended", steps: async (board) => { done(board); board.dispatch(1, "b", OTHER_SESSION); await board.changeSlot("b", "close", () => undefined, boardFailed); }, back: SESSION },
+    { after: "a dispatch that a pool tool ended before any report", steps: async (board) => { board.dispatch(1, "a", SESSION); await board.changeSlot("a", "clear", () => undefined, boardFailed); }, back: undefined },
+    { after: "task_status set the reported task to ready", steps: (board) => { done(board); board.setStatus({ task: 1, status: "ready" }); }, back: undefined },
+    { after: "task_status set the reported task to the status it had", steps: (board) => { done(board, { outcome: "failed" }); board.setStatus({ task: 1, status: "failed" }); }, back: undefined },
+    { after: "task_status ended a later dispatch of the reported task", steps: (board) => { done(board); board.dispatch(1, "a", SESSION); board.setStatus({ task: 1, status: "ready" }); }, back: undefined },
+    { after: "another slot reported it", steps: (board) => done(board, { slot: "b" }), back: undefined },
+    { after: "another slot reported it after this one", steps: (board) => { done(board); done(board, { slot: "b", reported: OTHER_SESSION }); }, back: undefined },
+    { after: "this slot reported it after another one", steps: (board) => { done(board, { slot: "b" }); done(board, { reported: OTHER_SESSION }); }, back: OTHER_SESSION },
+  ])("is, after $after, $back", async ({ steps, back }) => {
+    const { board, rows } = both();
+    await steps(board);
+    const before = [rows("SELECT * FROM dispatches"), rows("SELECT * FROM reports"), rows()];
+
+    expect(board.planDispatch(1, "a").back).toEqual(back === undefined ? undefined : { conversation: back });
+
+    expect([rows("SELECT * FROM dispatches"), rows("SELECT * FROM reports"), rows()]).toEqual(before);
+  });
+
+  // task-conversation::US-002/AC-03
+  it("is not known where the report's is not recorded, which sends the task back only while the slot holds it", async () => {
+    const plan = async (since: (board: TaskBoard) => unknown = () => undefined, slot = "a") => {
+      const { board } = both();
+      done(board, { reported: null });
+      await since(board);
+      return board.planDispatch(1, slot).back;
+    };
+
+    expect(await plan()).toEqual({ conversation: null });
+    expect(await plan((board) => { board.putGate({ task: 1, question: "Now?" }); board.answerGate({ task: 1, answer: "Yes" }); })).toEqual({ conversation: null });
+    expect(await plan((board) => done(board, { task: 2 }))).toBeUndefined();
+    expect(await plan((board) => board.changeSlot("a", "clear", () => undefined, boardFailed))).toBeUndefined();
+    expect(await plan((board) => board.setStatus({ task: 1, status: "ready" }))).toBeUndefined();
+    expect(await plan(undefined, "b")).toBeUndefined();
+  });
+
+  // task-conversation::REQ-001/AC-02
+  it("is none that a dispatch on the board names, whatever became of that dispatch", async () => {
+    const { board } = both();
+    expect(board.planDispatch(1, "a").given).toEqual(new Set());
+
+    done(board, { gave: SESSION, reported: OTHER_SESSION });
+    board.dispatch(2, "a", THIRD_SESSION);
+    await board.changeSlot("a", "clear", () => undefined, boardFailed);
+    board.dispatch(2, "b", null);
+    board.setStatus({ task: 2, status: "ready" });
+
+    expect(board.planDispatch(2, "c").given).toEqual(new Set([SESSION, THIRD_SESSION]));
+  });
+
+  // task-board::US-002/AC-02
+  it("is not said of a dispatch that would be refused", () => {
+    const { board, refusal } = both();
+    const refusals = (plan: () => unknown, dispatch: () => unknown) => {
+      expect(refusal(plan)).toBe(refusal(dispatch));
+    };
+
+    refusals(() => board.planDispatch(9, "a"), () => board.dispatch(9, "a"));
+    board.dispatch(1, "a", SESSION);
+    refusals(() => board.planDispatch(1, "b"), () => board.dispatch(1, "b"));
+    refusals(() => board.planDispatch(2, "a"), () => board.dispatch(2, "a"));
+    expect(refusal(() => setUp().board.planDispatch(1, "a"))).toBe("#1 is not on the board. Nothing was changed.");
+  });
+});
+
 describe("task_update", () => {
   // task-board::US-001/AC-03
   it("changes the title, the description and the tier, and removes the description and the tier", () => {
@@ -749,6 +836,12 @@ describe("a board file that an earlier version of the plugin created", () => {
       ["#14", undefined],
       ["#15", "w19 (has reported it)"],
     ]);
+
+    // task-conversation::US-002/AC-03: a task goes back to the slot that holds it, in a conversation that is not known.
+    const back = (task: number, slot: string) => board.planDispatch(task, slot).back;
+    expect([back(2, "w2"), back(5, "w5"), back(8, "w6"), back(11, "w15")]).toEqual(Array(4).fill({ conversation: null }));
+    expect([back(2, "w1"), back(11, "w14"), back(12, "w16"), back(13, "w17"), back(10, "w8")]).toEqual(Array(5).fill(undefined));
+    expect(board.planDispatch(6, "w1")).toEqual({ given: new Set() });
 
     expect(lacking).toEqual(["dispatches.session_id TEXT", "dispatches.left_at TEXT", "reports.session_id TEXT", "reports.status_set_at TEXT"]);
     expect(readFileSync(path).equals(bytes)).toBe(true);
