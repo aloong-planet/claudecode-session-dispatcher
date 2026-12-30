@@ -1110,13 +1110,13 @@ describe("the session workspace after a host restart", () => {
     expect(await run.driver.execute<string[]>(ROW_LABELS)).toContain("atlas / notes · 记要点 · 等待恢复");
     await run.driver.screenshot(join(OUTPUT, "us-003-restoring.png"));
 
-    // The pool's restore records a slot it brings back at the end of its roster, whose order the workers keep. atlas-2
-    // is covered by neither restore.
+    // The pool's workers hold no task and share a line, the idle one first (session-workspace::US-002/AC-12). atlas-2 is
+    // covered by neither restore.
     const expected = [
       "atlas / dispatcher · 启动 3 个 worker · 空闲",
+      "atlas / dispatcher / worker-01 · 空闲",
       "atlas / dispatcher / worker-02 · 已跳过",
       "atlas / dispatcher / worker-03 · 恢复失败",
-      "atlas / dispatcher / worker-01 · 空闲",
       "atlas / notes · 记要点 · 空闲",
       "atlas-2 / dispatcher · atlas · 已离线",
       "atlas-2 / dispatcher / worker-01 · 已离线",
