@@ -1,12 +1,15 @@
-import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import type { HookRecord } from "../plugin/hooks/pool-rule.ts";
 import { ClaudeCli } from "./adapters/claude-cli.ts";
 import { run } from "./adapters/exec.ts";
 import { FileTranscripts, type NameState } from "./adapters/transcripts.ts";
-import type { PluginLister, SessionLister } from "./ports.ts";
+import { canonical } from "./pool-directory.ts";
+import type { PluginLister, SessionEntry, SessionLister } from "./ports.ts";
 import { messageOf } from "./report.ts";
+import { STATE_DIRECTORY } from "./state-directory.ts";
 import { Refusal } from "./validate.ts";
+import { WakeState } from "./wake.ts";
 
 export type StartupDeps = {
   /** The directory the start-up command is run in. */
@@ -14,6 +17,8 @@ export type StartupDeps = {
   /** The absolute path of the plugin's directory. */
   pluginDirectory: string;
   sessions: SessionLister;
+  /** The hook record of a session's process, if it has one. */
+  hookRecord: (pid: number) => HookRecord | undefined;
   /** The installed plugins, as seen from `directory`. */
   plugins: PluginLister;
   /** A path with its symbolic links resolved, or the path as given when it cannot be resolved. */
@@ -35,20 +40,25 @@ const CHANGES_THE_SETTINGS = new Set(["--restricted", "--setting-sources", "--se
 
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** Options with which no interactive session starts in this terminal. */
+const STARTS_NONE_HERE = new Set(["-p", "--print", "--bg", "--background", "--cloud", "--environment", "--desktop", "-h", "--help", "-v", "--version"]);
+
+/** Options with which the session starts in a worktree, which is then its pool directory in place of the one the command is run in. */
+const STARTS_IN_A_WORKTREE = new Set(["-w", "--worktree"]);
+
 /** Options with which the command adds no name. */
 const LEAVES_THE_NAME_ALONE = new Set([
   // A name is given.
   ...["-n", "--name"],
   // A session is resumed whose transcript the command cannot look up from the arguments, or a resumed session is copied.
   ...["-c", "--continue", "--from-pr", "--teleport", "--fork-session"],
-  // No new interactive session starts in this terminal.
-  ...["-p", "--print", "--bg", "--background", "--cloud", "--environment", "--desktop", "-h", "--help", "-v", "--version"],
+  ...STARTS_NONE_HERE,
 ]);
 
 /**
  * The arguments the start-up command adds after the ones it was given: a name where the dispatcher session would
  * otherwise get a generated one, then the plugin, loaded for this session only, unless the session gets this
- * repository's plugin from an installation.
+ * repository's plugin from an installation. Refuses to start a second dispatcher session in the directory.
  */
 export async function startupArguments(given: string[], deps: StartupDeps): Promise<string[]> {
   // The path travels to `claude` on a line of its own, so a line break in it would turn into further arguments.
@@ -57,9 +67,36 @@ export async function startupArguments(given: string[], deps: StartupDeps): Prom
       `The path of the plugin's directory, ${JSON.stringify(deps.pluginDirectory)}, contains a control character, so it could not be passed to claude. Nothing was started.`,
     );
   }
+  const sharesTheDirectory = !hasOption(given, STARTS_NONE_HERE) && !hasOption(given, STARTS_IN_A_WORKTREE);
+  const sessions = sharesTheDirectory ? await sessionsWithNoDispatcherHere(deps) : undefined;
   const plugin = (await isInstalledHere(given, deps)) ? [] : ["--plugin-dir", deps.pluginDirectory];
   // One word, so that a name that starts with a hyphen is not read as an option.
-  return callsForDefaultName(given, deps) ? [`--name=${await defaultName(deps)}`, ...plugin] : plugin;
+  return callsForDefaultName(given, deps) ? [`--name=${await defaultName(deps, sessions)}`, ...plugin] : plugin;
+}
+
+/**
+ * The sessions on this Mac, once none of them is a dispatcher session of the start-up command whose pool directory is this
+ * directory (claude-session-pool-startup::REQ-003): the two would share the pool. Such a session is known by its hook
+ * record. One that names another session ID than the listing was left by an ended process whose ID another now has.
+ */
+async function sessionsWithNoDispatcherHere(deps: StartupDeps): Promise<SessionEntry[]> {
+  let sessions: SessionEntry[];
+  try {
+    sessions = await deps.sessions.list();
+  } catch (error) {
+    throw new Refusal(
+      `The sessions on this Mac could not be listed (${messageOf(error)}), so it could not be checked whether a dispatcher session already runs in this directory. Nothing was started.`,
+    );
+  }
+  const here = deps.realPath(deps.directory);
+  for (const { pid, sessionId, name } of sessions) {
+    const record = pid === undefined ? undefined : deps.hookRecord(pid);
+    if (record === undefined || record.sessionId !== sessionId || record.poolDirectory !== here) continue;
+    throw new Refusal(
+      `A dispatcher session already runs in ${here}: pid ${pid}, ${name === undefined ? "without a name" : `named "${name}"`}. Nothing was started. Go on in that session, or end it first.`,
+    );
+  }
+  return sessions;
 }
 
 /**
@@ -67,7 +104,7 @@ export async function startupArguments(given: string[], deps: StartupDeps): Prom
  * repository's plugin directory, with no option given that changes which settings the session reads.
  */
 async function isInstalledHere(given: string[], deps: StartupDeps): Promise<boolean> {
-  if (given.some((argument) => CHANGES_THE_SETTINGS.has(optionIn(argument)))) return false;
+  if (hasOption(given, CHANGES_THE_SETTINGS)) return false;
   try {
     const entries = (await deps.plugins.installed()).filter((entry) => entry.id === PLUGIN_ID);
     const unreadable = entries.find((entry) => typeof entry.enabled !== "boolean");
@@ -81,7 +118,7 @@ async function isInstalledHere(given: string[], deps: StartupDeps): Promise<bool
 }
 
 function callsForDefaultName(given: string[], deps: StartupDeps): boolean {
-  if (given.some((argument) => LEAVES_THE_NAME_ALONE.has(optionIn(argument)))) return false;
+  if (hasOption(given, LEAVES_THE_NAME_ALONE)) return false;
   const resume = resumeOption(given);
   if (!resume) return true;
   if (resume.value === undefined || !SESSION_ID.test(resume.value)) return false;
@@ -90,6 +127,10 @@ function callsForDefaultName(given: string[], deps: StartupDeps): boolean {
     deps.notice(`claude-dispatcher: the transcript of session ${resume.value} could not be found or read, so no name was added.`);
   }
   return state === "unnamed";
+}
+
+function hasOption(given: string[], options: ReadonlySet<string>): boolean {
+  return given.some((argument) => options.has(optionIn(argument)));
 }
 
 /** The option an argument gives, without a value that is attached to it with `=`. */
@@ -110,7 +151,8 @@ function resumeOption(given: string[]): { value?: string } | undefined {
   return undefined;
 }
 
-async function defaultName(deps: StartupDeps): Promise<string> {
+/** The default name, checked against the live sessions: against `sessions` where they have been listed already. */
+async function defaultName(deps: StartupDeps, sessions?: SessionEntry[]): Promise<string> {
   const directoryName = basename(deps.directory);
   if (directoryName === "") {
     throw new Refusal(`The directory ${deps.directory} has no name, so no session name was built from it. Nothing was started. Pass -n <name>.`);
@@ -120,9 +162,8 @@ async function defaultName(deps: StartupDeps): Promise<string> {
     throw new Refusal("The name of this directory contains a control character, so no session name was built from it. Nothing was started. Pass -n <name>.");
   }
   const name = `${directoryName}-dispatcher`;
-  let sessions;
   try {
-    sessions = await deps.sessions.list();
+    sessions ??= await deps.sessions.list();
   } catch (error) {
     throw new Refusal(
       `The sessions on this Mac could not be listed (${messageOf(error)}), so it could not be checked whether a live session already answers to "${name}". Nothing was started. Pass -n <name> to choose the name yourself.`,
@@ -141,18 +182,14 @@ async function defaultName(deps: StartupDeps): Promise<string> {
 export async function main(given: string[]): Promise<void> {
   try {
     const transcripts = new FileTranscripts(join(homedir(), ".claude", "projects"));
+    const wake = new WakeState(STATE_DIRECTORY);
     const added = await startupArguments(given, {
       directory: process.cwd(),
       pluginDirectory: join(dirname(import.meta.dirname), "plugin"),
       sessions: new ClaudeCli(run),
+      hookRecord: (pid) => wake.hookRecord(pid),
       plugins: new ClaudeCli(run),
-      realPath: (path) => {
-        try {
-          return realpathSync(path);
-        } catch {
-          return path;
-        }
-      },
+      realPath: canonical,
       nameState: (sessionId) => transcripts.nameState(sessionId),
       notice: (line) => console.error(line),
     });

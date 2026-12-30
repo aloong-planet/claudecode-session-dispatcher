@@ -58,6 +58,7 @@ claude --continue              # the most recent session in the current director
 In the directory the pool should work in, run the clone's start-up command, for example `~/src/claudecode-session-dispatcher/bin/claude-dispatcher`. Worker sessions start in that directory. Every argument is passed on to `claude`, for example `bin/claude-dispatcher --resume <session-id>`.
 
 - **Name.** A new session that is given no name gets `<directory name>-dispatcher`. The same name is kept when you resume it, so worker sessions keep reporting to a name that still answers. Pass `-n <name>` to choose another.
+- **One in a directory.** Where a dispatcher session that this command started already runs, the command starts nothing and names it: go on in that session, or end it first. A session started with `--worktree` works in its worktree and has a pool of its own there, so it can run beside the directory's.
 - **The plugin.** When the plugin is installed and enabled in that directory from this clone, the session gets it from the installation. Otherwise the command loads it for that session alone with `--plugin-dir`, so a dispatcher session works without the installation too.
 - **What makes a dispatcher session.** Only a session started through this command, or one the desktop app starts as a dispatcher, is a dispatcher session. Any other session, a worker session included, gets `compact_self` and `task_report`, and `context_usage` where the plugin's mod runs and Claude Code accepts its tool.
 

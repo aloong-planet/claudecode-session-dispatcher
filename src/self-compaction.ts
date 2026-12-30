@@ -69,7 +69,7 @@ export class SelfCompaction {
       );
     }
     if (!tab) throw new Refusal(`This session (pid ${pid}) does not run in a Terminal window; nothing was typed.`);
-    if (wake.hookRecord(pid) !== sessionId) {
+    if (wake.hookRecord(pid)?.sessionId !== sessionId) {
       throw new Refusal(
         `No hook record shows that the ${PLUGIN_NAME} plugin's hooks run in this session (pid ${pid}, session ${sessionId}), so nothing would wake it after the compaction; nothing was typed.`,
       );

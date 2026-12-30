@@ -25,10 +25,12 @@ import {
   isRosterSlot,
   judgeRestore,
   parseHibernationMark,
+  parseHookRecord,
   parseLookRecord,
   parseSessionListing,
   poolKey,
   resolveSlot,
+  type HookRecord,
   type LookEntry,
   type Resolved,
   type RosterSlot,
@@ -268,16 +270,14 @@ export async function dispatcherPool($: PoolEngine, poolLook: PoolLook): Promise
     await $.env.get("CLAUDE_SESSION_POOL_TMUX_SOCKET"),
   ]);
   if (app === "some") return undefined;
-  let hookRecord: unknown;
+  let hookRecord: HookRecord | undefined;
   try {
-    hookRecord = JSON.parse(await $.fs.read(`${home}/${STATE_DIRECTORY}/hooks/${mark}.json`));
+    hookRecord = parseHookRecord(JSON.parse(await $.fs.read(`${home}/${STATE_DIRECTORY}/hooks/${mark}.json`)), Number(mark));
   } catch {
     // No hook record: the plugin's hooks do not run in the session.
     return undefined;
   }
-  if (typeof hookRecord !== "object" || hookRecord === null) return undefined;
-  const { version, pid, sessionId } = hookRecord as Record<string, unknown>;
-  if (version !== 1 || pid !== Number(mark) || sessionId !== (await $.session.id())) return undefined;
+  if (hookRecord === undefined || hookRecord.sessionId !== (await $.session.id())) return undefined;
   poolLook.directory ??= poolDirectoryOf($);
   const directory = await poolLook.directory;
   if (directory === undefined) return undefined;

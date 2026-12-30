@@ -145,6 +145,7 @@ describe("which session the monitor runs in", () => {
   it.each([
     ["the plugin's hooks do not run in it, so it has no hook record", (mod: Mod) => rmSync(join(mod.home, ".claude-session-pool", "hooks"), { recursive: true })],
     ["the hook record of its process names another session ID", (mod: Mod) => mod.wake.writeHookRecord(DISPATCHER_PID, OTHER_SESSION)],
+    ["the hook record of its process is not in its form", (mod: Mod) => mod.wake.writeHookRecord(DISPATCHER_PID, SESSION, "not/absolute")],
     ["the start-up command's variable names another process than the hook record of its session ID", (mod: Mod) => (mod.variables.dispatcherPid = "4243")],
     ["the variable is not a process ID", (mod: Mod) => (mod.variables.dispatcherPid = "4242 ")],
     [

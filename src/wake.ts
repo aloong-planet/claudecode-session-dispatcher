@@ -1,5 +1,6 @@
 import { readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { type HookRecord, parseHookRecord } from "../plugin/hooks/pool-rule.ts";
 import { readJsonObject, writeJsonFile } from "./json-file.ts";
 
 /** The name the plugin is declared under. */
@@ -17,7 +18,8 @@ const ACTIVITY_RECORD = /^[A-Za-z0-9-]+\.json$/;
 
 /**
  * What the plugin's hooks, its mod, `compact_self` and `clear` leave for each other under one directory. A hook record,
- * one per session process, shows that the plugin's hooks run in that session. A wake request, one per conversation,
+ * one per session process, shows that the plugin's hooks run in that session, and names the pool directory of a
+ * dispatcher session of the start-up command, by which that command recognises it. A wake request, one per conversation,
  * tells the hook to wake the session when the conversation's next compaction has finished. A clear order, one per
  * conversation, tells the mod in the session to run `/clear`; only `clear` writes one, and the mod, in the session's
  * own process, is what reads it. An activity record, one per conversation, is what the mod writes of its session's
@@ -32,14 +34,14 @@ export class WakeState {
     this.root = root;
   }
 
-  /** The session ID that the hook record of the session process `pid` names, if that process has a hook record. */
-  hookRecord(pid: number): string | undefined {
-    const record = readJsonObject(this.hookRecordPath(pid));
-    return record?.version === VERSION && record.pid === pid && typeof record.sessionId === "string" ? record.sessionId : undefined;
+  /** The hook record of the session process `pid`, if that process has one. */
+  hookRecord(pid: number): HookRecord | undefined {
+    return parseHookRecord(readJsonObject(this.hookRecordPath(pid)), pid);
   }
 
-  writeHookRecord(pid: number, sessionId: string): void {
-    writeJsonFile(this.hookRecordPath(pid), { version: VERSION, pid, sessionId });
+  /** Writes the hook record of the session process `pid`, with the pool directory where the session is a dispatcher session of the start-up command. */
+  writeHookRecord(pid: number, sessionId: string, poolDirectory?: string): void {
+    writeJsonFile(this.hookRecordPath(pid), { version: VERSION, pid, sessionId, poolDirectory });
   }
 
   /** Deletes the hook record of every process that no longer runs. */

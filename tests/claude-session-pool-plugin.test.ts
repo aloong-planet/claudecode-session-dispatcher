@@ -19,7 +19,7 @@
  * print mode under a throwaway configuration directory, and are to be checked again when Claude Code changes how it
  * loads plugins or runs hooks.
  */
-import { mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -239,6 +239,29 @@ describe("the hooks and the server, as the plugin declares them", () => {
     expect(readdirSync(records)).toEqual([`${process.pid}.json`]);
     expect(readJson(join(records, `${process.pid}.json`))).toEqual({ version: 1, pid: process.pid, sessionId: "s-1" });
   });
+
+  // claude-session-pool-startup::REQ-003/AC-03. The hook runs in another directory than the session was started in, as
+  // after `/cd`; Claude Code goes on giving it the first one in the variable, here by way of a symbolic link.
+  it.each([
+    { how: "by the start-up command", mark: startedByStartupCommand, what: "the pool directory", names: true },
+    { how: "by the desktop app", mark: { ...startedByStartupCommand, ...appVariables("/usr/bin/false") }, what: "no directory", names: false },
+    { how: "from inside a session that the start-up command started", mark: { [MARK]: String(process.ppid) }, what: "no directory", names: false },
+  ])("the hook record of a session started $how names $what", ({ mark, names }) => {
+    const home = temporaryDirectory();
+    const project = join(home, "project");
+    mkdirSync(project);
+    symlinkSync(project, join(home, "link"));
+
+    const ran = runHookProcess("SessionStart", { session_id: "s-1", source: "clear" }, home, { ...mark, CLAUDE_PROJECT_DIR: join(home, "link") });
+
+    expect(ran).toEqual({ status: 0, stdout: "", stderr: "" });
+    expect(readJson(join(home, ".claude-session-pool", "hooks", `${process.pid}.json`))).toEqual({
+      version: 1,
+      pid: process.pid,
+      sessionId: "s-1",
+      ...(names ? { poolDirectory: project } : {}),
+    });
+  });
 });
 
 describe("the hook on SessionStart", () => {
@@ -272,6 +295,35 @@ describe("the hook on SessionStart", () => {
     started("11111111-2222-4333-8444-555555555555");
 
     expect(files("hooks")).toEqual(["4242.json", "5002.json"]);
+  });
+});
+
+// claude-session-pool-plugin, "State files"
+describe("a hook record", () => {
+  const written = { version: 1, pid: 4242, sessionId: SESSION, poolDirectory: "/Users/someone/pool" };
+
+  it("is read with the pool directory it names, where it names one", () => {
+    const { root, state } = hookSetup();
+    mkdirSync(join(root, "hooks"), { recursive: true });
+    const read = (record: unknown) => (writeFileSync(join(root, "hooks", "4242.json"), JSON.stringify(record)), state.hookRecord(4242));
+
+    expect(read(written)).toEqual({ sessionId: SESSION, poolDirectory: "/Users/someone/pool" });
+    expect(read({ ...written, poolDirectory: undefined })).toEqual({ sessionId: SESSION });
+  });
+
+  it.each([
+    { what: "holds no JSON object", text: "[]" },
+    { what: "has another version", text: JSON.stringify({ ...written, version: 2 }) },
+    { what: "names another process", text: JSON.stringify({ ...written, pid: 4243 }) },
+    { what: "has no session ID", text: JSON.stringify({ ...written, sessionId: 7 }) },
+    { what: "names a pool directory by a path that is not absolute", text: JSON.stringify({ ...written, poolDirectory: "pool" }) },
+    { what: "names a pool directory that is not a text", text: JSON.stringify({ ...written, poolDirectory: null }) },
+  ])("counts as absent when it $what", ({ text }) => {
+    const { root, state } = hookSetup();
+    mkdirSync(join(root, "hooks"), { recursive: true });
+    writeFileSync(join(root, "hooks", "4242.json"), text);
+
+    expect(state.hookRecord(4242)).toBeUndefined();
   });
 });
 
