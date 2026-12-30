@@ -1,5 +1,5 @@
 import { realpathSync } from "node:fs";
-import { resolveSlot, SESSION_ID_FORM } from "../plugin/hooks/pool-rule.ts";
+import { resolveSlot } from "../plugin/hooks/pool-rule.ts";
 import { TaskBoard, boardPath } from "./board.ts";
 import type { SessionLister } from "./ports.ts";
 import { RosterStore } from "./roster.ts";
@@ -30,7 +30,6 @@ export function taskReporter(root: string, sessions: SessionLister, pid: number,
     for (let dot = self.name.indexOf("."); dot >= 0; dot = self.name.indexOf(".", dot + 1)) check(self.name.slice(dot + 1), self.name.slice(0, dot));
     if (matches.length !== 1) throw new Refusal("The attached session is not uniquely a slot of one pool.");
     const { dispatcher, slot } = matches[0]!;
-    const sessionId = self.sessionId && SESSION_ID_FORM.test(self.sessionId) ? self.sessionId : null;
-    return new TaskBoard(boardPath(root, directory, dispatcher), directory, dispatcher, boardSocket).report(args, slot, sessionId);
+    return new TaskBoard(boardPath(root, directory, dispatcher), directory, dispatcher, boardSocket).report(args, slot, self.sessionId);
   };
 }

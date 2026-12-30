@@ -142,7 +142,7 @@ function registerPoolTools(server: McpServer, pool: Pool): void {
   server.registerTool(
     "status",
     {
-      description: `List every slot with its state: idle, busy, waiting (and for what), gone${pool.startedByApp ? " (and whether hibernated)" : ""} or ambiguous.`,
+      description: `List every slot with its state: idle, busy, waiting (and for what), gone${pool.startedByApp ? " (and whether hibernated)" : ""} or ambiguous; and with the task of the task board it is on or has reported, if it holds one.`,
       _meta: placement,
       inputSchema: {},
     },
@@ -303,7 +303,7 @@ function registerBoardTools(server: McpServer, pool: Pool, placement: Record<str
   server.registerTool(
     "board",
     {
-      description: "List every task on the pool's task board in number order, with its status, tier, dependencies, description, active slot, latest task report and decision gates.",
+      description: "List every task on the pool's task board in number order, with its status, tier, dependencies, description, the slot that holds it and whether that slot is on it or has reported it, latest task report and decision gates.",
       _meta: placement,
       inputSchema: {},
     },

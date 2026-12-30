@@ -17,6 +17,7 @@
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { boardPath } from "../src/board.ts";
 import {
@@ -591,7 +592,7 @@ describe("a dispatch to a hibernated worker", () => {
     expect(group.launched()).toEqual([["claude", "-n", "atlas.d1.w1", "--resume", group.ids.w1, "--model", "opus", "--permission-mode", "auto", ...WORKER_ARGUMENTS]]);
     expect(group.markAtOpen).toEqual([false]);
     expect(group.markOf("w1")).toBeUndefined();
-    expect(group.pool.board.list()).toBe("#1 Ship it\n  status: dispatched\n  slot: w1");
+    expect(group.pool.board.list()).toBe("#1 Ship it\n  status: dispatched\n  slot: w1 (on it)");
     expect(new RosterStore(group.root, group.directory, "atlas.d1").read().map(({ name, task }) => ({ name, task }))).toEqual([{ name: "w1", task: "#1 Ship it" }]);
   });
 
@@ -622,7 +623,7 @@ describe("a dispatch to a hibernated worker", () => {
     expect(group.launched()).toEqual([["claude", "-n", "atlas.d1.w1", "--model", "sonnet", "--permission-mode", "acceptEdits", "--effort", "max", ...WORKER_ARGUMENTS]]);
     expect(group.markAtOpen).toEqual([false]);
     expect(new RosterStore(group.root, group.directory, "atlas.d1").read().map(({ name, task }) => ({ name, task }))).toEqual([{ name: "w1", task: "#1 Ship it" }]);
-    expect(group.pool.board.list()).toBe("#1 Ship it\n  status: dispatched\n  slot: w1");
+    expect(group.pool.board.list()).toBe("#1 Ship it\n  status: dispatched\n  slot: w1 (on it)");
   });
 
   // task-conversation::REQ-004/AC-02; the failure row "The app or the plugin's server cannot remove a session's hibernation mark before it starts the session" (the server's part).
@@ -700,7 +701,7 @@ describe("a dispatch to a hibernated worker", () => {
     });
     expect(first.ok).toBe(true);
     expect(group.launched()).toHaveLength(1);
-    expect(group.pool.board.list()).toBe("#1 Ship it\n  status: dispatched\n  slot: w1\n\n#2 Ship more\n  status: ready");
+    expect(group.pool.board.list()).toBe("#1 Ship it\n  status: dispatched\n  slot: w1 (on it)\n\n#2 Ship more\n  status: ready");
     // Once the first has returned, a dispatch to the slot is the board's to judge again.
     expect(await group.pool.dispatch({ task: 2, slot: "w1" })).toEqual({ ok: false, text: "Slot w1 already holds task #1. Nothing was changed." });
   });
@@ -754,6 +755,30 @@ describe("a dispatch to a hibernated worker", () => {
   });
 });
 
+// docs/specs/task-board.md, "A pool tool acts on a slot that holds a task"
+describe("open of a hibernated slot that holds a task", () => {
+  it("does nothing, and keeps the mark, while another writer has the board, and then takes the task off the slot", { timeout: 12_000 }, async () => {
+    const group = await hibernatedGroup([{ name: "w1", worked: true }]);
+    expect((await group.pool.dispatch({ task: 1, slot: "w1" })).ok).toBe(true);
+    writeHibernationMark(group.root, { name: "atlas.d1.w1", folder: group.directory, hibernatedAt: HIBERNATED_AT, afterHours: 1 });
+    const other = new DatabaseSync(group.pool.board.path);
+    other.exec("BEGIN IMMEDIATE");
+
+    const refused = await group.pool.open({ name: "w1" });
+    other.close();
+
+    expect(refused.ok).toBe(false);
+    expect(refused.text).toContain("was locked by another writer for 5 seconds. Nothing was changed.");
+    expect(group.launched()).toEqual([]);
+    expect(group.markOf("w1")).not.toBeUndefined();
+    expect(group.pool.board.list()).toBe("#1 Ship it\n  status: dispatched\n  slot: w1 (on it)");
+
+    expect((await group.pool.open({ name: "w1" })).ok).toBe(true);
+    expect(group.markOf("w1")).toBeUndefined();
+    expect(group.pool.board.list()).toBe("#1 Ship it\n  status: ready");
+  });
+});
+
 // session-workspace-idle-stop::REQ-003/AC-02; the failure rows "A hibernation mark cannot be read or is not in its form" and "A session is started under the name and folder of a hibernated one".
 describe("status of a hibernated slot", () => {
   it("states that it is hibernated and when, besides what the look record last saw, and not for a mark out of form or a running worker", async () => {
@@ -770,9 +795,9 @@ describe("status of a hibernated slot", () => {
 
     expect(outcome.text).toBe(
       [
-        `w1: gone, hibernated at ${HIBERNATED_AT}, last seen idle at ${SEEN_AT}, session ${group.ids.w1}, whose conversation had work in it`,
-        `w2: gone, last seen idle at ${SEEN_AT}, session ${group.ids.w2}, whose conversation had no work in it`,
-        `w3: idle, session ${w3.sessionId}`,
+        `w1: gone, hibernated at ${HIBERNATED_AT}, last seen idle at ${SEEN_AT}, session ${group.ids.w1}, whose conversation had work in it; holds no task`,
+        `w2: gone, last seen idle at ${SEEN_AT}, session ${group.ids.w2}, whose conversation had no work in it; holds no task`,
+        `w3: idle, session ${w3.sessionId}; holds no task`,
       ].join("\n"),
     );
   });

@@ -6,8 +6,12 @@ import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { isDeepStrictEqual } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LOCK_WAIT_MS, TaskBoard, boardPath } from "../src/board.ts";
+import { EARLIER_HOLDS, writeEarlierBoard } from "./support/earlier-board.ts";
+import { HELD_TASKS, type Holds, type Step, takeSteps } from "./support/held-tasks.ts";
+import { OTHER_SESSION, SESSION, THIRD_SESSION } from "./support/sessions.ts";
 import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
 
 afterEach(cleanUpTemporaryDirectories);
@@ -37,6 +41,10 @@ function setUp(dispatcher?: string) {
   const statuses = () => rows().map((row) => `${String(row.number)}:${String(row.status)}`);
   return { board, path, directory, refusal, rows, statuses, root };
 }
+
+/** The start of a statement that adds a dispatch, and a report, with the columns every version of the plugin's boards has. */
+const DISPATCH = "INSERT INTO dispatches (id, task, slot, dispatched_at, ended_at, ended_by) VALUES";
+const REPORT = "INSERT INTO reports (dispatch, outcome, summary, reported_at) VALUES";
 
 describe("task title and description text", () => {
   it.each(["title", "description"])("refuses a malformed %s without changing or creating a board", field => {
@@ -171,6 +179,124 @@ describe("dispatches", () => {
     expect(board.list()).not.toContain("slot: worker");
     expect(() => board.dispatch(2, "worker")).toThrow(/uncompleted dependency/);
     expect(board.dispatch(1, "worker").taskName).toBe("#1 base");
+  });
+});
+
+describe("the task a slot holds", () => {
+  // task-board::REQ-007, task-board::REQ-002/AC-01; docs/specs/task-board.md, "Task status and records"
+  it.each(HELD_TASKS)("$name", async ({ steps, holds, status }) => {
+    const { board, rows } = setUp();
+
+    await takeSteps(board, [["create", "One"], ["dispatch", 1, "a"], ...steps]);
+
+    expect(heldBy(board)).toEqual(holding(holds));
+    expect(rows("SELECT status FROM tasks WHERE number = 1")).toEqual([{ status }]);
+  });
+
+  // task-board::US-001/AC-04
+  it("is what the board lists as the task's slot, with whether the slot is on the task or has reported it", async () => {
+    const { board } = setUp();
+    await takeSteps(board, [
+      ...["On it", "Reported", "Accepted", "Cleared since"].map((title): Step => ["create", title]),
+      ["dispatch", 1, "a"], ["dispatch", 2, "b"], ["report", "b", "succeeded"],
+      ["dispatch", 3, "c"], ["report", "c", "succeeded"], ["status", 3, "completed"],
+      ["dispatch", 4, "d"], ["report", "d", "succeeded"], ["clear", "d"],
+    ]);
+
+    expect(board.list().replace(/ at \S+Z:/g, " at <time>:")).toBe(
+      [
+        "#1 On it\n  status: dispatched\n  slot: a (on it)",
+        "#2 Reported\n  status: awaiting_acceptance\n  slot: b (has reported it)\n  latest report: succeeded from b at <time>: done",
+        "#3 Accepted\n  status: completed\n  latest report: succeeded from c at <time>: done",
+        "#4 Cleared since\n  status: awaiting_acceptance\n  latest report: succeeded from d at <time>: done",
+      ].join("\n\n"),
+    );
+  });
+});
+
+/** What `board` says each slot holds, in the form of `Holds` and without the slots that hold none. */
+function heldBy(board: TaskBoard): Holds {
+  return Object.fromEntries([...board.held()].map(([slot, { task, reported }]) => [slot, [task, reported]]));
+}
+
+function holding(holds: Holds): Holds {
+  return Object.fromEntries(Object.entries(holds).filter(([, held]) => held !== null));
+}
+
+// docs/specs/task-board.md, "Board file"
+describe("the records of a dispatch and its report", () => {
+  it("name the conversation the listing gave for each, and none where it gave no session ID in its form", () => {
+    const { board, rows } = setUp();
+    board.create({ title: "Ship" });
+    const report = (dispatch: string, listed: string | undefined) => board.report({ dispatch, outcome: "failed", summary: "not yet" }, "a", listed);
+
+    report(board.dispatch(1, "a", SESSION).id, OTHER_SESSION);
+    report(board.dispatch(1, "a", "s-1").id, "s-1");
+    report(board.dispatch(1, "a", undefined).id, undefined);
+
+    expect(rows("SELECT dispatches.session_id AS dispatched, reports.session_id AS reported FROM dispatches JOIN reports ON dispatch = id ORDER BY dispatches.rowid")).toEqual([
+      { dispatched: SESSION, reported: OTHER_SESSION },
+      { dispatched: null, reported: null },
+      { dispatched: null, reported: null },
+    ]);
+    expect(board.list()).toContain("status: failed");
+  });
+
+  // task-board::REQ-007/AC-02, task-board::US-004/AC-04, task-conversation::US-002/AC-01
+  it("say when a reported task left its slot, and when task_status first set it after its latest report", async ({ onTestFinished }) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const { board, rows } = setUp();
+    let hour = 0;
+    const time = (of: number) => `2026-12-08T${String(of).padStart(2, "0")}:00:00.000Z`;
+    /** Takes one step an hour after the last one. */
+    const next = <T>(step: () => T): T => {
+      vi.setSystemTime(new Date(time(++hour)));
+      return step();
+    };
+    const dispatches = () => rows("SELECT slot, ended_at, ended_by, left_at FROM dispatches ORDER BY rowid").map((row) => Object.values(row));
+    const settled = () => rows("SELECT status_set_at FROM reports ORDER BY rowid").map((row) => row.status_set_at);
+    const report = (dispatch: string, slot: string, outcome: string) => board.report({ dispatch, outcome, summary: "done" }, slot, THIRD_SESSION);
+    board.create({ title: "Ship" });
+    board.create({ title: "Another" });
+
+    const first = next(() => board.dispatch(1, "a")); // 01:00
+    next(() => report(first.id, "a", "succeeded")); // 02:00
+    next(() => board.putGate({ task: 1, question: "Now?" })); // 03:00
+    next(() => board.answerGate({ task: 1, answer: "Yes" })); // 04:00
+    expect(dispatches()).toEqual([["a", time(2), "report", null]]);
+    expect(settled()).toEqual([null]);
+
+    const again = next(() => board.dispatch(1, "b")); // 05:00
+    expect(dispatches()).toEqual([["a", time(2), "report", time(5)], ["b", null, null, null]]);
+    expect(settled()).toEqual([null]);
+
+    next(() => board.setStatus({ task: 1, status: "ready" })); // 06:00
+    next(() => board.setStatus({ task: 1, status: "failed" })); // 07:00
+    expect(dispatches()).toEqual([["a", time(2), "report", time(5)], ["b", time(6), "status", null]]);
+    expect(settled()).toEqual([time(6)]);
+    expect(() => report(again.id, "b", "succeeded")).toThrow(/has ended/);
+
+    const third = next(() => board.dispatch(1, "a")); // 08:00
+    next(() => report(third.id, "a", "failed")); // 09:00
+    next(() => board.setStatus({ task: 1, status: "failed" })); // 10:00, the status it had
+    next(() => board.setStatus({ task: 1, status: "ready" })); // 11:00
+    expect(dispatches().at(-1)).toEqual(["a", time(9), "report", time(10)]);
+    expect(settled()).toEqual([time(6), time(10)]);
+
+    // Another task for the slot, a pool tool's step on it, and one that fails.
+    const fourth = next(() => board.dispatch(1, "a")); // 12:00
+    next(() => report(fourth.id, "a", "succeeded")); // 13:00
+    const other = next(() => board.dispatch(2, "a")); // 14:00
+    expect(dispatches().slice(-2)).toEqual([["a", time(13), "report", time(14)], ["a", null, null, null]]);
+    next(() => report(other.id, "a", "succeeded")); // 15:00
+    const boardFailed = (error: unknown) => { throw error; };
+    await expect(next(() => board.changeSlot("a", "close", () => { throw new Error("not closed"); }, boardFailed))).rejects.toThrow("not closed"); // 16:00
+    expect(dispatches().at(-1)).toEqual(["a", time(15), "report", null]);
+    await next(() => board.changeSlot("a", "clear", () => undefined, boardFailed)); // 17:00
+    await next(() => board.changeSlot("a", "clear", () => undefined, boardFailed)); // 18:00, on a slot that holds none
+    expect(dispatches().at(-1)).toEqual(["a", time(15), "report", time(17)]);
+    expect(settled()).toEqual([time(6), time(10), null, null]);
   });
 });
 
@@ -439,9 +565,9 @@ describe("the board file", () => {
       ["has a gate referencing an absent task without a declared foreign key", "CREATE TABLE saved AS SELECT * FROM gates; DROP TABLE gates; ALTER TABLE saved RENAME TO gates; INSERT INTO gates VALUES (1,99,'Choose',NULL,'2026-12-07T01:02:03Z',NULL,NULL)"],
       ["lacks the gate’s task column", "ALTER TABLE gates DROP COLUMN task"],
       ["stores JSON null instead of an absent option list", "INSERT INTO gates VALUES (1,1,'Choose','null','2026-12-07T01:02:03Z',NULL,NULL)"],
-      ["has a report on a still-active dispatch", "INSERT INTO dispatches VALUES ('012345abcdef',1,'w1','2026-12-07T01:02:03Z',NULL,NULL); INSERT INTO reports VALUES ('012345abcdef','failed','summary','2026-12-07T02:00:00Z')"],
+      ["has a report on a still-active dispatch", `${DISPATCH} ('012345abcdef',1,'w1','2026-12-07T01:02:03Z',NULL,NULL); ${REPORT} ('012345abcdef','failed','summary','2026-12-07T02:00:00Z')`],
       ["has a dispatched task without an active dispatch", "UPDATE tasks SET status='dispatched'"],
-      ["has an active dispatch on a ready task", "INSERT INTO dispatches VALUES ('012345abcdef',1,'w1','2026-12-07T01:02:03Z',NULL,NULL)"],
+      ["has an active dispatch on a ready task", `${DISPATCH} ('012345abcdef',1,'w1','2026-12-07T01:02:03Z',NULL,NULL)`],
       ["awaits acceptance without a report", "UPDATE tasks SET status='awaiting_acceptance'"],
       ["has a gated task without an unanswered gate", "UPDATE tasks SET status='gated'"],
       ["has an unanswered gate on a ready task", "INSERT INTO gates VALUES (1,1,'Choose',NULL,'2026-12-07T01:02:03Z',NULL,NULL)"],
@@ -449,10 +575,15 @@ describe("the board file", () => {
       ["has a skipped next number", "UPDATE board SET next_number=8"],
       ["has an invalid creation timestamp", "UPDATE tasks SET created_at='yesterday'"],
       ["has a nonexistent calendar date", "UPDATE tasks SET created_at='2026-02-30T00:00:00Z'"],
-      ["has an invalid dispatch identifier", "INSERT INTO dispatches VALUES ('wrong',1,'w1','2026-12-07T01:02:03Z',NULL,NULL)"],
+      ["has an invalid dispatch identifier", `${DISPATCH} ('wrong',1,'w1','2026-12-07T01:02:03Z',NULL,NULL)`],
+      ["has a dispatch whose conversation is not a session ID", "INSERT INTO dispatches VALUES ('012345abcdef',1,'w1','2026-12-07T01:02:03Z','2026-12-07T01:03:04Z','clear','s-1',NULL)"],
+      ["has a time at which a task left its slot on a dispatch no report ended", "INSERT INTO dispatches VALUES ('012345abcdef',1,'w1','2026-12-07T01:02:03Z','2026-12-07T01:03:04Z','clear',NULL,'2026-12-07T01:03:04Z')"],
+      ["has a malformed time at which a task left its slot", `INSERT INTO dispatches VALUES ('012345abcdef',1,'w1','2026-12-07T01:02:03Z','2026-12-07T01:03:04Z','report',NULL,'then'); ${REPORT} ('012345abcdef','failed','summary','2026-12-07T01:03:04Z')`],
+      ["has a report whose conversation is not a session ID", `${DISPATCH} ('012345abcdef',1,'w1','2026-12-07T01:02:03Z','2026-12-07T01:03:04Z','report'); INSERT INTO reports VALUES ('012345abcdef','failed','summary','2026-12-07T01:03:04Z','s-1',NULL)`],
+      ["has a malformed time at which task_status set a reported task", `${DISPATCH} ('012345abcdef',1,'w1','2026-12-07T01:02:03Z','2026-12-07T01:03:04Z','report'); INSERT INTO reports VALUES ('012345abcdef','failed','summary','2026-12-07T01:03:04Z',NULL,'then')`],
       ["has a gate with a non-list option", "INSERT INTO gates VALUES (1,1,'Which?', '{}','2026-12-07T01:02:03Z',NULL,NULL)"],
-      ["has a malformed report", "INSERT INTO dispatches VALUES ('012345abcdef',1,'w1','2026-12-07T01:02:03Z','2026-12-07T01:03:04Z','report'); INSERT INTO reports VALUES ('012345abcdef','other','summary','2026-12-07T01:03:04Z')"],
-      ["has a report without a dispatch", "PRAGMA foreign_keys=OFF; INSERT INTO reports VALUES ('abcdabcdabcd','failed','summary','2026-12-07T00:00:00.000Z')"],
+      ["has a malformed report", `${DISPATCH} ('012345abcdef',1,'w1','2026-12-07T01:02:03Z','2026-12-07T01:03:04Z','report'); ${REPORT} ('012345abcdef','other','summary','2026-12-07T01:03:04Z')`],
+      ["has a report without a dispatch", `PRAGMA foreign_keys=OFF; ${REPORT} ('abcdabcdabcd','failed','summary','2026-12-07T00:00:00.000Z')`],
     ].map(([what, sql]) => ({ what, prepare: (path: string, board: TaskBoard) => {
       board.create({ title: "original" });
       const db = new DatabaseSync(path); try { db.exec(sql!); } finally { db.close(); }
@@ -514,33 +645,206 @@ describe("the board file", () => {
   });
 });
 
+/** The columns, each with its type, of the two tables that have gained some since an earlier version of the plugin. */
+function columnsOf(rows: ReturnType<typeof setUp>["rows"]): string[] {
+  return ["dispatches", "reports"].flatMap((table) => rows(`PRAGMA table_info(${table})`).map(({ name, type }) => `${table}.${String(name)} ${String(type)}`));
+}
+
+/** Those of a board created now. */
+function columnsNow(): string[] {
+  const { board, rows } = setUp();
+  board.create({ title: "first" });
+  return columnsOf(rows);
+}
+
+/** A pool with a board file that an earlier version of the plugin created, and what that file has. */
+function setUpEarlier() {
+  const made = setUp();
+  writeEarlierBoard(made.path, made.directory);
+  const columns = () => columnsOf(made.rows);
+  /** Every row, with the columns that every version's file has. */
+  const kept = (): Record<string, Record<string, unknown>[]> => ({
+    tasks: made.rows("SELECT * FROM tasks ORDER BY rowid"),
+    dependencies: made.rows("SELECT * FROM dependencies ORDER BY rowid"),
+    dispatches: made.rows("SELECT id, task, slot, dispatched_at, ended_at, ended_by FROM dispatches ORDER BY rowid"),
+    reports: made.rows("SELECT dispatch, outcome, summary, reported_at FROM reports ORDER BY rowid"),
+    gates: made.rows("SELECT * FROM gates ORDER BY rowid"),
+  });
+  /** The rows of `before` that the file no longer has as they were, each by its table and key. */
+  const changedSince = (before: ReturnType<typeof kept>) => {
+    const now = kept();
+    return Object.entries(before).flatMap(([table, rows]) =>
+      rows.filter((row) => !now[table]!.some((other) => isDeepStrictEqual(other, row))).map((row) => `${table} ${String(row.id ?? row.dispatch ?? row.number)}`),
+    );
+  };
+  return { ...made, columns, kept, changedSince };
+}
+
+// docs/specs/task-board.md, "Board file" and "A reported task left its slot under an earlier version of the plugin"
+describe("a board file that an earlier version of the plugin created", () => {
+  const boardFailed = (error: unknown) => { throw error; };
+
+  it("is read with null for what it lacks, and left as it is", () => {
+    const { board, path, columns } = setUpEarlier();
+    const bytes = readFileSync(path);
+    const lacking = columnsNow().filter((column) => !columns().includes(column));
+
+    expect(heldBy(board)).toEqual(holding(EARLIER_HOLDS));
+    expect(board.list().split("\n\n").map((entry) => [/^#\d+/.exec(entry)?.[0], /^ {2}slot: (.*)$/m.exec(entry)?.[1]])).toEqual([
+      ["#1", undefined],
+      ["#2", "w2 (has reported it)"],
+      ["#3", "w3 (on it)"],
+      ["#4", "w4 (has reported it)"],
+      ["#5", "w5 (has reported it)"],
+      ["#6", undefined],
+      ["#7", undefined],
+      ["#8", "w6 (has reported it)"],
+      ["#9", "w7 (has reported it)"],
+      ["#10", undefined],
+      ["#11", "w15 (has reported it)"],
+    ]);
+
+    expect(lacking).toEqual(["dispatches.session_id TEXT", "dispatches.left_at TEXT", "reports.session_id TEXT", "reports.status_set_at TEXT"]);
+    expect(readFileSync(path).equals(bytes)).toBe(true);
+  });
+
+  // `changed`: the rows that are no longer as they were, by table and key; `recorded`: what the new columns then hold.
+  it.each<{ what: string; change: (board: TaskBoard) => unknown; changed: string[]; recorded: string[] }>([
+    { what: "a new task", change: (board) => board.create({ title: "New" }), changed: [], recorded: [] },
+    { what: "a changed task", change: (board) => board.update({ task: 6, title: "Renamed" }), changed: ["tasks 6"], recorded: [] },
+    {
+      what: "a task report",
+      change: (board) => board.report({ dispatch: "000000000003", outcome: "succeeded", summary: "Done" }, "w3", SESSION),
+      changed: ["tasks 3", "dispatches 000000000003"],
+      recorded: ["reports.session_id 000000000003"],
+    },
+    { what: "a dispatch", change: (board) => board.dispatch(6, "w1", SESSION), changed: ["tasks 6"], recorded: ["dispatches.session_id <new>"] },
+    { what: "a dispatch to a slot that has reported a task", change: (board) => board.dispatch(6, "w2", null), changed: ["tasks 6"], recorded: ["dispatches.left_at 000000000002"] },
+    {
+      what: "a task accepted",
+      change: (board) => board.setStatus({ task: 2, status: "completed" }),
+      changed: ["tasks 2"],
+      recorded: ["dispatches.left_at 000000000002", "reports.status_set_at 000000000002"],
+    },
+    // Each slot has a report of it. The last one's is the task's latest, and that slot holds it.
+    {
+      what: "a task accepted that two slots reported",
+      change: (board) => board.setStatus({ task: 11, status: "completed" }),
+      changed: ["tasks 11"],
+      recorded: ["dispatches.left_at 0000000000b2", "reports.status_set_at 0000000000b2"],
+    },
+    { what: "a gate", change: (board) => board.putGate({ task: 6, question: "Now?" }), changed: ["tasks 6"], recorded: [] },
+    { what: "the answer to a gate", change: (board) => board.answerGate({ task: 4, answer: "left" }), changed: ["tasks 4", "gates 1"], recorded: [] },
+    { what: "a step on a slot at work", change: (board) => board.changeSlot("w3", "clear", () => undefined, boardFailed), changed: ["tasks 3", "dispatches 000000000003"], recorded: [] },
+    { what: "a step on a slot that has reported a task", change: (board) => board.changeSlot("w5", "close", () => undefined, boardFailed), changed: [], recorded: ["dispatches.left_at 000000000005"] },
+  ])("gains what it lacks with its first change and keeps its rows: $what", async ({ change, changed, recorded }) => {
+    const { board, rows, columns, kept, changedSince } = setUpEarlier();
+    const before = kept();
+    const known = new Set(before.dispatches!.map(({ id }) => id));
+
+    await change(board);
+
+    expect(columns()).toEqual(columnsNow());
+    expect(changedSince(before)).toEqual(changed);
+    expect(
+      [["dispatches", "session_id", "id"], ["dispatches", "left_at", "id"], ["reports", "session_id", "dispatch"], ["reports", "status_set_at", "dispatch"]].flatMap(([table, column, key]) =>
+        rows(`SELECT ${key} AS id FROM ${table} WHERE ${column} IS NOT NULL ORDER BY rowid`).map(({ id }) => `${table}.${column} ${known.has(id) ? String(id) : "<new>"}`),
+      ),
+    ).toEqual(recorded);
+    expect(board.list()).toContain("#1 Accepted");
+  });
+
+  it("keeps every byte when the first change is refused or its step fails", async () => {
+    const { board, path, refusal } = setUpEarlier();
+    const bytes = readFileSync(path);
+
+    expect(refusal(() => board.create({ title: "x", dependsOn: [99] }))).toContain("#99 is not on the board");
+    expect(refusal(() => board.setStatus({ task: 4, status: "completed" }))).toContain("is gated");
+    for (const slot of ["w2", "w3"]) await expect(board.changeSlot(slot, "close", () => { throw new Error("not closed"); }, boardFailed)).rejects.toThrow("not closed");
+
+    expect(readFileSync(path).equals(bytes)).toBe(true);
+    expect(heldBy(board)).toEqual(holding(EARLIER_HOLDS));
+  });
+
+  // A server of that version can still run when another has changed the file. These are its statements.
+  it("is written on by that version's server after it gained the columns, and what that one does not record is null", () => {
+    const { board, path, rows } = setUpEarlier();
+    board.create({ title: "New" });
+    const earlier = new DatabaseSync(path);
+    try {
+      earlier.exec("BEGIN IMMEDIATE");
+      earlier.prepare("INSERT INTO dispatches (id, task, slot, dispatched_at) VALUES (?, ?, ?, ?)").run("0000000000c1", 6, "w1", "2026-12-30T10:00:00.000Z");
+      earlier.exec("UPDATE tasks SET status = 'dispatched' WHERE number = 6; COMMIT");
+      expect(heldBy(board)).toEqual({ ...holding(EARLIER_HOLDS), w1: [6, false] });
+
+      earlier.exec("BEGIN IMMEDIATE");
+      earlier.prepare("UPDATE dispatches SET ended_at = ?, ended_by = 'report' WHERE id = ?").run("2026-12-30T11:00:00.000Z", "0000000000c1");
+      earlier.prepare("INSERT INTO reports (dispatch, outcome, summary, reported_at) VALUES (?, ?, ?, ?)").run("0000000000c1", "succeeded", "Done", "2026-12-30T11:00:00.000Z");
+      earlier.exec("UPDATE tasks SET status = 'awaiting_acceptance' WHERE number = 6; COMMIT");
+    } finally {
+      earlier.close();
+    }
+
+    expect(heldBy(board)).toEqual({ ...holding(EARLIER_HOLDS), w1: [6, true] });
+    expect(rows("SELECT dispatches.session_id AS dispatched, left_at, reports.session_id AS reported, status_set_at FROM dispatches JOIN reports ON dispatch = id WHERE id = '0000000000c1'")).toEqual([
+      { dispatched: null, left_at: null, reported: null, status_set_at: null },
+    ]);
+    board.setStatus({ task: 6, status: "completed" });
+    expect(heldBy(board)).toEqual(holding(EARLIER_HOLDS));
+  });
+});
+
+/** What four server processes got that each create 15 tasks on the board at the same moment: the tasks' numbers, and the reasons of what was refused. */
+async function fourWriters(path: string, directory: string): Promise<{ given: number[]; refused: string[] }> {
+  const writer = join(import.meta.dirname, "support", "board-writer.ts");
+  const results = await Promise.all(
+    [0, 1, 2, 3].map(
+      () =>
+        new Promise<{ numbers: number[]; refused: string[] }>((resolve, reject) => {
+          const child = spawn(process.execPath, [writer, path, directory, "15"], { stdio: ["ignore", "pipe", "inherit"] });
+          let out = "";
+          child.stdout.on("data", (chunk: Buffer) => (out += chunk.toString()));
+          child.on("error", reject);
+          child.on("close", (code) => (code === 0 ? resolve(JSON.parse(out) as { numbers: number[]; refused: string[] }) : reject(new Error(`writer exited ${code}`))));
+        }),
+    ),
+  );
+  return { given: results.flatMap(({ numbers }) => numbers), refused: results.flatMap((result) => result.refused) };
+}
+
 describe("writers at the same moment", { timeout: 60_000 }, () => {
+  /** Every create either got a number or an error that says why; none that got a number is lost, and no number was given twice. */
+  const expectEachKept = ({ given, refused }: Awaited<ReturnType<typeof fourWriters>>, stored: Record<string, unknown>[]) => {
+    expect(new Set(given).size).toBe(given.length);
+    expect(given.length).toBeGreaterThan(0);
+    expect(stored.map((row) => Number(row.number))).toEqual([...given].sort((a, b) => a - b));
+    expect(stored.length + refused.length).toBe(60);
+    for (const reason of refused) expect(reason).toContain("locked by another writer");
+  };
+
   // task-board::CON-001, task-board::REQ-005
   it("keeps every task that several server processes create at the same moment, each with a number of its own", async () => {
     const { path, directory, rows } = setUp();
-    const writer = join(import.meta.dirname, "support", "board-writer.ts");
-    const results = await Promise.all(
-      [0, 1, 2, 3].map(
-        () =>
-          new Promise<{ numbers: number[]; refused: string[] }>((resolve, reject) => {
-            const child = spawn(process.execPath, [writer, path, directory, "15"], { stdio: ["ignore", "pipe", "inherit"] });
-            let out = "";
-            child.stdout.on("data", (chunk: Buffer) => (out += chunk.toString()));
-            child.on("error", reject);
-            child.on("close", (code) => (code === 0 ? resolve(JSON.parse(out) as { numbers: number[]; refused: string[] }) : reject(new Error(`writer exited ${code}`))));
-          }),
-      ),
-    );
 
-    const given = results.flatMap(({ numbers }) => numbers);
-    const refused = results.flatMap(({ refused: reasons }) => reasons);
-    const stored = rows("SELECT number FROM tasks ORDER BY number").map((row) => Number(row.number));
-    // Every create either got a number or an error that says why; none that got a number is lost, and no number was given twice.
-    expect(new Set(given).size).toBe(given.length);
-    expect(given.length).toBeGreaterThan(0);
-    expect(stored).toEqual([...given].sort((a, b) => a - b));
-    expect(stored.length + refused.length).toBe(60);
-    for (const reason of refused) expect(reason).toContain("locked by another writer");
+    const results = await fourWriters(path, directory);
+
+    expectEachKept(results, rows("SELECT number FROM tasks ORDER BY number"));
+  });
+
+  // docs/specs/task-board.md, "Board file"
+  it("adds once what a file of an earlier version lacks when several server processes make its first change at the same moment", async () => {
+    const { path, directory, rows, columns, kept, changedSince } = setUpEarlier();
+    const before = kept();
+    // Each process waits with its first change until this lock is let go.
+    const holder = new DatabaseSync(path);
+    holder.exec("BEGIN IMMEDIATE");
+    setTimeout(() => holder.close(), 1000);
+
+    const results = await fourWriters(path, directory);
+
+    expectEachKept(results, rows(`SELECT number FROM tasks WHERE number > ${before.tasks!.length} ORDER BY number`));
+    expect(columns()).toEqual(columnsNow());
+    expect(changedSince(before)).toEqual([]);
   });
 
   // task-board::REQ-005

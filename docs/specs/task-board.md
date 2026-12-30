@@ -20,7 +20,6 @@ As a dispatcher session, I put the tasks of a run on my pool's task board with w
 - task-board::US-001/AC-02: `task_create` refuses, and adds nothing, when the title is empty, the title or description violates the [text boundary](#failure-modes-and-boundaries), a dependency names no task on the board, or the tier is not one of the three.
 - task-board::US-001/AC-03: `task_update` takes the task number (`task`) and at least one of `title`, `description`, `dependsOn` and `tier`. Empty or whitespace-only description text removes the description, and `tier` set to `none` removes the tier. The title and description must meet the [text boundary](#failure-modes-and-boundaries). The title and dependency list follow task-board::US-001/AC-01, and the new title and tier must pass task-board::US-001/AC-02. A change of dependencies that names no task on the board, or makes the task depend on itself directly or through other tasks, is refused and changes nothing. After a change of dependencies a task that is `pending` or `ready` is `pending` or `ready` by task-board::US-001/AC-01; a task in another status keeps it.
 - task-board::US-001/AC-04: `board` takes no arguments and lists every task in number order with its number, title, description, tier, status, dependencies, the slot that holds it (task-board::REQ-007) and whether that slot is on it or has reported it, its latest task report (outcome, summary, slot and time) and its gates with their questions, options and answers. Each entry starts with `#<number> <title>` and a `status` line. The listing omits an absent tier or description and an empty dependency list. Dependencies appear in ascending number order. Gates appear in the order they were put. Each shows its question, an options line only if it has options, and its answer or `(unanswered)`.
-  > Pending: `board` gives the slot that holds a reported task.
 
 ### task-board::US-002 Hand a task to a slot
 
@@ -38,7 +37,6 @@ As a dispatcher session, I hand a task that can start to a slot I choose, so tha
 As a worker session, I report the end of the task I was dispatched, so that the board and my dispatcher session learn it without my writing a message.
 
 - task-board::US-003/AC-01: `task_report` takes a dispatch ID (`dispatch`), an `outcome` (`succeeded` or `failed`) and a `summary` within the limit in task-board::US-003/AC-02. It is accepted when the dispatch is in force and the calling session is the session of the dispatch's slot, whichever conversation it runs; the board records that conversation ("Board file"). The dispatch ends with the report; the task becomes `awaiting_acceptance` for `succeeded` and `failed` for `failed`.
-  > Pending: the task board records the conversations of dispatches and reports.
 - task-board::US-003/AC-02: `task_report` refuses, and changes nothing, when the dispatch ID names no dispatch of the calling session's pool, the dispatch has ended (by a report or by the dispatcher session), the calling session is not the session of the dispatch's slot, the outcome is neither of the two, or the summary is empty or only white space, longer than 2,000 characters or violates the [text boundary](#failure-modes-and-boundaries); the error states which.
 - task-board::US-003/AC-03: The tool's description tells a session to report `failed` only when it could not finish the task, and to report finished work whose checks found problems as `succeeded` with the problems in the summary.
 
@@ -79,7 +77,6 @@ Every pool has one task board, created as specified under "Failure modes and bou
 ### task-board::REQ-002 A slot's change ends its dispatch
 
 - task-board::REQ-002/AC-01: When `clear`, `recycle`, `open`, `close` or `release` of the dispatcher session acts on a slot that holds a dispatch in force, the dispatch ends and its task becomes `pending` or `ready` by task-board::US-001/AC-01, without a report. This happens when the tool has done its step, also when it returns an error after that step ([claude-session-pool::REQ-005/AC-02](claude-session-pool.md)).
-  > Pending: `open` ends the dispatch of the slot it opens.
 - task-board::REQ-002/AC-02: When a slot's session ends otherwise, and when the slot is `gone`, its dispatch stays in force; after `restore` the resumed session can report for it.
 
 ### task-board::REQ-003 A notice for every accepted task report
@@ -109,7 +106,6 @@ Every refusal and failure of these tools is a tool error that states the reason,
 
 - task-board::REQ-007/AC-01: A slot holds at most one task: the one its latest dispatch gave it, from that dispatch until the task leaves the slot. It is on the task while the dispatch is in force, and has reported the task once a task report has ended the dispatch.
 - task-board::REQ-007/AC-02: A task leaves the slot at once when its dispatch ends otherwise than by a task report. After a task report it leaves when the dispatcher session sets its status with `task_status`, accepting it included, and when it is dispatched again; and it leaves with its status unchanged when another task is dispatched to the slot, and when `clear`, `recycle`, `open`, `close` or `release` of the dispatcher session has done its step on the slot (task-board::REQ-002/AC-01). A gate put on it or answered does not take it from the slot.
-  > Pending: the task board records when a reported task leaves its slot.
 
 ## Constraints
 
@@ -166,8 +162,6 @@ Task numbers and dependency numbers are positive integers. A dispatch ID is 12 l
 - One file per pool: `~/.claude-session-pool/pool-boards/<key>.sqlite` for a pool of a dispatcher session the start-up command started, and `~/.claude-session-pool/group-boards/<key>.sqlite` for one the desktop app started, `<key>` being the key of the pool's roster ([claude-session-pool](claude-session-pool.md), "Roster file"; [session-workspace](session-workspace.md), "A dispatcher's roster").
 - A SQLite database in WAL mode with `user_version` 1. The lock wait follows task-board::REQ-005.
 - A file that an earlier version of the plugin created lacks the columns `session_id`, `left_at` and `status_set_at` below. A server adds them with its first change to the file; until then a reader takes them as null.
-
-> Pending: the task board records the conversations of dispatches and reports, when a reported task leaves its slot and when `task_status` sets one.
 
 | Table | Column | Type | Meaning |
 |---|---|---|---|

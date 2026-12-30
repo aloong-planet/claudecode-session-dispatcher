@@ -63,7 +63,6 @@ As a dispatcher session, I read the current state of every slot, so that I notic
 - claude-session-pool::US-005/AC-05: The server instructs the dispatcher to query pool status only with the callable function named exactly `mcp__plugin_cc-session-pool_pool__status`. When that function is unavailable, the dispatcher reports that pool status is unavailable and ends the lookup without calling a substitute.
 - claude-session-pool::US-005/AC-06: In a dispatcher session with the plugin's mod loaded, including one resumed from a session that is not a dispatcher session, the model request includes the full definitions and argument schemas of every pool tool alongside `compact_self` in the top-level tool list. Each is callable directly.
 - claude-session-pool::US-005/AC-07: `status` also states for every slot the task it holds and whether it is on that task or has reported it, or that it holds none ([task-board::REQ-007](task-board.md)). When the task board cannot be used, it gives the reason in place of the tasks.
-  > Pending: `status` states the task each slot holds.
 
 ### claude-session-pool::US-006 Close or replace a worker session
 

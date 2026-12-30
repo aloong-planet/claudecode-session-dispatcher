@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use rusqlite::Connection;
 use serde::Serialize;
 
-use super::records::moment;
+use super::records::{added, moment};
 
 /// What a board says of a slot it has dispatched a task to.
 #[derive(Debug, Serialize)]
@@ -27,7 +27,8 @@ struct Held {
     dispatched_at: String,
 }
 
-/// A dispatch, with the status its task has now and the outcome and time of the report that ended it, if one did.
+/// A dispatch, with the status its task has now, the outcome and time of the report that ended it, if one did, and
+/// whether the task is recorded to have left the slot since.
 struct Dispatch {
     rowid: i64,
     task: i64,
@@ -35,6 +36,7 @@ struct Dispatch {
     dispatched_at: String,
     in_force: bool,
     report: Option<(String, String)>,
+    left: bool,
 }
 
 /// Each slot of the dispatches in `db`, whose records are known to be in their form, by its name.
@@ -42,11 +44,12 @@ pub(super) fn slots(db: &Connection) -> rusqlite::Result<Vec<Slot>> {
     // The latest dispatch of a slot, and of a task, is the last one written: the one with the greatest rowid.
     let mut latest_of_task = HashMap::new();
     let mut slots: BTreeMap<String, (BTreeSet<i64>, Dispatch)> = BTreeMap::new();
-    let mut stmt = db.prepare(
-        "SELECT dispatches.rowid, slot, task, status, dispatched_at, ended_at, outcome, reported_at
+    let mut stmt = db.prepare(&format!(
+        "SELECT dispatches.rowid, slot, task, status, dispatched_at, ended_at, outcome, reported_at, {}
          FROM dispatches JOIN tasks ON tasks.number = task LEFT JOIN reports ON reports.dispatch = dispatches.id
          ORDER BY dispatches.rowid",
-    )?;
+        added(db, "dispatches", "left_at")?
+    ))?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
         let slot: String = row.get(1)?;
@@ -57,6 +60,7 @@ pub(super) fn slots(db: &Connection) -> rusqlite::Result<Vec<Slot>> {
             dispatched_at: row.get(4)?,
             in_force: row.get::<_, Option<String>>(5)?.is_none(),
             report: row.get::<_, Option<String>>(6)?.zip(row.get(7)?),
+            left: row.get::<_, Option<String>>(8)?.is_some(),
         };
         latest_of_task.insert(dispatch.task, dispatch.rowid);
         let mut dispatched = slots.remove(&slot).map_or_else(BTreeSet::new, |(d, _)| d);
@@ -86,12 +90,16 @@ pub(super) fn slots(db: &Connection) -> rusqlite::Result<Vec<Slot>> {
         .collect())
 }
 
-/// Whether the task of `dispatch`, the latest of its slot and of its task, still is as the report that ended the
-/// dispatch, or a gate put on it since, left it. `answered` holds the task and the time of each gate's answer.
+/// Whether the task of `dispatch`, the latest of its slot and of its task, has not left the slot and still is as the
+/// report that ended the dispatch, or a gate put on it since, left it. `answered` holds the task and the time of each
+/// gate's answer.
 fn still_reported(dispatch: &Dispatch, answered: &[(i64, String)]) -> bool {
     let Some((outcome, reported_at)) = &dispatch.report else {
         return false;
     };
+    if dispatch.left {
+        return false;
+    }
     match dispatch.status.as_str() {
         "awaiting_acceptance" | "gated" => true,
         "failed" => outcome == "failed",

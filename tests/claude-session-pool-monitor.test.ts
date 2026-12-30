@@ -79,11 +79,11 @@ describe("what a look takes", () => {
     });
     expect(await status()).toBe(
       [
-        `w1: idle, session ${W1}`,
-        `w2: busy, session ${W2}`,
-        `w3: waiting for permission prompt, session ${W3}`,
-        "w4: gone",
-        "w5: ambiguous, 2 sessions answer to this name",
+        `w1: idle, session ${W1}; holds no task`,
+        `w2: busy, session ${W2}; holds no task`,
+        `w3: waiting for permission prompt, session ${W3}; holds no task`,
+        "w4: gone; holds no task",
+        "w5: ambiguous, 2 sessions answer to this name; holds no task",
       ].join("\n"),
     );
   });
@@ -99,7 +99,7 @@ describe("what a look takes", () => {
     mod.time.now += LOOK_MS;
     await mod.look();
 
-    expect(await status()).toBe(`w1: gone, last seen busy at ${seenAt}, session ${W1}, whose conversation had work in it`);
+    expect(await status()).toBe(`w1: gone, last seen busy at ${seenAt}, session ${W1}, whose conversation had work in it; holds no task`);
   });
 });
 
@@ -114,7 +114,7 @@ describe("a look in a dispatcher session the desktop app started", () => {
     const seenAt = new Date(mod.time.now).toISOString();
     expect(lookRecordPath.startsWith(join(stateDirectory, "group-states"))).toBe(true);
     expect(lookRecord()).toEqual({ version: 1, directory: real, dispatcher: "atlas.d1", slots: [{ name: "w1", sessionId: W1, state: "idle", seenAt, worked: false }] });
-    expect(await status()).toBe(`w1: idle, session ${W1}\nw2: gone`);
+    expect(await status()).toBe(`w1: idle, session ${W1}; holds no task\nw2: gone; holds no task`);
     expect(mod.writes.filter((path) => path.includes("/pool-states/"))).toEqual([]);
   });
 

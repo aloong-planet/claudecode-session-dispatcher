@@ -129,6 +129,10 @@ const SETTINGS_BUTTON = ".swdesk-foot button.swdesk-settingsbtn";
 const BOARD_TEXT = "return document.querySelector('aside.swdesk-drawer')?.innerText ?? ''";
 const LONG_SUMMARY = "已逐项复核任务状态和依赖关系，全部记录与预期一致。".repeat(12) + "最后一项也已完成。";
 
+/** The starts of the statements that put dispatches and reports of the past on a board. */
+const DISPATCHES = "INSERT INTO dispatches (id, task, slot, dispatched_at, ended_at, ended_by) VALUES";
+const REPORTS = "INSERT INTO reports (dispatch, outcome, summary, reported_at) VALUES";
+
 function temporaryBoard(run: Run, folder: string, dispatcher: string): TaskBoard {
   return new TaskBoard(boardPath(join(run.home, ".claude-session-pool"), folder, dispatcher), folder, dispatcher);
 }
@@ -150,15 +154,15 @@ function populateBoard(board: TaskBoard): void {
       UPDATE tasks SET status='awaiting_acceptance' WHERE number=5;
       UPDATE tasks SET status='gated' WHERE number=6;
       UPDATE tasks SET status='failed' WHERE number IN (7,8);
-      INSERT INTO dispatches VALUES
+      ${DISPATCHES}
         ('000000000001',5,'worker-02','2026-12-01T10:00:00Z','2026-12-01T10:01:00Z','report'),
         ('000000000002',5,'worker-01','2026-12-01T09:00:00Z','2026-12-01T09:01:00Z','report'),
         ('000000000003',7,'worker-02','2026-12-01T11:00:00Z','2026-12-01T11:01:00Z','report'),
         ('000000000004',3,'worker-01','2026-12-01T12:00:00Z',NULL,NULL);
-      INSERT INTO reports VALUES ('000000000001','failed','旧回报','2026-12-01T10:01:00Z');
+      ${REPORTS} ('000000000001','failed','旧回报','2026-12-01T10:01:00Z');
       INSERT INTO gates VALUES (1,6,'怎样发布？','["分批发布","一次发布"]','2026-12-01T11:00:00Z',NULL,NULL);`);
-    db.prepare("INSERT INTO reports VALUES ('000000000002','succeeded',?,'2026-12-01T09:01:00Z')").run(LONG_SUMMARY);
-    db.exec("INSERT INTO reports VALUES ('000000000003','failed','依赖下载超时','2026-12-01T11:01:00Z'); COMMIT");
+    db.prepare(`${REPORTS} ('000000000002','succeeded',?,'2026-12-01T09:01:00Z')`).run(LONG_SUMMARY);
+    db.exec(`${REPORTS} ('000000000003','failed','依赖下载超时','2026-12-01T11:01:00Z'); COMMIT`);
   } finally {
     db.close();
   }
@@ -209,7 +213,7 @@ boardScenario("distinguishes a missing board and an unreadable board", async (ru
   const malformed = new DatabaseSync(board.path);
   try {
     malformed.exec(`UPDATE tasks SET status='dispatched';
-      INSERT INTO dispatches VALUES ('running',1,'worker-01','2026-12-01T12:00:00Z',NULL,NULL)`);
+      ${DISPATCHES} ('running',1,'worker-01','2026-12-01T12:00:00Z',NULL,NULL)`);
   } finally {
     malformed.close();
   }
@@ -481,9 +485,9 @@ describe("the task board while the owner watches it", () => {
     try {
       db.exec(`BEGIN;
         UPDATE tasks SET status='awaiting_acceptance' WHERE number IN (2, 3);
-        INSERT INTO dispatches VALUES ('000000000001',2,'worker-01','2026-12-01T09:00:00Z','2026-12-01T09:01:00Z','report'),
+        ${DISPATCHES} ('000000000001',2,'worker-01','2026-12-01T09:00:00Z','2026-12-01T09:01:00Z','report'),
           ('000000000002',3,'worker-02','2026-12-01T09:00:00Z','2026-12-01T09:01:00Z','report');
-        INSERT INTO reports VALUES ('000000000001','succeeded','验收步骤已核对','2026-12-01T09:01:00Z'),
+        ${REPORTS} ('000000000001','succeeded','验收步骤已核对','2026-12-01T09:01:00Z'),
           ('000000000002','succeeded','发布方式已列出','2026-12-01T09:01:00Z');
         COMMIT`);
     } finally {
@@ -523,9 +527,9 @@ describe("the task board while the owner watches it", () => {
     try {
       db.exec(`BEGIN;
         UPDATE tasks SET status='awaiting_acceptance' WHERE number IN (2, 3);
-        INSERT INTO dispatches VALUES ('000000000003',2,'worker-01','2026-12-01T09:00:00Z','2026-12-01T09:01:00Z','report'),
+        ${DISPATCHES} ('000000000003',2,'worker-01','2026-12-01T09:00:00Z','2026-12-01T09:01:00Z','report'),
           ('000000000004',3,'worker-02','2026-12-01T09:00:00Z','2026-12-01T09:01:00Z','report');
-        INSERT INTO reports VALUES ('000000000003','succeeded','清单已核对','2026-12-01T09:01:00Z'),
+        ${REPORTS} ('000000000003','succeeded','清单已核对','2026-12-01T09:01:00Z'),
           ('000000000004','succeeded','发布方式已列出','2026-12-01T09:01:00Z');
         COMMIT`);
     } finally {
@@ -754,6 +758,9 @@ describe("the session workspace", () => {
     expect(collapsed).toMatchObject({ open: [true, false], selected: "dispatcher", kicker: "beacon /" });
     expect(collapsed.terminal).toContain("beacon.dispatcher is waiting for the next task");
     await run.driver.screenshot(join(OUTPUT, "us-002-sidebar-collapsed.png"));
+    // Expanded again, as the cases below select the session in it.
+    await run.driver.click(".swdesk-project:last-of-type .swdesk-projecttoggle");
+    expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => labels.length === expected.length)).toEqual(expected);
   });
 
   // session-workspace::US-002/AC-03 and session-workspace::US-002/AC-04.
@@ -1383,12 +1390,16 @@ describe("the session workspace's workers and the tasks they hold", () => {
     await run.driver.click(BOARD_CLOSE);
   });
 
+  /** Expects the row of worker-10 to come to be named with `rest` after its place. */
+  const shows = async (rest: string) => {
+    const label = `return document.querySelector('button.swdesk-row[aria-label^="atlas / dispatcher / worker-10"]')?.getAttribute('aria-label') ?? null`;
+    expect(await run.driver.waitFor<string | null>(label, (name) => name === `atlas / dispatcher / worker-10${rest}`)).toBe(`atlas / dispatcher / worker-10${rest}`);
+  };
+
   // session-workspace::US-002/AC-09, session-workspace::US-002/AC-10, task-board::REQ-007/AC-01, task-board::REQ-007/AC-02,
   // session-workspace-task-board::US-005/AC-04, session-workspace-task-board::US-005/AC-07
   it("follows a worker from the dispatch of its task to the task's acceptance, with the drawer closed and open", async () => {
     const worker = `${POOL}.${slot(10)}`;
-    const row = `return document.querySelector('button.swdesk-row[aria-label^="atlas / dispatcher / worker-10"]').getAttribute('aria-label')`;
-    const shows = async (rest: string) => expect(await run.driver.waitFor<string>(row, (label) => label === `atlas / dispatcher / worker-10${rest}`)).toBe(`atlas / dispatcher / worker-10${rest}`);
     await shows(" · 空闲");
 
     const { id } = board.dispatch(10, slot(10));
@@ -1413,6 +1424,22 @@ describe("the session workspace's workers and the tasks they hold", () => {
 
     await shows(" · 空闲");
     expect(await run.driver.waitFor<string | null>(COLUMN_OF(10), (column) => column === "已完成")).toBe("已完成");
+    await run.driver.click(BOARD_CLOSE);
+  });
+
+  // session-workspace::US-002/AC-09, task-board::REQ-007/AC-02
+  it("shows a worker cleared after its report as free while its task still waits to be accepted", async () => {
+    board.create({ title: "补充说明" });
+    const { id } = board.dispatch(11, slot(10));
+    board.report({ dispatch: id, outcome: "succeeded", summary: "说明已补充" }, slot(10), null);
+    await shows(" · #11 补充说明 · 待验收");
+
+    await board.changeSlot(slot(10), "clear", () => undefined, (error) => { throw error; });
+
+    await shows(" · 空闲");
+    await openBoard(run, "atlas / dispatcher");
+    expect(await run.driver.waitFor<string | null>(COLUMN_OF(11), (column) => column !== null)).toBe("待验收");
+    await run.driver.screenshot(join(OUTPUT, "us-002-cleared-after-report.png"));
     await run.driver.click(BOARD_CLOSE);
   });
 });

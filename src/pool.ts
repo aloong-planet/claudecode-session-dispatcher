@@ -1,5 +1,5 @@
 import { type LiveSession, type LookEntry, type Resolved, type RestoreJudgement, judgeRestore, resolveSlot, sessionNamed } from "../plugin/hooks/pool-rule.ts";
-import { type SlotAction, TaskBoard, boardPath } from "./board.ts";
+import { type HeldTask, type SlotAction, TaskBoard, boardPath } from "./board.ts";
 import { type HibernationMark, readHibernationMark, removeHibernationMark } from "./hibernation.ts";
 import { LookRecordStore } from "./look-records.ts";
 import { terminalWorkerBypassEnabled } from "./plugin-options.ts";
@@ -95,7 +95,11 @@ export type SlotRestore = {
   refusal?: RestoreRefusalReason;
 };
 
-type SlotStep = (step: () => void | Promise<void>) => Promise<void>;
+/** Takes the step of a call that acts on a slot, together with what it changes on the task board, and returns what the step returned. */
+type SlotStep = <T>(step: () => T | Promise<T>) => Promise<T>;
+
+/** Takes the step of a call that changes nothing on the task board. */
+const stepAlone: SlotStep = async (step) => step();
 
 /**
  * A slot that `restore` takes in its turn, with the reason it only names the slot where it does; a hibernated slot is
@@ -149,7 +153,8 @@ export class Pool {
   }
 
   open(args: OpenArgs): Promise<Outcome> {
-    return attempt(() => this.openSlot(args));
+    // The board has no word of its own for `open` (task-board, "Board file").
+    return this.slotOperation(args.name, "recycle", (change) => this.openSlot(args, change));
   }
 
   async init(args: { names: string[] } & StartedWith): Promise<Outcome> {
@@ -174,17 +179,23 @@ export class Pool {
       if (slots.length === 0) return "The roster has no slots.";
       const sessions = await this.deps.sessions.list();
       const looked = this.lookRecords.entries();
-      return slots
-        .map((slot) => {
-          const resolved = this.resolveIn(sessions, slot.name);
-          if (resolved.state !== "gone") return `${slot.name}: ${this.describeResolved(resolved)}`;
-          // session-workspace-idle-stop::REQ-003/AC-02, claude-session-pool::US-005/AC-04
-          const mark = this.hibernation(slot.name);
-          const entry = looked.get(slot.name);
-          const hibernated = mark === undefined ? "" : `, hibernated at ${mark.hibernatedAt}`;
-          return `${slot.name}: gone${hibernated}${entry === undefined ? "" : `, ${describeLastSeen(entry)}`}`;
-        })
-        .join("\n");
+      const stateOf = ({ name }: Slot): string => {
+        const resolved = this.resolveIn(sessions, name);
+        if (resolved.state !== "gone") return `${name}: ${this.describeResolved(resolved)}`;
+        // session-workspace-idle-stop::REQ-003/AC-02, claude-session-pool::US-005/AC-04
+        const mark = this.hibernation(name);
+        const entry = looked.get(name);
+        const hibernated = mark === undefined ? "" : `, hibernated at ${mark.hibernatedAt}`;
+        return `${name}: gone${hibernated}${entry === undefined ? "" : `, ${describeLastSeen(entry)}`}`;
+      };
+      // claude-session-pool::US-005/AC-07
+      let held: ReturnType<TaskBoard["held"]>;
+      try {
+        held = this.board.held();
+      } catch (error) {
+        return [...slots.map(stateOf), `Which task each slot holds is not known: ${messageOf(error)}`].join("\n");
+      }
+      return slots.map((slot) => `${stateOf(slot)}; ${describeHeld(held.get(slot.name))}`).join("\n");
     });
   }
 
@@ -237,14 +248,14 @@ export class Pool {
   }
 
   private dispatchNow(args: { task: number; slot: string }): Promise<string> {
-    return this.exclusive(() => {
+    return this.exclusive(async () => {
       checkSlotName(args.slot);
-      const slots = this.roster.read();
-      if (!slots.some(({ name }) => name === args.slot)) throw new Refusal(`"${args.slot}" is not a slot in this pool's roster. Nothing was changed.`);
-      const dispatch = this.board.dispatch(args.task, args.slot);
+      if (!this.roster.read().some(({ name }) => name === args.slot)) throw new Refusal(`"${args.slot}" is not a slot in this pool's roster. Nothing was changed.`);
+      const seen = await this.observe(args.slot);
+      const dispatch = this.board.dispatch(args.task, args.slot, seen.state === "live" ? seen.session.sessionId : undefined);
       const failures = dispatch.cleanupFailure ? [dispatch.cleanupFailure] : [];
       if (this.startedByApp) {
-        try { this.roster.write(slots.map((slot) => slot.name === args.slot ? { ...slot, task: dispatch.taskName } : slot)); }
+        try { this.roster.write(this.roster.read().map((slot) => slot.name === args.slot ? { ...slot, task: dispatch.taskName } : slot)); }
         catch (error) { failures.push(`The dispatch stands, but its task name could not be recorded: ${messageOf(error)}`); }
       }
       if (failures.length) throw new Refusal(`${dispatch.text} ${failures.join(" ")}`);
@@ -291,7 +302,7 @@ export class Pool {
     // session-workspace-idle-stop::US-001/AC-06: a conversation without work, or whose transcript holds no prompt or response, is none.
     const none = judgement.verdict === "no work" || (judgement.verdict === "restore" && this.deps.transcripts.conversation(judgement.entry.sessionId) === "none");
     if (none) {
-      return `The slot "${name}" was hibernated without a conversation and was started anew. ${await this.openSlot({ name })}`;
+      return `The slot "${name}" was hibernated without a conversation and was started anew. ${await this.openSlot({ name }, stepAlone)}`;
     }
     return `The slot "${name}" was hibernated and was brought back. ${await this.restoreSlot(name, {})}`;
   }
@@ -321,7 +332,8 @@ export class Pool {
       const startWith = this.startValues(args);
       const closed = await this.afterNewConversation(args.name, await this.closeSlot(args.name, args.force ?? false, true, change));
       try {
-        return `${closed}\n${await this.openSlot(args, startWith)}`;
+        // The close step has taken from the slot what it held.
+        return `${closed}\n${await this.openSlot(args, stepAlone, startWith)}`;
       } catch (error) {
         const state = this.describeObserved(await this.observe(args.name));
         throw new Refusal(
@@ -441,7 +453,7 @@ export class Pool {
       if (startedWith.model !== undefined) argv.push("--model", startedWith.model);
       if (startedWith.permissionMode !== undefined) argv.push("--permission-mode", startedWith.permissionMode);
       argv.push(...effortArguments(startedWith.effort), ...this.workerArguments());
-      const session = await this.launch(name, argv, startedWith, true, false, entry.sessionId);
+      const session = await this.launch(name, argv, startedWith, true, false, stepAlone, entry.sessionId);
       const { model, effort, permissionMode } = startedWith;
       const passed = [
         model === undefined ? "no --model" : `--model ${model}`,
@@ -488,7 +500,7 @@ export class Pool {
     });
   }
 
-  private async openSlot(args: OpenArgs, recycleValues?: Required<StartedWith>): Promise<string> {
+  private async openSlot(args: OpenArgs, change: SlotStep, recycleValues?: Required<StartedWith>): Promise<string> {
     const { name } = args;
     checkSlotName(name);
     const recycling = recycleValues !== undefined;
@@ -505,7 +517,7 @@ export class Pool {
       const useBypass = !this.startedByApp && args.permissionMode === undefined && permissionMode === "auto" &&
         slash > 0 && slash < model.length - 1 && terminalWorkerBypassEnabled(this.deps.terminalUserSettings);
       const argv = ["claude", "-n", sessionName, "--model", model, "--permission-mode", useBypass ? "bypassPermissions" : permissionMode, ...effortArguments(effort), ...this.workerArguments()];
-      const session = await this.launch(name, argv, { model, effort, permissionMode }, keepsSlot, recycling);
+      const session = await this.launch(name, argv, { model, effort, permissionMode }, keepsSlot, recycling, change);
       return `Opened "${name}"${this.answersTo(name)}: idle, session ${session.sessionId}.`;
     } finally {
       this.opening.delete(name);
@@ -526,11 +538,11 @@ export class Pool {
   }
 
   /**
-   * Opens a new window that runs `argv` in the pool directory for the slot `name`, waits until its session is idle and
-   * records its restore options in the roster; `keepsSlot` tells whether the slot stays in the roster when
-   * the session is not idle in time. With `resumes`, only a session with that session ID is the one started
-   * (claude-session-pool::US-008/AC-01): one with another session ID answering to the name is neither waited for nor
-   * recorded.
+   * Opens a new window that runs `argv` in the pool directory for the slot `name`, the call's step that `change` takes,
+   * waits until its session is idle and records its restore options in the roster; `keepsSlot` tells whether the slot
+   * stays in the roster when the session is not idle in time. With `resumes`, only a session with that session ID is the
+   * one started (claude-session-pool::US-008/AC-01): one with another session ID answering to the name is neither waited
+   * for nor recorded.
    */
   private async launch(
     name: string,
@@ -538,17 +550,21 @@ export class Pool {
     startedWith: StartedWith,
     keepsSlot: boolean,
     recycling: boolean,
+    change: SlotStep,
     resumes?: string,
   ): Promise<LiveSession> {
-    if (this.deps.app !== undefined) {
-      // session-workspace-idle-stop::US-001/AC-05: a session started under the slot's name is no longer hibernated.
-      try {
-        removeHibernationMark(this.deps.rosterRoot, this.directory, this.sessionNameOf(name));
-      } catch (error) {
-        throw new Refusal(`The hibernation mark of "${name}" could not be removed, so nothing was opened: ${messageOf(error)}`);
+    const open = () => {
+      if (this.deps.app !== undefined) {
+        // session-workspace-idle-stop::US-001/AC-05: a session started under the slot's name is no longer hibernated.
+        try {
+          removeHibernationMark(this.deps.rosterRoot, this.directory, this.sessionNameOf(name));
+        } catch (error) {
+          throw new Refusal(`The hibernation mark of "${name}" could not be removed, so nothing was opened: ${messageOf(error)}`);
+        }
       }
-    }
-    const { windowId } = await this.exclusive(() => this.deps.terminal.open({ directory: this.directory, argv, slot: name }));
+      return this.deps.terminal.open({ directory: this.directory, argv, slot: name });
+    };
+    const { windowId } = await this.exclusive(() => change(open));
     const deadline = this.deps.clock.now() + LIMITS.openReadyMs;
     const started = (session: LiveSession) => resumes === undefined || session.sessionId === resumes;
     let seen: Observed;
@@ -887,7 +903,7 @@ export class Pool {
 
   /**
    * `done`, once the slot `name` has a new conversation or none, with its task name dropped
-   * (session-workspace::REQ-002/AC-04). A slot without one is left as it is, so that a roster without task names is not
+   * (session-workspace::REQ-002/AC-07). A slot without one is left as it is, so that a roster without task names is not
    * written.
    */
   private async afterNewConversation(name: string, done: string): Promise<string> {
@@ -1011,6 +1027,12 @@ function effortArguments(effort: string | undefined): string[] {
 /** The refusal of a name that a live session already answers to (claude-session-pool::US-001/AC-05). */
 function nameTaken(name: string, session: LiveSession): string {
   return `A live session already answers to "${name}" (pid ${session.pid}, in ${session.cwd}); nothing was opened.`;
+}
+
+/** The task a slot holds, and whether it is on it or has reported it, or that it holds none (claude-session-pool::US-005/AC-07). */
+function describeHeld(held: HeldTask | undefined): string {
+  if (held === undefined) return "holds no task";
+  return `${held.reported ? "has reported" : "on"} task #${held.task}`;
 }
 
 /** A `gone` slot with an entry in the look record (claude-session-pool::US-005/AC-04): what the last look that found it live found. */
