@@ -1,8 +1,8 @@
 // The activity record of the plugin's mod (docs/specs/claude-session-pool-plugin.md, claude-session-pool-plugin::REQ-008):
 // what the mod keeps of its session's activity between the moments it writes it, and the record it writes, the file
-// `~/.claude-session-pool/activity/<sessionId>.json`, when Claude Code loads it, at every look, and at once when a turn or a
-// tool call of the main conversation starts or ends. The writes are made one after another, each with what the mod keeps
-// at that moment, so the last one stands for the last change.
+// `~/.claude-session-pool/activity/<sessionId>.json`, when Claude Code loads it, at every look, and at once when a turn, a
+// compaction or a tool call of the main conversation starts or ends. The writes are made one after another, each with what
+// the mod keeps at that moment, so the last one stands for the last change.
 //
 // Like the module, this file imports nothing, and it passes Claude Code's interface for mods only to functions declared
 // at its top. The type below states the part of that interface it uses, as measured on Claude Code 2.1.327: `$.fs.write`
@@ -31,6 +31,8 @@ export type Activity = {
    * turn that began before, until it is told of one or Claude Code says that the session is idle.
    */
   turn: "running" | "none" | "unknown";
+  /** How many compactions of the main conversation are running. */
+  compactions: number;
   /** When the mod last found progress in the session; the time it was loaded until it finds some. */
   progressAt: number;
   /** The session IDs of the conversations in which a turn of the main conversation has started, as far as the mod knows. */
@@ -53,6 +55,7 @@ const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
 
 export const newActivity = (): Activity => ({
   turn: "unknown",
+  compactions: 0,
   progressAt: 0,
   worked: new Set(),
   lastTurnEnded: new Map(),
@@ -189,6 +192,21 @@ export async function turnEnded($: ActivityEngine, activity: Activity, nextRuns:
   await writeActivity($, activity);
 }
 
+/**
+ * Runs `compaction`, one of the main conversation, whose start and end are progress and which counts as a turn until it
+ * has ended, however it does (claude-session-pool-plugin::REQ-008/AC-02).
+ */
+export async function duringCompaction<T>($: ActivityEngine, activity: Activity, compaction: () => Promise<T>): Promise<T> {
+  activity.compactions += 1;
+  void progressed($, activity).then(() => writeActivity($, activity));
+  try {
+    return await compaction();
+  } finally {
+    activity.compactions -= 1;
+    void progressed($, activity).then(() => writeActivity($, activity));
+  }
+}
+
 /** A tool call of the main conversation started: progress, and the call runs from now until `callReturned`. */
 export function callStarted($: ActivityEngine, activity: Activity, tool: string): Call {
   const call: Call = { tool, startedAt: undefined };
@@ -252,8 +270,8 @@ async function write($: ActivityEngine, activity: Activity): Promise<void> {
       version: 1,
       sessionId,
       writtenAt: iso(writtenAt),
-      // A turn that may be running counts as one that is: the server ends a session by what this says.
-      turnRunning: activity.turn !== "none",
+      // A turn that may be running counts as one that is, as does a compaction: the server ends a session by what this says.
+      turnRunning: activity.turn !== "none" || activity.compactions > 0,
       worked: activity.worked.has(sessionId),
       progressAt: iso(activity.progressAt),
       ...(ended === undefined ? {} : { lastTurnEndedAt: iso(ended) }),

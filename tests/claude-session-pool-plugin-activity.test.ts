@@ -13,7 +13,7 @@
 import { existsSync, mkdirSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { AFTER_CLEAR, MEASURED, modSetup } from "./support/mod-engine.ts";
+import { AFTER_CLEAR, MEASURED, TOOL, modSetup } from "./support/mod-engine.ts";
 import { OTHER_SESSION, SESSION } from "./support/sessions.ts";
 import { runHookProcess } from "./support/plugin-processes.ts";
 import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
@@ -364,6 +364,87 @@ describe("a turn that the mod may not have been told of, or not in time (claude-
     await starting;
 
     expect(turnRunning(mod)).toBe(true);
+  });
+});
+
+// Who reads the record ends sessions by it (task-conversation::REQ-003).
+describe("a compaction (claude-session-pool-plugin::REQ-007/AC-02, claude-session-pool-plugin::REQ-008/AC-01, claude-session-pool-plugin::REQ-008/AC-02)", () => {
+  const stated = (mod: Mod) => {
+    const { turnRunning, progressAt, writtenAt } = mod.activity() as Record<string, unknown>;
+    return { turnRunning, progressAt, writtenAt };
+  };
+
+  it.each<{ what: string; trigger: "manual" | "auto" | "plugin"; how: "ends" | "fails" }>([
+    { what: "that the user has asked for", trigger: "manual", how: "ends" },
+    { what: "that Claude Code makes by itself", trigger: "auto", how: "ends" },
+    { what: "that another plugin has asked for", trigger: "plugin", how: "ends" },
+    { what: "that the user stops", trigger: "manual", how: "fails" },
+  ])("$what counts as a turn, and as progress, from its start to its end, each recorded at once", async ({ trigger, how }) => {
+    const mod = await modSetup();
+    at(mod, 100);
+    const compaction = await mod.compacts(trigger);
+    const started = stated(mod);
+    at(mod, 160);
+    await mod.look();
+    const running = stated(mod);
+    at(mod, 200);
+    const failure = await compaction[how]();
+
+    expect([started, running, stated(mod)]).toEqual([
+      { turnRunning: true, progressAt: iso(100), writtenAt: iso(100) },
+      { turnRunning: true, progressAt: iso(100), writtenAt: iso(160) },
+      { turnRunning: false, progressAt: iso(200), writtenAt: iso(200) },
+    ]);
+    // Claude Code learns how it ended as without the mod.
+    expect(failure).toBe(how === "ends" ? undefined : "HooksError: API Error: Request was aborted.");
+  });
+
+  it("that compact_self has asked for counts so too, once the turn has ended", async () => {
+    const mod = await modSetup();
+    await mod.turnStarts();
+    await mod.calls(TOOL);
+    at(mod, 50);
+    await mod.turnEnds();
+    const running = stated(mod);
+    at(mod, 90);
+    mod.promptAnswer.kind = "hold";
+    await mod.compactions[0]!.finish();
+
+    expect([running, stated(mod)]).toEqual([
+      { turnRunning: true, progressAt: iso(50), writtenAt: iso(50) },
+      { turnRunning: false, progressAt: iso(90), writtenAt: iso(90) },
+    ]);
+  });
+
+  it("within a turn leaves the turn running when it ends", async () => {
+    const mod = await modSetup();
+    await mod.turnStarts();
+    await (await mod.compacts("auto")).ends();
+    const after = stated(mod).turnRunning;
+    await mod.turnEnds();
+
+    expect([after, stated(mod).turnRunning]).toEqual([true, false]);
+  });
+
+  it.each([
+    { what: "ahead of time, which changes no conversation yet", trigger: "precompute" as const, agentId: undefined },
+    { what: "of a subagent's conversation", trigger: "auto" as const, agentId: SUBAGENT },
+  ])("$what counts as neither", async ({ trigger, agentId }) => {
+    const mod = await modSetup();
+    const before = mod.activity();
+    at(mod, 100);
+
+    const compaction = await mod.compacts(trigger, agentId);
+    const during = mod.activity();
+    await compaction.ends();
+
+    expect([during, mod.activity()]).toEqual([before, before]);
+  });
+
+  it("in a session that is not interactive is left as it is", async () => {
+    const mod = await modSetup({ interactive: false });
+    await (await mod.compacts("auto")).ends();
+    expect(mod.writes).toEqual([]);
   });
 });
 

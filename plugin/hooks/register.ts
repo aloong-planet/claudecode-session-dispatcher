@@ -24,7 +24,7 @@
 // starts a turn with a report when one of them makes no progress for 11 minutes (subagent-watch.ts).
 //
 // In an interactive session it also keeps the session's activity record, which it writes when Claude Code loads it, at
-// every look, and when a turn or a tool call of the main conversation starts or ends (activity.ts).
+// every look, and when a turn, a compaction or a tool call of the main conversation starts or ends (activity.ts).
 //
 // In a dispatcher session it also has Claude Code send the definitions of the pool's tools among a model request's
 // top-level tools, so that the model can call them at once, also in a conversation that began without them; the server
@@ -40,9 +40,9 @@
 // gives a mod neither Node's modules nor the repository's packages. The types
 // below state the part of Claude Code's interface for mods that it uses, as measured on Claude Code 2.1.322; what the
 // clear order uses (the watch paths of classic.SessionStart, classic.FileChanged and $.command.run) was measured on 2.1.327,
-// and the state that $.session.info() gives, on 2.1.354.
+// and the state that $.session.info() gives, and session.compact, on 2.1.354.
 
-import { callReturned, callStarted, loadActivity, lookAtActivity, newActivity, turnEnded, turnStarted, writeActivity, type Activity, type ActivityEngine } from "./activity.ts";
+import { callReturned, callStarted, duringCompaction, loadActivity, lookAtActivity, newActivity, turnEnded, turnStarted, writeActivity, type Activity, type ActivityEngine } from "./activity.ts";
 import { FLOOR_OPTION, compactionRefusal, floorOf, optionRefusal, type Floor } from "./compaction-limit.ts";
 import { markReported, newNotices, scanNotices, taskReportText } from "./task-notices.ts";
 import { dispatcherPool, entriesWrittenAfter, lookAtPool, newPoolLook, recordPool, slotsActedOn, takePoolDirectory, type PoolEngine, type PoolLook } from "./pool-look.ts";
@@ -88,6 +88,12 @@ type On = {
   (event: "tool.call", hook: Hook<ToolCall>): void;
   (event: "turn.start", hook: Hook<{ agentId?: string; turnId: string }>): void;
   (event: "turn.complete", hook: Hook<TurnEnd>): void;
+  /**
+   * A conversation is compacted, that of the subagent `agentId` where one is given: by the user (`manual`), by Claude Code
+   * (`auto`), by a plugin's `$.session.compact` (`plugin`), but not this mod's own, or ahead of time (`precompute`), which
+   * changes no conversation yet. `next` resolves once that has ended, and rejects when it fails or the user stops it.
+   */
+  (event: "session.compact", hook: Hook<{ trigger: string; agentId?: string }>): void;
   /** Claude Code's `SessionStart` hooks, which may name paths to watch; `next` resolves to what the hooks before this one returned. */
   (event: "classic.SessionStart", hook: Hook<{ source?: string }, { watchPaths?: string[] } | undefined>): void;
   /** Claude Code tells of a file that was added, changed or removed under a path that a `SessionStart` hook named. */
@@ -244,7 +250,8 @@ async function compact($: Engine, state: State, asked: Request, turnEnd: number,
     }
     // Read before the compaction: the hook deletes the request as the compaction finishes.
     const hookWakes = await hasWakeRequest($, asked.sessionId);
-    const { skip } = await $.session.compact({});
+    // Claude Code does not tell this mod of the compaction that it asks for itself.
+    const { skip } = await duringCompaction($, state.activity, () => $.session.compact({}));
     state.request = undefined;
     if (skip !== undefined) await wake($, notCompleted(skip));
     else if (!hookWakes) await wake($, WAKE_SENTENCE);
@@ -506,6 +513,10 @@ export const register = (on: On, options?: Readonly<Record<string, unknown>>): v
     }
     return next(e);
   });
+
+  on("session.compact", ($, e, next) =>
+    state.isInteractive && e.agentId === undefined && e.trigger !== "precompute" ? duringCompaction($, state.activity, () => next(e)) : next(e),
+  );
 
   on("turn.complete", async ($, e, next) => {
     const answered = await next(e);
