@@ -46,6 +46,7 @@ import {
   type ToolState,
   type WorkerSettings,
 } from "./backend.ts";
+import { useBoards } from "./boards.ts";
 import { checkName, prefilledName, type StartKind, type TakenName } from "./dispatcherName.ts";
 import { Part, shared, testThrow, useTestThrow } from "./fault.tsx";
 import { TaskBoard } from "./TaskBoard.tsx";
@@ -82,7 +83,9 @@ import {
   viewScope,
   type Restores,
 } from "./restoring.ts";
-import { ancestorsOf, sidebarProjects, selectionOf, sessionKey, shownState, stateLabels, workspaceCounts, type ShownState } from "./sidebar.ts";
+import { marked, StateDot, StateLabel } from "./SessionState.tsx";
+import { shownOf, subtitleOf, type Shown } from "./shown.ts";
+import { ancestorsOf, sidebarProjects, selectionOf, sessionKey, workspaceCounts } from "./sidebar.ts";
 import { TerminalView } from "./TerminalView.tsx";
 import {
   defaultWorkerSettings,
@@ -129,6 +132,9 @@ function canRestore(session: Session, tools: readonly ToolState[] | undefined): 
 /** A session a restore left offline, with whether that restore was its 启动 (session-workspace-idle-stop::US-005/AC-01). */
 type Left = RestoreLeft & { started: boolean };
 
+/** The sessions listed while none can be. */
+const NONE: readonly Session[] = [];
+
 // What the window draws, and what it computes for one part, is drawn and computed within that part; the rest is
 // contained by the window's own box (session-workspace-part-failures::REQ-005).
 export function App() {
@@ -170,6 +176,8 @@ export function App() {
   // have no state (session-workspace-creation::US-001/AC-08).
   const listable = tools?.some((tool) => tool.tool === "tmux" && tool.found) ?? false;
   const statesKnown = tools?.some((tool) => tool.tool === "claude" && tool.found) ?? false;
+  const sessions = (listable && snapshot?.sessions) || NONE;
+  const { boards, lastReads } = useBoards(sessions);
   const refresh = useCallback(
     () =>
       workspaceSnapshot().then(setSnapshot, (error: unknown) =>
@@ -301,12 +309,10 @@ export function App() {
   };
 
   if (!tools || (listable && !snapshot)) return <Shell {...rail} sidebar={() => null} detail={settingsOpen ? settings : null} />;
-  const sessions = (listable && snapshot?.sessions) || [];
   const projectOrder = snapshot?.projects ?? [];
   // The time of this drawing, in seconds; the window is drawn again at each refresh, so a session's starting seconds end
   // within one refresh of their end (session-workspace::US-002/AC-02).
   const now = Date.now() / 1000;
-  const stateOf = (session: Session) => (statesKnown ? shownState(session, now) : null);
   const restorable = (session: Session) => wouldRestore(session, tools);
   // An offline session's label and reason (session-workspace::US-002/AC-02, session-workspace::US-003/AC-07, AC-09): while a
   // restore runs or waits to bring it back, and after a restore that left it offline.
@@ -341,6 +347,14 @@ export function App() {
           ? failureText(after.failure)
           : offlineReason(session.offline);
     return { label: offlineLabels[now ?? after?.label ?? "offline"], reason };
+  };
+  // The last read of a dispatcher's board, or of the board of a worker's dispatcher.
+  const readOf = (session: Session) => (session.board === null ? undefined : lastReads.get(session.board));
+  // A session's dot or icon, its label and its subtitle, the same wherever the window shows it.
+  const shown = (session: Session) => shownOf(session, { ended: offlineOf(session)?.label ?? null, read: readOf(session), now, statesKnown });
+  const inRow = (session: Session) => {
+    const at = shown(session);
+    return { session, ancestors: ancestorsOf(session, sessions), shown: at, subtitle: subtitleOf(session, at.state, readOf(session)) };
   };
   // The restore button of a project's band or a session's row, and of an offline session's view, while it is shown
   // (session-workspace::US-003/AC-10).
@@ -507,10 +521,7 @@ export function App() {
                 {project.dispatchers.map(({ session, workers }) => (
                   <div key={session.id} className="swdesk-branch">
                     <SessionRow
-                      ancestors={ancestorsOf(session, sessions)}
-                      session={session}
-                      state={stateOf(session)}
-                      offline={offlineOf(session)}
+                      {...inRow(session)}
                       selected={sessionShown && session.id === active?.id}
                       onSelect={() => choose(session)}
                       restore={restoreOf(rowScope(session))}
@@ -524,10 +535,7 @@ export function App() {
                         {workers.map((worker) => (
                           <SessionRow
                             key={worker.id}
-                            ancestors={ancestorsOf(worker, sessions)}
-                            session={worker}
-                            state={stateOf(worker)}
-                            offline={offlineOf(worker)}
+                            {...inRow(worker)}
                             selected={sessionShown && worker.id === active?.id}
                             onSelect={() => choose(worker)}
                           />
@@ -540,10 +548,7 @@ export function App() {
                 {project.sessions.map((session) => (
                   <div key={session.id} className="swdesk-branch">
                     <SessionRow
-                      ancestors={ancestorsOf(session, sessions)}
-                      session={session}
-                      state={stateOf(session)}
-                      offline={offlineOf(session)}
+                      {...inRow(session)}
                       selected={sessionShown && session.id === active?.id}
                       onSelect={() => choose(session)}
                       restore={restoreOf(rowScope(session))}
@@ -572,10 +577,6 @@ export function App() {
     );
   };
 
-  const stateLabelOf = (session: Session) => {
-    const state = stateOf(session);
-    return offlineOf(session)?.label ?? (state ? stateLabels[state] : null);
-  };
   // The session's part is drawn anew when the owner selects a session it does not show yet, known by what was shown,
   // which stays while the selection fails (session-workspace-part-failures::REQ-005/AC-07).
   const detail = settingsOpen ? (
@@ -586,12 +587,7 @@ export function App() {
         const active = selection.get().active!;
         return (
           <>
-            <SessionHeader
-              session={active}
-              ancestors={ancestorsOf(active, sessions)}
-              state={stateOf(active)}
-              offline={offlineOf(active)}
-            />
+            <SessionHeader {...inRow(active)} />
             {active.offline ? (
               <OfflineView offline={offlineOf(active)!} {...viewRestoreOf(active)} />
             ) : (
@@ -647,10 +643,8 @@ export function App() {
       </Button>
       <Part key={board} name="task board">
         {() => (
-          <TaskBoard key={JSON.stringify([boardOf.folder, boardOf.project, boardOf.name])} dispatcher={boardOf}
-            workers={sessions.filter((s) => s.dispatcherId === boardOf.id)} state={boardOf.offline ? "offline" : stateOf(boardOf)}
-            stateLabel={stateLabelOf(boardOf)} workerState={(worker) => (worker.offline ? "offline" : stateOf(worker))}
-            workerStateLabel={stateLabelOf} />
+          <TaskBoard key={boardOf.board} boards={boards} dispatcher={boardOf} shown={shown(boardOf)}
+            workers={sessions.filter((s) => s.dispatcherId === boardOf.id)} workerShown={shown} />
         )}
       </Part>
     </aside>
@@ -729,37 +723,25 @@ function Shell({
   );
 }
 
-/** A worker's dot, or while it is starting a turning loader in the dot's place (session-workspace::US-002/AC-02). */
-function StateDot({ state }: { state: ShownState | "offline" }) {
-  return state === "starting" ? (
-    <span className="swdesk-starting" aria-hidden="true">
-      <LoaderIcon size={10} />
-    </span>
-  ) : (
-    <span className="swdesk-dot" data-s={state} />
-  );
-}
-
-/** How an offline session is shown: its label and why it is offline. */
-type Offline = { label: string; reason: string };
+/** What a session's row and its detail header show of it. */
+type InRow = {
+  session: Session;
+  /** The project, and for a worker its dispatcher's name. */
+  ancestors: string[];
+  shown: Shown;
+  subtitle: string | null;
+};
 
 function SessionRow({
-  ancestors,
   session,
-  state,
-  offline,
+  ancestors,
+  shown,
+  subtitle,
   selected,
   onSelect,
   restore = null,
   board,
-}: {
-  /** The project, and for a worker its dispatcher's name. */
-  ancestors: string[];
-  session: Session;
-  /** The state the row shows, or null while none is known. */
-  state: ShownState | null;
-  /** How the row shows an offline session; null while it runs. */
-  offline: Offline | null;
+}: InRow & {
   selected: boolean;
   onSelect: () => void;
   /** The row's restore button, while it is shown (session-workspace::US-003/AC-10). */
@@ -768,24 +750,23 @@ function SessionRow({
   board?: { shown: boolean; onToggle: () => void };
 }) {
   const path = [...ancestors, session.name].join(" / ");
-  const shown = offline ? "offline" : state;
-  const label = offline ? offline.label : state ? stateLabels[state] : null;
+  const joined = (...parts: (string | null)[]) => parts.filter((part) => part !== null).join(" · ");
   const row = (
     <button
       type="button"
       className="swdesk-row"
-      data-s={shown ?? undefined}
-      title={`${session.name} · ${session.title}`}
+      data-s={shown.state ?? undefined}
+      title={joined(session.name, subtitle, shown.hint)}
       aria-pressed={selected}
-      aria-label={[path, session.title, ...(label ? [label] : [])].join(" · ")}
+      aria-label={joined(path, subtitle, shown.label)}
       onClick={onSelect}
     >
       {/* A dispatcher and a standalone session have their icons, grey without a state, and a turning loader in their
           place while starting. A worker has its state's dot; without a state the dot's column stays, so that the names
           line up with those of rows that have one. */}
       {session.kind !== "worker" ? (
-        <span className="swdesk-rowicon" data-s={shown ?? undefined} aria-hidden="true">
-          {shown === "starting" ? (
+        <span className="swdesk-rowicon" {...marked(shown)} aria-hidden="true">
+          {shown.state === "starting" ? (
             <LoaderIcon size={14} />
           ) : session.kind === "dispatcher" ? (
             <NetworkIcon size={14} />
@@ -793,19 +774,15 @@ function SessionRow({
             <MessageSquareIcon size={14} />
           )}
         </span>
-      ) : shown ? (
-        <StateDot state={shown} />
+      ) : shown.state ? (
+        <StateDot shown={shown} />
       ) : (
         <span aria-hidden="true" />
       )}
       <strong>{session.name}</strong>
-      {/* A worker's task name; a dispatcher's latest prompt is in the detail header and the row's tooltip alone. */}
-      {session.kind === "worker" && <small>{session.title}</small>}
-      {shown && label && (
-        <span className="swdesk-pill" data-s={shown}>
-          {label}
-        </span>
-      )}
+      {/* A dispatcher's subtitle is in the detail header and the row's tooltip alone. */}
+      {session.kind === "worker" && subtitle !== null && <small>{subtitle}</small>}
+      <StateLabel shown={shown} />
     </button>
   );
   // A worker's row has neither button. A standalone session's row is laid out on a dispatcher's line, without the
@@ -875,22 +852,7 @@ function RestoreButton({ restore, name, path, band = false }: { restore: Restore
   );
 }
 
-function SessionHeader({
-  session,
-  ancestors,
-  state,
-  offline,
-}: {
-  session: Session;
-  ancestors: string[];
-  /** The state the header shows, or null while none is known. */
-  state: ShownState | null;
-  /** How the header shows an offline session; null while it runs. */
-  offline: Offline | null;
-}) {
-  const shown = offline ? "offline" : state;
-  // A starting session's header shows no state (session-workspace::US-002/AC-02).
-  const label = offline ? offline.label : state ? stateLabels[state] : null;
+function SessionHeader({ session, ancestors, shown, subtitle }: InRow) {
   return (
     <header className="swdesk-head">
       <div>
@@ -899,18 +861,16 @@ function SessionHeader({
         </div>
         <div className="swdesk-titleline">
           <h2>{session.name}</h2>
-          <span className="swdesk-task">{session.title}</span>
+          {subtitle !== null && <span className="swdesk-task">{subtitle}</span>}
         </div>
       </div>
-      {shown && label && (
-        <span className="swdesk-pill" data-s={shown}>
-          <StateDot state={shown} />
-          {label}
-        </span>
-      )}
+      <StateLabel shown={shown} header />
     </header>
   );
 }
+
+/** How an offline session ended: its label and why it is offline. */
+type Offline = { label: string; reason: string };
 
 /**
  * An offline selection: its label and its reason in place of the terminal; it takes no input (session-workspace::US-002/AC-04).

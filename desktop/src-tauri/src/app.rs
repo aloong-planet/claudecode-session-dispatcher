@@ -656,7 +656,8 @@ pub fn open_link(url: String) -> Result<(), String> {
 
 /// Listens on the board socket and passes each board a message names to the window as the event `board-message`
 /// (session-workspace-task-board::US-005/AC-07). An app that cannot listen goes on without messages: it reads a board when it
-/// starts to show it (docs/specs/session-workspace-task-board.md, the failure-mode row "The app cannot listen on the board socket").
+/// first lists the dispatcher and when it starts to show the board (docs/specs/session-workspace-task-board.md, the
+/// failure-mode row "The app cannot listen on the board socket").
 pub fn listen_for_board_messages(app: &AppHandle) {
     let path = crate::board_socket::path(&std::env::temp_dir());
     let handle = app.clone();
@@ -670,20 +671,14 @@ pub fn listen_for_board_messages(app: &AppHandle) {
     }
 }
 
-/// The key that the board of the dispatcher that runs in `folder` under the session name `dispatcher` has in board
-/// messages (docs/specs/task-board.md, "Board messages").
-#[tauri::command]
-pub fn task_board_key(folder: PathBuf, dispatcher: String) -> String {
-    let folder = std::fs::canonicalize(&folder).unwrap_or(folder);
-    group_key(&folder, &dispatcher)
-}
-
+/// The task board of the dispatcher that runs in `folder` under the session name `dispatcher`
+/// (session-workspace-task-board::US-005/AC-07).
 #[tauri::command(async)]
 pub fn read_task_board(
     state: State<'_, AppState>,
     folder: PathBuf,
     dispatcher: String,
-) -> Result<Vec<crate::task_board::Task>, String> {
+) -> Result<crate::task_board::Board, String> {
     let root = state.tools(|tools| Some(tools.pool_state.clone()))?;
     crate::task_board::read(&root, &folder, &dispatcher)
 }

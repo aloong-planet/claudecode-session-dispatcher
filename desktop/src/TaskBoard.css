@@ -18,10 +18,10 @@
 .swboard-mark { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--idle-ring); }
 .swboard-mark:not([data-column="todo"]) { border-color: currentColor; background: currentColor; }
 .swboard-mark[data-column="dispatched"] { color: var(--green); }
-.swboard-mark[data-column="awaiting_acceptance"] { color: #7d5ea6; }
+.swboard-mark[data-column="awaiting_acceptance"] { color: var(--review-dot); }
 .swboard-mark[data-column="gated"] { color: var(--amber-dot); }
-.swboard-mark[data-column="failed"] { color: #c0392b; }
-.swboard-mark[data-column="completed"] { color: #b9b4c0; }
+.swboard-mark[data-column="failed"] { color: var(--fail-dot); }
+.swboard-mark[data-column="completed"] { color: var(--idle-ring); }
 .swboard-count { min-width: 20px; margin-left: auto; padding: 0 6px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--muted); font: 600 11px/1.6 var(--sans); text-align: center; }
 .swboard-cards { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow-y: auto; padding: 2px 8px 10px; }
 .swboard-cards > * { flex: none; }

@@ -50,6 +50,17 @@ fn timestamp(s: &str) -> bool {
         && &whole[17..19] < "60"
 }
 
+/// The moment `s` names, a text `timestamp` takes, as a value that orders as time does: its whole seconds, and its
+/// fraction without the zeros at its end.
+pub(super) fn moment(s: &str) -> (&str, &str) {
+    let local = s
+        .strip_suffix('Z')
+        .or_else(|| s.strip_suffix("+00:00"))
+        .unwrap_or(s);
+    let (whole, fraction) = local.split_once('.').unwrap_or((local, ""));
+    (whole, fraction.trim_end_matches('0'))
+}
+
 fn slot(name: &str) -> bool {
     (1..=64).contains(&name.len())
         && name.as_bytes()[0].is_ascii_alphanumeric()
@@ -178,6 +189,26 @@ fn inspect_rows(db: &Connection) -> rusqlite::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // docs/specs/task-board.md, "Board file": the forms of a time that a file may hold.
+    #[test]
+    fn moments_order_as_time_does_in_every_form_a_time_may_have() {
+        assert_eq!(
+            moment("2026-12-30T09:00:00Z"),
+            moment("2026-12-30T09:00:00.000+00:00")
+        );
+        assert_eq!(
+            moment("2026-12-30T09:00:00.5Z"),
+            moment("2026-12-30T09:00:00.500Z")
+        );
+        for (earlier, later) in [
+            ("2026-12-30T09:00:00Z", "2026-12-30T09:00:00.001Z"),
+            ("2026-12-30T09:00:00.49Z", "2026-12-30T09:00:00.5Z"),
+            ("2026-12-30T09:00:00.999+00:00", "2026-12-30T09:00:01Z"),
+        ] {
+            assert!(moment(earlier) < moment(later), "{earlier} {later}");
+        }
+    }
 
     #[test]
     fn inspection_checks_even_closed_dispatches_old_reports_and_answered_gates() {

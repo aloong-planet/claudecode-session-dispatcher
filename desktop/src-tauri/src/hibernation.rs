@@ -78,7 +78,7 @@ pub fn remove_mark(state: &Path, folder: &Path, session_name: &str) -> Result<()
 
 /// Whether `text` is a moment the plugin takes: `YYYY-MM-DDTHH:MM:SS`, up to three digits of fraction and `Z`, and a
 /// time JavaScript's `Date.parse` reads, which takes any day up to 31 in any month and 24:00:00 with no fraction.
-fn is_moment(text: &str) -> bool {
+pub(crate) fn is_moment(text: &str) -> bool {
     let Some(text) = text.strip_suffix('Z') else {
         return false;
     };

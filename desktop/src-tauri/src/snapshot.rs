@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+use crate::activity::last_turn_ended_at;
 use crate::dispatcher::{Dispatcher, Kind, WorkerPane};
-use crate::group::{Slot, roster};
+use crate::group::{Slot, group_key, roster};
 use crate::group_command::SlotJudgement;
 use crate::hibernation::read_mark;
 use crate::offline::{Reason, dispatcher_reason, hibernated_can_start, worker_reason};
@@ -40,7 +41,18 @@ pub struct SessionView {
     created: u64,
     /// Absent while Claude Code does not list the session.
     state: Option<SessionState>,
-    title: String,
+    /// For a dispatcher and its workers, the key that names the dispatcher's task board in board messages
+    /// (docs/specs/task-board.md, "Board messages").
+    board: Option<String>,
+    /// For a worker, the task name its slot has in the roster (session-workspace::REQ-002/AC-04).
+    task: Option<String>,
+    /// The latest prompt of the session's conversation. Until there is one, a dispatcher and a standalone session have
+    /// their folder's name and a worker nothing; a worker has it only while Claude Code lists it as busy or waiting, as
+    /// the window shows it at no other time (session-workspace::US-002/AC-18).
+    title: Option<String>,
+    /// For a worker Claude Code lists as idle, when the last turn of its conversation ended, as its activity record says
+    /// (session-workspace::US-002/AC-10).
+    turn_ended_at: Option<String>,
     /// Why the session is offline, while no tmux session of the app's server runs it (session-workspace::US-003/AC-08).
     offline: Option<Reason>,
     /// For an offline session that has a hibernation mark in its form, what the mark says
@@ -103,9 +115,7 @@ struct Listed {
 /// then the standalone sessions likewise, each listed and offline as a dispatcher is
 /// (session-workspace::US-006/AC-06, session-workspace::US-006/AC-07). Each running session has the state Claude
 /// Code lists for its process; each offline one the reason it is offline, for which `judge` is asked once, about the
-/// groups with a slot no tmux session runs (session-workspace::US-003/AC-09). A dispatcher is titled by the latest prompt
-/// of its conversation, or by its folder until it has one, and a worker by its task name, or else as a dispatcher is
-/// (session-workspace::US-002/AC-18).
+/// groups with a slot no tmux session runs (session-workspace::US-003/AC-09).
 pub fn session_views(
     running: Vec<Dispatcher>,
     saved: &Saved,
@@ -239,7 +249,10 @@ fn offline_view(
         folder: held.folder.clone(),
         created: 0,
         state: None,
-        title,
+        board: None,
+        task: None,
+        title: Some(title),
+        turn_ended_at: None,
         offline: Some(reason),
         group: Group::default(),
         conversation,
@@ -271,7 +284,10 @@ fn running_view(
         .and_then(|listed| sources.transcripts.latest_prompt(&listed.session_id))
         .unwrap_or_else(|| folder_name(&dispatcher.folder));
     let view = SessionView {
-        title,
+        board: None,
+        task: None,
+        title: Some(title),
+        turn_ended_at: None,
         kind,
         dispatcher_id: None,
         state: listed.map(|listed| listed.state),
@@ -297,6 +313,7 @@ fn listed_dispatcher(
 ) -> Listed {
     let resolved = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
     view.group = (resolved.clone(), session_name.clone());
+    view.board = Some(group_key(&resolved, &session_name));
     Listed {
         slots: roster(state, folder, &session_name),
         folder: resolved,
@@ -336,41 +353,42 @@ fn workers(dispatcher: &Listed, sources: &Sources, judged: &Judged) -> Vec<Sessi
         (Some(_), Some(reason)) if hibernated_can_start(reason) => Some(&Reason::Restorable),
         (_, reason) => reason.as_ref(),
     };
-    let view =
-        |id: String, name: &str, created: u64, state, title, offline, hibernated| SessionView {
-            id,
-            kind: SessionKind::Worker,
-            dispatcher_id: Some(base.id.clone()),
-            project: base.project.clone(),
-            project_key: base.project_key.clone(),
-            name: name.to_string(),
-            folder: base.folder.clone(),
-            created,
-            state,
-            title,
-            offline,
-            hibernated,
-            group: base.group.clone(),
-            conversation: None,
-        };
+    // The worker of the slot `name`, with nothing said of its session yet.
+    let worker = |id: String, name: &str| SessionView {
+        id,
+        kind: SessionKind::Worker,
+        dispatcher_id: Some(base.id.clone()),
+        project: base.project.clone(),
+        project_key: base.project_key.clone(),
+        name: name.to_string(),
+        folder: base.folder.clone(),
+        created: 0,
+        state: None,
+        board: base.board.clone(),
+        task: task_of(name),
+        title: None,
+        turn_ended_at: None,
+        offline: None,
+        hibernated: None,
+        group: base.group.clone(),
+        conversation: None,
+    };
     let running = |pane: &WorkerPane| {
         let listed = pane.pid.and_then(|pid| sources.agents.by_pid(pid));
-        let title = task_of(&pane.slot)
-            .or_else(|| {
-                listed
-                    .as_ref()
-                    .and_then(|listed| sources.transcripts.latest_prompt(&listed.session_id))
-            })
-            .unwrap_or_else(|| folder_name(&base.folder));
-        view(
-            pane.id.clone(),
-            &pane.slot,
-            pane.created,
-            listed.map(|listed| listed.state),
+        let (title, turn_ended_at) = match &listed {
+            Some(listed) if listed.state == SessionState::Idle => {
+                (None, last_turn_ended_at(sources.state, &listed.session_id))
+            }
+            Some(listed) => (sources.transcripts.latest_prompt(&listed.session_id), None),
+            None => (None, None),
+        };
+        SessionView {
+            created: pane.created,
+            state: listed.map(|listed| listed.state),
             title,
-            None,
-            None,
-        )
+            turn_ended_at,
+            ..worker(pane.id.clone(), &pane.slot)
+        }
     };
     let mut views = Vec::new();
     for slot in &dispatcher.slots {
@@ -382,27 +400,18 @@ fn workers(dispatcher: &Listed, sources: &Sources, judged: &Judged) -> Vec<Sessi
         let judgement = judged
             .get(&group)
             .and_then(|slots| slots.iter().find(|judged| judged.name == slot.name));
-        let reason = worker_reason(judgement, dispatcher_reason);
-        let title = task_of(&slot.name)
-            .or_else(|| {
-                judgement
-                    .and_then(|judged| judged.session_id.as_deref())
-                    .and_then(|conversation| sources.transcripts.latest_prompt(conversation))
-            })
-            .unwrap_or_else(|| folder_name(&base.folder));
-        views.push(view(
-            offline_id(&base.project_key, &base.name, Some(&slot.name)),
-            &slot.name,
-            0,
-            None,
-            title,
-            Some(reason),
-            Hibernated::of(
+        views.push(SessionView {
+            offline: Some(worker_reason(judgement, dispatcher_reason)),
+            hibernated: Hibernated::of(
                 sources.state,
                 &dispatcher.folder,
                 &format!("{}.{}", dispatcher.session_name, slot.name),
             ),
-        ));
+            ..worker(
+                offline_id(&base.project_key, &base.name, Some(&slot.name)),
+                &slot.name,
+            )
+        });
     }
     views.extend(
         own.into_iter()

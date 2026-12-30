@@ -54,7 +54,7 @@ describe("the paths and timing of a move", () => {
   });
 });
 
-describe("when the window reads the board it shows", () => {
+describe("when the window reads a board it follows", () => {
   function reads() {
     const pending: (() => void)[] = [];
     let count = 0;
@@ -70,11 +70,11 @@ describe("when the window reads the board it shows", () => {
   }
 
   // session-workspace-task-board::US-005/AC-07
-  test("reads once as it starts to show the board, and once more for all the messages that came during a read", async () => {
+  test("reads once as it begins to follow the board, and once more for all that asked for a read during one", async () => {
     const { queue, finish, count } = reads();
     queue.start();
-    queue.message();
-    queue.message();
+    queue.ask();
+    queue.ask();
     expect(count()).toBe(1);
 
     await finish();
@@ -84,22 +84,22 @@ describe("when the window reads the board it shows", () => {
   });
 
   // ADR-0014: the board plays its reads in the order it makes them.
-  test("waits for the cards in flight to land before it reads for a message", async () => {
+  test("waits for the cards in flight to land before it reads again", async () => {
     const { queue, finish, count } = reads();
     queue.start();
     await finish();
     queue.hold();
-    queue.message();
+    queue.ask();
     expect(count()).toBe(1);
 
     queue.release();
     expect(count()).toBe(2);
   });
 
-  test("reads no more once the board is no longer shown", async () => {
+  test("reads no more once the board is followed no more", async () => {
     const { queue, finish, count } = reads();
     queue.start();
-    queue.message();
+    queue.ask();
     queue.stop();
     await finish();
 

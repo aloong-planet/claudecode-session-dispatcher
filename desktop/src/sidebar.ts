@@ -98,8 +98,11 @@ export function selectionOf(
 /** A running session's state as the window shows it: Claude Code's, or starting. */
 export type ShownState = SessionState | "starting";
 
-/** How long, in seconds from its tmux session's creation, a session Claude Code does not list is starting. */
-const STARTING_SECONDS = 15;
+/**
+ * How long, in seconds, a session is starting: one Claude Code does not list, from its tmux session's creation, and an
+ * idle worker, from a dispatch to it (session-workspace::US-002/AC-10).
+ */
+export const STARTING_SECONDS = 15;
 
 /**
  * The state a running session shows at `now`, in seconds (session-workspace::US-002/AC-02). Claude Code lists a session

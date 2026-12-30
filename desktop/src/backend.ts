@@ -34,8 +34,20 @@ export interface Session {
   created: number;
   /** Absent while Claude Code does not list the session. */
   state: SessionState | null;
-  /** A worker's task name; otherwise the latest prompt of the session's conversation, or its folder's name. */
-  title: string;
+  /**
+   * For a dispatcher and its workers, the key that names the dispatcher's task board in board messages
+   * (docs/specs/task-board.md, "Board messages"); null for a standalone session.
+   */
+  board: string | null;
+  /** The task name a worker's slot has in the roster (session-workspace::REQ-002/AC-04), if it has one. */
+  task: string | null;
+  /**
+   * The latest prompt of the session's conversation. Until there is one, a dispatcher and a standalone session have
+   * their folder's name and a worker null; a worker has it only while it is busy or waiting.
+   */
+  title: string | null;
+  /** When the last turn of an idle worker's conversation ended, where its activity record says so (session-workspace::US-002/AC-10). */
+  turnEndedAt: string | null;
   /** Why the session is offline; null while a tmux session of the app's server runs it (session-workspace::US-003/AC-08). */
   offline: OfflineReason | null;
   /**
@@ -56,11 +68,26 @@ export interface BoardTask {
   gate: { question: string; options: string[] } | null;
 }
 
-export const readTaskBoard = (folder: string, dispatcher: string) =>
-  invoke<BoardTask[]>("read_task_board", { folder, dispatcher });
+/** What a board says of a slot it has dispatched a task to. */
+export interface BoardSlot {
+  slot: string;
+  /** The numbers of the tasks dispatched to it, whatever became of them. */
+  dispatched: number[];
+  /**
+   * The task it holds (task-board::REQ-007), and when that was dispatched to it. `reported` says that a task report has
+   * ended the dispatch: the slot is on the task until then.
+   */
+  holds: { task: number; reported: boolean; dispatchedAt: string } | null;
+}
 
-/** The key that names the board of the dispatcher `dispatcher` started in `folder` in board messages. */
-export const taskBoardKey = (folder: string, dispatcher: string) => invoke<string>("task_board_key", { folder, dispatcher });
+/** A dispatcher's task board; one that is not there yet has no tasks. */
+export interface Board {
+  tasks: BoardTask[];
+  slots: BoardSlot[];
+}
+
+/** Reads the board of the dispatcher that runs in `folder` under the session name `dispatcher`; rejects with why it cannot be read. */
+export const readTaskBoard = (folder: string, dispatcher: string) => invoke<Board>("read_task_board", { folder, dispatcher });
 
 /** Hands `handler` the key of each board a board message names (docs/specs/task-board.md, "Board messages"). */
 export function onBoardMessage(handler: (board: string) => void): Promise<UnlistenFn> {
