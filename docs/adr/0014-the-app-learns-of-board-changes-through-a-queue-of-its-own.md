@@ -4,7 +4,7 @@
 
 ## Context
 
-The desktop app needs timely updates while showing a dispatcher’s task board. The plugin's Node servers write the board, a SQLite database ([ADR-0012](0012-the-task-board-is-a-sqlite-database.md)), and the app may be closed while they do. The owner wants the app told of changes, without it reading the board on a timer or watching the board's files.
+The desktop app shows what is on the task boards of the dispatchers it lists, and needs timely updates. The plugin's Node servers write the board, a SQLite database ([ADR-0012](0012-the-task-board-is-a-sqlite-database.md)), and the app may be closed while they do. The owner wants the app told of changes, without it reading the board on a timer or watching the board's files.
 
 ## Options
 
@@ -22,7 +22,7 @@ We adopt option 1. A message carries no task data: the board is the only source 
 
 - Positive: a listening app can learn of a commit without polling or watching files.
 - Positive: a lost message loses no data, since the app reads the board itself.
-- Negative: a message lost while the app shows the board, as one sent while the app's socket is not yet listening, leaves the board on screen stale until the next message for it or until the owner shows it again.
+- Negative: a message lost while the app lists the dispatcher, as one sent while the app's socket is not yet listening, leaves what the window shows of its board stale until the next message for it or until the owner opens the board.
 - Negative: the servers learn the socket's path from an environment variable that the app sets for the dispatchers it starts and the plugin's server for their workers; any other session sends nothing, which suits a board the app does not show.
 - Negative: any process of the owner's user can connect and send a line; a line only makes the app read a board, so the worst it does is cause extra reads.
 - Neutral: the sessions of dispatchers started by the start-up command neither have nor use the socket.
