@@ -199,12 +199,21 @@ impl TestWorkspace {
         [play, work, worktree].map(|folder| fs::canonicalize(folder).unwrap())
     }
 
-    pub fn end(&self, id: &str) {
-        let status = Command::new(&self.tmux_bin)
-            .args(["-L", &self.socket, "kill-session", "-t", id])
-            .status()
+    /// What tmux prints for `args` on the app's server, without the line break at its end.
+    pub fn tmux_command(&self, args: &[&str]) -> String {
+        let output = Command::new(&self.tmux_bin)
+            .args(["-L", &self.socket])
+            .args(args)
+            .output()
             .unwrap();
-        assert!(status.success());
+        assert!(output.status.success(), "tmux {args:?}: {output:?}");
+        String::from_utf8_lossy(&output.stdout)
+            .trim_end()
+            .to_string()
+    }
+
+    pub fn end(&self, id: &str) {
+        self.tmux_command(&["kill-session", "-t", id]);
     }
 
     pub fn folder(&self, name: &str) -> PathBuf {

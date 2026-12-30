@@ -262,6 +262,27 @@ describe("the records of a dispatch and its report", () => {
     expect(board.list()).toContain("status: failed");
   });
 
+  // task-conversation::US-003/AC-01, task-conversation::US-003/AC-04
+  it("give the task a slot holds the conversation of its dispatch or, once it is reported, of its report, and none where that one is not recorded", () => {
+    const { board } = setUp();
+    board.create({ title: "Ship" });
+    const report = (dispatch: string, listed: string | undefined) => board.report({ dispatch, outcome: "failed", summary: "not yet" }, "a", listed);
+    const conversation = () => board.held().get("a")!.conversation;
+
+    const first = board.dispatch(1, "a", SESSION);
+    expect(conversation()).toBe(SESSION);
+    report(first.id, OTHER_SESSION);
+    expect(conversation()).toBe(OTHER_SESSION);
+
+    const second = board.dispatch(1, "a", undefined);
+    expect(conversation()).toBeNull();
+    report(second.id, OTHER_SESSION);
+    expect(conversation()).toBe(OTHER_SESSION);
+
+    report(board.dispatch(1, "a", SESSION).id, undefined);
+    expect(conversation()).toBeNull();
+  });
+
   // task-board::REQ-007/AC-02, task-board::US-004/AC-04, task-conversation::US-002/AC-01
   it("say when a reported task left its slot, and when task_status first set it after its latest report", async ({ onTestFinished }) => {
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -710,6 +731,7 @@ describe("a board file that an earlier version of the plugin created", () => {
     const lacking = columnsNow().filter((column) => !columns().includes(column));
 
     expect(heldBy(board)).toEqual(holding(EARLIER_HOLDS));
+    expect(new Set([...board.held().values()].map(({ conversation }) => conversation))).toEqual(new Set([null]));
     expect(board.list().split("\n\n").map((entry) => [/^#\d+/.exec(entry)?.[0], /^ {2}slot: (.*)$/m.exec(entry)?.[1]])).toEqual([
       ["#1", undefined],
       ["#2", "w2 (has reported it)"],

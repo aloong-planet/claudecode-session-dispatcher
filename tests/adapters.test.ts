@@ -8,7 +8,7 @@
  * `claude-session-pool.live.test.ts`. Nor what Claude Code does with the keys tmux sends: the keylogger stands in for it.
  */
 import { spawn, execFileSync } from "node:child_process";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,10 +16,13 @@ import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { ClaudeCli } from "../src/adapters/claude-cli.ts";
 import { type Run, runWith } from "../src/adapters/exec.ts";
 import { SystemProcesses } from "../src/adapters/processes.ts";
-import { TerminalApp, shellCommandFor } from "../src/adapters/terminal-app.ts";
+import { TerminalApp, windowCommand } from "../src/adapters/terminal-app.ts";
 import { TmuxAppServer, TmuxTerminal } from "../src/adapters/tmux.ts";
 import { EXCHANGE_PIECE_BYTES, FileTranscripts } from "../src/adapters/transcripts.ts";
+import type { Processes } from "../src/ports.ts";
+import { StartOrders } from "../src/start-orders.ts";
 import { eventually, eventuallyAsync } from "./support/eventually.ts";
+import { repository } from "./support/plugin-processes.ts";
 import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
 
 afterEach(cleanUpTemporaryDirectories);
@@ -183,6 +186,21 @@ describe("processes", () => {
     expect(await new SystemProcesses(failing("ps exited with code 1")).groupOf(123)).toBeUndefined();
   });
 
+  it("finds the parent of a real process with its whole command line, and none for a process that ps cannot find", async () => {
+    const processes = new SystemProcesses(runWith({}));
+    const long = "x".repeat(400);
+    const shell = spawn("/bin/sh", ["-c", "sleep 30 & echo $!; wait", "a program", long], { stdio: ["ignore", "pipe", "ignore"] });
+    try {
+      const child = Number(await new Promise<Buffer>((resolve) => shell.stdout.once("data", resolve)));
+
+      expect(await processes.parentOf(child)).toEqual({ pid: shell.pid, command: `/bin/sh -c sleep 30 & echo $!; wait a program ${long}` });
+      process.kill(child);
+    } finally {
+      shell.kill("SIGKILL");
+    }
+    expect(await new SystemProcesses(failing("ps exited with code 1")).parentOf(123)).toBeUndefined();
+  });
+
   // Shaped like `ps -A -o tty=,pid=,pgid=,comm=` on macOS 26.0.1: `??` for no terminal, right-aligned process IDs and
   // groups, and commands that hold spaces.
   const listing = [
@@ -237,36 +255,77 @@ describe("processes", () => {
 });
 
 describe("the command a new window runs", () => {
-  it("changes to a directory whose path holds spaces and quotes, and passes each argument as one word", () => {
-    const directory = join(temporaryDirectory(), `it's a "pool" dir`);
+  it("changes to a directory whose path holds spaces and quotes, and starts the program with each argument of its start order as one word", () => {
+    const root = temporaryDirectory();
+    const directory = join(root, `it's a "pool" dir`);
     mkdirSync(directory);
-    const command = shellCommandFor({ directory, argv: ["sh", "-c", 'pwd; printf "%s|" "$@"', "sh", "two words", "it's", "$HOME"], slot: "w1" });
+    const order = new StartOrders(join(root, "a state 'directory'"), () => Date.now()).first(["-c", 'pwd; printf "%s|" "$@"', "sh", "two words", "it's", "$HOME"]);
 
-    const output = execFileSync("sh", ["-c", command], { encoding: "utf8" });
+    const output = execFileSync("sh", ["-c", windowCommand(directory, order, "sh")], { encoding: "utf8" });
 
     expect(output).toBe(`${directory}\ntwo words|it's|$HOME|`);
   });
 });
 
 describe("Terminal", () => {
-  function recording(output: string) {
+  const noParent = { parentOf: () => Promise.resolve(undefined), isAlive: () => false };
+
+  function recording(output: string | Error, processes: Pick<Processes, "parentOf" | "isAlive"> = noParent) {
     const calls: { command: string; args: string[] }[] = [];
     const run: Run = (command, args) => {
       calls.push({ command, args });
-      return Promise.resolve(output);
+      return output instanceof Error ? Promise.reject(output) : Promise.resolve(output);
     };
-    return { calls, terminal: new TerminalApp(run) };
+    const orders = new StartOrders(temporaryDirectory(), () => Date.now());
+    const left = () => (existsSync(orders.folder) ? readdirSync(orders.folder) : []);
+    return { calls, orders, left, terminal: new TerminalApp(run, processes, orders) };
   }
 
-  it("hands the launch command to osascript as an argument and reads back the new window and its device", async () => {
-    const { calls, terminal } = recording("165153 /dev/ttys007\n");
+  it("hands the window's command to osascript as an argument, with the arguments of claude in a start order, and reads back the new window and its device", async () => {
+    const { calls, orders, left, terminal } = recording("165153 /dev/ttys007\n");
     const launch = { directory: "/Users/someone/project", argv: ["claude", "-n", "w1"], slot: "w1" };
 
     const opened = await terminal.open(launch);
 
     expect(opened).toEqual({ windowId: 165153, tty: "/dev/ttys007" });
     expect(calls[0]!.command).toBe("osascript");
-    expect(calls[0]!.args.at(-1)).toBe("cd '/Users/someone/project' && exec 'claude' '-n' 'w1'");
+    const [order] = left();
+    const program = join(repository, "src", "worker-window.sh");
+    expect(calls[0]!.args.at(-1)).toBe(`cd '/Users/someone/project' && exec /bin/sh '${program}' '${join(orders.folder, order!)}' 'claude'`);
+    expect(readFileSync(join(orders.folder, order!), "utf8")).toMatch(/^1\n\d+\n-n\nw1\n$/);
+  });
+
+  // docs/specs/task-conversation.md, "A worker's window in Terminal": what Terminal types is cut at 1,024 bytes.
+  it("opens no window whose command Terminal would cut, with the longest directory that fits and one a byte longer", async () => {
+    const { calls, orders, left, terminal } = recording("165153 /dev/ttys007\n");
+    const rest = Buffer.byteLength(windowCommand("", join(orders.folder, "00000000-0000-4000-8000-000000000000"), "claude"));
+    const directory = (bytes: number) => `/${"目".repeat(Math.floor((bytes - 1) / 3))}${"x".repeat((bytes - 1) % 3)}`;
+    const argv = ["claude", "-n", "w".repeat(64)];
+
+    await terminal.open({ directory: directory(1023 - rest), argv, slot: "w1" });
+    await expect(terminal.open({ directory: directory(1024 - rest), argv, slot: "w1" })).rejects.toThrow("too long: Terminal would cut the command");
+
+    expect(calls.map(({ args }) => Buffer.byteLength(args.at(-1)!))).toEqual([1023]);
+    expect(left()).toHaveLength(1);
+  });
+
+  it("leaves no start order for a window that Terminal failed to open", async () => {
+    const { left, terminal } = recording(new Error("Terminal got an error: AppleEvent timed out. (-1712)"));
+
+    await expect(terminal.open({ directory: "/", argv: ["claude"], slot: "w1" })).rejects.toThrow("AppleEvent timed out");
+
+    expect(left()).toEqual([]);
+  });
+
+  // docs/specs/claude-session-pool.md, "Failure modes and boundaries": the window came up, and its program has taken the order.
+  it("counts the session as started when Terminal fails after the window's program has taken its start order", async () => {
+    const orders = new StartOrders(temporaryDirectory(), () => Date.now());
+    const terminal = new TerminalApp(() => {
+      for (const order of readdirSync(orders.folder)) rmSync(join(orders.folder, order));
+      return Promise.reject(new Error("Terminal got an error: AppleEvent timed out. (-1712)"));
+    }, noParent, orders);
+
+    expect(await terminal.open({ directory: "/", argv: ["claude"], slot: "w1" })).toBeUndefined();
   });
 
   it("finds the tab that owns a device, and reports none when Terminal has no such tab", async () => {
@@ -284,11 +343,12 @@ describe("Terminal", () => {
 
   it("returns the last non-empty lines of what a window shows", async () => {
     const lines = Array.from({ length: 20 }, (_, index) => `line ${index + 1}   `);
-    const { terminal } = recording(`${lines.join("\n")}\n\n\n`);
+    const { calls, terminal } = recording(`${lines.join("\n")}\n\n\n`);
 
-    const visible = await terminal.lastLines(165153);
+    const visible = await terminal.lastLines({ windowId: 165153, tab: 2 });
 
     expect(visible.split("\n")).toEqual(Array.from({ length: 15 }, (_, index) => `line ${index + 6}`));
+    expect(calls[0]!.args.slice(-2)).toEqual(["165153", "2"]);
   });
 
   it("fails when Terminal reports that the window is still open", async () => {
@@ -322,12 +382,12 @@ describe.skipIf(TMUX === undefined)("the app's tmux server", () => {
     rmSync(home, { recursive: true, force: true });
   });
 
-  async function keyloggerSession() {
+  async function keyloggerSession(slot = "worker-01") {
     const directory = join(home, `a "#1" dir;`);
     mkdirSync(directory, { recursive: true });
-    const log = join(home, `keys-${Date.now()}.log`);
+    const log = join(home, `keys-${slot}-${Date.now()}.log`);
     const lines = () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : []);
-    const opened = await terminal.open({ directory, argv: [process.execPath, keylogger, log], slot: "worker-01" });
+    const opened = await terminal.open({ directory, argv: [process.execPath, keylogger, log], slot });
     await eventually(() => lines()[0], "the program to start");
     return { directory, opened, lines };
   }
@@ -366,7 +426,7 @@ describe.skipIf(TMUX === undefined)("the app's tmux server", () => {
 
   it("types a command after Ctrl+C, and a text without it, each followed by Return, into that session only", async () => {
     const first = await keyloggerSession();
-    const second = await keyloggerSession();
+    const second = await keyloggerSession("worker-02");
     const tab = (await terminal.findTab(first.opened.tty))!;
     const keys = (lines: () => string[]) => lines().slice(1).join("");
 
@@ -377,7 +437,7 @@ describe.skipIf(TMUX === undefined)("the app's tmux server", () => {
 
     expect(keys(first.lines)).toBe(`03${Buffer.from("/clear").toString("hex")}0d${Buffer.from("plain;").toString("hex")}0d`);
     expect(keys(second.lines)).toBe("");
-    expect(await terminal.lastLines(first.opened.windowId)).toContain("keylogger ready");
+    expect(await terminal.lastLines(tab)).toContain("keylogger ready");
     await terminal.close(first.opened.windowId);
     await terminal.close(second.opened.windowId);
   }, 20_000);
@@ -407,17 +467,242 @@ describe.skipIf(TMUX === undefined)("the app's tmux server", () => {
 
     const dispatcher = rows.find((row) => row.id === id)!;
     expect(dispatcher).toMatchObject({ project: "atlas", dispatcher: "d1", standalone: "", folder, workerOf: "", workerFolder: "", slot: "" });
-    expect(dispatcher.created).toBeGreaterThanOrEqual(before);
-    expect(dispatcher.created).toBeLessThanOrEqual(Date.now());
+    expect(dispatcher.started).toBeGreaterThanOrEqual(before);
+    expect(dispatcher.started).toBeLessThanOrEqual(Date.now());
     expect(execFileSync("ps", ["-o", "comm=", "-p", String(dispatcher.panePid)], { encoding: "utf8" }).trim()).toBe("/bin/sleep");
     expect(rows.find((row) => row.id === `$${worker.windowId}`)).toMatchObject({ project: "", dispatcher: "", workerOf: "atlas.d1", workerFolder: folder, slot: "worker-01" });
     expect(await server.clients()).toEqual([]);
 
-    await server.kill(id);
-    await server.kill(id);
+    await server.kill(id, dispatcher.started);
+    await server.kill(id, dispatcher.started);
     expect((await server.sessions()).map((row) => row.id)).not.toContain(id);
     await terminal.close(worker.windowId);
   }, 20_000);
+
+  /** A worker's tmux session in which a program of no interest runs, for as long as a test takes. */
+  async function sleeping(slot: string, seconds = 60) {
+    const opened = await terminal.open({ directory: home, argv: ["/bin/sleep", String(seconds)], slot });
+    const target = `$${opened.windowId}`;
+    const ask = async (format: string) => (await tmux(TMUX!, ["-L", socket, "display-message", "-p", "-t", target, format])).trim();
+    // The login shell hands over to the program.
+    await eventuallyAsync(async () => ((await ask("#{pane_current_command}")) === "sleep" ? true : undefined), "the program to start");
+    const pid = Number(await ask("#{pane_pid}"));
+    return {
+      ...opened,
+      target,
+      ask,
+      pid,
+      session: { pid, tty: opened.tty },
+      set: (option: string, value: string) => tmux(TMUX!, ["-L", socket, "set-option", "-t", target, option, value]),
+      /** Ends its program and waits until the tmux session is empty, which it stays because it was made ready for another. */
+      end: async () => {
+        process.kill(pid, "SIGTERM");
+        await eventuallyAsync(async () => ((await ask("#{pane_dead}")) === "1" ? true : undefined), "the program to end");
+      },
+    };
+  }
+  // The server ends with its last tmux session, and none is there without it.
+  const isThere = async (target: string) => (await tmux(TMUX!, ["-L", socket, "list-sessions", "-F", "#{session_id}"]).catch(() => "")).split("\n").includes(target);
+  const secondsAgo = (seconds: number) => String(Math.floor(Date.now() / 1000) - seconds);
+
+  // task-conversation::REQ-002/AC-01; docs/specs/session-workspace.md, "A worker's tmux session"
+  it("starts the next session where the last one ran, as open starts one, while a client goes on showing it", async () => {
+    const out = join(home, `next-${Date.now()}.txt`);
+    const given = new TmuxTerminal(tmux, { tmux: TMUX!, socket, shell: "/bin/zsh", boardSocket: join(home, "board.sock") }, "atlas.d1");
+    const directory = join(home, `a "#1" dir;`);
+    mkdirSync(directory, { recursive: true });
+    const last = await sleeping("worker-03");
+    const others = await sleeping("worker-04");
+    const client = spawn(TMUX!, ["-L", socket, "-C", "attach", "-t", last.target], { stdio: ["pipe", "ignore", "ignore"], env: { PATH: process.env.PATH, HOME: home, TERM: "xterm-256color" } });
+    const shows = async () => (await tmux(TMUX!, ["-L", socket, "list-clients", "-F", "#{session_id}"])).trim();
+    try {
+      await eventuallyAsync(async () => ((await shows()) === last.target ? true : undefined), "the client to attach");
+      const created = await last.ask("#{session_created}");
+
+      const next = await given.prepare(last.session, { directory, argv: ["/bin/sh", "-c", 'printf "%s\n" "$PWD" "$CLAUDE_SESSION_POOL_BOARD_SOCKET" "$@" > "$0.part" && mv "$0.part" "$0"; exec sleep 60', out, "two words", "ends;"], slot: "worker-03" });
+      await last.end();
+      const between = await new TmuxAppServer(tmux, { tmux: TMUX!, socket }).sessions();
+      await next!.start();
+
+      const written = await eventually(() => (existsSync(out) ? readFileSync(out, "utf8") : undefined), "the next program to start");
+      expect(written).toBe(`${directory}\n${join(home, "board.sock")}\ntwo words\nends;\n`);
+      expect(between.find((row) => row.id === last.target)).toMatchObject({ slot: "worker-03", panePid: undefined });
+      expect(await terminal.findTab(last.tty)).toEqual({ windowId: last.windowId, tab: 1, tabCount: 1 });
+      expect([await last.ask("#{session_created}|#{pane_dead}|#{@sw-slot}"), await shows(), Number(await last.ask("#{pane_pid}")) === last.pid]).toEqual([`${created}|0|worker-03`, last.target, false]);
+      expect(Date.now() / 1000 - Number(await last.ask("#{@sw-started}"))).toBeLessThan(10);
+
+      // It closes with the program that runs in it now, as one whose session was never replaced does, and no other has.
+      process.kill(Number(await last.ask("#{pane_pid}")), "SIGTERM");
+      await eventuallyAsync(async () => ((await isThere(last.target)) ? undefined : true), "the tmux session to close");
+      expect(await isThere(others.target)).toBe(true);
+    } finally {
+      client.kill();
+      await terminal.close(last.windowId);
+      await terminal.close(others.windowId);
+    }
+  }, 30_000);
+
+  // As when Claude Code opens panes for its teammates beside its own.
+  it("starts the next session in the pane of the last one, although another pane of its tmux session is the active one", async () => {
+    const last = await sleeping("worker-10");
+    const pane = await last.ask("#{pane_id}");
+    const beside = (await tmux(TMUX!, ["-L", socket, "split-window", "-P", "-F", "#{pane_id} #{pane_pid}", "-t", last.target, "--", "/bin/sleep", "62"])).trim();
+    const inPane = async (format: string) => (await tmux(TMUX!, ["-L", socket, "display-message", "-p", "-t", pane, format])).trim();
+
+    const next = await terminal.prepare(last.session, { directory: home, argv: ["/bin/sleep", "61"], slot: "worker-10" });
+    process.kill(last.pid, "SIGTERM");
+    await next!.start();
+
+    await eventuallyAsync(async () => ((await inPane("#{pane_current_command}")) === "sleep" ? true : undefined), "the next program to start");
+    const panes = (await tmux(TMUX!, ["-L", socket, "list-panes", "-t", last.target, "-F", "#{pane_id} #{pane_pid} #{pane_dead}"])).trim().split("\n");
+    expect(panes).toHaveLength(2);
+    expect(panes).toContain(`${beside} 0`);
+    expect([Number(await inPane("#{pane_pid}")) === last.pid, await inPane("#{remain-on-exit}")]).toEqual([false, "off"]);
+    await terminal.close(last.windowId);
+  }, 30_000);
+
+  // task-conversation::REQ-002/AC-02: another session is then opened elsewhere, for which nothing of the slot may count as coming up.
+  it("says why the next session does not start where the last one ran, and leaves no empty tmux session behind", async () => {
+    const next = { directory: home, argv: ["/bin/sleep", "61"], slot: "worker-11" };
+    const refused = await sleeping("worker-11");
+    const closed = await sleeping("worker-11");
+    const place = await terminal.prepare(closed.session, next);
+    await terminal.close(closed.windowId);
+    await expect(place!.start()).rejects.toThrow("its tmux pane has closed");
+    expect(await place!.cancel()).toBe(true);
+
+    // tmux refuses to start the next program.
+    const refusing = new TmuxTerminal((command, args) => (args.includes("respawn-pane") ? Promise.reject(new Error("respawn pane failed")) : tmux(command, args)), { tmux: TMUX!, socket, shell: "/bin/zsh" }, "atlas.d1");
+    const other = await refusing.prepare(refused.session, next);
+    await refused.end();
+    expect(await isThere(refused.target)).toBe(true);
+    await expect(other!.start()).rejects.toThrow("respawn pane failed");
+
+    expect(await isThere(refused.target)).toBe(false);
+    expect(await terminal.startedLately(next)).toBeUndefined();
+
+    // Nor does a tmux session that another pane keeps count as one that was started just now.
+    const kept = await sleeping("worker-11");
+    await kept.set("@sw-started", "1234567890");
+    await tmux(TMUX!, ["-L", socket, "split-window", "-t", kept.target, "--", "/bin/sleep", "62"]);
+    const third = await refusing.prepare(kept.session, next);
+    process.kill(kept.pid, "SIGTERM");
+    await expect(third!.start()).rejects.toThrow("respawn pane failed");
+    expect([await kept.ask("#{window_panes}|#{@sw-started}"), await terminal.startedLately(next)]).toEqual(["1|1234567890", undefined]);
+    await terminal.close(kept.windowId);
+  }, 30_000);
+
+  it("waits until the last program has ended before it starts the next, for up to 5 seconds", async () => {
+    const next = { directory: home, argv: ["/bin/sleep", "61"], slot: "worker-12" };
+    const last = await sleeping("worker-12");
+    await last.set("@sw-started", "1234567890");
+
+    await expect((await terminal.prepare(last.session, next))!.start()).rejects.toThrow("a program still ran in its tmux pane 5 seconds later");
+    expect(await last.ask("#{pane_pid}|#{@sw-started}|#{remain-on-exit}")).toBe(`${last.pid}|1234567890|off`);
+    expect(await terminal.startedLately(next)).toBeUndefined();
+
+    const starting = (await terminal.prepare(last.session, next))!.start();
+    setTimeout(() => process.kill(last.pid, "SIGTERM"), 700);
+    await starting;
+    expect(Number(await last.ask("#{pane_pid}"))).not.toBe(last.pid);
+    await terminal.close(last.windowId);
+  }, 30_000);
+
+  // task-conversation::REQ-002/AC-04
+  it("takes the next session back while the last one runs, and says so when that one has ended just then", async () => {
+    const next = { directory: home, argv: ["/bin/sleep", "61"], slot: "worker-05" };
+    const last = await sleeping("worker-05");
+
+    const first = await terminal.prepare(last.session, next);
+    expect(await first!.cancel()).toBe(true);
+    expect(await last.ask("#{@sw-started}|#{remain-on-exit}|#{pane_pid}")).toBe(`|off|${last.pid}`);
+
+    // One whose session was replaced before keeps the time of that.
+    await last.set("@sw-started", "1234567890");
+    expect(await (await terminal.prepare(last.session, next))!.cancel()).toBe(true);
+    expect(await last.ask("#{@sw-started}|#{remain-on-exit}")).toBe("1234567890|off");
+
+    const late = await terminal.prepare(last.session, next);
+    await last.end();
+    expect(await late!.cancel()).toBe(false);
+    await late!.start();
+    await eventuallyAsync(async () => ((await last.ask("#{pane_current_command}")) === "sleep" ? true : undefined), "the next program to start");
+    await terminal.close(last.windowId);
+
+    expect(await terminal.prepare({ pid: 1, tty: "/dev/ttys999" }, next)).toBeUndefined();
+  }, 30_000);
+
+  // docs/specs/task-conversation.md, "Failure modes and boundaries": the server ends between the end of a session and the start of the next
+  it("gives a tmux session of the slot in which no program runs as a start for 15 seconds, counts it as none after that, and closes it when it opens another", async () => {
+    const server = new TmuxAppServer(tmux, { tmux: TMUX!, socket });
+    const next = { directory: home, argv: ["/bin/sleep", "61"], slot: "worker-06" };
+    const left = await sleeping("worker-06");
+    await terminal.prepare(left.session, next);
+    await left.end();
+
+    expect(await terminal.startedLately(next)).toBeLessThan(10);
+    expect((await server.sessions()).map((row) => row.id)).toContain(left.target);
+
+    await left.set("@sw-started", secondsAgo(16));
+    expect(await terminal.startedLately(next)).toBeUndefined();
+    expect((await server.sessions()).map((row) => row.id)).not.toContain(left.target);
+    const opened = await terminal.open(next);
+
+    expect(await isThere(left.target)).toBe(false);
+    await terminal.close(opened.windowId);
+  }, 30_000);
+
+  it("says for 60 seconds after it that a session of the slot was started, the youngest where it has several, and nothing of other slots", async () => {
+    const running = await sleeping("worker-07");
+    const slot = { directory: home, slot: "worker-07" };
+
+    expect(await terminal.startedLately(slot)).toBeLessThan(10);
+    expect(await terminal.startedLately({ ...slot, slot: "worker-09" })).toBeUndefined();
+    expect(await terminal.startedLately({ ...slot, directory: "/" })).toBeUndefined();
+    expect(await new TmuxTerminal(tmux, { tmux: TMUX!, socket, shell: "/bin/zsh" }, "atlas.d2").startedLately(slot)).toBeUndefined();
+
+    await running.set("@sw-started", secondsAgo(61));
+    expect(await terminal.startedLately(slot)).toBeUndefined();
+    const second = await sleeping("worker-07");
+    await second.set("@sw-started", secondsAgo(30));
+    expect(await terminal.startedLately(slot)).toBeGreaterThanOrEqual(30);
+
+    for (const { windowId } of [running, second]) await terminal.close(windowId);
+  }, 30_000);
+
+  // docs/specs/session-workspace-idle-stop.md, "Failure modes and boundaries": the pool replaces a session while the keeper ends it.
+  it("gives as a worker's start the time of its pool and as its process that of the worker's own pane, and ends its tmux session by that time alone: not once the pool has set out to start another session in it, and also while another program runs beside", async () => {
+    const server = new TmuxAppServer(tmux, { tmux: TMUX!, socket });
+    const next = { directory: home, argv: ["/bin/sleep", "61"], slot: "worker-08" };
+    const started = async (target: string) => (await server.sessions()).find((row) => row.id === target)!.started;
+    const last = await sleeping("worker-08");
+    const replaced = await sleeping("worker-08");
+    // As at a look an hour or more after the start.
+    const twoHoursAgo = secondsAgo(7200);
+    for (const each of [last, replaced]) await each.set("@sw-started", twoHoursAgo);
+    const seen = await started(replaced.target);
+
+    const prepared = await terminal.prepare(replaced.session, next);
+    await server.kill(replaced.target, seen);
+    await replaced.end();
+    await server.kill(replaced.target, seen);
+    await prepared!.start();
+    await server.kill(replaced.target, seen);
+    expect([seen % 1000, Math.round((Date.now() - seen) / 60_000), await isThere(replaced.target)]).toEqual([0, 120, true]);
+
+    // A next session that was taken back leaves the time as it was.
+    await (await terminal.prepare(last.session, next))!.cancel();
+    await tmux(TMUX!, ["-L", socket, "split-window", "-t", last.target, "--", "/bin/sleep", "62"]);
+    expect(Number(await last.ask("#{pane_pid}"))).not.toBe(last.pid);
+    expect((await server.sessions()).find((row) => row.id === last.target)!.panePid).toBe(last.pid);
+    process.kill(last.pid, "SIGTERM");
+    await eventuallyAsync(async () => ((await last.ask("#{window_panes}")) === "1" ? true : undefined), "the worker's pane to close");
+    expect(await isThere(last.target)).toBe(true);
+    await server.kill(last.target, seen);
+
+    expect(await isThere(last.target)).toBe(false);
+    await terminal.close(replaced.windowId);
+  }, 30_000);
 
   // docs/specs/session-workspace-idle-stop.md, "Keystrokes"
   it("lists a client with its last activity in milliseconds and the session it shows", async () => {
@@ -448,7 +733,7 @@ describe.skipIf(TMUX === undefined)("the app's tmux server", () => {
 
     expect(await nowhere.sessions()).toEqual([]);
     expect(await nowhere.clients()).toEqual([]);
-    await expect(nowhere.kill("$1")).resolves.toBeUndefined();
+    await expect(nowhere.kill("$1", 1)).resolves.toBeUndefined();
   }, 20_000);
 
   it("finds no session for a device it does not have, nor on a socket where no server runs", async () => {

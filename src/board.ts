@@ -22,8 +22,12 @@ class BoardBusy extends Refusal {}
 
 export type SlotAction = "clear" | "close" | "release" | "recycle";
 
-/** The task `task` that the slot `slot` holds, given to it by `dispatch`: it is on the task, or has `reported` it (task-board::REQ-007/AC-01). */
-export type HeldTask = { slot: string; task: number; dispatch: string; reported: boolean };
+/**
+ * The task `task` that the slot `slot` holds, given to it by `dispatch`: it is on the task, or has `reported` it
+ * (task-board::REQ-007/AC-01). `conversation` is the session ID of the conversation that reported the task or, while the
+ * slot is on it, of the one its dispatch gave it; null where the board does not record it (task-conversation::US-003/AC-01).
+ */
+export type HeldTask = { slot: string; task: number; dispatch: string; reported: boolean; conversation: string | null };
 
 const VERSION = 1;
 const STATUSES = ["pending", "ready", "dispatched", "awaiting_acceptance", "gated", "failed", "completed"] as const;
@@ -579,7 +583,9 @@ export class TaskBoard {
     // The latest dispatch of a slot, and of a task, is the last one written: the one with the greatest rowid.
     const latestOfSlot = new Map<unknown, Row>();
     const latestOfTask = new Map<unknown, Row>();
-    for (const row of db.prepare(`SELECT id, task, slot, status, ended_at, outcome, reported_at, ${added(db, "dispatches")}
+    // Beside the dispatch's own `session_id`.
+    const reportedIn = columnsOf(db, "reports").has("session_id") ? "reports.session_id" : "NULL";
+    for (const row of db.prepare(`SELECT id, task, slot, status, ended_at, outcome, reported_at, ${reportedIn} AS reported_in, ${added(db, "dispatches")}
       FROM dispatches JOIN tasks ON tasks.number = task LEFT JOIN reports ON reports.dispatch = id ORDER BY dispatches.rowid`).iterate()) {
       latestOfSlot.set(row.slot, row);
       latestOfTask.set(row.task, row);
@@ -594,7 +600,11 @@ export class TaskBoard {
     };
     return [...latestOfSlot.values()]
       .filter((row) => row.ended_at === null || reported(row))
-      .map((row) => ({ slot: String(row.slot), task: Number(row.task), dispatch: String(row.id), reported: row.ended_at !== null }));
+      .map((row) => {
+        const reported = row.ended_at !== null;
+        // Both columns hold a session ID or null, as `inspect` has checked.
+        return { slot: String(row.slot), task: Number(row.task), dispatch: String(row.id), reported, conversation: (reported ? row.reported_in : row.session_id) as string | null };
+      });
   }
 
   /** Records that the tasks of `held` that were reported have left their slots now (task-board::REQ-007/AC-02). */

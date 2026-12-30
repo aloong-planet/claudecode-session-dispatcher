@@ -12,7 +12,12 @@
 export type ActivityEngine = {
   env: { get: (name: string) => Promise<string | undefined> };
   fs: { read: (path: string) => Promise<string>; write: (path: string, text: string) => Promise<unknown> };
-  session: { id: () => Promise<string>; usage: () => Promise<{ context: { tokens?: number } }> };
+  session: {
+    id: () => Promise<string>;
+    usage: () => Promise<{ context: { tokens?: number } }>;
+    /** What the session is doing, by Claude Code's word: `busy` during a turn, and while a subagent runs in the background. */
+    info: () => Promise<{ state?: { status: string } }>;
+  };
   clock: { now: () => Promise<number> };
 };
 
@@ -21,8 +26,11 @@ type Call = { tool: string; startedAt: number | undefined };
 
 /** What the mod keeps of the session's activity, in the memory of the session's process: a reload of the mod starts it anew. */
 export type Activity = {
-  /** Whether a turn of the main conversation is running. */
-  turnRunning: boolean;
+  /**
+   * Whether a turn of the main conversation is running. Not known when Claude Code has loaded the mod, which is told of no
+   * turn that began before, until it is told of one or Claude Code says that the session is idle.
+   */
+  turn: "running" | "none" | "unknown";
   /** When the mod last found progress in the session; the time it was loaded until it finds some. */
   progressAt: number;
   /** The session IDs of the conversations in which a turn of the main conversation has started, as far as the mod knows. */
@@ -44,7 +52,7 @@ const SESSION_ID = /^[A-Za-z0-9-]+$/;
 const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
 
 export const newActivity = (): Activity => ({
-  turnRunning: false,
+  turn: "unknown",
   progressAt: 0,
   worked: new Set(),
   lastTurnEnded: new Map(),
@@ -63,7 +71,7 @@ async function recordPath($: ActivityEngine, sessionId: string): Promise<string 
 
 const isTime = (value: unknown): boolean => typeof value === "string" && TIME.test(value) && !Number.isNaN(Date.parse(value));
 
-/** An activity record in the form the spec states ("State files"), as the dispatcher session's mod reads it. */
+/** An activity record in the form the spec states ("State files"), as the dispatcher session's mod and the server read it. */
 export type ActivityRecord = {
   version: 1;
   sessionId: string;
@@ -96,10 +104,40 @@ export function isRecordOf(value: unknown, sessionId: string): value is Activity
   );
 }
 
-/** When Claude Code loads the mod: the time of loading stands as the time of progress until the mod finds some. */
+/** claude-session-pool-monitor::REQ-001/AC-02: an activity record counts when written less than 3 minutes before the look. */
+const RECORD_COUNTS_MS = 180_000;
+
+/**
+ * `value`, the content of the file of an activity record, where it is one of `sessionId` that counts at `now`, in
+ * milliseconds since the epoch (claude-session-pool-monitor::REQ-001/AC-02). The dispatcher session's mod and the server
+ * judge a record by this one function.
+ */
+export function countingRecordOf(value: unknown, sessionId: string, now: number): ActivityRecord | undefined {
+  return isRecordOf(value, sessionId) && now - Date.parse(value.writtenAt) < RECORD_COUNTS_MS ? value : undefined;
+}
+
+/**
+ * When Claude Code loads the mod: the time of loading stands as the time of progress until the mod finds some, and Claude
+ * Code says whether a turn may be running.
+ */
 export async function loadActivity($: ActivityEngine, activity: Activity): Promise<void> {
+  await askForTurn($, activity);
   await progressed($, activity);
 }
+
+/** Asks Claude Code whether a turn may be running, while the mod does not know. A session that is idle runs none. */
+async function askForTurn($: ActivityEngine, activity: Activity): Promise<void> {
+  if (!turnUnknown(activity)) return;
+  try {
+    const { state } = await $.session.info();
+    // Not where the mod was told of a turn while it asked.
+    if (state?.status === "idle" && turnUnknown(activity)) activity.turn = "none";
+  } catch {
+    // It stays unknown; the next look asks again.
+  }
+}
+
+const turnUnknown = ({ turn }: Activity): boolean => turn === "unknown";
 
 /**
  * Before the mod first writes the record of a session ID, once it is loaded (claude-session-pool-plugin::REQ-008/AC-03): a
@@ -128,7 +166,7 @@ export async function progressed($: ActivityEngine, activity: Activity): Promise
 
 /** A turn of the main conversation started: progress, and a turn has started in the conversation it runs in. */
 export async function turnStarted($: ActivityEngine, activity: Activity): Promise<void> {
-  activity.turnRunning = true;
+  activity.turn = "running";
   await progressed($, activity);
   try {
     activity.worked.add(await $.session.id());
@@ -138,9 +176,9 @@ export async function turnStarted($: ActivityEngine, activity: Activity): Promis
   await writeActivity($, activity);
 }
 
-/** A turn of the main conversation ended: progress, and the end of the last turn of its conversation. */
-export async function turnEnded($: ActivityEngine, activity: Activity): Promise<void> {
-  activity.turnRunning = false;
+/** A turn of the main conversation ended: progress, and the end of the last turn of its conversation. `nextRuns`: the next turn was running by then. */
+export async function turnEnded($: ActivityEngine, activity: Activity, nextRuns: boolean): Promise<void> {
+  activity.turn = nextRuns ? "running" : "none";
   try {
     const at = await $.clock.now();
     activity.progressAt = Math.max(activity.progressAt, at);
@@ -178,6 +216,7 @@ export function callReturned($: ActivityEngine, activity: Activity, call: Call):
  * before the session's first model response, compares none, nor does the look after it.
  */
 export async function lookAtActivity($: ActivityEngine, activity: Activity, { subagentProgressed }: { subagentProgressed: boolean }): Promise<void> {
+  await askForTurn($, activity);
   let tokens: number | undefined;
   try {
     tokens = (await $.session.usage()).context.tokens;
@@ -213,7 +252,8 @@ async function write($: ActivityEngine, activity: Activity): Promise<void> {
       version: 1,
       sessionId,
       writtenAt: iso(writtenAt),
-      turnRunning: activity.turnRunning,
+      // A turn that may be running counts as one that is: the server ends a session by what this says.
+      turnRunning: activity.turn !== "none",
       worked: activity.worked.has(sessionId),
       progressAt: iso(activity.progressAt),
       ...(ended === undefined ? {} : { lastTurnEndedAt: iso(ended) }),

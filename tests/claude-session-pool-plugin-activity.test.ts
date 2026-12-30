@@ -297,7 +297,73 @@ describe("a turn that has started in the conversation", () => {
 
     await mod.reload();
 
-    expect(mod.activity()).toEqual({ version: 1, sessionId: SESSION, writtenAt: iso(100), turnRunning: false, worked, progressAt: iso(100) });
+    expect(mod.activity()).toEqual({ version: 1, sessionId: SESSION, writtenAt: iso(100), turnRunning: true, worked, progressAt: iso(100) });
+  });
+});
+
+// The mod is told of no turn that began before Claude Code loaded it, and who reads the record ends sessions by it (task-conversation::REQ-003).
+describe("a turn that the mod may not have been told of, or not in time (claude-session-pool-plugin::REQ-008/AC-02)", () => {
+  const turnRunning = (mod: Mod) => (mod.activity() as { turnRunning: boolean }).turnRunning;
+
+  it.each<{ what: string; status: Mod["doing"]["status"] }>([
+    { what: "says that the session is busy", status: "busy" },
+    { what: "says that the session waits on the person", status: "waiting" },
+    { what: "does not say what the session is doing, as an earlier version", status: undefined },
+  ])("counts as running while Claude Code $what, until the mod is told of a turn's end", async ({ status }) => {
+    const mod = await modSetup({ told: false });
+    mod.doing.status = status;
+    await mod.start();
+    await mod.look(2);
+    const before = turnRunning(mod);
+
+    await mod.turnEnds();
+
+    expect([before, turnRunning(mod)]).toEqual([true, false]);
+    await mod.turnStarts();
+    expect(turnRunning(mod)).toBe(true);
+  });
+
+  it("does not count as running once a look finds the session idle, and a look changes nothing of a turn that the mod was told of", async () => {
+    const mod = await modSetup({ told: false });
+    mod.doing.status = "busy";
+    await mod.start();
+    const loaded = turnRunning(mod);
+    mod.doing.status = "idle";
+    await mod.look();
+    const idle = turnRunning(mod);
+
+    await mod.turnStarts();
+    // As at the very start of a turn, of which the mod is told a moment before Claude Code says that the session is busy.
+    mod.doing.status = "idle";
+    await mod.look();
+
+    expect([loaded, idle, turnRunning(mod)]).toEqual([true, false, true]);
+  });
+
+  // Who reads the record ends sessions by it (task-conversation::REQ-003).
+  it("counts as running, also at a look, when another plugin's hook holds the end of the turn before it until then", async () => {
+    const mod = await modSetup();
+    await mod.turnStarts();
+    const end = await mod.turnEndsHeld();
+    await mod.turnStarts();
+
+    await end.letGo();
+    const told = turnRunning(mod);
+    await mod.look();
+    const looked = turnRunning(mod);
+    await mod.turnEnds();
+
+    expect([told, looked, turnRunning(mod)]).toEqual([true, true, false]);
+  });
+
+  it("is not taken for none when it begins while the mod asks what the session is doing", async () => {
+    const mod = await modSetup({ told: false });
+
+    const starting = mod.start();
+    await mod.turnStarts();
+    await starting;
+
+    expect(turnRunning(mod)).toBe(true);
   });
 });
 

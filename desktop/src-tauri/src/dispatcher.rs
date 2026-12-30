@@ -4,7 +4,7 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::offline::Reason;
 use crate::plugin::PluginCopy;
@@ -77,10 +77,13 @@ pub struct Dispatcher {
 pub struct WorkerPane {
     /// The tmux session's id.
     pub id: String,
-    /// The process running in its terminal.
+    /// The process running in its terminal; none between the end of the worker's session and the start of the next in it.
     pub pid: Option<u32>,
-    /// When it started, in seconds since the epoch.
+    /// When the tmux session was created, in seconds since the epoch.
     pub created: u64,
+    /// When the worker's session in it was started, in seconds since the epoch: later than `created` once the pool has
+    /// replaced that session.
+    pub started: u64,
     /// The session name of the dispatcher whose pool opened it.
     pub dispatcher: String,
     /// The folder of that pool, its symbolic links resolved.
@@ -332,29 +335,46 @@ impl Workspace {
     }
 }
 
+/// How long a worker's tmux session in which no program runs counts as its session starting, in seconds
+/// (docs/specs/session-workspace.md, "A worker's tmux session").
+const EMPTY_COUNTS_SECONDS: u64 = 15;
+
 /// Every tmux session of the app's server that the plugin's server marked as a worker's: with the user options
 /// `@sw-worker-of`, the dispatcher's session name, `@sw-worker-folder`, its pool's folder, and `@sw-slot`, the
-/// slot's name (docs/specs/session-workspace.md, "A worker's tmux session").
+/// slot's name, and with `@sw-started` once the pool has replaced the session in it
+/// (docs/specs/session-workspace.md, "A worker's tmux session"). One in which no program runs is left out 15 seconds
+/// after that time.
 pub fn worker_panes(tmux: &Tmux) -> Result<Vec<WorkerPane>, String> {
     let fields = [
         "#{session_id}",
         "#{pane_pid}",
+        "#{pane_dead}",
         "#{session_created}",
+        "#{@sw-started}",
         "#{@sw-worker-of}",
         "#{@sw-worker-folder}",
         "#{@sw-slot}",
     ];
     let rows = tmux.list_sessions(&fields)?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
     Ok(rows
         .into_iter()
         .filter_map(|row| match row.as_slice() {
-            [id, pid, created, dispatcher, folder, slot]
+            [id, pid, dead, created, started, dispatcher, folder, slot]
                 if !dispatcher.is_empty() && !folder.is_empty() && !slot.is_empty() =>
             {
+                let created = created.parse().unwrap_or(0);
+                let started = started.parse().unwrap_or(created);
+                if dead == "1" && now.saturating_sub(started) >= EMPTY_COUNTS_SECONDS {
+                    return None;
+                }
                 Some(WorkerPane {
                     id: id.clone(),
                     pid: pid.parse().ok(),
-                    created: created.parse().unwrap_or(0),
+                    created,
+                    started,
                     dispatcher: dispatcher.clone(),
                     folder: PathBuf::from(folder),
                     slot: slot.clone(),

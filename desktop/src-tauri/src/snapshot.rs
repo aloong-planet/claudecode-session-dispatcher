@@ -38,6 +38,8 @@ pub struct SessionView {
     /// The name of the dispatcher or standalone session, or the worker's slot name.
     name: String,
     folder: PathBuf,
+    /// When the session started, in seconds since the epoch: the creation of its tmux session or, for a worker whose
+    /// session was replaced in it, that moment; 0 for an offline one (session-workspace::US-002/AC-02).
     created: u64,
     /// Absent while Claude Code does not list the session.
     state: Option<SessionState>,
@@ -389,7 +391,7 @@ fn workers(dispatcher: &Listed, sources: &Sources, judged: &Judged) -> Vec<Sessi
             None => (None, None),
         };
         SessionView {
-            created: pane.created,
+            created: pane.started,
             state: listed.as_ref().map(|listed| listed.state),
             waiting_for: listed.and_then(|listed| listed.waiting_for),
             title,

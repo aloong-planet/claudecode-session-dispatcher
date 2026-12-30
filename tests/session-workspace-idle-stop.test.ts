@@ -37,7 +37,7 @@ import type { SessionEntry } from "../src/ports.ts";
 import { RosterStore } from "../src/roster.ts";
 import { WakeState } from "../src/wake.ts";
 import { dispatcher } from "./support/dispatcher-mod.ts";
-import { modelTurn } from "./support/sessions.ts";
+import { OTHER_SESSION, modelTurn } from "./support/sessions.ts";
 import { connect } from "./support/mcp-client.ts";
 import markForms from "./fixtures/hibernation-marks.json" with { type: "json" };
 import settingsForms from "./fixtures/hibernation-settings.json" with { type: "json" };
@@ -176,10 +176,10 @@ class World {
       server: {
         sessions: () => Promise.resolve(this.tmux.map((row) => ({ ...row }))),
         clients: () => Promise.resolve(this.clients.map((row) => ({ ...row }))),
-        kill: (id) => {
-          const row = this.tmux.find((candidate) => candidate.id === id);
-          this.events.push(`kill ${id} (process alive: ${row?.panePid !== undefined && this.alive.has(row.panePid)})`);
-          this.tmux = this.tmux.filter((candidate) => candidate.id !== id);
+        kill: (id, started) => {
+          const row = this.tmux.find((candidate) => candidate.id === id && candidate.started === started);
+          if (row !== undefined) this.events.push(`kill ${id} (process alive: ${row.panePid !== undefined && this.alive.has(row.panePid)})`);
+          this.tmux = this.tmux.filter((candidate) => candidate !== row);
           return Promise.resolve();
         },
       },
@@ -240,7 +240,7 @@ class World {
       "worker" in session
         ? { ...empty, workerOf: `atlas.${session.of}`, workerFolder: this.folder, slot: session.worker }
         : { ...empty, project: "atlas", folder: this.link, ...session };
-    this.tmux.push({ id, created: this.now - createdAgo, panePid: pid, ...options });
+    this.tmux.push({ id, started: this.now - createdAgo, panePid: pid, ...options });
     this.alive.add(pid);
     if (status !== "unlisted") this.listing.push({ kind: "interactive", cwd: this.folder, pid, name: "x", sessionId, status });
     if (exchangeAgo !== undefined) this.exchanges.set(sessionId, this.now - exchangeAgo);
@@ -349,6 +349,28 @@ describe("a keeper's look", () => {
 
     expect(world.events).toEqual([`terminate ${session.pid} (marked: true)`, `kill ${session.id} (process alive: true)`]);
     expect(world.now - NOW).toBe(10_000);
+  });
+
+  // The failure row "A worker's pool replaces its session while the keeper hibernates it": the pool sets out to when both end the session.
+  it("leaves the tmux session of a worker whose pool has set out to start another session in it, and unmarks it at the next look", async () => {
+    const world = new World();
+    world.exitAfterSleeps = 3;
+    const worker = world.add({ worker: "w1", of: "d1" }, { exchangeAgo: 2 * HOUR });
+    let listings = 0;
+    world.afterListing = () => {
+      listings += 1;
+      if (listings === 2) world.tmux[0]!.started = world.now;
+    };
+
+    await world.keeper.look();
+    const next = 2002;
+    Object.assign(world.tmux[0]!, { panePid: next });
+    world.listing.push({ kind: "interactive", cwd: world.folder, pid: next, name: "x", sessionId: worker.sessionId, status: "idle" });
+    await world.keeper.look();
+
+    expect(world.events).toEqual([`terminate ${worker.pid} (marked: true)`]);
+    expect(world.running()).toEqual([worker.id]);
+    expect(readHibernationMark(world.root, world.folder, "atlas.d1.w1")).toBeUndefined();
   });
 
   // session-workspace-idle-stop::US-001/AC-03; the failure row "A session's state changes from idle between the look that finds it due and the end of the session".
@@ -596,6 +618,21 @@ describe("a dispatch to a hibernated worker", () => {
     expect(new RosterStore(group.root, group.directory, "atlas.d1").read().map(({ name, task }) => ({ name, task }))).toEqual([{ name: "w1", task: "#1 Ship it" }]);
   });
 
+  // task-conversation::US-003/AC-01, session-workspace-idle-stop::US-004/AC-01
+  it("brings a worker that has reported a task back to the conversation that reported it, whatever its look record says", async () => {
+    const group = await hibernatedGroup([{ name: "w1", worked: true, hibernated: true }]);
+    group.mac.appendTurnRecord(OTHER_SESSION, modelTurn(OTHER_SESSION));
+    const { id } = group.pool.board.dispatch(1, "w1", group.ids.w1);
+    group.pool.board.report({ dispatch: id, outcome: "failed", summary: "Not finished" }, "w1", OTHER_SESSION);
+
+    const outcome = await group.pool.dispatch({ task: 1, slot: "w1" });
+
+    expect(outcome.ok).toBe(true);
+    expect(outcome.text).toMatch(new RegExp(`^The slot "w1" was hibernated and was brought back\\. Session ${OTHER_SESSION}, the conversation of task #1, is idle in a new window`));
+    expect(group.launched().map((argv) => argv[4])).toEqual([OTHER_SESSION]);
+    expect(group.pool.board.held().get("w1")).toMatchObject({ reported: false, conversation: OTHER_SESSION });
+  });
+
   // task-conversation::US-001/AC-02, for a hibernated worker without a conversation
   it.each([
     { what: "its look record says it had no work, and it has no transcript", worked: false, recordedWorked: false, transcript: undefined },
@@ -697,7 +734,7 @@ describe("a dispatch to a hibernated worker", () => {
 
     expect(await second).toEqual({
       ok: false,
-      text: 'Another call is bringing back the hibernated slot "w1", so task #2 was not dispatched and nothing was changed on the board.',
+      text: 'Another call is at work on the slot "w1": it is starting the slot\'s session. Task #2 was not dispatched, and nothing was changed on the board.',
     });
     expect(first.ok).toBe(true);
     expect(group.launched()).toHaveLength(1);
@@ -825,6 +862,45 @@ describe("restore of a pool with a hibernated slot", () => {
     expect(named.text).toMatch(new RegExp(`^w1: restored\\. Session ${group.ids.w1} is idle`));
     expect(group.markAtOpen).toEqual([false, false]);
     expect(group.markOf("w1")).toBeUndefined();
+  });
+
+  // task-conversation::US-003/AC-01
+  it("does so for a hibernated slot that holds a task, with the task's conversation", async () => {
+    const group = await hibernatedGroup([{ name: "w1", worked: true, hibernated: true }]);
+    group.mac.appendTurnRecord(OTHER_SESSION, modelTurn(OTHER_SESSION));
+    group.pool.board.dispatch(1, "w1", OTHER_SESSION);
+
+    const unnamed = await group.pool.restore({});
+
+    expect(unnamed).toEqual({ ok: true, text: `w1: not restored. The slot "w1" is hibernated, since ${HIBERNATED_AT}; restore without names leaves it alone. Name it to bring it back; task_dispatch to it brings it back too.` });
+    expect([group.launched(), group.markOf("w1") === undefined]).toEqual([[], false]);
+
+    const named = await group.pool.restore({ names: ["w1"] });
+
+    expect(named.text).toMatch(new RegExp(`^w1: restored\\. Session ${OTHER_SESSION}, the conversation of task #1, is idle in a new window as "atlas\\.d1\\.w1"\\. `));
+    expect(group.markOf("w1")).toBeUndefined();
+  });
+
+  // The failure row "The app or the plugin's server cannot remove a session's hibernation mark before it starts the session" (the server's part).
+  it("ends no session of a slot that has left its task's conversation while the slot's mark cannot be removed", async () => {
+    const group = await hibernatedGroup([{ name: "w1", worked: true, hibernated: true }]);
+    group.pool.board.dispatch(1, "w1", group.ids.w1);
+    // The owner has started a session under the name of the hibernated one.
+    const live = group.mac.addSession({ name: "atlas.d1.w1", cwd: group.directory });
+    const folder = join(group.root, "hibernated");
+    chmodSync(folder, 0o555);
+    try {
+      const outcome = await group.pool.restore({ names: ["w1"] });
+
+      expect(outcome.ok).toBe(false);
+      expect(outcome.text).toMatch(/^w1: not restored\. The hibernation mark of "w1" could not be removed, so nothing was ended: /);
+      expect(group.mac.terminated).toEqual([]);
+    } finally {
+      chmodSync(folder, 0o755);
+    }
+
+    expect((await group.pool.restore({ names: ["w1"] })).ok).toBe(true);
+    expect([group.mac.terminated, group.markOf("w1"), group.mac.session("atlas.d1.w1").sessionId]).toEqual([[live.pid], undefined, group.ids.w1]);
   });
 });
 

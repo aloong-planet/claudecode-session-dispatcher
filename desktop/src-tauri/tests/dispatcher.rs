@@ -15,8 +15,9 @@ mod common;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use common::{TestWorkspace, no_sessions, wait_for};
 use session_workspace::dispatcher::{Dispatcher, Kind, started, worker_panes};
@@ -679,7 +680,7 @@ fn a_tmux_session_marked_with_a_dispatcher_and_a_slot_is_listed_as_that_worker()
             (
                 worker.id.as_str(),
                 worker.pid,
-                worker.created,
+                (worker.created, worker.started),
                 worker.dispatcher.as_str(),
                 worker.folder.as_path(),
                 worker.slot.as_str(),
@@ -691,12 +692,67 @@ fn a_tmux_session_marked_with_a_dispatcher_and_a_slot_is_listed_as_that_worker()
         [(
             marked.as_str(),
             pid.trim().parse().ok(),
-            created,
+            (created, created),
             "atlas.dispatcher",
             folder.as_path(),
             "worker-01"
         )]
     );
+}
+
+// session-workspace::US-002/AC-02; docs/specs/session-workspace.md, "A worker's tmux session"; docs/specs/task-conversation.md,
+// "Failure modes and boundaries": the server ends between the end of a worker's session and the start of the next
+#[test]
+fn a_replaced_worker_started_when_its_pool_says_so_and_its_tmux_session_without_a_program_counts_for_15_seconds()
+ {
+    let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
+    let folder = test.folder("atlas");
+    let marks = [
+        ("@sw-worker-of", "atlas.dispatcher"),
+        ("@sw-worker-folder", folder.to_str().unwrap()),
+        ("@sw-slot", "worker-01"),
+        // The plugin's server has it stay when its program ends.
+        ("remain-on-exit", "on"),
+    ];
+    let id = test
+        .tmux
+        .new_session(&folder, &[], &marks, &["/bin/cat"].map(OsString::from))
+        .unwrap();
+    let now = || {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    };
+    let set_started = |seconds: u64| {
+        test.tmux_command(&["set-option", "-t", &id, "@sw-started", &seconds.to_string()]);
+    };
+    let worker = || worker_panes(&test.tmux).unwrap().pop();
+    let created = worker().unwrap().created;
+
+    set_started(created + 3);
+    let replaced = worker().unwrap();
+    assert_eq!((replaced.created, replaced.started), (created, created + 3));
+
+    let process = replaced.pid.unwrap().to_string();
+    assert!(
+        Command::new("/bin/kill")
+            .arg(&process)
+            .status()
+            .unwrap()
+            .success()
+    );
+    wait_for(WAIT, "the program to end", || {
+        (test.tmux_command(&["display-message", "-p", "-t", &id, "#{pane_dead}"]) == "1")
+            .then_some(())
+    });
+    set_started(now());
+    assert_eq!(
+        worker().map(|worker| (worker.id, worker.pid)),
+        Some((id.clone(), None))
+    );
+    set_started(now() - 15);
+    assert_eq!(worker(), None);
 }
 
 /// A stand-in for Claude Code that records in `.launch` of its folder each variable a dispatcher session is given, as

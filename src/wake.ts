@@ -1,5 +1,6 @@
 import { readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { type ActivityRecord, countingRecordOf } from "../plugin/hooks/activity.ts";
 import { type HookRecord, parseHookRecord } from "../plugin/hooks/pool-rule.ts";
 import { readJsonObject, writeJsonFile } from "./json-file.ts";
 
@@ -23,7 +24,7 @@ const ACTIVITY_RECORD = /^[A-Za-z0-9-]+\.json$/;
  * tells the hook to wake the session when the conversation's next compaction has finished. A clear order, one per
  * conversation, tells the mod in the session to run `/clear`; only `clear` writes one, and the mod, in the session's
  * own process, is what reads it. An activity record, one per conversation, is what the mod writes of its session's
- * activity; here they are only deleted once they are old.
+ * activity; here they are read, and deleted once they are old.
  *
  * A file of any kind that does not hold what this version writes is treated as absent.
  */
@@ -81,6 +82,11 @@ export class WakeState {
         // deletion is deleted; the mod writes it again at its next look.
       }
     }
+  }
+
+  /** The activity record of the conversation, where one counts at `now`, in milliseconds since the epoch (claude-session-pool-monitor::REQ-001/AC-02). */
+  activityRecord(sessionId: string, now: number): ActivityRecord | undefined {
+    return SESSION_ID.test(sessionId) ? countingRecordOf(readJsonObject(join(this.root, "activity", `${sessionId}.json`)), sessionId, now) : undefined;
   }
 
   /** When the wake request of the conversation was left, in milliseconds since the epoch, if the conversation has one. */

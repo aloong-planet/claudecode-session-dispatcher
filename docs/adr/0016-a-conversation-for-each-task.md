@@ -30,7 +30,7 @@ We adopt option 1, as [task-conversation](../specs/task-conversation.md) states.
 - Negative: what was said to a worker before the dispatch, and permissions granted for its session alone, do not reach the task; nothing reports it.
 - Negative: what a worker left running for the acceptance of its task, as a development server, ends when the worker is given another task before the acceptance; the dispatcher session is told to choose a worker that holds no task, and nothing makes it.
 - Negative: a program that a worker's command detached from the session runs on unnoticed, as Claude Code does not list it.
-- Negative: relies on Claude Code ending its background commands at the termination signal (measured on 2.1.354, not documented), and on tmux starting a new program in a pane whose program has ended (measured on 3.8). In Terminal it relies on a program of the plugin that stays in the window for as long as the slot does.
+- Negative: relies on Claude Code ending its background commands at the termination signal (measured on 2.1.354, not documented), and on tmux starting a new program in a pane whose program has ended (measured on 3.8). In Terminal it relies on a program of the plugin that stays in the window from one session of the slot to the next.
 - Negative: a process of the same user that writes a start order chooses the arguments with which the window's next Claude Code session starts, as it could by typing into Terminal; nothing checks who wrote it.
 - Neutral: `clear` stays for work that is given without the task board.
 

@@ -16,7 +16,9 @@ import { modSetup } from "./support/mod-engine.ts";
 import { writeLookRecord } from "./support/look-record.ts";
 import { appVariables, callText, standIns, startedByStartupCommand, withServer } from "./support/plugin-processes.ts";
 import { connect } from "./support/mcp-client.ts";
+import { modelTurn } from "./support/sessions.ts";
 import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
+import { DEFINITIONS } from "./support/tool-definitions.ts";
 
 afterEach(cleanUpTemporaryDirectories);
 
@@ -30,6 +32,24 @@ describe("the MCP server", () => {
     expect(instructions).toMatch(/keep the run's tasks on the board.*task_dispatch.*pass its returned text.*message.*merged under the authorization rules.*accept it with task_status.*gate only with the owner's decision or under the owner's authorization/is);
 
     expect(await toolNames()).toEqual(["adopt", "board", "clear", "close", "compact", "compact_self", "gate_answer", "gate_put", "init", "open", "recycle", "release", "restore", "status", "task_create", "task_dispatch", "task_status", "task_update"]);
+  });
+
+  // docs/specs/claude-session-pool.md, "Tools", and docs/specs/task-board.md, "Tools"
+  it("names for each tool of a dispatcher session its arguments and those it requires, and says what the tool does", async () => {
+    const tools = await (await connect({ dispatcher: true })).tools();
+
+    expect(Object.fromEntries(tools.map(({ name, inputSchema }) => [name, [Object.keys(inputSchema.properties ?? {}).sort(), [...(inputSchema.required ?? [])].sort()]]))).toEqual(DEFINITIONS);
+    expect(tools.filter(({ description }) => !description?.trim())).toEqual([]);
+  });
+
+  // task-conversation::US-003/AC-01, task-conversation::US-003/AC-02
+  it("says of restore which conversation it brings back, and when it ends a session for that", async () => {
+    const restore = (await (await connect({ dispatcher: true })).tools()).find(({ name }) => name === "restore")!;
+    const force = (restore.inputSchema.properties as Record<string, { description?: string }>).force;
+
+    expect(restore.description).toMatch(/the conversation of the task the slot holds or, when it holds none, the one the pool's look record names/);
+    expect(restore.description).toMatch(/With names, also ends the session of a live slot that has gone to another conversation than its task's/);
+    expect(force?.description).toMatch(/turn/);
   });
 
   // claude-session-pool::REQ-008/AC-01 to AC-04.
@@ -375,7 +395,8 @@ describe("the MCP server", () => {
     expect((await call("board")).text).toContain("#2 Next\n  status: ready");
   });
 
-  it("does not dispatch from the same server between the clear's board check and its typed step", async () => {
+  // task-conversation::REQ-004/AC-04: the dispatch would name the conversation that is about to go.
+  it("refuses a dispatch from the same server between the clear's board check and its typed step", async () => {
     const { call, mac } = await connect();
     mac.hooks = undefined;
     await call("open", { name: "a" });
@@ -389,8 +410,8 @@ describe("the MCP server", () => {
       await type(...args);
     };
     expect((await call("clear", { name: "a" })).isError).toBe(false);
-    expect((await dispatch).isError).toBe(false);
-    expect((await call("board")).text).toContain("slot: a");
+    expect(await dispatch).toEqual({ isError: true, text: 'Another call is at work on the slot "a": it is clearing the slot\'s conversation. Task #1 was not dispatched, and nothing was changed on the board.' });
+    expect((await call("board")).text).toBe("#1 Ship\n  status: ready");
   });
 
   // The slot holds no task in either case, so no lock of another writer stands in the way.
@@ -535,7 +556,7 @@ describe("the MCP server", () => {
     expect((await call("adopt", { name: "a" })).isError).toBe(false);
     await call("task_create", { title: "Resume" });
     const id = (await call("task_dispatch", { task: 1, slot: "a" })).text.match(/Dispatch ([a-f0-9]{12})/)![1]!;
-    mac.appendTurnRecord(initial.sessionId!);
+    mac.appendTurnRecord(initial.sessionId!, modelTurn(initial.sessionId!));
     mac.endSession(initial.pid!);
     writeLookRecord(join(home, "rosters"), directory, { version: 1, directory, slots: [{ name: "a", sessionId: initial.sessionId!, state: "idle", worked: true, seenAt: "2026-12-01T00:00:00.000Z" }] });
     expect((await call("board")).text).toContain("slot: a");
@@ -783,6 +804,28 @@ describe("the MCP server", () => {
     expect(mac.launches.slice(2).map(({ argv }) => argv)).toEqual(
       [slots[1]!, slots[0]!].map(({ name, sessionId }) => ["claude", "-n", name, "--resume", sessionId, "--model", "sonnet", "--permission-mode", "plan", "--effort", "high"]),
     );
+  });
+
+  // task-conversation::US-003/AC-02, task-board::REQ-002/AC-02
+  it("restore passes force, and the session it brings back to its task's conversation reports the task", async () => {
+    const { mac, call, worker } = await connect();
+    await call("open", { name: "w1" });
+    await call("task_create", { title: "Ship" });
+    const id = (await call("task_dispatch", { task: 1, slot: "w1" })).text.match(/Dispatch ([a-f0-9]{12})/)![1]!;
+    const left = mac.session("w1");
+    const given = left.sessionId!;
+    mac.appendTurnRecord(given, modelTurn(given));
+    Object.assign(left, { sessionId: "00000000-0000-4000-8000-0000000000aa", status: "busy" });
+
+    const refused = await call("restore", { names: ["w1"] });
+    const forced = await call("restore", { names: ["w1"], force: true });
+
+    expect(refused).toEqual({ isError: true, text: expect.stringContaining("Pass force to end that session anyway") as unknown });
+    expect(forced.isError).toBe(false);
+    const back = mac.session("w1");
+    expect([mac.terminated, back.sessionId]).toEqual([[left.pid], given]);
+    expect((await (await worker(back.pid!))(id, "succeeded", "ready to merge")).error).toBe(false);
+    expect((await call("board")).text).toContain("status: awaiting_acceptance\n  slot: w1 (has reported it)");
   });
 
   it("adopt and status act on the named session", async () => {

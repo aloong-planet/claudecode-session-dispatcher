@@ -73,6 +73,7 @@ fn worker_pane(
         id: id.into(),
         pid: Some(pid),
         created,
+        started: created,
         dispatcher: dispatcher.into(),
         folder: folder.into(),
         slot: slot.into(),
@@ -253,7 +254,11 @@ fn each_dispatcher_is_followed_by_the_workers_its_pool_opened_in_the_app_server(
     let elsewhere = folder.join("elsewhere");
     let panes = [
         worker_pane("$8", 50004, 1796263600, lead, "worker-04"),
-        worker_pane("$11", 50005, 1796263550, lead, "worker-05"),
+        // Its pool has replaced the session in it since; the tmux session keeps its place.
+        WorkerPane {
+            started: 1796263700,
+            ..worker_pane("$11", 50005, 1796263550, lead, "worker-05")
+        },
         worker_pane("$6", 50002, 1796263500, lead, "worker-02"),
         worker_pane("$5", 50001, 1796263500, lead, "worker-01"),
         worker_pane("$7", 50003, 1796263500, qa, "worker-01"),
@@ -298,6 +303,19 @@ fn each_dispatcher_is_followed_by_the_workers_its_pool_opened_in_the_app_server(
                 )],
             )])
         },
+    );
+
+    let told = serde_json::to_value(&views).unwrap();
+    let started: Vec<_> = told
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|view| view["id"] == "$8" || view["id"] == "$11")
+        .map(|view| (view["id"].as_str().unwrap(), view["created"].as_u64()))
+        .collect();
+    assert_eq!(
+        started,
+        [("$11", Some(1796263700)), ("$8", Some(1796263600))]
     );
 
     let folder_name = folder.file_name().unwrap().to_str().unwrap();

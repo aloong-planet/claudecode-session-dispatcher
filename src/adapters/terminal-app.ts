@@ -1,4 +1,7 @@
-import type { Launch, TabRef, Terminal } from "../ports.ts";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { Launch, NextStart, Processes, TabRef, Terminal } from "../ports.ts";
+import type { StartOrders } from "../start-orders.ts";
 import type { Run } from "./exec.ts";
 
 const OPEN = `on run argv
@@ -55,7 +58,7 @@ const TYPE_TEXT = typing("(item 3 of argv)");
 const CONTENTS = `on run argv
   with timeout of 30 seconds
     tell application "Terminal"
-      return contents of tab 1 of window id ((item 1 of argv) as integer)
+      return contents of tab ((item 2 of argv) as integer) of window id ((item 1 of argv) as integer)
     end tell
   end timeout
 end run`;
@@ -79,19 +82,76 @@ end run`;
 
 const LAST_LINES = 15;
 
+/** What a worker's window runs (docs/specs/task-conversation.md, "A worker's window in Terminal"). */
+const WINDOW_PROGRAM = "worker-window.sh";
+const WINDOW_PROGRAM_PATH = join(import.meta.dirname, "..", WINDOW_PROGRAM);
+
+/** What Terminal types into a new tab is cut at this many bytes, its Return included, when it arrives before the tab's shell reads it. */
+const TYPED_BYTES = 1024;
+
+/** How long the program of a window may take to begin the next session once the last one has ended. */
+const BEGINS_WITHIN_MS = 5000;
+const POLL_MS = 100;
+/** The program ends at once when it starts nothing from an order it has taken, as from one too old; this long after, it has. */
+const REFUSES_WITHIN_MS = 200;
+
 /** The macOS Terminal application, driven through its scripting interface with `osascript`. */
 export class TerminalApp implements Terminal {
   private readonly run: Run;
+  private readonly processes: Pick<Processes, "parentOf" | "isAlive">;
+  private readonly orders: StartOrders;
 
-  constructor(run: Run) {
+  constructor(run: Run, processes: Pick<Processes, "parentOf" | "isAlive">, orders: StartOrders) {
     this.run = run;
+    this.processes = processes;
+    this.orders = orders;
   }
 
-  async open(launch: Launch): Promise<{ windowId: number; tty: string }> {
-    const reply = (await this.script(OPEN, shellCommandFor(launch))).trim();
-    const [windowId, tty] = reply.split(" ");
-    if (!windowId || !/^\d+$/.test(windowId) || !tty) throw new Error(`Terminal gave an unexpected reply when opening a window: ${reply}`);
-    return { windowId: Number(windowId), tty };
+  async open(launch: Launch): Promise<{ windowId: number; tty: string } | undefined> {
+    const [program = "", ...args] = launch.argv;
+    const order = this.orders.first(args);
+    try {
+      const command = windowCommand(launch.directory, order, program);
+      if (Buffer.byteLength(command) >= TYPED_BYTES) throw new Error(`The path ${launch.directory} is too long: Terminal would cut the command that opens a worker's window there.`);
+      const reply = (await this.script(OPEN, command)).trim();
+      const [windowId, tty] = reply.split(" ");
+      if (!windowId || !/^\d+$/.test(windowId) || !tty) throw new Error(`Terminal gave an unexpected reply when opening a window: ${reply}`);
+      return { windowId: Number(windowId), tty };
+    } catch (error) {
+      // A window that comes up after all then finds no order and starts no session. Without an order to take back, its program
+      // has started the session already.
+      if (this.orders.withdraw(order)) throw error;
+      return undefined;
+    }
+  }
+
+  /** Terminal knows its windows by no slot, and only the pool itself opens one for a slot. */
+  startedLately(): Promise<undefined> {
+    return Promise.resolve(undefined);
+  }
+
+  async prepare(session: { pid: number; tty: string }, launch: Launch): Promise<NextStart | undefined> {
+    const program = await this.processes.parentOf(session.pid);
+    // By the program's file name: an update of the plugin moves it, and one that already runs stays as it is.
+    if (!program?.command.includes(`/${WINDOW_PROGRAM} ${this.orders.folder}/`)) return undefined;
+    const order = this.orders.next(program.pid, launch.argv.slice(1));
+    return {
+      start: () => this.begun(program.pid, order),
+      cancel: () => Promise.resolve(this.orders.withdraw(order)),
+    };
+  }
+
+  /** Waits until the window's program `pid`, which starts the next session by itself, has begun the one of `order`. */
+  private async begun(pid: number, order: string): Promise<void> {
+    const deadline = Date.now() + BEGINS_WITHIN_MS;
+    const ended = "the program of its window has ended";
+    while (this.orders.waits(order)) {
+      const failure = !this.processes.isAlive(pid) ? ended : Date.now() >= deadline ? `the program of its window had not begun it ${BEGINS_WITHIN_MS / 1000} seconds later` : undefined;
+      if (failure !== undefined && this.orders.withdraw(order)) throw new Error(failure);
+      await sleep(POLL_MS);
+    }
+    await sleep(REFUSES_WITHIN_MS);
+    if (!this.processes.isAlive(pid)) throw new Error(ended);
   }
 
   async findTab(tty: string): Promise<TabRef | undefined> {
@@ -110,8 +170,8 @@ export class TerminalApp implements Terminal {
     await this.script(TYPE_TEXT, String(tab.windowId), String(tab.tab), text);
   }
 
-  async lastLines(windowId: number): Promise<string> {
-    return lastNonEmptyLines(await this.script(CONTENTS, String(windowId)));
+  async lastLines({ windowId, tab }: Pick<TabRef, "windowId" | "tab">): Promise<string> {
+    return lastNonEmptyLines(await this.script(CONTENTS, String(windowId), String(tab)));
   }
 
   async close(windowId: number): Promise<void> {
@@ -134,9 +194,12 @@ export function lastNonEmptyLines(contents: string): string {
     .join("\n");
 }
 
-/** The shell command a new window runs: change to the directory, then replace the shell with the program. */
-export function shellCommandFor(launch: Launch): string {
-  return `cd ${shellQuote(launch.directory)} && exec ${launch.argv.map(shellQuote).join(" ")}`;
+/**
+ * The shell command a new window runs: change to the directory, then replace the shell with the window's program, which
+ * starts `program` with the arguments that the start order `order` holds.
+ */
+export function windowCommand(directory: string, order: string, program: string): string {
+  return `cd ${shellQuote(directory)} && exec /bin/sh ${[WINDOW_PROGRAM_PATH, order, program].map(shellQuote).join(" ")}`;
 }
 
 function shellQuote(word: string): string {
