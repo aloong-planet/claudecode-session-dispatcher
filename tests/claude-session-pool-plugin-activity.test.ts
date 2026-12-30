@@ -416,6 +416,22 @@ describe("a compaction (claude-session-pool-plugin::REQ-007/AC-02, claude-sessio
     ]);
   });
 
+  // claude-session-pool-compact-self::US-001/AC-06
+  it("that compact_self has asked for counts so also between the attempts at it, until it is given up", async () => {
+    const mod = await modSetup();
+    await mod.turnStarts();
+    await mod.calls(TOOL);
+    await mod.turnEnds();
+    const said = [];
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      await mod.compactions[attempt]!.refuse("cc-session-pool: $.session.compact: a turn is in flight; the conversation compacts between turns");
+      said.push(stated(mod).turnRunning);
+      await mod.runTimers(2000);
+    }
+
+    expect([said, mod.compactions.length]).toEqual([[true, true, true, true, true, false], 6]);
+  });
+
   it("within a turn leaves the turn running when it ends", async () => {
     const mod = await modSetup();
     await mod.turnStarts();

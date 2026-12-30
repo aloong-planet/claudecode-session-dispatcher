@@ -239,39 +239,57 @@ async function clearIfOrdered($: Engine, state: State, attempt: number): Promise
   }
 }
 
-async function compact($: Engine, state: State, asked: Request, turnEnd: number, attempt: number): Promise<void> {
-  if (state.request !== asked || state.due !== turnEnd) return;
-  let reported: string;
-  try {
-    if ((await $.session.id()) !== asked.sessionId) {
-      // The conversation was cleared: the request was for the one before it.
+/**
+ * Carries out the request `asked` once the turn that made it has ended, the `turnEnd`th at which one was due, and wakes the
+ * session. From that end until the request has been carried out or given up the session's activity record says that a turn
+ * runs, also while the mod waits to ask again: what ends the session then would lose the rest of its work. Claude Code does
+ * not tell this mod of the compaction that it asks for itself.
+ */
+async function compactAfterTurn($: Engine, state: State, asked: Request, turnEnd: number): Promise<void> {
+  const text = await duringCompaction($, state.activity, () => compact($, state, asked, turnEnd));
+  if (text !== undefined) await wake($, text);
+}
+
+/** Has Claude Code compact the conversation, trying again while a turn gets in first; resolves to what the session is then woken with, if the mod wakes it. */
+async function compact($: Engine, state: State, asked: Request, turnEnd: number): Promise<string | undefined> {
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
+    // Asked for from a timer also the first time, once the hook that was told of the turn's end has returned, as in every run measured.
+    await timer($, attempt === 0 ? 0 : RETRY_MS);
+    if (state.request !== asked || state.due !== turnEnd) return undefined;
+    let reported: string;
+    try {
+      if ((await $.session.id()) !== asked.sessionId) {
+        // The conversation was cleared: the request was for the one before it.
+        state.request = undefined;
+        return undefined;
+      }
+      // Read before the compaction: the hook deletes the request as the compaction finishes.
+      const hookWakes = await hasWakeRequest($, asked.sessionId);
+      const { skip } = await $.session.compact({});
       state.request = undefined;
-      return;
+      if (skip !== undefined) return notCompleted(skip);
+      return hookWakes ? undefined : WAKE_SENTENCE;
+    } catch (error) {
+      reported = messageOf(error);
     }
-    // Read before the compaction: the hook deletes the request as the compaction finishes.
-    const hookWakes = await hasWakeRequest($, asked.sessionId);
-    // Claude Code does not tell this mod of the compaction that it asks for itself.
-    const { skip } = await duringCompaction($, state.activity, () => $.session.compact({}));
-    state.request = undefined;
-    if (skip !== undefined) await wake($, notCompleted(skip));
-    else if (!hookWakes) await wake($, WAKE_SENTENCE);
-    return;
-  } catch (error) {
-    reported = messageOf(error);
+    if (state.request !== asked) return undefined;
+    if (/Compaction canceled\.$/.test(reported)) {
+      // The owner pressed Escape during the compaction, and takes over from here.
+      state.request = undefined;
+      return undefined;
+    }
+    if (!state.isTurnRunning && !/compacts between turns/.test(reported)) {
+      state.request = undefined;
+      return notCompleted(reported);
+    }
   }
-  if (state.request !== asked) return;
-  if (/Compaction canceled\.$/.test(reported)) {
-    // The owner pressed Escape during the compaction, and takes over from here.
-    state.request = undefined;
-    return;
-  }
-  if (state.isTurnRunning || /compacts between turns/.test(reported)) {
-    // A turn got in first. After the last attempt the request stands, and the end of that turn brings it up again.
-    if (attempt < MAX_RETRIES) $.clock.after(RETRY_MS, () => void compact($, state, asked, turnEnd, attempt + 1));
-    return;
-  }
-  state.request = undefined;
-  await wake($, notCompleted(reported));
+  // A turn got in first each time: the request stands, and the end of that turn brings it up again.
+  return undefined;
+}
+
+/** Resolves from a timer of the session, `ms` milliseconds from now. */
+function timer($: Engine, ms: number): Promise<void> {
+  return new Promise((resolve) => void $.clock.after(ms, resolve));
 }
 
 function noticeWork<T>(state: State, work: () => Promise<T>): Promise<T> {
@@ -524,15 +542,15 @@ export const register = (on: On, options?: Readonly<Record<string, unknown>>): v
     // Another plugin's hook under this one can hold the end of a turn until the next one is running.
     const nextRuns = state.lastTurn !== undefined && state.lastTurn !== e.turnId;
     state.isTurnRunning = nextRuns;
+    const asked = state.request;
+    if (asked !== undefined) {
+      state.due += 1;
+      // Before the end of the turn is recorded, so that no record in between says that none runs.
+      if (e.reason === "answer") void compactAfterTurn($, state, asked, state.due);
+      else state.request = undefined;
+    }
     if (state.isInteractive) void turnEnded($, state.activity, nextRuns);
     $.clock.after(0, () => void clearIfOrdered($, state, 0));
-    const asked = state.request;
-    if (asked === undefined) return answered;
-    state.due += 1;
-    const turnEnd = state.due;
-    // The compaction is asked for from a timer, once this hook has returned, as in every run measured.
-    if (e.reason === "answer") $.clock.after(0, () => void compact($, state, asked, turnEnd, 0));
-    else state.request = undefined;
     return answered;
   });
 };

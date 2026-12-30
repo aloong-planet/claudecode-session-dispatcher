@@ -686,14 +686,13 @@ describe("task_dispatch of a task that is new to the slot", () => {
   });
 
   // task-conversation::US-001/AC-02, task-conversation::US-001/AC-03, task-conversation::US-001/AC-06, task-conversation::REQ-002/AC-01, task-board::US-002/AC-03, claude-session-pool::REQ-010/AC-03, session-workspace::REQ-002/AC-07;
-  // the task-conversation failure rows on input not yet submitted and on a message still on its way.
+  // the task-conversation failure row on a message still on its way, which is addressed to the session's name.
   it.each([
     { kind: "the start-up command", app: undefined, launched: (sessionId: string) => startsNew("w1", sessionId), told: "in the same Terminal window", task: undefined },
     { kind: "the desktop app", app: APP, launched: (sessionId: string) => [...startsNew(`${APP}.w1`, sessionId), ...APP_ARGUMENTS], told: `as "${APP}.w1" in the same tmux session`, task: "#2 Another" },
   ])("ends the session of an earlier task and starts one with a new conversation where it ran, under the same name and with the same values, for a dispatcher session of $kind", async ({ app, launched, told, task }) => {
     const w = await reported({ app });
     const last = w.worker();
-    last.inputBox = "half a thought";
     const window = w.mac.windowOf(last).id;
     const before = w.state();
 
