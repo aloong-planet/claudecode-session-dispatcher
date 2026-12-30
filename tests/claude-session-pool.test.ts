@@ -798,6 +798,68 @@ describe("a session that was started for the slot and that Claude Code does not 
     expect((await pool.status()).text).toBe(NO_SLOTS);
   });
 
+  /** The app's pool with w1, whose session waits in a start-up file of the login shell: that ignores the request to end. */
+  async function waitingInShell() {
+    const { mac, poolIn, directory } = setup();
+    const pool = poolIn(directory, { sessionName: "atlas.d1", workerArguments: () => [] });
+    mac.closingEndsSession = true;
+    await pool.open({ name: "w1" });
+    mac.endSession(mac.session("atlas.d1.w1").pid!);
+    mac.asksAtStart = true;
+    const waiting = mac.startBeside({ directory, argv: ["claude", "-n", "atlas.d1.w1"], slot: "w1" }, 600);
+    mac.endsWhenAsked = false;
+    return { mac, pool, pid: waiting.pid!, window: mac.windowOf(waiting).id, unended: `The session of the slot "w1" (pid ${waiting.pid}) had not exited 15 seconds after it was asked to end` };
+  }
+
+  // task-conversation::REQ-005/AC-02, claude-session-pool::US-006/AC-05
+  it("is asked again, and not ended with its tmux session, where the shell has been answered and Claude Code lists it 15 seconds after the request", async () => {
+    for (const endsThen of [true, false]) {
+      const { mac, pool, pid, window, unended } = await waitingInShell();
+      mac.at(5000, () => mac.answer("w1"));
+      mac.at(14_000, () => (mac.endsWhenAsked = endsThen));
+
+      expect(await pool.close({ name: "w1", force: true })).toEqual(
+        endsThen
+          ? { ok: true, text: `Closed "w1": its session (pid ${pid}) ended. Its tmux session was closed.` }
+          : { ok: false, text: `${unended}. The slot stays in the roster and no window was closed.` },
+      );
+
+      expect(mac.terminated).toEqual([pid, pid]);
+      expect(mac.closedWindows).toEqual(endsThen ? [window] : []);
+      expect((await pool.status()).text).toMatch(endsThen ? NO_SLOTS : /^w1: idle/);
+    }
+  });
+
+  // task-conversation::REQ-005/AC-02
+  it.each([
+    {
+      when: "the sessions cannot be listed then",
+      arrange: (mac: FakeMac) => mac.at(14_000, () => (mac.listingFailure = "claude agents --json failed.")),
+      why: ", and its tmux session could not be closed: claude agents --json failed. The slot stays in the roster.",
+    },
+    {
+      when: "its tmux session cannot be closed",
+      arrange: (mac: FakeMac) => void (mac.closeFailure = "tmux kill-session failed."),
+      why: ", and its tmux session could not be closed: tmux kill-session failed. The slot stays in the roster.",
+    },
+    {
+      when: "it outlives its tmux session",
+      arrange: (mac: FakeMac) => void (mac.terminal.close = () => Promise.resolve()),
+      why: ", nor 15 seconds after its tmux session was closed. The slot stays in the roster.",
+    },
+  ])("keeps its slot, and starts no other for a recycle, when the shell has ignored the request to end and $when", async ({ arrange, why }) => {
+    for (const tool of ["close", "recycle"] as const) {
+      const { mac, pool, pid, unended } = await waitingInShell();
+      arrange(mac);
+
+      expect(await pool[tool]({ name: "w1", force: true })).toEqual({ ok: false, text: `${unended}${why}` });
+
+      mac.listingFailure = undefined;
+      expect(mac.unlistedSession("w1").pid).toBe(pid);
+      expect((await pool.status()).text).toMatch(/^w1: gone/);
+    }
+  });
+
   it("is not ended by a close with force that began before it was started", async () => {
     const { mac, pool, directory } = setup();
     await pool.init({ names: ["w1", "w2"] });

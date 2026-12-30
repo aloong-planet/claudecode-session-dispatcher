@@ -1387,7 +1387,8 @@ export class Pool {
   /**
    * Asks the process `pid` of the slot's session to end and waits for that; refuses, with what follows from it, when it has
    * not in time (claude-session-pool::US-006/AC-05). `closes`: the tab whose window is closed then, which ends what runs in
-   * it, before the process is waited for once more (task-conversation::REQ-005/AC-02).
+   * it, before the process is waited for once more; not where Claude Code has come to list the session, which is then asked
+   * again itself (task-conversation::REQ-005/AC-02).
    */
   private async endSession(name: string, pid: number, consequence: string, closes?: Tab): Promise<void> {
     const within = `${LIMITS.exitMs / 1000} seconds`;
@@ -1395,11 +1396,14 @@ export class Pool {
     this.deps.processes.terminate(pid);
     if (await this.hasEnded(pid)) return;
     if (closes === undefined) throw new Refusal(`${lives}. ${consequence}`);
+    let isListed: boolean;
     try {
-      await this.deps.terminal.close(closes.windowId);
+      isListed = (await this.deps.sessions.list()).some((session) => session.pid === pid);
+      if (!isListed) await this.deps.terminal.close(closes.windowId);
     } catch (error) {
       throw new Refusal(`${lives}, and its ${this.host.window} could not be closed: ${messageOf(error)} The slot stays in the roster.`);
     }
+    if (isListed) return this.endSession(name, pid, consequence);
     if (!(await this.hasEnded(pid))) throw new Refusal(`${lives}, nor ${within} after its ${this.host.window} was closed. The slot stays in the roster.`);
   }
 
