@@ -26,10 +26,8 @@ As a dispatcher session, I put the tasks of a run on my pool's task board with w
 
 As a dispatcher session, I hand a task that can start to a slot I choose, so that the board knows who works on what and whose report counts.
 
-- task-board::US-002/AC-01: `task_dispatch` takes a task number (`task`) and a slot name (`slot`). It dispatches the task when the task is `ready`, `awaiting_acceptance` or `failed`, every dependency of it is `completed`, no gate of it is unanswered, and the slot is in the roster and holds no other task (task-board::REQ-007). The task becomes `dispatched`, and the result gives the dispatch ID and the text the dispatcher session passes to the slot's session: the task's number and title, the dispatch ID, and that the session ends the task with `task_report` naming that dispatch ID.
-  > Pending: a worker that has reported a task takes no other while it holds that one.
-- task-board::US-002/AC-02: In any other case `task_dispatch` refuses, leaves the board unchanged, and states which condition of task-board::US-002/AC-01 does not hold; for a slot that holds another task it names that task and says whether the slot is on it or has reported it.
-  > Pending: a worker that has reported a task takes no other while it holds that one.
+- task-board::US-002/AC-01: `task_dispatch` takes a task number (`task`) and a slot name (`slot`). It dispatches the task when the task is `ready`, `awaiting_acceptance` or `failed`, every dependency of it is `completed`, no gate of it is unanswered, and the slot is in the roster and holds no dispatch in force. The task becomes `dispatched`, and the result gives the dispatch ID and the text the dispatcher session passes to the slot's session: the task's number and title, the dispatch ID, and that the session ends the task with `task_report` naming that dispatch ID.
+- task-board::US-002/AC-02: In any other case `task_dispatch` refuses, leaves the board unchanged, and states which condition of task-board::US-002/AC-01 does not hold; for a slot that holds a dispatch in force it names that dispatch's task.
 - task-board::US-002/AC-03: For a dispatcher session the desktop app started, a dispatch sets the slot's task name ([session-workspace::REQ-002/AC-04](session-workspace.md)) to `#<number> <title>`.
 - task-board::US-002/AC-04: A dispatch sends the slot's session nothing; the dispatcher session sends the work as a cross-session message.
 - task-board::US-002/AC-05: Before it dispatches the task, `task_dispatch` gives the slot's session the conversation in which the task is worked on ([task-conversation](task-conversation.md)); when it cannot, it refuses as [task-conversation::REQ-004](task-conversation.md) states.
@@ -93,9 +91,9 @@ Every pool has one task board, created as specified under "Failure modes and bou
 
 - task-board::REQ-004/AC-01: To a dispatcher session the server offers `task_create`, `task_update`, `task_status`, `task_dispatch`, `gate_put`, `gate_answer` and `board`, beside the pool's tools ([claude-session-pool::REQ-006](claude-session-pool.md)). To any other attached session it offers `task_report`, and none of the others.
 - task-board::REQ-004/AC-02: The server's instructions to a dispatcher session tell it to keep its run's tasks on the board, to dispatch a task with `task_dispatch` and pass the text it returns in the message that hands over the work, to accept a task with `task_status` once its work is merged under the authorization rules in place, and to answer a gate only with the owner's decision or under the owner's authorization.
-- task-board::REQ-004/AC-03: They also tell it that a worker that has reported a task, also as `failed`, takes no other until that task has left it (task-board::REQ-007/AC-02).
-  > Pending: a worker that has reported a task takes no other while it holds that one.
-- task-board::REQ-004/AC-04: They also tell it that a dispatch gives a task a conversation of its own, and that a task sent back to the worker that reported it goes on in the conversation that reported it ([task-conversation](task-conversation.md)); so it clears no worker between two tasks, and sends a worker what a task needs after the task's dispatch, not before it.
+- task-board::REQ-004/AC-03: They also tell it that a worker that has reported a task can take another before that task is settled, and to choose a worker that holds no task (task-board::REQ-007) over such a one, because what that one left running for the acceptance ends with its next task ([task-conversation::US-001/AC-05](task-conversation.md)).
+  > Pending: a dispatch gives its task a conversation of its own.
+- task-board::REQ-004/AC-04: They also tell it that a dispatch gives a task a conversation of its own, and that a task sent back to the worker that reported it goes on in the conversation that reported it, unless `task_status` has set the task since ([task-conversation](task-conversation.md)); so it clears no worker between two tasks, and sends a worker what a task needs after the task's dispatch, not before it.
   > Pending: a dispatch gives its task a conversation of its own.
 
 ### task-board::REQ-005 Refusals and failures (direct acceptance)
@@ -110,7 +108,7 @@ Every refusal and failure of these tools is a tool error that states the reason,
 ### task-board::REQ-007 The task a slot holds
 
 - task-board::REQ-007/AC-01: A slot holds at most one task: the one its latest dispatch gave it, from that dispatch until the task leaves the slot. It is on the task while the dispatch is in force, and has reported the task once a task report has ended the dispatch.
-- task-board::REQ-007/AC-02: A task leaves the slot at once when its dispatch ends otherwise than by a task report. After a task report it leaves when the dispatcher session sets its status with `task_status`, accepting it included, when it is dispatched again, and when `clear`, `recycle`, `open`, `close` or `release` of the dispatcher session has done its step on the slot (task-board::REQ-002/AC-01), which leaves the task's status as it is; a gate put on it or answered does not take it from the slot.
+- task-board::REQ-007/AC-02: A task leaves the slot at once when its dispatch ends otherwise than by a task report. After a task report it leaves when the dispatcher session sets its status with `task_status`, accepting it included, and when it is dispatched again; and it leaves with its status unchanged when another task is dispatched to the slot, and when `clear`, `recycle`, `open`, `close` or `release` of the dispatcher session has done its step on the slot (task-board::REQ-002/AC-01). A gate put on it or answered does not take it from the slot.
   > Pending: the task board records when a reported task leaves its slot.
 
 ## Constraints
@@ -167,9 +165,9 @@ Task numbers and dependency numbers are positive integers. A dispatch ID is 12 l
 
 - One file per pool: `~/.claude-session-pool/pool-boards/<key>.sqlite` for a pool of a dispatcher session the start-up command started, and `~/.claude-session-pool/group-boards/<key>.sqlite` for one the desktop app started, `<key>` being the key of the pool's roster ([claude-session-pool](claude-session-pool.md), "Roster file"; [session-workspace](session-workspace.md), "A dispatcher's roster").
 - A SQLite database in WAL mode with `user_version` 1. The lock wait follows task-board::REQ-005.
-- A file that an earlier version of the plugin created lacks the columns `session_id` and `left_at` below. A server adds them with its first change to the file; until then a reader takes them as null.
+- A file that an earlier version of the plugin created lacks the columns `session_id`, `left_at` and `status_set_at` below. A server adds them with its first change to the file; until then a reader takes them as null.
 
-> Pending: the task board records the conversations of dispatches and reports, and when a reported task leaves its slot.
+> Pending: the task board records the conversations of dispatches and reports, when a reported task leaves its slot and when `task_status` sets one.
 
 | Table | Column | Type | Meaning |
 |---|---|---|---|
@@ -190,6 +188,7 @@ Task numbers and dependency numbers are positive integers. A dispatch ID is 12 l
 | `reports` | `dispatch` | text, key | The dispatch it ended. |
 | `reports` | `outcome`, `summary`, `reported_at` | text | |
 | `reports` | `session_id` | text or null | The conversation that gave the report, as in `dispatches`. |
+| `reports` | `status_set_at` | text or null | When `task_status` first set the task's status while this report was the task's latest ([task-conversation::US-002/AC-01](task-conversation.md)); null while it has not, or where an earlier version of the plugin did. |
 | `gates` | `id` | integer, key | |
 | `gates` | `task`, `question`, `options`, `put_at` | integer, text, JSON list or null, text | `task` names a task on this board. |
 | `gates` | `answer`, `answered_at` | text or null | Null while unanswered. |

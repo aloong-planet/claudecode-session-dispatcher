@@ -18,7 +18,7 @@ Each task is worked on in a conversation of its own. Dispatching a new task star
 
 As a dispatcher session, I dispatch a task to a worker that has done others without preparing the worker first, so that nothing of an earlier task reaches the new one.
 
-- task-conversation::US-001/AC-01: `task_dispatch` ([task-board::US-002](task-board.md)) gives a task a new conversation, unless it sends the task back (task-conversation::US-002/AC-01). A new conversation is one that is empty and that no task was given before (task-conversation::REQ-001).
+- task-conversation::US-001/AC-01: `task_dispatch` ([task-board::US-002](task-board.md)) gives a task a new conversation, unless it sends the task back (task-conversation::US-002). A new conversation is one that is empty and that no task was given before (task-conversation::REQ-001).
 - task-conversation::US-001/AC-02: When the slot's session is listed as `idle` and its conversation is such a one, as that of a session just opened is, the task gets that conversation and the session goes on. Otherwise the slot's session is replaced (task-conversation::REQ-002) or, when none runs, as for a hibernated slot, one is started.
 - task-conversation::US-001/AC-03: A session started for a new conversation has the model, the effort and the permission mode that the roster records for the slot ([claude-session-pool](claude-session-pool.md), "Roster file"), to which [claude-session-pool::REQ-009/AC-03](claude-session-pool.md) applies. A value the roster does not record is not passed, and Claude Code starts the session with its own. A recorded value that [claude-session-pool::CON-003](claude-session-pool.md) does not allow makes `task_dispatch` refuse.
 - task-conversation::US-001/AC-04: The conversation the slot had is kept: it can be resumed for as long as Claude Code keeps its transcript.
@@ -29,9 +29,9 @@ As a dispatcher session, I dispatch a task to a worker that has done others with
 
 As a dispatcher session, I dispatch a task again to the worker that reported it, so that the worker corrects its work knowing what it did.
 
-- task-conversation::US-002/AC-01: `task_dispatch` sends a task back when the slot has reported that task and still holds it ([task-board::REQ-007](task-board.md)). The task then goes on in the conversation that reported it.
+- task-conversation::US-002/AC-01: `task_dispatch` sends a task back when the slot gave the task's latest report and `task_status` has not set the task's status since ([task-board](task-board.md), "Board file"). The task then goes on in the conversation that reported it, also when the slot has taken another task since, was cleared, or was closed and opened again under its name.
 - task-conversation::US-002/AC-02: When the slot's session runs that conversation, nothing is ended or started, whether or not a turn runs in it. When it runs another one, the session is replaced (task-conversation::REQ-002), and when none runs, one is started; either resumes the conversation, with the values of [claude-session-pool::US-008/AC-02](claude-session-pool.md).
-- task-conversation::US-002/AC-03: When the board does not record which conversation reported the task, the conversation of the slot's session counts as that one or, when none runs, the one that the slot's look record entry names ([claude-session-pool](claude-session-pool.md), "Look records").
+- task-conversation::US-002/AC-03: When the board does not record which conversation reported the task, the task is sent back only while the slot still holds it ([task-board::REQ-007](task-board.md)). The conversation of the slot's session then counts as the one that reported it or, when none runs, the one that the slot's look record entry names ([claude-session-pool](claude-session-pool.md), "Look records").
 - task-conversation::US-002/AC-04: `task_dispatch` refuses to send a task back when that conversation cannot be resumed: its transcript cannot be found or holds no prompt or response ([session-workspace-idle-stop](session-workspace-idle-stop.md), "Prompts and responses"), or another live session holds it. The refusal says that the task gets a new conversation once `task_status` has set it to `ready`, or when it is dispatched to another slot.
 
 ### task-conversation::US-003 Bring a worker back to its task's conversation
@@ -74,7 +74,7 @@ A slot's session is in a turn unless the session listing gives it as `idle`, or 
 
 | Situation | Governing condition |
 |---|---|
-| The owner is using a worker that holds no task when a task is dispatched to it | task-conversation::REQ-002/AC-03 while a turn runs. Otherwise the session is replaced: input not yet submitted is lost, and the conversation is kept (task-conversation::US-001/AC-04) |
+| The owner is using a worker that is on no task when one is dispatched to it | task-conversation::REQ-002/AC-03 while a turn runs. Otherwise the session is replaced: input not yet submitted is lost, and the conversation is kept (task-conversation::US-001/AC-04) |
 | A turn starts in the session between the last check and its end | The turn is cut off, and the conversation is kept with what it holds by then |
 | A message sent to the worker before the dispatch has not arrived when its session is replaced | It can reach the new session: messages are addressed to the slot's session name |
 | A program that a command of the worker detached from the session, as with `nohup … &`, runs when the session is replaced | It runs on ("What ends with a session") |
@@ -92,7 +92,6 @@ A slot's session is in a turn unless the session listing gives it as `idle`, or 
 
 ## Out of Scope
 
-- **Another task for a worker before the one it has reported has left it**: [task-board::US-002/AC-01](task-board.md).
-- **Taking a task's conversation to another slot**: a task dispatched to another slot than the one that holds it gets a new conversation there.
+- **Taking a task's conversation to another slot**: a task dispatched to another slot than the one that gave its latest report gets a new conversation there.
 - **Ending programs that a worker's commands detached from its session.** Claude Code does not list them.
 - **A new conversation for work given without the task board**: the dispatcher session uses `clear` or `recycle` ([claude-session-pool::US-003](claude-session-pool.md), [claude-session-pool::US-006/AC-06](claude-session-pool.md)).

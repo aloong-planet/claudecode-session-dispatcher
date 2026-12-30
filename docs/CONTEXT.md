@@ -60,7 +60,7 @@ The task that a slot's latest dispatch gave it, until the task leaves the slot. 
 _Avoid_: current task (a slot can hold a task on which it no longer works), assigned task (`assign` names work without a task)
 
 **Task's conversation**:
-The conversation in which a slot works on the task it holds: the one the dispatch gave it or, once the task is reported, the one that gave the report. It is not the slot's present conversation wherever the owner has cleared the session or resumed another conversation in it.
+The conversation in which a task is worked on: the one its dispatch gave it or, once it is reported, the one that gave the report. It is not the slot's present conversation once the slot has taken another task, or the owner has cleared the session or resumed another conversation in it.
 _Avoid_: task session (a session can go from one conversation to another)
 
 **Task report**:
