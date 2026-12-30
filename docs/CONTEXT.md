@@ -4,8 +4,8 @@ A Claude Code plugin whose MCP server lets one Claude Code session open, reset, 
 
 ## Contents
 
-- Sessions and pools: Dispatcher session, Attached session, Worker session, Slot, Pool, Roster, Typed command, Clear order, Wake request, Hook record, Activity record, Mod, Look, Look record
-- Tasks: Task name, Task, Task board, Dispatch, Held task, Task report, Decision gate
+- Sessions and pools: Dispatcher session, Attached session, Worker session, Slot, Pool, Roster, Typed command, Clear order, Start order, Wake request, Hook record, Activity record, Mod, Look, Look record
+- Tasks: Task name, Task, Task board, Dispatch, Held task, Task's conversation, Task report, Decision gate
 - Settings: Worker settings, Model gateway
 - Desktop app: Workspace, Sidebar, Project, Known project, Standalone session, Keeper, Hibernated session
 
@@ -56,8 +56,12 @@ One handing of a task to one slot, from the dispatcher session's call that hands
 _Avoid_: assignment (`assign` names work but records no dispatch), attempt
 
 **Held task**:
-The task that a slot's latest dispatch gave it, until the task leaves the slot. It is not only the task of a dispatch in force: a slot still holds the task it has reported, until the dispatcher session accepts it, settles it by hand or dispatches it again.
+The task that a slot's latest dispatch gave it, until the task leaves the slot. It is not only the task of a dispatch in force: a slot also holds the task it has reported.
 _Avoid_: current task (a slot can hold a task on which it no longer works), assigned task (`assign` names work without a task)
+
+**Task's conversation**:
+The conversation in which a slot works on the task it holds: the one the dispatch gave it or, once the task is reported, the one that gave the report. It is not the slot's present conversation wherever the owner has cleared the session or resumed another conversation in it.
+_Avoid_: task session (a session can go from one conversation to another)
 
 **Task report**:
 What a worker session gives through the server's tool to settle the dispatch it holds: an outcome, succeeded or failed, and a summary. It is neither a report of the plugin's mod, which the mod gives the dispatcher session, nor a cross-session message.
@@ -77,7 +81,11 @@ _Avoid_: proxy, router, model provider (a gateway may route to several)
 
 **Clear order**:
 What the server leaves for a worker session so that the plugin's mod, running in that session, runs `/clear` itself instead of the server typing it. It names the conversation to clear by its session ID, so it does not apply to the conversation that the clear starts; it is neither a typed command nor a wake request.
-_Avoid_: clear request (a wake request is the other thing the server leaves), clear message (it is not a cross-session message)
+_Avoid_: clear request (a wake request is left for a conversation too), clear message (it is not a cross-session message)
+
+**Start order**:
+What the server leaves for the program that runs in a worker session's Terminal window, so that the program starts the slot's next session there once the present one has ended. It is not a clear order, on which the plugin's mod acts inside a session that goes on.
+_Avoid_: start request, launch file
 
 **Wake request**:
 What a `compact_self` call that the server handles leaves for a conversation so that the plugin's hook wakes the session when that conversation's next compaction, started by `/compact` or asked for by the plugin's mod, has finished. It belongs to the conversation, not to the session's process: after a clear the session holds another conversation, and the request does not apply to it.

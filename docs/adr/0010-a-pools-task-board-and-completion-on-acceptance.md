@@ -10,7 +10,7 @@ A dispatcher session needs its dependencies and acceptance decisions to survive 
 
 1. **One task board per pool, which the plugin's server keeps and only the plugin's servers write: the dispatcher session creates tasks with their dependencies, dispatches a ready task to a slot of its choice, and puts and answers decision gates; the worker session settles its dispatch with a task report, which the server accepts only from the dispatched slot for the dispatch in force; a successful report leaves the task awaiting acceptance, and the task is completed, unblocking the tasks that depend on it, only when the dispatcher session accepts it.**
 2. A successful task report completes the task and unblocks its dependents at once. A dependent could start before the changes it builds on are in the default branch.
-3. The server dispatches ready tasks to idle slots by itself. It would pass over the dispatcher session's choice to clear or compact a slot before giving it work.
+3. The server dispatches ready tasks to idle slots by itself. It would take from the dispatcher session the choice of which slot gets which task and when.
 4. Only the dispatcher session changes a task's status, from the messages it reads. The board would be right only as long as the dispatcher session remembers to change it, which a compaction can make it forget.
 5. Several groups of tasks, one per goal, in one pool. A dispatcher session works towards one goal at a time.
 6. The server creates tasks from the ticket files and their `Blocked by` lines. Those lines are not written in one form, and a task need not be a ticket.

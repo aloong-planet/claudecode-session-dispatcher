@@ -49,7 +49,7 @@ As the owner, I tell the dispatcher session to change its pool's limit, so that 
 
 - session-workspace-pool-limit::REQ-001/AC-01: In the pool of a dispatcher the app started, `open` of a name that is not yet a slot refuses, opens nothing and leaves the roster unchanged while the pool's workers are as many as its limit or more; the error says 池已满（上限 N）, N being the limit. A hibernated slot counts as a worker.
 - session-workspace-pool-limit::REQ-001/AC-02: `init` opens its names in order while the pool has room and refuses each name after that as session-workspace-pool-limit::REQ-001/AC-01 states, stating the outcome for every name ([claude-session-pool::US-001/AC-04](claude-session-pool.md)).
-- session-workspace-pool-limit::REQ-001/AC-03: `restore`, `recycle`, `clear` and a dispatch that brings back a hibernated worker ([session-workspace-idle-stop::US-004](session-workspace-idle-stop.md)) add no slot and are not bounded by the limit.
+- session-workspace-pool-limit::REQ-001/AC-03: `restore`, `recycle`, `clear` and `task_dispatch` add no slot and are not bounded by the limit.
 - session-workspace-pool-limit::REQ-001/AC-04: The pools of the Terminal.app pool have no limit.
 
 ### session-workspace-pool-limit::REQ-002 Applying a limit

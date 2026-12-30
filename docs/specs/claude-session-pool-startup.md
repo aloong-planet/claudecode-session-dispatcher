@@ -4,11 +4,11 @@
 
 ## Problem Statement
 
-Each time the dispatcher session is restarted, Claude Code gives it a new generated name, and the reports its worker sessions address to the old name no longer arrive. The session must also be known as the dispatcher session, and have the plugin, wherever the owner starts it.
+Each time the dispatcher session is restarted, Claude Code gives it a new generated name, and the reports its worker sessions address to the old name no longer arrive. The session must also be known as the dispatcher session, and have the plugin, wherever the owner starts it. Two dispatcher sessions of one directory would manage the same worker sessions, neither knowing what the other does.
 
 ## Solution
 
-The repository's start-up command starts the dispatcher session. It keeps the session under one name across restarts, marks it as the dispatcher session, and gives it the plugin where the owner's installation does not reach it.
+The repository's start-up command starts the dispatcher session. It keeps the session under one name across restarts, marks it as the dispatcher session, gives it the plugin where the owner's installation does not reach it, and starts no second one in a directory where one runs.
 
 ## User Stories
 
@@ -20,7 +20,7 @@ As the owner, I start and resume the dispatcher session through the start-up com
 - claude-session-pool-startup::US-001/AC-02: When its arguments resume a session by session ID and that session's transcript shows a name that was given to it, the command adds no name, and the session keeps the name it has.
 - claude-session-pool-startup::US-001/AC-03: When its arguments resume a session by session ID and that session's transcript shows no such name, the command starts the session under the default name.
 - claude-session-pool-startup::US-001/AC-04: Before it uses the default name, the command lists the live sessions on this Mac. When one of them already answers to the default name, in any directory, the command starts nothing and prints that session's process ID and directory and the advice to pass `-n` with another name. When the sessions cannot be listed, it starts nothing and prints the reason and the same advice.
-- claude-session-pool-startup::US-001/AC-05: The command adds no name and lists no sessions in each of these cases: the arguments give a name with `-n` or `--name`, which is used as given; they resume a session and the command cannot tell from them which local transcript is that session's, that is `-c`, `--continue`, `--from-pr`, `--teleport`, or `-r` or `--resume` with no value or with a value that is not a session ID; they contain `--fork-session`; they start no new interactive session in the terminal the command is run in, that is they contain `-p`, `--print`, `--bg`, `--background`, `--cloud`, `--environment`, `--desktop`, `-h`, `--help`, `-v` or `--version`. An option that begins with two hyphens is also recognised with a value attached to it by `=`, as in `--name=<name>`.
+- claude-session-pool-startup::US-001/AC-05: The command adds no name, and checks none against the live sessions, in each of these cases: the arguments give a name with `-n` or `--name`, which is used as given; they resume a session and the command cannot tell from them which local transcript is that session's, that is `-c`, `--continue`, `--from-pr`, `--teleport`, or `-r` or `--resume` with no value or with a value that is not a session ID; they contain `--fork-session`; they start no new interactive session in the terminal the command is run in, that is they contain `-p`, `--print`, `--bg`, `--background`, `--cloud`, `--environment`, `--desktop`, `-h`, `--help`, `-v` or `--version`. An option that begins with two hyphens is also recognised with a value attached to it by `=`, as in `--name=<name>`.
 - claude-session-pool-startup::US-001/AC-06: When the arguments resume a session by session ID and that session's transcript cannot be found or read, the command adds no name, prints one line that says so, and starts the session.
 - claude-session-pool-startup::US-001/AC-07: In the directory `/`, which has no name, the command builds no default name: where this story calls for one, it starts nothing and prints the advice to pass `-n`.
 
@@ -35,6 +35,14 @@ The repository provides one start-up command. It starts a Claude Code session, p
 - claude-session-pool-startup::REQ-002/AC-01: Before it starts the session, the start-up command finds out whether the plugin is installed and enabled in the directory it is run in, from the plugin's directory of the repository the command belongs to. When it is, the command does not load the plugin itself, and the session gets it from the installation. In every other case it loads the plugin from that directory for the session only: when the plugin is not installed; when it is installed and not enabled in that directory, by any setting; and when the installation reads another copy of the plugin, such as one in another checkout of the repository. It also loads it whenever its arguments contain `--restricted`, `--setting-sources` or `--settings`, with or without a value attached by `=`, whatever the listing shows.
 - claude-session-pool-startup::REQ-002/AC-02: When the start-up command cannot find out, because the listing of installed plugins fails or its output cannot be read, it loads the plugin for the session only, as claude-session-pool-startup::REQ-002/AC-01 does when the plugin is not installed, prints one line that gives the reason, and starts the session.
 - claude-session-pool-startup::REQ-002/AC-03: A session the start-up command starts while the plugin is installed is offered each tool of the server that its kind of session gets ([claude-session-pool::REQ-006/AC-01](claude-session-pool.md), [claude-session-pool-compact-self::US-001/AC-01](claude-session-pool-compact-self.md)) once and under the same names as without the installation; each hook runs there once for an event, and the mod answers a call to `compact_self` once and offers `context_usage` once, unless Claude Code refuses it ([claude-session-pool-context-usage::US-001/AC-06](claude-session-pool-context-usage.md)).
+
+### claude-session-pool-startup::REQ-003 One dispatcher session in a directory
+
+- claude-session-pool-startup::REQ-003/AC-01: When its arguments start an interactive session in the terminal the command is run in (claude-session-pool-startup::US-001/AC-05 names those that do not), the command first lists the live sessions on this Mac, whatever name the arguments give. When a dispatcher session that the command started in the same directory is among them, it starts nothing and prints that session's process ID and name, the directory, and the advice to go on in that session or to end it first.
+- claude-session-pool-startup::REQ-003/AC-02: When the sessions cannot be listed, it starts nothing and prints the reason.
+- claude-session-pool-startup::REQ-003/AC-03: The command recognises such a session by its hook record, which names the pool directory ([claude-session-pool-plugin](claude-session-pool-plugin.md), "State files"). It does not recognise one in which the plugin's hooks do not run, one started with an earlier version of the plugin, or one that is being started at the same moment; the two sessions then share the pool ([claude-session-pool](claude-session-pool.md), "Failure modes and boundaries").
+
+> Pending: the start-up command starts no second dispatcher session in a directory.
 
 ## Constraints
 
