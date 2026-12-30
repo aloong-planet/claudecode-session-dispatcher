@@ -561,6 +561,7 @@ export class Pool {
     }));
     const resolved = this.resolveIn(sessions, name);
     if (resolved.state === "ambiguous") throw new Refusal(`${resolved.count} sessions answer to the slot "${name}". ${nothing}`);
+    await this.refuseUnlisted(name, sessions, nothing);
     const session = resolved.state === "live" ? resolved.session : undefined;
     const isNew = back === undefined;
     // task-conversation::US-002/AC-03: nobody has reported a task from an empty conversation. Of an ID in no form of one no transcript is known.
@@ -586,7 +587,6 @@ export class Pool {
       // claude-session-pool::US-001/AC-05
       const taken = sessionNamed(sessions, this.sessionNameOf(name));
       if (taken) throw new Refusal(`${nameTaken(this.sessionNameOf(name), taken)} ${nothing}`);
-      await this.refuseUnlisted(name, sessions, nothing);
     } else {
       this.refuseDispatcher(session, name, `nothing was ended, and task #${task} was not dispatched`);
       if (this.inTurn(session)) {
@@ -772,26 +772,29 @@ export class Pool {
 
   /**
    * The `gone` slots of the roster, in its order, for a `restore` without names (claude-session-pool::US-008/AC-03). A
-   * slot without a conversation that has work in it is only named, with the reason.
+   * slot without a conversation that has work in it is only named, with the reason, unless a session that was started for
+   * it is not listed, for which its turn refuses it (task-conversation::REQ-005/AC-01).
    */
   private async restoreCandidates(): Promise<Turn[]> {
     const slots = this.roster.read();
     const sessions = await this.deps.sessions.list();
     const look = this.lookRecords.read();
     const held = this.heldTasks();
-    return slots.flatMap((slot) => {
-      const judged = this.judgeSlot(slot, sessions, look, held);
-      const { judgement } = judged;
-      if (judgement.verdict === "not gone") return [];
+    const turns: Turn[] = [];
+    for (const slot of slots) {
+      const { name } = slot;
+      const { judgement, task } = this.judgeSlot(slot, sessions, look, held);
+      if (judgement.verdict === "not gone") continue;
       // session-workspace-idle-stop::REQ-002/AC-03
-      const mark = this.hibernation(slot.name);
+      const mark = this.hibernation(name);
       if (mark !== undefined) {
-        const text = `The slot "${slot.name}" is hibernated, since ${mark.hibernatedAt}; restore without names leaves it alone. Name it to bring it back; task_dispatch to it starts its session too.`;
-        return [{ name: slot.name, named: { text } }];
-      }
-      if (judgement.verdict !== "no entry" && judgement.verdict !== "no work" && judgement.verdict !== "ended by recycle") return [{ name: slot.name }];
-      return [{ name: slot.name, named: { text: this.describeRefusal(slot.name, judgement, judged.task), reason: judgement.verdict } }];
-    });
+        const text = `The slot "${name}" is hibernated, since ${mark.hibernatedAt}; restore without names leaves it alone. Name it to bring it back; task_dispatch to it starts its session too.`;
+        turns.push({ name, named: { text } });
+      } else if ((judgement.verdict === "no entry" || judgement.verdict === "no work" || judgement.verdict === "ended by recycle") && (await this.unlisted(name, sessions)) === undefined) {
+        turns.push({ name, named: { text: this.describeRefusal(name, judgement, task), reason: judgement.verdict } });
+      } else turns.push({ name });
+    }
+    return turns;
   }
 
   /** `given`: the slot's claim, where the call has had one from its beginning; `found`: the session that it found there then, where it has not. */
@@ -819,13 +822,13 @@ export class Pool {
   private async settleRestore(name: string, args: RestoreArgs, { goneOnly = false }: RestoreHow, listed?: SessionEntry[]): Promise<Restoring> {
     const slot = this.requireSlot(name);
     const sessions = listed ?? (await this.deps.sessions.list());
+    await this.refuseUnlisted(name, sessions, "Nothing was opened.");
     const held = this.heldTasks();
     const ends = goneOnly ? undefined : awayFromTask(held.get(name), this.resolveIn(sessions, name));
     if (ends) this.refuseToEnd(name, ends, held.get(name)!.task, args.force ?? false);
     // A slot whose session is ended for it is judged as it will be then.
     const { judgement, task } = this.judgeSlot(slot, ends ? sessions.filter(({ pid }) => pid !== ends.pid) : sessions, this.lookRecords.read(), held);
     if (judgement.verdict !== "restore") throw new RestoreRefusal(this.describeRefusal(name, judgement, task), judgement.verdict);
-    if (!ends) await this.refuseUnlisted(name, sessions, "Nothing was opened.");
     const { sessionId, entry } = judgement;
     const known = conversationKnown(task, name);
     if (!this.deps.transcripts.mark(sessionId)) {
@@ -886,8 +889,13 @@ export class Pool {
     return left.toSorted((one, other) => one.seconds - other.seconds)[0];
   }
 
-  /** Refuses for a slot without a live session while one that was started for it is not listed, `nothing` saying what was not done (task-conversation::REQ-005/AC-01). */
+  /**
+   * Refuses for a slot without a listed session while one that was started for it runs without being listed, `nothing`
+   * saying what was not done (task-conversation::REQ-005/AC-01). A call that would start a session asks this before it
+   * judges anything else of the slot, as the slot has a session and a conversation again once that one is listed.
+   */
   private async refuseUnlisted(name: string, sessions: readonly SessionEntry[], nothing: string): Promise<void> {
+    if (this.resolveIn(sessions, name).state !== "gone") return;
     const started = await this.unlisted(name, sessions);
     if (started !== undefined) throw new Refusal(await this.describeUnlisted(name, started, nothing));
   }
@@ -966,10 +974,10 @@ export class Pool {
     const argv = this.freshCommand(name, sessionId, startedWith);
     const settle: Settle<Start> = async (listed) => {
       const sessions = listed ?? (await this.deps.sessions.list());
+      await this.refuseUnlisted(name, sessions, "Nothing was opened.");
       // claude-session-pool::US-001/AC-05
       const taken = sessionNamed(sessions, sessionName);
       if (taken) throw new Refusal(nameTaken(sessionName, taken));
-      await this.refuseUnlisted(name, sessions, "Nothing was opened.");
       // A name that is already a slot stays in the roster whatever happens next.
       return { argv, startedWith, keepsSlot: recycling || this.roster.read().some((slot) => slot.name === name), sessionId, recycling };
     };
@@ -1668,7 +1676,7 @@ export class Pool {
     return observed.state === "unknown" ? `in an unknown state (${observed.error})` : this.describeResolved(observed);
   }
 
-  private resolveIn(sessions: SessionEntry[], name: string): Resolved {
+  private resolveIn(sessions: readonly SessionEntry[], name: string): Resolved {
     return resolveSlot(sessions, this.sessionNameOf(name), this.directory, canonical);
   }
 

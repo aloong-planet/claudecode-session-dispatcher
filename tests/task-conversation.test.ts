@@ -1012,6 +1012,15 @@ describe("a dispatch that is refused", () => {
     },
     // task-conversation::REQ-005/AC-01
     { what: "one was started for it a moment ago", arrange: (w) => (w.end(), void startedBeside(w, 12)), says: () => `A session was started for the slot "w1" 12 seconds ago, and Claude Code does not list it yet. ${undispatched(2)}` },
+    ...([
+      { also: "the conversation that reported the task cannot be resumed", task: 1, arrange: withoutTranscript },
+      { also: "a live session in another directory has its name", task: 2, arrange: (w: Workers) => void w.mac.addSession({ name: "w1", cwd: "/elsewhere", pid: 7000 }) },
+    ]).map(({ also, task, arrange }) => ({
+      what: `one was started for it a moment ago and ${also}`,
+      task,
+      arrange: (w: Workers) => (w.end(), arrange(w), void startedBeside(w, 12)),
+      says: () => `A session was started for the slot "w1" 12 seconds ago, and Claude Code does not list it yet. ${undispatched(task)}`,
+    })),
     {
       what: "one that was started for it earlier waits at a question of its start",
       arrange: (w) => (w.end(), (w.mac.asksAtStart = true), void startedBeside(w, 3600)),

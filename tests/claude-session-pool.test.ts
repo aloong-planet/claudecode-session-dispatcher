@@ -730,7 +730,7 @@ describe("a session that was started for the slot and that Claude Code does not 
     mac.asksAtStart = false;
     const roster = new RosterStore(rosterRoot, directory);
     const state = () => ({ launches: mac.launches.length, ended: [...mac.terminated], closed: [...mac.closedWindows], roster: roster.read(), board: pool.board.list() });
-    return { ...context, started, state };
+    return { ...context, started, last: sessionId, state };
   }
 
   it.each(REFUSED)("keeps $name from the gone slot, which keeps its task, while it may still be coming up, and no longer once its window has closed", async ({ call, before = "", nothing }) => {
@@ -756,6 +756,40 @@ describe("a session that was started for the slot and that Claude Code does not 
     expect(state()).toEqual(was);
     mac.answer("w1");
     expect((await pool.status()).text).toMatch(new RegExp(`^w1: idle, session ${started.sessionId}; on task #1`));
+  });
+
+  // task-conversation::REQ-005/AC-01: what the pool's records say of the slot's last conversation does not go before it.
+  it.each<{ what: string; look?: { sessionId?: string; worked?: boolean }[]; endedSessionId?: (last: string) => string }>([
+    { what: "the pool has no look record" },
+    { what: "the look record has no entry for the slot", look: [] },
+    { what: "the look record says that the slot's conversation had no work in it", look: [{ worked: false }] },
+    { what: "the look record names the conversation that recycle ended for the slot", look: [{}], endedSessionId: (last) => last },
+    { what: "the transcript of the conversation that the look record names cannot be found", look: [{ sessionId: OTHER_SESSION }] },
+  ])("keeps restore from the slot, called with its name or without names, where $what", async ({ look, endedSessionId }) => {
+    const { pool, directory, rosterRoot, last, state } = await startedBeside(12);
+    pool.board.setStatus({ task: 1, status: "completed" });
+    const roster = new RosterStore(rosterRoot, directory);
+    if (endedSessionId) roster.write(roster.read().map((slot) => ({ ...slot, endedSessionId: endedSessionId(last) })));
+    const slots = look?.map((entry) => ({ name: "w1", sessionId: last, state: "idle", seenAt: "2026-12-31T02:59:00.000Z", worked: true, ...entry }));
+    if (slots) writeLookRecord(rosterRoot, directory, { version: 1, directory, slots });
+    const was = state();
+
+    for (const names of [["w1"], undefined]) {
+      expect(await pool.restore({ names })).toEqual({ ok: false, text: 'w1: not restored. A session was started for the slot "w1" 12 seconds ago, and Claude Code does not list it yet. Nothing was opened.' });
+    }
+    expect(state()).toEqual(was);
+  });
+
+  // task-conversation::REQ-005/AC-01
+  it("keeps every call from the slot also while a live session in another directory has the slot's name", async () => {
+    const { mac, pool, state } = await startedBeside(12);
+    mac.addSession({ name: "w1", cwd: "/elsewhere" });
+    const was = state();
+
+    for (const { call, before = "", nothing } of REFUSED) {
+      expect(await call(pool)).toEqual({ ok: false, text: `${before}A session was started for the slot "w1" 12 seconds ago, and Claude Code does not list it yet. ${nothing}` });
+    }
+    expect(state()).toEqual(was);
   });
 
   // task-conversation::REQ-005/AC-02
@@ -2647,15 +2681,17 @@ describe("restore", () => {
       return () => mac.endSession(taken.pid!);
     };
     const listNoSession = ({ mac }: ReturnType<typeof setup>) => {
-      const startupMs = mac.startupMs;
-      mac.startupMs = 10 * 60_000;
-      return () => (mac.startupMs = startupMs);
+      mac.asksAtStart = true;
+      return () => {
+        mac.asksAtStart = false;
+        mac.endSession(mac.unlistedSession("w1").pid!);
+      };
     };
 
     it.each([
       ["no window could be opened", failOpen],
       ["a live session elsewhere answers to the name", takeName],
-      ["the window opened but no session was listed within 60 seconds", listNoSession],
+      ["the window opened but no session was listed within 60 seconds, and the window has been closed since", listNoSession],
     ])("refuses to resume the conversation recycle ended, when %s, and says that open starts a new session", async (_, breakOpen) => {
       const { mac, pool, conversation, recycled, rosterPath, launchesBefore } = await recycledPool(breakOpen);
       const roster = readFileSync(rosterPath, "utf8");
