@@ -39,6 +39,7 @@ import { dispatcherKind } from "../src/dispatcher-kind.ts";
 import { runHook } from "../src/hooks.ts";
 import { inlineOptionSettings } from "../src/plugin-options.ts";
 import { type LookEntry, type RosterSlot, type SessionEntry, judgeRestore } from "../plugin/hooks/pool-rule.ts";
+import { TaskBoard, boardPath } from "../src/board.ts";
 import { Pool, type PoolDeps } from "../src/pool.ts";
 import { RosterStore } from "../src/roster.ts";
 import { WakeState } from "../src/wake.ts";
@@ -339,6 +340,26 @@ describe("open", () => {
     expect((await pool.status()).text).toBe(NO_SLOTS);
   });
 
+  // docs/specs/claude-session-pool.md, "Terminal cannot be scripted": Terminal can fail once the window's program has begun the session.
+  it.each([
+    { startupMs: 4000, ok: true, says: (session: string | undefined) => `Opened "w1": idle, session ${session}.` },
+    { startupMs: undefined, ok: false, says: () => "The window shows:\n> (which window it is in is not known)" },
+  ])("waits for a session that was started though Terminal could not say in which window (idle after: $startupMs ms)", async ({ startupMs, ok, says }) => {
+    const { mac, pool } = setup();
+    mac.startupMs = startupMs;
+    const open = mac.terminal.open.bind(mac.terminal);
+    mac.terminal.open = async (launch) => {
+      await open(launch);
+      return undefined;
+    };
+
+    const outcome = await pool.open({ name: "w1" });
+
+    expect(outcome.ok).toBe(ok);
+    expect(outcome.text).toContain(says(mac.session("w1").sessionId));
+    expect(mac.launches).toHaveLength(1);
+  });
+
   it("opens one window when two opens of the same name arrive together, and refuses the other call", async () => {
     const { mac, pool } = setup();
 
@@ -576,6 +597,42 @@ describe("calls that meet at a slot", () => {
     expect((await closing).ok).toBe(true);
     expect((await opening).text).toContain('Its window was left open and "w1" was not added to the roster.');
     expect(new RosterStore(rosterRoot, directory).read().map((slot) => slot.name)).toEqual(["w2", "w3"]);
+  });
+});
+
+// claude-session-pool::US-001/AC-05; docs/specs/session-workspace.md, "A dispatcher changes its roster while a restore brings back its workers"
+describe("a session of the slot that was started a moment ago and is not listed yet", () => {
+  it.each<{ name: string; call: (pool: Pool) => ReturnType<Pool["open"]>; before?: string; nothing: string }>([
+    { name: "open", call: (pool) => pool.open({ name: "w1" }), nothing: "Nothing was opened." },
+    { name: "init", call: (pool) => pool.init({ names: ["w1"] }), before: "w1: failed. ", nothing: "Nothing was opened." },
+    { name: "restore", call: (pool) => pool.restore({ names: ["w1"] }), before: "w1: not restored. ", nothing: "Nothing was opened." },
+    { name: "recycle", call: (pool) => pool.recycle({ name: "w1" }), nothing: "Nothing was done." },
+    { name: "close", call: (pool) => pool.close({ name: "w1" }), nothing: "Nothing was done." },
+  ])("keeps $name from the gone slot, which keeps its task", async ({ call, before = "", nothing }) => {
+    const { mac, pool, directory, rosterRoot } = setup();
+    await pool.open({ name: "w1" });
+    const sessionId = mac.session("w1").sessionId!;
+    mac.appendTurnRecord(sessionId, modelTurn(sessionId));
+    pool.board.create({ title: "Ship" });
+    await pool.dispatch({ task: 1, slot: "w1" });
+    mac.endSession(mac.session("w1").pid!);
+    mac.startedLatelySeconds = 12;
+    const roster = new RosterStore(rosterRoot, directory);
+    const slots = roster.read();
+
+    expect(await call(pool)).toEqual({ ok: false, text: `${before}A session was started for the slot "w1" 12 seconds ago, and Claude Code does not list it yet. ${nothing}` });
+    expect([mac.launches.length, roster.read(), pool.board.list()]).toEqual([1, slots, "#1 Ship\n  status: dispatched\n  slot: w1 (on it)"]);
+
+    mac.startedLatelySeconds = undefined;
+    expect((await call(pool)).ok).toBe(true);
+  });
+
+  it("does not keep recycle from the slot whose session it has just ended", async () => {
+    const { mac, pool } = setup();
+    await pool.open({ name: "w1" });
+    mac.startedLatelySeconds = 12;
+
+    expect((await pool.recycle({ name: "w1" })).ok).toBe(true);
   });
 });
 
@@ -3128,9 +3185,17 @@ describe("the command with which the desktop app judges and restores a dispatche
     /** Writes a transcript of the conversation `sessionId`, as Claude Code keeps it. */
     const transcript = (sessionId: string) => {
       mkdirSync(join(home, ".claude", "projects", "-project"), { recursive: true });
-      writeFileSync(join(home, ".claude", "projects", "-project", `${sessionId}.jsonl`), `${JSON.stringify({ type: "tools-used", tools: ["Read"], sessionId })}\n`);
+      writeFileSync(join(home, ".claude", "projects", "-project", `${sessionId}.jsonl`), modelTurn(sessionId));
     };
-    return { home, project, key, transcript };
+    /** Puts each slot of `conversations` on a task of its own, #1 and on, which its dispatch gave the conversation named. */
+    const onTasks = (conversations: Record<string, string>) => {
+      const board = new TaskBoard(boardPath(join(home, ".claude-session-pool"), project, dispatcher), project, dispatcher);
+      for (const [index, [slot, sessionId]] of Object.entries(conversations).entries()) {
+        board.create({ title: `Task of ${slot}` });
+        board.dispatch(index + 1, slot, sessionId);
+      }
+    };
+    return { home, project, key, transcript, onTasks };
   }
 
   const runCommand = (mode: string, request: object, env: Record<string, string>) =>
@@ -3170,10 +3235,65 @@ describe("the command with which the desktop app judges and restores a dispatche
     });
   });
 
-  // session-workspace::US-003/AC-04, claude-session-pool::REQ-010/AC-01, claude-session-pool::REQ-010/AC-03; docs/specs/session-workspace.md, "A worker's tmux session"
-  it("restores a slot in the app's tmux server under its session name, resuming its conversation with the app's plugin, and prints what it did", () => {
-    const { home, project, transcript } = homeWith([{ name: "w1", origin: "opened" }], [entry("w1", SESSION)]);
+  // session-workspace::US-003/AC-09, for workers that hold a task
+  it("judges a slot that holds a task by the task's conversation, whatever the look record says of the slot", () => {
+    const FOURTH_SESSION = "3f1d6a52-90c7-4b1e-8a34-6e5d4c3b2a19";
+    const { home, project, transcript, onTasks } = homeWith(
+      ["w1", "w2", "w3", "w4"].map((name) => ({ name, origin: "opened" })),
+      [entry("w2", FOURTH_SESSION), entry("w3", FOURTH_SESSION)],
+    );
+    for (const sessionId of [SESSION, OTHER_SESSION, FOURTH_SESSION]) transcript(sessionId);
+    const lost = "5a0e1b7c-2d3f-4c6b-9e8d-1f2a3b4c5d6e";
+    onTasks({ w1: SESSION, w2: OTHER_SESSION, w3: THIRD_SESSION, w4: lost });
+    // A turn has started in w4's conversation, whose transcript is gone; none has in w3's.
+    const now = new Date().toISOString();
+    mkdirSync(join(home, ".claude-session-pool", "activity"));
+    writeFileSync(join(home, ".claude-session-pool", "activity", `${lost}.json`), JSON.stringify({ version: 1, sessionId: lost, writtenAt: now, turnRunning: false, worked: true, progressAt: now }));
+    const listing = JSON.stringify([{ kind: "interactive", pid: 777, cwd: "/elsewhere", name: "other", sessionId: OTHER_SESSION, status: "idle" }]);
+
+    const ran = runCommand("judge", { listing, groups: [{ folder: project, dispatcher: "atlas.d1" }] }, { PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: home });
+
+    expect([ran.status, ran.stderr]).toEqual([0, ""]);
+    expect(JSON.parse(ran.stdout)).toEqual({
+      groups: [
+        {
+          slots: [
+            { name: "w1", sessionName: "atlas.d1.w1", verdict: "restore", sessionId: SESSION, transcript: true },
+            { name: "w2", sessionName: "atlas.d1.w2", verdict: "conversation held", sessionId: OTHER_SESSION },
+            { name: "w3", sessionName: "atlas.d1.w3", verdict: "no work", sessionId: THIRD_SESSION },
+            { name: "w4", sessionName: "atlas.d1.w4", verdict: "restore", sessionId: lost, transcript: false },
+          ],
+        },
+      ],
+    });
+  });
+
+  // session-workspace::US-003/AC-03, session-workspace::US-003/AC-11
+  it("ends no session that a slot runs by then, also one that has left the conversation of the slot's task", () => {
+    const { home, project, transcript, onTasks } = homeWith([{ name: "w1", origin: "opened" }], [entry("w1", SESSION)]);
     transcript(SESSION);
+    onTasks({ w1: SESSION });
+    const tmuxLog = join(home, "tmux-args.log");
+    const { path, directory } = standIns([], {
+      tmux: `printf '%s\\n' "$*" >> '${tmuxLog}'`,
+      claude: `echo '${JSON.stringify([{ kind: "interactive", pid: 99_999, cwd: project, name: "atlas.d1.w1", sessionId: OTHER_SESSION, status: "idle" }])}'`,
+    });
+
+    const ran = runCommand("restore", { folder: project, dispatcher: "atlas.d1", tmux: join(directory, "tmux"), socket: "pool-test", names: ["w1"] }, { PATH: path, HOME: home });
+
+    expect([ran.status, ran.stderr]).toEqual([0, ""]);
+    expect(JSON.parse(ran.stdout)).toEqual({ name: "w1", outcome: "not restored", refusal: "not gone", text: `The slot "w1" is idle, session ${OTHER_SESSION}, not gone; nothing was opened.` });
+    expect(existsSync(tmuxLog)).toBe(false);
+  });
+
+  // session-workspace::US-003/AC-04, claude-session-pool::REQ-010/AC-01, claude-session-pool::REQ-010/AC-03; docs/specs/session-workspace.md, "A worker's tmux session"
+  it.each([
+    { what: "the conversation its look record names", looked: SESSION, onTask: false, known: "" },
+    { what: "the conversation of its task", looked: OTHER_SESSION, onTask: true, known: ", the conversation of task #1," },
+  ])("restores a slot in the app's tmux server under its session name, resuming $what with the app's plugin, and prints what it did", ({ looked, onTask, known }) => {
+    const { home, project, transcript, onTasks } = homeWith([{ name: "w1", origin: "opened" }], [entry("w1", looked)]);
+    for (const sessionId of [SESSION, looked]) transcript(sessionId);
+    if (onTask) onTasks({ w1: SESSION });
     // The stand-in tmux logs its arguments one to a line and, once it has opened a session, the stand-in claude lists it.
     const tmuxLog = join(home, "tmux-args.log");
     const opened = join(home, "opened");
@@ -3192,7 +3312,7 @@ describe("the command with which the desktop app judges and restores a dispatche
 
     expect([ran.status, ran.stderr]).toEqual([0, ""]);
     expect(ran.stdout.trimEnd().split("\n").map((line) => JSON.parse(line) as unknown)).toEqual([
-      { name: "w1", outcome: "restored", text: expect.stringMatching(new RegExp(`^Session ${SESSION} is idle in a new window as "atlas\\.d1\\.w1";`)) as unknown },
+      { name: "w1", outcome: "restored", text: expect.stringMatching(new RegExp(`^Session ${SESSION}${known} is idle in a new window as "atlas\\.d1\\.w1"`)) as unknown },
     ]);
     const args = readFileSync(tmuxLog, "utf8").trimEnd().split("\n");
     expect(args.slice(0, 5)).toEqual(["-u", "-L", "pool-test", "-f", "/dev/null"]);

@@ -4,7 +4,7 @@ import { type HibernationMark, readHibernationMark, removeHibernationMark } from
 import { LookRecordStore } from "./look-records.ts";
 import { terminalWorkerBypassEnabled } from "./plugin-options.ts";
 import { canonical } from "./pool-directory.ts";
-import type { Clock, Launch, Processes, SessionEntry, SessionLister, TabRef, Terminal, TranscriptMark, Transcripts } from "./ports.ts";
+import type { Clock, Launch, NextStart, Processes, SessionEntry, SessionLister, TabRef, Terminal, TranscriptMark, Transcripts } from "./ports.ts";
 import { type Outcome, attempt, describeSession, messageOf } from "./report.ts";
 import { RosterStore, type Slot } from "./roster.ts";
 import { Refusal, checkEffort, checkModel, checkPermissionMode, checkSlotName, checkTaskName, checkTimeoutMinutes } from "./validate.ts";
@@ -898,15 +898,21 @@ export class Pool {
   private async replace(name: string, start: Start, ends: LiveSession): Promise<Place> {
     const slot = this.requireSlot(name);
     this.dropHibernationMark(name, "nothing was ended");
-    const tty = await this.deps.processes.ttyOf(ends.pid);
-    const next = tty === undefined ? undefined : await this.deps.terminal.prepare({ pid: ends.pid, tty }, this.launchOf(name, start));
-    if (tty === undefined || next === undefined) {
-      const host = await this.hostOf(slot, ends);
+    const makeReady = async (): Promise<{ next: NextStart; tab?: Tab } | { host: Host }> => {
+      const tty = await this.deps.processes.ttyOf(ends.pid);
+      const next = tty === undefined ? undefined : await this.deps.terminal.prepare({ pid: ends.pid, tty }, this.launchOf(name, start));
+      if (tty === undefined || next === undefined) return { host: await this.hostOf(slot, ends) };
+      // Only for what the tab shows, should the next session not come up: the replacement itself does not script Terminal.
+      return { next, tab: await this.deps.terminal.findTab(tty).catch(() => undefined) };
+    };
+    const ready = await makeReady().catch((error: unknown) => {
+      throw new Refusal(`Nothing was ended, because its place could not be made ready for another session: ${messageOf(error)}`);
+    });
+    if ("host" in ready) {
       await this.endSession(name, ends.pid, "No other session was started, and no window was closed.");
-      return { host };
+      return ready;
     }
-    // Only for what the tab shows, should the next session not come up: the replacement itself does not script Terminal.
-    const tab = await this.deps.terminal.findTab(tty).catch(() => undefined);
+    const { next, tab } = ready;
     try {
       await this.endSession(name, ends.pid, "No other session was started.");
     } catch (error) {
@@ -1279,7 +1285,7 @@ export class Pool {
     await this.exclusive(() => {
       this.refuseBeside(name, "Nothing was typed.");
       // The tab can host the slot's next session by now, for which the command is not.
-      if (!this.deps.processes.isAlive(session.pid)) throw new Refusal(`The session of the slot "${name}" (pid ${session.pid}) ended while this call waited its turn; nothing was typed.`);
+      if (!this.deps.processes.isAlive(session.pid)) throw new Refusal(`The session of the slot "${name}" (pid ${session.pid}) ended before the command could be typed; nothing was typed.`);
       return change ? change(type) : type();
     });
   }

@@ -787,6 +787,28 @@ describe("the MCP server", () => {
     );
   });
 
+  // task-conversation::US-003/AC-02, task-board::REQ-002/AC-02
+  it("restore passes force, and the session it brings back to its task's conversation reports the task", async () => {
+    const { mac, call, worker } = await connect();
+    await call("open", { name: "w1" });
+    await call("task_create", { title: "Ship" });
+    const id = (await call("task_dispatch", { task: 1, slot: "w1" })).text.match(/Dispatch ([a-f0-9]{12})/)![1]!;
+    const left = mac.session("w1");
+    const given = left.sessionId!;
+    mac.appendTurnRecord(given, modelTurn(given));
+    Object.assign(left, { sessionId: "00000000-0000-4000-8000-0000000000aa", status: "busy" });
+
+    const refused = await call("restore", { names: ["w1"] });
+    const forced = await call("restore", { names: ["w1"], force: true });
+
+    expect(refused).toEqual({ isError: true, text: expect.stringContaining("Pass force to end that session anyway") as unknown });
+    expect(forced.isError).toBe(false);
+    const back = mac.session("w1");
+    expect([mac.terminated, back.sessionId]).toEqual([[left.pid], given]);
+    expect((await (await worker(back.pid!))(id, "succeeded", "ready to merge")).error).toBe(false);
+    expect((await call("board")).text).toContain("status: awaiting_acceptance\n  slot: w1 (has reported it)");
+  });
+
   it("adopt and status act on the named session", async () => {
     const { mac, call, directory } = await connect();
     const session = mac.addSession({ name: "w1", cwd: directory });
