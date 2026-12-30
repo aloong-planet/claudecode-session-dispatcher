@@ -61,7 +61,7 @@ describe("the MCP server", () => {
       expect(instructions).toMatch(/A dispatch gives the task a conversation of its own, so clear no worker between two tasks, and send a worker what a task needs after the task's dispatch, not before it\./);
       expect(instructions).toMatch(/dispatch it again to the worker that reported it: it goes on in the conversation that reported it, unless task_status has set the task since\./);
       expect(instructions).toMatch(/can take another before that task is settled, but choose a worker that holds no task over such a one: what that one left running for the acceptance ends with its next task\./);
-      expect(described.task_dispatch).toMatch(/in a conversation of the task's own: a new one or, .* the one that reported it\. .*ends the session, .*refuses while a turn runs there\. .*sends the worker nothing\.$/);
+      expect(described.task_dispatch).toMatch(/in a conversation of the task's own: a new one or, .* the one that reported it\. .*ends the session, .*refuses while a turn or a compaction runs there\. .*sends the worker nothing\.$/);
       expect(described.clear).toMatch(/for work that is no task of the task board/);
     }
   });
@@ -75,7 +75,7 @@ describe("the MCP server", () => {
     expect(step(1)).toMatch(/goal, scope and acceptance criteria.*use them as they are.*would change what is delivered.*authorization.*confirm with the user/s);
     expect(step(2)).toMatch(/to one worker session, even when there is only one ticket.*scope and the acceptance criteria.*implements, tests, fixes what review finds and delivers/s);
     expect(step(3)).toMatch(/premise no longer holds.*scope must change.*other tickets are affected.*check the grounds.*within your authorization.*new authorization, the user decides/s);
-    expect(step(4)).toMatch(/evidence against the acceptance criteria.*original source.*failing condition back to the same worker session.*delivers again.*acceptance criteria it affects.*authorization rules/s);
+    expect(step(4)).toMatch(/evidence against the acceptance criteria.*original source.*dispatch its task again to the worker that reported it, then send that worker the exact failing condition.*delivers again.*acceptance criteria it affects.*authorization rules/s);
   });
 
   // session-workspace::REQ-002/AC-02, session-workspace::REQ-002/AC-04, claude-session-pool::REQ-006/AC-01

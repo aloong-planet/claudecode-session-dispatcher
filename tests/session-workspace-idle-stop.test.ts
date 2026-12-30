@@ -19,7 +19,7 @@ import { chmodSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFil
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
-import { boardPath } from "../src/board.ts";
+import { TaskBoard, boardPath } from "../src/board.ts";
 import {
   hibernationMarkPath,
   hibernationSettingsPath,
@@ -160,6 +160,8 @@ class World {
   afterListing: (() => void) | undefined;
   events: string[] = [];
   logged: string[] = [];
+  /** How long before now the dispatches on the boards were made. */
+  dispatchedAgo = 0;
   /** How many of the keeper's sleeps a process outlives SIGTERM by; "never": it does not end. */
   exitAfterSleeps: number | "never" = 0;
   private readonly alive = new Set<number>();
@@ -196,6 +198,11 @@ class World {
           if (found instanceof Error) throw found;
           return found;
         },
+      },
+      dispatchedAt: (folder, dispatcher, slot) => {
+        const at = new TaskBoard(boardPath(this.root, folder, dispatcher), folder, dispatcher).dispatchedAt(slot);
+        // The board writes the real time; here it is as long before the world's.
+        return at === undefined ? undefined : at - Date.now() + this.now - this.dispatchedAgo;
       },
       processes: {
         terminate: (pid) => {
@@ -402,7 +409,9 @@ describe("a keeper's look", () => {
 
     await world.keeper.look();
 
+    // This board is none that can be read, so it says of no dispatch.
     expect(world.running()).not.toContain(worker.id);
+    expect(world.logged.join("\n")).toContain("atlas.d1.w1 was judged as on no task.");
     expect([readFileSync(roster.path, "utf8"), readFileSync(board, "utf8")]).toEqual(before);
   });
 
@@ -475,6 +484,31 @@ describe("a keeper's look", () => {
 
     expect(world.running()).toEqual(["$2", "$3"]);
     expect(compacted.id).toBe("$1");
+  });
+
+  // session-workspace-idle-stop::REQ-001/AC-01: the text that hands the task over reaches the worker only after the dispatch.
+  it("measures a worker's idle time from the dispatch of the task it is on, also of one that is made as the worker is about to be ended", async () => {
+    const world = new World();
+    const board = new TaskBoard(boardPath(world.root, world.folder, "atlas.d1"), world.folder, "atlas.d1");
+    for (const title of ["Ship", "Test", "Write"]) board.create({ title });
+    const [given, reported, other, late] = ["w1", "w2", "w3", "w4"].map((worker) => world.add({ worker, of: "d1" }, { exchangeAgo: 2 * HOUR })) as [ReturnType<World["add"]>, ReturnType<World["add"]>, ReturnType<World["add"]>, ReturnType<World["add"]>];
+    // A worker of another dispatcher, whose board has no task for it.
+    const elsewhere = world.add({ worker: "w1", of: "d2" }, { exchangeAgo: 2 * HOUR });
+    board.dispatch(1, "w1", given.sessionId);
+    const id = /Dispatch ([0-9a-f]{12})/.exec(board.dispatch(2, "w2", reported.sessionId).text)![1]!;
+    board.report({ dispatch: id, outcome: "succeeded", summary: "done" }, "w2", reported.sessionId);
+    world.afterListing = () => {
+      if (readHibernationMark(world.root, world.folder, "atlas.d1.w4") !== undefined && !board.held().has("w4")) board.dispatch(3, "w4", late.sessionId);
+    };
+
+    await world.keeper.look();
+    expect(world.running()).toEqual([given.id, late.id]);
+    expect(world.events).toEqual([reported, other, elsewhere].flatMap(({ id, pid }) => [`terminate ${pid} (marked: true)`, `kill ${id} (process alive: false)`]));
+    expect(readHibernationMark(world.root, world.folder, "atlas.d1.w4")).toBeUndefined();
+
+    world.dispatchedAgo = HOUR;
+    await world.keeper.look();
+    expect(world.running()).toEqual([]);
   });
 
   // session-workspace-idle-stop::REQ-001/AC-01, session-workspace-idle-stop::REQ-001/AC-02
@@ -708,6 +742,36 @@ describe("a dispatch to a hibernated worker", () => {
     expect(group.pool.board.list()).toBe(board);
     expect(group.launched()).toHaveLength(started);
     expect(group.markOf("w1") !== undefined).toBe(marked);
+  });
+
+  // task-conversation::REQ-004/AC-06; the failure row "A task is dispatched to a worker while the keeper hibernates it".
+  it.each([
+    { what: "whose conversation is unused", reported: false },
+    { what: "that reported the task", reported: true },
+  ])("refuses, changing nothing on the board, while the keeper ends the session of a worker $what, and starts the worker once that has ended", async ({ reported }) => {
+    const group = await hibernatedGroup([{ name: "w1", worked: false }]);
+    const { pid, sessionId } = group.mac.addSession({ name: "atlas.d1.w1", cwd: group.directory });
+    if (reported) {
+      group.mac.appendTurnRecord(sessionId!, modelTurn(sessionId!));
+      group.pool.board.report({ dispatch: group.pool.board.dispatch(1, "w1", sessionId).id, outcome: "failed", summary: "Not finished" }, "w1", sessionId);
+    }
+    const board = group.pool.board.list();
+    // Claude Code lists the session as before until its process has exited.
+    const hibernatedAt = new Date(group.mac.now).toISOString();
+    writeHibernationMark(group.root, { name: "atlas.d1.w1", folder: group.directory, hibernatedAt, afterHours: 1 });
+
+    expect(await group.pool.dispatch({ task: 1, slot: "w1" })).toEqual({
+      ok: false,
+      text: `The slot "w1" is being hibernated, since ${hibernatedAt}, and its session is about to end. Dispatch the task again in a few seconds. Task #1 was not dispatched, and nothing was changed on the board.`,
+    });
+    expect([group.pool.board.list(), group.launched()]).toEqual([board, []]);
+
+    group.mac.endSession(pid!);
+    expect((await group.pool.dispatch({ task: 1, slot: "w1" })).ok).toBe(true);
+    const started = group.mac.session("atlas.d1.w1").sessionId;
+    expect(started === sessionId).toBe(reported);
+    expect(group.pool.board.held().get("w1")).toMatchObject({ reported: false, conversation: started });
+    expect(group.markOf("w1")).toBeUndefined();
   });
 
   // task-conversation::REQ-004/AC-04

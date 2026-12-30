@@ -70,6 +70,11 @@ export type KeeperDeps = {
   server: AppServer;
   sessions: SessionLister;
   transcripts: ConversationTimes;
+  /**
+   * When the task that a worker is on was dispatched to its slot, in milliseconds since the epoch; undefined while it is
+   * on none. Throws when the task board of its pool, that of the dispatcher session `dispatcher` in `folder`, cannot be used.
+   */
+  dispatchedAt: (folder: string, dispatcher: string, slot: string) => number | undefined;
   processes: Pick<Processes, "terminate" | "isAlive">;
   clock: Clock;
   /** `path` with its symbolic links resolved; `path` itself when that fails. */
@@ -90,8 +95,9 @@ type AppSession = {
   name: string;
   /** Its folder, symbolic links resolved: a worker's dispatcher's. */
   folder: string;
-  /** A worker's dispatcher's session name. */
+  /** A worker's dispatcher's session name, and its slot. */
   dispatcherName?: string;
+  slot?: string;
 };
 
 export class Keeper {
@@ -140,7 +146,7 @@ export class Keeper {
     return (await this.deps.server.sessions()).flatMap((row): AppSession[] => {
       const common = { tmuxId: row.id, started: row.started, panePid: row.panePid };
       if (row.workerOf !== "" && row.workerFolder !== "" && row.slot !== "") {
-        return [{ ...common, kind: "worker", name: `${row.workerOf}.${row.slot}`, folder: row.workerFolder, dispatcherName: row.workerOf }];
+        return [{ ...common, kind: "worker", name: `${row.workerOf}.${row.slot}`, folder: row.workerFolder, dispatcherName: row.workerOf, slot: row.slot }];
       }
       if (row.project === "" || row.folder === "") return [];
       const folder = this.deps.canonical(row.folder);
@@ -170,26 +176,37 @@ export class Keeper {
       this.deps.log(`The transcript of ${session.name} could not be read, so it was not judged: ${messageOf(error)}`);
       return false;
     }
-    const since = Math.max(session.started, exchange ?? 0, this.keystrokes.get(session.tmuxId) ?? 0);
-    return this.deps.clock.now() - since >= timeoutMs;
+    const isOver = (since: number) => this.deps.clock.now() - since >= timeoutMs;
+    return isOver(Math.max(session.started, exchange ?? 0, this.keystrokes.get(session.tmuxId) ?? 0)) && isOver(this.dispatchedAt(session));
   }
 
-  /** Marks the session, then ends its Claude Code process and its tmux session, unless it is no longer idle (session-workspace-idle-stop::US-001/AC-03). */
+  /** When the task that a worker is on was dispatched to it, as the text that hands it over reaches it only after that; 0 for any other session. */
+  private dispatchedAt({ name, folder, dispatcherName, slot }: AppSession): number {
+    if (dispatcherName === undefined || slot === undefined) return 0;
+    try {
+      return this.deps.dispatchedAt(folder, dispatcherName, slot) ?? 0;
+    } catch (error) {
+      this.deps.log(`${messageOf(error)} ${name} was judged as on no task.`);
+      return 0;
+    }
+  }
+
+  /** Marks the session, then ends its Claude Code process and its tmux session, unless it is no longer due (session-workspace-idle-stop::US-001/AC-03). */
   private async hibernate(session: AppSession, hours: number): Promise<void> {
     const { root } = this.deps;
     const mark = { name: session.name, folder: session.folder, hibernatedAt: new Date(this.deps.clock.now()).toISOString(), afterHours: hours };
     if (!this.attempt(`write the mark of ${session.name}, so it was not ended`, () => writeHibernationMark(root, mark))) return;
-    let entry: SessionEntry | undefined;
+    let listed: SessionEntry[] = [];
     try {
-      entry = listedFor(session, await this.deps.sessions.list());
+      listed = await this.deps.sessions.list();
     } catch (error) {
       this.deps.log(`The sessions could not be listed again, so ${session.name} was not ended: ${messageOf(error)}`);
     }
-    if (entry?.status !== "idle" || entry.pid === undefined) {
-      this.attempt(`remove the mark of ${session.name}, which is no longer idle`, () => removeHibernationMark(root, session.folder, session.name));
+    const pid = listedFor(session, listed)?.pid;
+    if (pid === undefined || !this.isDue(session, listed, hours * 3_600_000)) {
+      this.attempt(`remove the mark of ${session.name}, which is no longer due`, () => removeHibernationMark(root, session.folder, session.name));
       return;
     }
-    const pid = entry.pid;
     if (!this.attempt(`end the process ${pid} of ${session.name}`, () => this.deps.processes.terminate(pid))) {
       this.attempt(`remove the mark of ${session.name}, which was not ended`, () => removeHibernationMark(root, session.folder, session.name));
       return;

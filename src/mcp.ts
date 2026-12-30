@@ -20,7 +20,7 @@ const permissionMode = z
   .string()
   .optional()
   .describe("Permission mode for the new session: auto, acceptEdits, default, plan or dontAsk. Defaults to the worker settings (auto without a file). For fresh Terminal workers with provider/model IDs, the owner's plugin option may substitute bypassPermissions for an omitted auto mode. Pass auto explicitly to retain it.");
-const force = z.boolean().optional().describe("Close the session even when it is busy or waiting. Default: false.");
+const force = z.boolean().optional().describe("Close the session even when it is busy or waiting, also one that waits for an answer at its start. Default: false.");
 
 const REPORTING = "A refusal or an unconfirmed step is returned as an error whose text gives the reason.";
 
@@ -37,9 +37,9 @@ const RESPONSIBILITIES =
   "finds that a premise no longer holds, that the scope must change or that other tickets are affected, check the " +
   "grounds and decide how to continue within your authorization. What needs new authorization, the user decides. " +
   "4. Accept the result. Check the delivered evidence against the acceptance criteria, and trace each key judgment to " +
-  "its original source. For a defect within the ticket, send the exact failing condition back to the same worker " +
-  "session to fix; when it delivers again, check the change and the acceptance criteria it affects. Merge under the " +
-  "authorization rules already in place. ";
+  "its original source. For a defect within the ticket, dispatch its task again to the worker that reported it, then send " +
+  "that worker the exact failing condition to fix; when it delivers again, check the change and the acceptance criteria it " +
+  "affects. Merge under the authorization rules already in place. ";
 
 // task-board::REQ-004/AC-03, task-board::REQ-004/AC-04
 const CONVERSATIONS =
@@ -251,7 +251,7 @@ function registerBoardTools(server: McpServer, pool: Pool, placement: Record<str
   server.registerTool("task_dispatch", {
     description:
       "Dispatch a task to a registered slot, in a conversation of the task's own: a new one or, when that slot gave the task's latest report and task_status has not set the task since, the one that reported it. " +
-      "Where the slot's session is not in that conversation, ends the session, with what it still runs in the background, and starts another in its place under the same name; refuses while a turn runs there. " +
+      "Where the slot's session is not in that conversation, ends the session, with what it still runs in the background, and starts another in its place under the same name; refuses while a turn or a compaction runs there. " +
       `Starts one where ${noneRuns}. Returns in which conversation the task is, the dispatch ID and the text for you to send; sends the worker nothing.`,
     _meta: placement, inputSchema: { task: taskNumber, slot: name },
   }, async (args) => reply(await pool.dispatch(args)));

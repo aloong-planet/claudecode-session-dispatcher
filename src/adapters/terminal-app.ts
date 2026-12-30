@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { Launch, NextStart, Processes, TabRef, Terminal } from "../ports.ts";
+import { poolKey } from "../../plugin/hooks/pool-rule.ts";
+import type { Launch, NextStart, Processes, StartedSession, TabRef, Terminal } from "../ports.ts";
 import type { StartOrders } from "../start-orders.ts";
 import type { Run } from "./exec.ts";
 
@@ -98,10 +99,10 @@ const REFUSES_WITHIN_MS = 200;
 /** The macOS Terminal application, driven through its scripting interface with `osascript`. */
 export class TerminalApp implements Terminal {
   private readonly run: Run;
-  private readonly processes: Pick<Processes, "parentOf" | "isAlive">;
+  private readonly processes: Pick<Processes, "parentOf" | "isAlive" | "all">;
   private readonly orders: StartOrders;
 
-  constructor(run: Run, processes: Pick<Processes, "parentOf" | "isAlive">, orders: StartOrders) {
+  constructor(run: Run, processes: Pick<Processes, "parentOf" | "isAlive" | "all">, orders: StartOrders) {
     this.run = run;
     this.processes = processes;
     this.orders = orders;
@@ -111,7 +112,7 @@ export class TerminalApp implements Terminal {
     const [program = "", ...args] = launch.argv;
     const order = this.orders.first(args);
     try {
-      const command = windowCommand(launch.directory, order, program);
+      const command = windowCommand(launch, order, program);
       if (Buffer.byteLength(command) >= TYPED_BYTES) throw new Error(`The path ${launch.directory} is too long: Terminal would cut the command that opens a worker's window there.`);
       const reply = (await this.script(OPEN, command)).trim();
       const [windowId, tty] = reply.split(" ");
@@ -125,15 +126,21 @@ export class TerminalApp implements Terminal {
     }
   }
 
-  /** Terminal knows its windows by no slot, and only the pool itself opens one for a slot. */
-  startedLately(): Promise<undefined> {
-    return Promise.resolve(undefined);
+  /** The session in a window is the one process that the window's program has started and waits for. */
+  async startedFor(slot: Pick<Launch, "directory" | "slot">): Promise<StartedSession[]> {
+    const running = await this.processes.all();
+    const windows = new Set(running.filter(({ command }) => this.isWindowProgram(command) && command.endsWith(` ${windowKey(slot)}`)).map(({ pid }) => pid));
+    return running.filter(({ parent }) => windows.has(parent)).map(({ pid, seconds }) => ({ pid, seconds }));
+  }
+
+  /** Whether `command` is the command line of a window's program: by its file name, as an update of the plugin moves it and one that already runs stays as it is. */
+  private isWindowProgram(command: string): boolean {
+    return command.includes(`/${WINDOW_PROGRAM} ${this.orders.folder}/`);
   }
 
   async prepare(session: { pid: number; tty: string }, launch: Launch): Promise<NextStart | undefined> {
     const program = await this.processes.parentOf(session.pid);
-    // By the program's file name: an update of the plugin moves it, and one that already runs stays as it is.
-    if (!program?.command.includes(`/${WINDOW_PROGRAM} ${this.orders.folder}/`)) return undefined;
+    if (program === undefined || !this.isWindowProgram(program.command)) return undefined;
     const order = this.orders.next(program.pid, launch.argv.slice(1));
     return {
       start: () => this.begun(program.pid, order),
@@ -196,10 +203,16 @@ export function lastNonEmptyLines(contents: string): string {
 
 /**
  * The shell command a new window runs: change to the directory, then replace the shell with the window's program, which
- * starts `program` with the arguments that the start order `order` holds.
+ * starts `program` with the arguments that the start order `order` holds. The program's command line ends with the
+ * window's key, by which the windows of a slot are found again.
  */
-export function windowCommand(directory: string, order: string, program: string): string {
-  return `cd ${shellQuote(directory)} && exec /bin/sh ${[WINDOW_PROGRAM_PATH, order, program].map(shellQuote).join(" ")}`;
+export function windowCommand(launch: Pick<Launch, "directory" | "slot">, order: string, program: string): string {
+  return `cd ${shellQuote(launch.directory)} && exec /bin/sh ${[WINDOW_PROGRAM_PATH, order, program, windowKey(launch)].map(shellQuote).join(" ")}`;
+}
+
+/** What names the windows opened for a slot of the pool of `directory`: one word, whatever the directory is. */
+function windowKey({ directory, slot }: Pick<Launch, "directory" | "slot">): string {
+  return `${poolKey(directory)}:${slot}`;
 }
 
 function shellQuote(word: string): string {

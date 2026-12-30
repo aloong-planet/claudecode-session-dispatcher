@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { run } from "../src/adapters/exec.ts";
 import { SystemProcesses } from "../src/adapters/processes.ts";
-import { TerminalApp } from "../src/adapters/terminal-app.ts";
+import { TerminalApp, windowCommand } from "../src/adapters/terminal-app.ts";
 import { StartOrders } from "../src/start-orders.ts";
 import { eventually } from "./support/eventually.ts";
 import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
@@ -168,6 +168,33 @@ describe("the next session in a worker's window", () => {
     const ended = new Promise<number | null>((resolve) => window.on("exit", resolve));
     return { ...world, window, ended, terminal: terminal(world.orders) };
   }
+
+  // task-conversation::REQ-005
+  it("is found by its slot and its pool among the running processes, as the one before it was, until it has ended", async () => {
+    const { root, orders, env, seen } = setUp([{ waits: true }, { waits: true }]);
+    const directory = join(root, `a "pool" of it's own`);
+    mkdirSync(directory);
+    const window = spawn("/bin/sh", ["-c", windowCommand({ directory, slot: "w1" }, orders.first(["-n", "w1"]), claude)], { env, stdio: "ignore" });
+    started.push(window);
+    const ended = new Promise((resolve) => window.on("exit", resolve));
+    const app = terminal(orders);
+    const found = async () => (await app.startedFor({ directory, slot: "w1" })).map(({ pid, seconds }) => [pid, seconds < 10]);
+
+    const first = await nth(seen, 0);
+    expect(await found()).toEqual([[first.pid, true]]);
+    expect(await app.startedFor({ directory, slot: "w2" })).toEqual([]);
+    expect(await app.startedFor({ directory: root, slot: "w1" })).toEqual([]);
+
+    const next = await app.prepare({ pid: first.pid, tty: "/dev/ttys001" }, launch("-n", "w1"));
+    process.kill(first.pid, "SIGTERM");
+    await next!.start();
+    const second = await nth(seen, 1);
+    expect(await found()).toEqual([[second.pid, true]]);
+
+    process.kill(second.pid, "SIGTERM");
+    await ended;
+    expect(await found()).toEqual([]);
+  }, 20_000);
 
   it("starts when the last one has ended, and the window ends with that one when nothing else is to start", async () => {
     const { seen, given, left, ended, terminal } = openWindow([{ waits: true }, { waits: true }]);

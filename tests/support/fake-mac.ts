@@ -37,8 +37,10 @@ export class FakeMac {
   terminated: number[] = [];
   closedWindows: number[] = [];
 
-  /** How long after its window opens a new session is listed as idle. `undefined`: it is listed busy and stays so. */
+  /** How long after its window opens a new session is listed as idle. `undefined`: it is listed busy and stays so. Until it is listed its process runs all the same. */
   startupMs: number | undefined = 4000;
+  /** Whether a session asks a question at its start, and is not listed until `answer` has answered it. */
+  asksAtStart = false;
   /** The session ID a session started with `--resume` gets instead of the one it resumes. */
   resumedUnder: string | undefined;
   /** What a typed `/clear` does. */
@@ -70,8 +72,8 @@ export class FakeMac {
   terminalFailure: string | undefined;
   /** Makes opening a window fail with this message, while the rest of Terminal keeps working. */
   openFailure: string | undefined;
-  /** How many seconds ago a session was started for a slot that is not listed yet, as the app's tmux server gives it. */
-  startedLatelySeconds: number | undefined;
+  /** The seconds since the last session of a slot ended, while another is about to start in its place, as the app's tmux server gives it. */
+  aboutToStart: number | undefined;
   /** Makes reading a window's contents fail with this message. */
   contentsFailure: string | undefined;
   /** Makes closing a window fail with this message, while the rest of Terminal keeps working. */
@@ -113,6 +115,10 @@ export class FakeMac {
   private nextGroup = 90000;
   private nextWindowId = 100;
   private nextSessionNumber = 1;
+  /** The sessions that a window was given for a slot, listed or not, by process ID. */
+  private started = new Map<number, { launch: Launch; at: number; window: FakeWindow }>();
+  /** The sessions among them whose process runs and that are not listed yet. */
+  private unlisted: FakeSession[] = [];
   private timers: { at: number; run: () => void }[] = [];
   private pumping = false;
 
@@ -194,7 +200,14 @@ export class FakeMac {
       (session.queued ??= []).push(submitted);
       if (this.recordsQueue) this.appendQueueRecord(session.sessionId!, "enqueue", submitted);
     }),
-    startedLately: () => soon(() => this.startedLatelySeconds),
+    // As in the app's tmux server, where a program left on the device of a session keeps the tmux session after its end.
+    startedFor: ({ directory, slot }) =>
+      soon(() => [
+        ...(this.aboutToStart === undefined ? [] : [{ seconds: this.aboutToStart }]),
+        ...[...this.started].flatMap(([pid, { launch, at, window }]) =>
+          launch.directory === directory && launch.slot === slot && this.processesOf(window).length > 0 ? [{ pid, seconds: Math.round((this.now - at) / 1000) }] : [],
+        ),
+      ]),
     lastLines: ({ windowId }) =>
       soon(() => {
         if (this.contentsFailure) throw new Error(this.contentsFailure);
@@ -212,20 +225,26 @@ export class FakeMac {
   };
 
   readonly processes: Processes = {
-    ttyOf: (pid) => soon(() => this.sessions.find((session) => session.pid === pid)?.tty),
-    groupOf: (pid) => soon(() => (this.groupsUnknown ? undefined : this.sessions.find((session) => session.pid === pid)?.group)),
+    ttyOf: (pid) => soon(() => this.running(pid)?.tty),
+    groupOf: (pid) => soon(() => (this.groupsUnknown ? undefined : this.running(pid)?.group)),
     onTty: (tty) =>
       soon(() => {
         if (this.processListingFailure) throw new Error(this.processListingFailure);
         return this.processesOn(tty);
       }),
-    parentOf: (pid) => soon(() => (this.sessions.some((session) => session.pid === pid) ? { pid: 1, command: "/sbin/launchd" } : undefined)),
+    parentOf: (pid) => soon(() => (this.running(pid) ? { pid: 1, command: "/sbin/launchd" } : undefined)),
+    all: () => soon(() => [...this.sessions, ...this.unlisted].map(({ pid }) => ({ pid: pid!, parent: 1, seconds: 0, command: "claude" }))),
     terminate: (pid) => {
       this.terminated.push(pid);
       if (this.endsWhenAsked) this.at(this.endsAfterMs, () => this.endSession(pid));
     },
-    isAlive: (pid) => this.sessions.some((session) => session.pid === pid),
+    isAlive: (pid) => this.running(pid) !== undefined,
   };
+
+  /** The session whose process `pid` runs, listed or not. */
+  private running(pid: number): FakeSession | undefined {
+    return [...this.sessions, ...this.unlisted].find((session) => session.pid === pid);
+  }
 
   /** Drops every pending timer, so that nothing the fake scheduled runs after a test has cleaned up. */
   stop(): void {
@@ -263,10 +282,35 @@ export class FakeMac {
     return found[0]!;
   }
 
+  /** The session that was started for the slot `slot` and is not listed. */
+  unlistedSession(slot: string): FakeSession {
+    const found = this.unlisted.filter(({ pid }) => this.started.get(pid!)!.launch.slot === slot);
+    if (found.length !== 1) throw new Error(`expected exactly one unlisted session of ${slot}, found ${found.length}`);
+    return found[0]!;
+  }
+
+  /** The owner answers the question at which the session started for the slot `slot` waits: it is listed as idle at once. */
+  answer(slot: string): FakeSession {
+    const session = this.unlistedSession(slot);
+    this.windowOf(session).text = "";
+    this.list(session);
+    return session;
+  }
+
+  /** What the desktop app's restore does for a slot: it starts the session of `launch` in a window of its own, `secondsAgo` seconds ago. */
+  startBeside(launch: Launch, secondsAgo = 0): FakeSession {
+    const window = this.addWindow();
+    window.startsNext = true;
+    const session = this.start(launch, window);
+    this.started.get(session.pid!)!.at -= secondsAgo * 1000;
+    return session;
+  }
+
   endSession(pid: number): void {
-    const session = this.sessions.find((candidate) => candidate.pid === pid);
+    const session = this.running(pid);
     const window = session?.tty === undefined ? undefined : this.windows.find((candidate) => candidate.tty === session.tty && candidate.group === session.group);
     this.sessions = this.sessions.filter((candidate) => candidate.pid !== pid);
+    this.unlisted = this.unlisted.filter((candidate) => candidate.pid !== pid);
     if (window?.next !== undefined) {
       const { next } = window;
       window.next = undefined;
@@ -330,7 +374,7 @@ export class FakeMac {
 
   /** The processes that run on a terminal device: the sessions on it and what lingers after them. */
   private processesOn(tty: string): { pid: number; group: number; command: string }[] {
-    const sessions = this.sessions
+    const sessions = [...this.sessions, ...this.unlisted]
       .filter((session) => session.tty === tty)
       .map((session) => ({ pid: session.pid!, group: session.group ?? session.pid!, command: "claude" }));
     const lingering = this.lingering
@@ -432,19 +476,29 @@ export class FakeMac {
     session.status = "busy";
   }
 
-  /** Starts the session of `launch` in `window`; it is listed once it has started up. */
-  private start(launch: Launch, window: FakeWindow): void {
+  /** Starts the session of `launch` in `window`; it is listed once it has started up, or once the question it asks has been answered. */
+  private start(launch: Launch, window: FakeWindow): FakeSession {
     this.launches.push(launch);
     const session = this.sessionFromLaunch(launch, window);
+    this.started.set(session.pid!, { launch, at: this.now, window });
     if (this.startupMs === undefined) {
-      this.sessions.push({ ...session, status: "busy" });
-      window.text = "Do you trust the files in this folder?\n❯ 1. Yes, proceed\n  2. No, exit";
-      return;
-    }
-    this.at(this.startupMs, () => {
+      session.status = "busy";
       this.sessions.push(session);
-      this.sessionStarted(session, "startup");
-    });
+      window.text = "Running SessionStart hooks…";
+      return session;
+    }
+    this.unlisted.push(session);
+    if (this.asksAtStart) window.text = "Trust this folder?\n❯ No, exit\n  Yes, I trust this folder";
+    else this.at(this.startupMs, () => this.list(session));
+    return session;
+  }
+
+  /** Claude Code lists `session` from now on, unless it has ended. */
+  private list(session: FakeSession): void {
+    if (!this.unlisted.includes(session)) return;
+    this.unlisted = this.unlisted.filter((candidate) => candidate !== session);
+    this.sessions.push(session);
+    this.sessionStarted(session, "startup");
   }
 
   private sessionFromLaunch(launch: Launch, window: FakeWindow): FakeSession {

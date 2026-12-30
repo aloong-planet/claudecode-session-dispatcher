@@ -304,7 +304,7 @@ describe("open", () => {
 
     expect(outcome.ok).toBe(false);
     expect(mac.now).toBe(60_000);
-    expect(outcome.text).toContain("> Do you trust the files in this folder?");
+    expect(outcome.text).toContain("> Running SessionStart hooks…");
     expect(mac.openWindowIds()).toHaveLength(1);
     expect((await pool.status()).text).toBe(NO_SLOTS);
   });
@@ -685,39 +685,110 @@ describe("calls that meet at a slot", () => {
   });
 });
 
-// claude-session-pool::US-001/AC-05; docs/specs/session-workspace.md, "A dispatcher changes its roster while a restore brings back its workers"
-describe("a session of the slot that was started a moment ago and is not listed yet", () => {
-  it.each<{ name: string; call: (pool: Pool) => ReturnType<Pool["open"]>; before?: string; nothing: string }>([
+// task-conversation::REQ-005, session-workspace::REQ-002/AC-08; docs/specs/session-workspace.md, "A dispatcher changes its roster while a restore brings back its workers"
+describe("a session that was started for the slot and that Claude Code does not list", () => {
+  type Refused = { name: string; call: (pool: Pool) => ReturnType<Pool["open"]>; before?: string; nothing: string };
+  const REFUSED: Refused[] = [
     { name: "open", call: (pool) => pool.open({ name: "w1" }), nothing: "Nothing was opened." },
     { name: "init", call: (pool) => pool.init({ names: ["w1"] }), before: "w1: failed. ", nothing: "Nothing was opened." },
     { name: "restore", call: (pool) => pool.restore({ names: ["w1"] }), before: "w1: not restored. ", nothing: "Nothing was opened." },
     { name: "recycle", call: (pool) => pool.recycle({ name: "w1" }), nothing: "Nothing was done." },
     { name: "close", call: (pool) => pool.close({ name: "w1" }), nothing: "Nothing was done." },
-  ])("keeps $name from the gone slot, which keeps its task", async ({ call, before = "", nothing }) => {
-    const { mac, pool, directory, rosterRoot } = setup();
+  ];
+
+  /** The slot w1 on a task, whose session has ended and for which the desktop app's restore has started another, `secondsAgo` seconds ago, that asks a question at its start. */
+  async function startedBeside(secondsAgo: number) {
+    const context = setup();
+    const { mac, pool, directory, rosterRoot } = context;
     await pool.open({ name: "w1" });
     const sessionId = mac.session("w1").sessionId!;
     pool.board.create({ title: "Ship" });
     await pool.dispatch({ task: 1, slot: "w1" });
     mac.appendTurnRecord(sessionId, modelTurn(sessionId));
     mac.endSession(mac.session("w1").pid!);
-    mac.startedLatelySeconds = 12;
+    mac.asksAtStart = true;
+    const started = mac.startBeside({ directory, argv: ["claude", "-n", "w1"], slot: "w1" }, secondsAgo);
+    mac.asksAtStart = false;
     const roster = new RosterStore(rosterRoot, directory);
-    const slots = roster.read();
+    const state = () => ({ launches: mac.launches.length, ended: [...mac.terminated], closed: [...mac.closedWindows], roster: roster.read(), board: pool.board.list() });
+    return { ...context, started, state };
+  }
+
+  it.each(REFUSED)("keeps $name from the gone slot, which keeps its task, while it may still be coming up, and no longer once its window has closed", async ({ call, before = "", nothing }) => {
+    const { mac, pool, started, state } = await startedBeside(12);
+    const was = state();
 
     expect(await call(pool)).toEqual({ ok: false, text: `${before}A session was started for the slot "w1" 12 seconds ago, and Claude Code does not list it yet. ${nothing}` });
-    expect([mac.launches.length, roster.read(), pool.board.list()]).toEqual([1, slots, "#1 Ship\n  status: dispatched\n  slot: w1 (on it)"]);
+    expect(state()).toEqual(was);
+    expect(was.board).toBe("#1 Ship\n  status: dispatched\n  slot: w1 (on it)");
 
-    mac.startedLatelySeconds = undefined;
+    mac.endSession(started.pid!);
     expect((await call(pool)).ok).toBe(true);
   });
 
-  it("does not keep recycle from the slot whose session it has just ended", async () => {
+  it.each(REFUSED)("keeps $name from the slot however long it waits for an answer, saying what its window shows", async ({ call, before = "", nothing }) => {
+    const { mac, pool, started, state } = await startedBeside(7200);
+    const was = state();
+
+    expect(await call(pool)).toEqual({
+      ok: false,
+      text: `${before}A session was started for the slot "w1" 120 minutes ago, and Claude Code does not list it: it waits for an answer in its Terminal window, or is about to end. ${nothing} Once it is answered there, the slot has its session again; close or recycle with force ends it. The window shows:\n> Trust this folder?\n> ❯ No, exit\n>   Yes, I trust this folder`,
+    });
+    expect(state()).toEqual(was);
+    mac.answer("w1");
+    expect((await pool.status()).text).toMatch(new RegExp(`^w1: idle, session ${started.sessionId}; on task #1`));
+  });
+
+  // task-conversation::REQ-005/AC-02
+  it("is ended with its window by close with force, which takes the slot from the roster, and by recycle with force, which opens another", async () => {
+    for (const secondsAgo of [12, 7200]) {
+      const closed = await startedBeside(secondsAgo);
+      const { pid } = closed.started;
+      const window = closed.mac.windowOf(closed.started).id;
+      expect(await closed.pool.close({ name: "w1", force: true })).toEqual({ ok: true, text: `Closed "w1": its session (pid ${pid}) ended. Its Terminal window was closed.` });
+      expect(closed.state()).toMatchObject({ ended: [pid], closed: [window], roster: [], board: "#1 Ship\n  status: ready" });
+
+      const recycled = await startedBeside(secondsAgo);
+      const outcome = await recycled.pool.recycle({ name: "w1", force: true });
+      expect(outcome).toEqual({ ok: true, text: `Closed "w1": its session (pid ${recycled.started.pid}) ended. Its Terminal window was closed.\nOpened "w1": idle, session ${recycled.mac.session("w1").sessionId}.` });
+      expect(recycled.state()).toMatchObject({ ended: [recycled.started.pid], roster: [{ name: "w1", pid: recycled.mac.session("w1").pid }] });
+    }
+  });
+
+  it("does not keep a call from the slot whose session the owner has given another name, nor one from the slot that a program of its ended session has not left yet", async () => {
     const { mac, pool } = setup();
     await pool.open({ name: "w1" });
-    mac.startedLatelySeconds = 12;
+    mac.session("w1").name = "renamed";
+    expect((await pool.open({ name: "w1" })).ok).toBe(true);
 
-    expect((await pool.recycle({ name: "w1" })).ok).toBe(true);
+    mac.childrenOutliveMs = "forever";
+    mac.endSession(mac.session("w1").pid!);
+    expect((await pool.open({ name: "w1" })).ok).toBe(true);
+  });
+
+  // docs/specs/session-workspace.md, "A worker's tmux session"
+  it("keeps a call from the slot also while it is about to start where the last one has ended, with force too", async () => {
+    const { mac, pool } = setup();
+    await pool.open({ name: "w1" });
+    mac.endSession(mac.session("w1").pid!);
+    mac.aboutToStart = 2;
+
+    for (const call of [() => pool.open({ name: "w1" }), () => pool.close({ name: "w1", force: true })]) {
+      expect((await call()).text).toMatch(/^A session was started for the slot "w1" 2 seconds ago, and Claude Code does not list it yet\. Nothing was (opened|done)\.$/);
+    }
+  });
+
+  it("is not said to be ended by a call for a name that is not in the roster, which none of them takes", async () => {
+    const { mac, pool } = setup();
+    mac.asksAtStart = true;
+    const first = await pool.open({ name: "w1" });
+    await mac.clock.sleep(1000);
+
+    const second = await pool.open({ name: "w1" });
+
+    expect(first.text).toContain('Its window was left open and "w1" was not added to the roster. Claude Code does not list it, so it may wait for an answer there, and no other session is started for the slot while it runs. The window shows:');
+    expect(second.text).toContain("Nothing was opened. Once it is answered there, the slot has its session again. The window shows:");
+    expect(mac.launches).toHaveLength(1);
   });
 });
 
@@ -2271,7 +2342,7 @@ describe("restore", () => {
 
     expect(outcome.ok).toBe(false);
     expect(outcome.text).toContain('w1: not restored. A window was opened for "w1", but its session was not idle after 60 seconds. Its window was left open. "w1" stays in the roster.');
-    expect(outcome.text).toContain("> Do you trust the files in this folder?");
+    expect(outcome.text).toContain("> Running SessionStart hooks…");
     expect(mac.now - calledAt).toBe(60_000);
     expect(mac.windowOf(mac.session("w1")).open).toBe(true);
     expect((await pool.status()).text).toBe(`w1: busy, session ${ended.w1}; holds no task`);
@@ -2313,12 +2384,12 @@ describe("restore", () => {
     expect(rosterSlots(rosterPath)).toEqual([{ name: "w1", origin: "opened", model: "opus", effort: "auto", permissionMode: "auto", permissionModeOmitted: true }]);
   });
 
-  it("resumes the entry's conversation after an open of the gone slot opened a window in which no session was listed in time", async () => {
+  it("resumes the entry's conversation after an open of the gone slot opened a window in which no session was listed in time, once the owner has closed that window", async () => {
     const { mac, pool, ended, rosterPath } = await endedPool([{ name: "w1" }]);
-    const startupMs = mac.startupMs;
-    mac.startupMs = 10 * 60_000;
+    mac.asksAtStart = true;
     const opened = await pool.open({ name: "w1" });
-    mac.startupMs = startupMs;
+    mac.asksAtStart = false;
+    mac.endSession(mac.unlistedSession("w1").pid!);
 
     const outcome = await pool.restore({ names: ["w1"] });
 
@@ -3243,6 +3314,11 @@ describe("the plugin's server, as a process, for a dispatcher session the deskto
       "set-option",
       "@sw-slot",
       "w1",
+      ";",
+      "set-option",
+      "-F",
+      "@sw-pane",
+      "#{pane_id}",
     ]);
     expect(readdirSync(join(home, ".claude-session-pool"))).toEqual(["groups"]);
   });
@@ -3407,6 +3483,7 @@ describe("the command with which the desktop app judges and restores a dispatche
       ...[";", "set-option", "@sw-worker-of", "atlas.d1"],
       ...[";", "set-option", "@sw-worker-folder", project],
       ...[";", "set-option", "@sw-slot", "w1"],
+      ...[";", "set-option", "-F", "@sw-pane", "#{pane_id}"],
     ]);
   });
 });

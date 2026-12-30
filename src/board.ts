@@ -397,6 +397,14 @@ export class TaskBoard {
     return this.read((db) => new Map(db === undefined ? [] : this.heldBySlots(db).map((held) => [held.slot, held])));
   }
 
+  /** When the task that the slot is on was dispatched to it, in milliseconds since the epoch; undefined while it is on none. */
+  dispatchedAt(slot: string): number | undefined {
+    return this.read((db) => {
+      const row = db?.prepare("SELECT dispatched_at FROM dispatches WHERE slot = ? AND ended_at IS NULL").get(slot);
+      return row === undefined ? undefined : Date.parse(String(row.dispatched_at));
+    });
+  }
+
   // --- reading and changing the file ---
 
   private noticePath(dispatch: string): string {
