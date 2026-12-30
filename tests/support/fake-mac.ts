@@ -78,6 +78,8 @@ export class FakeMac {
   contentsFailure: string | undefined;
   /** Makes closing a window fail with this message, while the rest of Terminal keeps working. */
   closeFailure: string | undefined;
+  /** Whether closing a window ends the session in it, as closing a tmux session does. Left out: the window stays open while a program runs in it, as in Terminal. */
+  closingEndsSession = false;
   /** Makes the session listing fail with this message. */
   listingFailure: string | undefined;
   /** How long typing one command takes. */
@@ -217,6 +219,7 @@ export class FakeMac {
       this.failIfTerminalBroken();
       if (this.closeFailure) throw new Error(this.closeFailure);
       const window = this.windows.find((candidate) => candidate.id === windowId);
+      if (window && this.closingEndsSession) for (const { pid } of this.processesOf(window)) this.endSession(pid);
       // Terminal asks whether to terminate the processes still running in the window, and the window stays open.
       if (window && this.processesOf(window).length > 0) throw new Error(`Terminal did not close window ${windowId} within 10 seconds.`);
       if (window) window.open = false;
@@ -511,8 +514,8 @@ export class FakeMac {
       pid: this.nextPid++,
       cwd: launch.directory,
       name: option("-n"),
-      // A resumed session keeps the session ID of the conversation it resumes.
-      sessionId: option("--resume") === undefined ? this.newSessionId() : (this.resumedUnder ?? option("--resume")),
+      // A resumed session keeps the session ID of the conversation it resumes, and a new one has the one it is given.
+      sessionId: option("--resume") === undefined ? (option("--session-id") ?? this.newSessionId()) : (this.resumedUnder ?? option("--resume")),
       status: "idle",
       tty: window.tty,
       group: window.group,

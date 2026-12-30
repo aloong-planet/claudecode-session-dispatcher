@@ -46,6 +46,7 @@ import { WakeState } from "../src/wake.ts";
 import { FakeMac } from "./support/fake-mac.ts";
 import { writeLookRecord } from "./support/look-record.ts";
 import { AFTER_CLEAR, modSetup, settle } from "./support/mod-engine.ts";
+import { NEW_SESSION } from "./support/new-session.ts";
 import { OTHER_SESSION, SESSION, THIRD_SESSION, modelTurn } from "./support/sessions.ts";
 import { appVariables, callText, pluginDirectory, repository, standIns, startedByStartupCommand, withServer } from "./support/plugin-processes.ts";
 import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
@@ -120,9 +121,9 @@ describe("the owner's Terminal worker permission switch", () => {
       expect((await pool.open({ name, model })).ok).toBe(true);
       return mac.launches.at(-1)!.argv;
     };
-    expect(await permissions("off")).toEqual(["claude", "-n", "off", "--model", model, "--permission-mode", "auto"]);
+    expect(await permissions("off")).toEqual(["claude", "-n", "off", "--session-id", NEW_SESSION, "--model", model, "--permission-mode", "auto"]);
     setTerminalBypass(home, true);
-    expect(await permissions("on")).toEqual(["claude", "-n", "on", "--model", model, "--permission-mode", "bypassPermissions"]);
+    expect(await permissions("on")).toEqual(["claude", "-n", "on", "--session-id", NEW_SESSION, "--model", model, "--permission-mode", "bypassPermissions"]);
     expect(new RosterStore(rosterRoot, directory).read().find(slot => slot.name === "on")?.permissionMode).toBe("auto");
     setTerminalBypass(home, false);
     expect(await permissions("off-again")).toContain("auto");
@@ -143,7 +144,7 @@ describe("the owner's Terminal worker permission switch", () => {
     writeWorkerSettings(rosterRoot, { ...WORKER_SETTINGS, model: selected, permissionMode: configured });
     setTerminalBypass(home, enabled);
     expect((await pool.init({ names: ["w"], permissionMode: explicit })).ok).toBe(true);
-    expect(mac.launches[0]!.argv).toEqual(["claude", "-n", "w", "--model", selected, "--permission-mode", expected, "--effort", "max"]);
+    expect(mac.launches[0]!.argv).toEqual(["claude", "-n", "w", "--session-id", NEW_SESSION, "--model", selected, "--permission-mode", expected, "--effort", "max"]);
   });
 
   it("does not accept project settings, an inline plugin override or invalid user settings as approval", async () => {
@@ -154,7 +155,7 @@ describe("the owner's Terminal worker permission switch", () => {
     for (const [name, text] of [["invalid", "{"], ["inline", JSON.stringify({ pluginConfigs: { "cc-session-pool@inline": { options } } })]] as const) {
       writeFileSync(join(home, "user-settings.json"), text);
       expect((await pool.open({ name, model })).ok).toBe(true);
-      expect(mac.launches.at(-1)!.argv).toEqual(["claude", "-n", name, "--model", model, "--permission-mode", "auto"]);
+      expect(mac.launches.at(-1)!.argv).toEqual(["claude", "-n", name, "--session-id", NEW_SESSION, "--model", model, "--permission-mode", "auto"]);
     }
   });
 
@@ -168,7 +169,7 @@ describe("the owner's Terminal worker permission switch", () => {
     expect(mac.launches.at(-1)!.argv).toContain("auto");
     const app = poolIn(directory, { sessionName: "app", workerArguments: () => [] });
     expect((await app.open({ name: "w", model })).ok).toBe(true);
-    const started = ["claude", "-n", "app.w", "--model", model, "--permission-mode", "auto"];
+    const started = ["claude", "-n", "app.w", "--session-id", NEW_SESSION, "--model", model, "--permission-mode", "auto"];
     expect(mac.launches.at(-1)!.argv).toEqual(started);
     mac.endSession(mac.session("app.w").pid!);
     app.board.create({ title: "Ship" });
@@ -205,7 +206,7 @@ describe("the owner's Terminal worker permission switch", () => {
 
     expect((await pool.dispatch({ task: 1, slot: "w1" })).ok).toBe(true);
 
-    expect(mac.launches.slice(launches).map(({ argv }) => argv)).toEqual([["claude", "-n", "w1", "--model", model, "--permission-mode", mode]]);
+    expect(mac.launches.slice(launches).map(({ argv }) => argv)).toEqual([["claude", "-n", "w1", "--session-id", NEW_SESSION, "--model", model, "--permission-mode", mode]]);
     expect(roster.read()).toEqual([{ name: "w1", origin: "opened", pid: mac.session("w1").pid, model, effort: "auto", permissionMode: "auto", ...(omitted ? { permissionModeOmitted: true } : {}) }]);
   });
 });
@@ -235,7 +236,7 @@ describe("open", () => {
 
     await pool.open({ name: "w1", ...args });
 
-    expect(mac.launches).toEqual([{ directory, argv: ["claude", "-n", "w1", ...options], slot: "w1" }]);
+    expect(mac.launches).toEqual([{ directory, argv: ["claude", "-n", "w1", "--session-id", NEW_SESSION, ...options], slot: "w1" }]);
     // docs/specs/claude-session-pool.md, "Roster file": and that the call left the permission mode out.
     const omitted = "permissionMode" in args ? {} : { permissionModeOmitted: true };
     expect(new RosterStore(rosterRoot, directory).read()).toEqual([{ name: "w1", origin: "opened", pid: mac.session("w1").pid, model, effort, permissionMode, ...omitted }]);
@@ -306,6 +307,24 @@ describe("open", () => {
     expect(mac.now).toBe(60_000);
     expect(outcome.text).toContain("> Running SessionStart hooks…");
     expect(mac.openWindowIds()).toHaveLength(1);
+    expect((await pool.status()).text).toBe(NO_SLOTS);
+  });
+
+  // docs/specs/claude-session-pool.md, "While a call waits for the session that it started"
+  it.each<{ listed: string; sessionId: string | undefined; says: (started: string) => string }>([
+    { listed: "another session ID", sessionId: OTHER_SESSION, says: (started) => `Session ${OTHER_SESSION} answers to "w1", not session ${started}, which was started.` },
+    { listed: "no session ID", sessionId: undefined, says: (started) => `A session that the listing gives no session ID answers to "w1", so it is not confirmed that it is session ${started}, which was started.` },
+  ])("does not take a session listed with $listed for the one it started, though that one answers to the name", async ({ sessionId, says }) => {
+    const { mac, pool, directory } = setup();
+    mac.asksAtStart = true;
+
+    const opening = pool.open({ name: "w1" });
+    await mac.clock.sleep(1000);
+    const started = mac.unlistedSession("w1").sessionId!;
+    mac.addSession({ name: "w1", cwd: directory, sessionId });
+    const outcome = await opening;
+
+    expect(outcome).toEqual({ ok: false, text: expect.stringContaining(`"w1" was not added to the roster. ${says(started)} The window shows:`) as unknown });
     expect((await pool.status()).text).toBe(NO_SLOTS);
   });
 
@@ -755,6 +774,46 @@ describe("a session that was started for the slot and that Claude Code does not 
     }
   });
 
+  // task-conversation::REQ-005/AC-02; the failure row "A start-up file of the login shell".
+  it("is ended by close and recycle with force also where the owner's login shell waits in a start-up file and ignores the request to end, in the app's tmux server alone", async () => {
+    const { mac, poolIn, directory } = setup();
+    const pool = poolIn(directory, { sessionName: "atlas.d1", workerArguments: () => [] });
+    const named = "atlas.d1.w1";
+    mac.closingEndsSession = true;
+    await pool.open({ name: "w1" });
+    for (const tool of ["recycle", "close"] as const) {
+      mac.endSession(mac.session(named).pid!);
+      mac.asksAtStart = true;
+      const waiting = mac.startBeside({ directory, argv: ["claude", "-n", named], slot: "w1" }, 600);
+      mac.asksAtStart = false;
+      const window = mac.windowOf(waiting).id;
+      mac.endsWhenAsked = false;
+
+      const outcome = await pool[tool]({ name: "w1", force: true });
+
+      expect(outcome).toEqual({ ok: true, text: expect.stringMatching(new RegExp(`^Closed "w1": its session \\(pid ${waiting.pid}\\) ended\\. Its tmux session was closed\\.${tool === "close" ? "$" : '\\nOpened "w1"'}`)) as unknown });
+      expect(mac.closedWindows).toContain(window);
+      mac.endsWhenAsked = true;
+    }
+    expect((await pool.status()).text).toBe(NO_SLOTS);
+  });
+
+  it("is not ended by a close with force that began before it was started", async () => {
+    const { mac, pool, directory } = setup();
+    await pool.init({ names: ["w1", "w2"] });
+    mac.endSession(mac.session("w1").pid!);
+
+    // The other call waits for its turn while this one ends the session of w2.
+    const first = pool.close({ name: "w2" });
+    const closing = pool.close({ name: "w1", force: true });
+    await mac.clock.sleep(1000);
+    const { pid } = mac.startBeside({ directory, argv: ["claude", "-n", "w1"], slot: "w1" });
+
+    expect(await closing).toEqual({ ok: false, text: `A session was started for the slot "w1" after this call had begun (pid ${pid}), and Claude Code does not list it yet. Nothing was done.` });
+    expect((await first).ok).toBe(true);
+    expect(mac.terminated).not.toContain(pid);
+  });
+
   it("does not keep a call from the slot whose session the owner has given another name, nor one from the slot that a program of its ended session has not left yet", async () => {
     const { mac, pool } = setup();
     await pool.open({ name: "w1" });
@@ -778,17 +837,35 @@ describe("a session that was started for the slot and that Claude Code does not 
     }
   });
 
-  it("is not said to be ended by a call for a name that is not in the roster, which none of them takes", async () => {
-    const { mac, pool } = setup();
+  // claude-session-pool::US-001/AC-03, session-workspace::REQ-002/AC-02
+  it.each<{ kind: string; app?: PoolDeps["app"]; named: string; says: string; takesIn: (pool: Pool, mac: FakeMac) => Promise<unknown> }>([
+    { kind: "the start-up command", named: "w1", says: "adopt takes it in", takesIn: (pool) => pool.adopt({ name: "w1" }) },
+    {
+      kind: "the desktop app",
+      app: { sessionName: "atlas.d1", workerArguments: () => [] },
+      named: "atlas.d1.w1",
+      says: "end it there, and open the slot again",
+      takesIn: (pool, mac) => (mac.endSession(mac.session("atlas.d1.w1").pid!), pool.open({ name: "w1" })),
+    },
+  ])("under a name that is not in the roster is ended by no call, and the refusal says how the slot comes to be, for a dispatcher session of $kind", async ({ app, named, says, takesIn }) => {
+    const { mac, poolIn, directory } = setup();
+    const pool = poolIn(directory, app);
     mac.asksAtStart = true;
     const first = await pool.open({ name: "w1" });
     await mac.clock.sleep(1000);
+    mac.asksAtStart = false;
 
     const second = await pool.open({ name: "w1" });
 
     expect(first.text).toContain('Its window was left open and "w1" was not added to the roster. Claude Code does not list it, so it may wait for an answer there, and no other session is started for the slot while it runs. The window shows:');
-    expect(second.text).toContain("Nothing was opened. Once it is answered there, the slot has its session again. The window shows:");
+    expect(second.text).toContain(`Nothing was opened. Once it is answered there, the session answers to "${named}" without being in the roster: ${says}. The window shows:`);
     expect(mac.launches).toHaveLength(1);
+
+    mac.answer("w1");
+    expect((await pool.open({ name: "w1" })).ok).toBe(false);
+    expect((await pool.status()).text).toBe(NO_SLOTS);
+    expect(await takesIn(pool, mac)).toMatchObject({ ok: true });
+    expect((await pool.status()).text).toMatch(/^w1: idle, /);
   });
 });
 
@@ -857,7 +934,7 @@ describe("argument validation", () => {
     const outcome = await pool.open({ name: "w1", model });
 
     expect(outcome.ok).toBe(true);
-    expect(mac.launches[0]).toEqual({ directory, argv: ["claude", "-n", "w1", "--model", model, "--permission-mode", "auto"], slot: "w1" });
+    expect(mac.launches[0]).toEqual({ directory, argv: ["claude", "-n", "w1", "--session-id", NEW_SESSION, "--model", model, "--permission-mode", "auto"], slot: "w1" });
   });
 
   it.each([`m${"a".repeat(128)}`, "opus$(id)", "opus`id`", "opus x", "opus\nx"])("refuses the model %j before anything is run", async (model) => {
@@ -2025,7 +2102,7 @@ describe("recycle", () => {
     const outcome = await pool.recycle({ name: "w1" });
 
     expect(outcome.ok).toBe(true);
-    expect(mac.launches.at(-1)!.argv).toEqual(["claude", "-n", "w1", "--model", "sonnet", "--permission-mode", "acceptEdits", "--effort", "max"]);
+    expect(mac.launches.at(-1)!.argv).toEqual(["claude", "-n", "w1", "--session-id", NEW_SESSION, "--model", "sonnet", "--permission-mode", "acceptEdits", "--effort", "max"]);
   });
 
   it("makes an adopted slot one whose window the server opened", async () => {
@@ -2876,8 +2953,8 @@ describe("the pool of a dispatcher session the desktop app started", () => {
 
     const [one, two] = [mac.session("atlas.d1.worker-01"), mac.session("atlas.d2.worker-01")];
     expect(mac.launches.map(({ argv }) => argv)).toEqual([
-      ["claude", "-n", "atlas.d1.worker-01", "--model", "opus", "--permission-mode", "auto", ...WORKER_ARGUMENTS],
-      ["claude", "-n", "atlas.d2.worker-01", "--model", "opus", "--permission-mode", "auto", ...WORKER_ARGUMENTS],
+      ["claude", "-n", "atlas.d1.worker-01", "--session-id", NEW_SESSION, "--model", "opus", "--permission-mode", "auto", ...WORKER_ARGUMENTS],
+      ["claude", "-n", "atlas.d2.worker-01", "--session-id", NEW_SESSION, "--model", "opus", "--permission-mode", "auto", ...WORKER_ARGUMENTS],
     ]);
     expect(opened).toEqual([
       { ok: true, text: `Opened "worker-01" as "atlas.d1.worker-01": idle, session ${one.sessionId}.` },
@@ -3272,29 +3349,31 @@ describe("the plugin's server, as a process, for a dispatcher session the deskto
     mkdirSync(join(home, ".claude"), { recursive: true });
     mkdirSync(project);
     if (settings !== undefined) writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify(settings));
-    // The stand-in tmux logs its arguments one to a line and, once it has opened a session, the stand-in claude lists it.
+    // The stand-in tmux logs its arguments one to a line and, once it has opened a session, the stand-in claude lists it, by the session ID among them.
     const tmuxLog = join(home, "tmux-args.log");
     const opened = join(home, "opened");
-    const worker = { kind: "interactive", pid: 99_999, cwd: project, name: "atlas.d1.w1", sessionId: "s-1", status: "idle" };
+    const worker = { kind: "interactive", pid: 99_999, cwd: project, name: "atlas.d1.w1", sessionId: SESSION, status: "idle" };
     const listing = join(home, "worker.json");
     writeFileSync(listing, JSON.stringify([worker]));
     const { path, directory } = standIns([], {
       tmux: `case " $* " in *" new-session "*) printf '%s\\n' "$@" > '${tmuxLog}'; touch '${opened}'; echo '$7 /dev/ttys001';; esac`,
-      claude: `if [ -f '${opened}' ]; then cat '${listing}'; else echo '[]'; fi`,
+      claude: `if [ -f '${opened}' ]; then sed "s/${SESSION}/$(sed -n '/^--session-id$/{n;p;}' '${tmuxLog}')/" '${listing}'; else echo '[]'; fi`,
     });
 
     const result = await withServer({ cwd: project, env: { PATH: path, HOME: home, ...startedByStartupCommand, ...appVariables(join(directory, "tmux")) } }, (client) =>
       callText(client, "open", { name: "w1" }),
     );
 
-    expect(result).toEqual({ isError: false, text: 'Opened "w1" as "atlas.d1.w1": idle, session s-1.' });
     const args = readFileSync(tmuxLog, "utf8").trimEnd().split("\n");
+    expect(result).toEqual({ isError: false, text: `Opened "w1" as "atlas.d1.w1": idle, session ${args[args.indexOf("--session-id") + 1]}.` });
     expect(args.slice(0, 5)).toEqual(["-u", "-L", "pool-test", "-f", "/dev/null"]);
     expect(args.slice(args.indexOf("--") + 6)).toEqual([
       project,
       "claude",
       "-n",
       "atlas.d1.w1",
+      "--session-id",
+      NEW_SESSION,
       "--model",
       "opus",
       "--permission-mode",

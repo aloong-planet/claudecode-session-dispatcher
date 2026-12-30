@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { type LiveSession, type LookEntry, type Resolved, type RestoreJudgement, SESSION_ID_FORM, judgeRestore, resolveSlot, sessionNamed } from "../plugin/hooks/pool-rule.ts";
 import { type HeldTask, type SlotAction, TaskBoard, boardPath } from "./board.ts";
 import { type HibernationMark, readHibernationMark, removeHibernationMark } from "./hibernation.ts";
@@ -148,11 +149,13 @@ type Start = {
   /** Whether the slot stays in the roster when the session is not idle in time. */
   keepsSlot: boolean;
   /**
-   * The conversation it resumes, if it resumes one: only a session with that session ID is the one started
-   * (claude-session-pool::US-008/AC-01), and one with another ID answering to the name is neither waited for nor
-   * recorded. `known` says what names it, after its session ID.
+   * The session ID that `argv` gives it, that of the conversation it resumes or one made for a new conversation: only a
+   * session with it is the one started, and another that answers to the name is neither waited for nor recorded
+   * (docs/specs/claude-session-pool.md, "While a call waits for the session that it started").
    */
-  resumes?: { sessionId: string; known: string };
+  sessionId: string;
+  /** What names the conversation it resumes, said after its session ID; undefined for a new one. */
+  resumes?: string;
   /** The slot's live session, which is ended first and in whose place the new one starts (task-conversation::REQ-002). */
   ends?: LiveSession;
   /** Whether `recycle` starts it, which says itself that the slot stays in the roster. */
@@ -166,10 +169,13 @@ type GoesOn = { goesOn: LiveSession; ends?: undefined };
 type Settle<S extends Start, G extends GoesOn = never> = (listed?: SessionEntry[]) => Promise<S | G>;
 
 /** What `restore` starts: `task` is the one whose conversation it resumes, and `entry` that of the look record where that names the conversation. */
-type Restoring = Start & { resumes: { sessionId: string; known: string }; task?: number; entry?: LookEntry };
+type Restoring = Start & { resumes: string; task?: number; entry?: LookEntry };
 
 /** Of the conversation that a dispatch gives its task: whether it is new, or the one that reported the task (task-conversation::US-001/AC-01, task-conversation::US-002/AC-01). */
 type Given = { isNew: boolean };
+
+/** A session of a slot that a call may end. `isUnlisted`: it was started for the slot, and Claude Code does not list it (task-conversation::REQ-005). */
+type SlotSession = LiveSession & { isUnlisted?: boolean };
 
 /** How `restore` judges a slot, and the task whose conversation it judges, where the slot holds one that the board records a conversation of. */
 type Judged = { judgement: RestoreJudgement; task?: number };
@@ -198,8 +204,15 @@ type Turn = { name: string; named?: { text: string; reason?: RestoreRefusalReaso
 /** A refusal that says already in which state the slot is now. */
 class StateTold extends Refusal {}
 
-/** The refusal of a dispatch whose slot or task is no longer as the call has settled it. */
-class Moved extends Refusal {}
+/** Why a dispatch is not recorded, though the call has settled it: the slot or the task is no longer as it was then. `hasLeft`: the slot has left the session that has the task's conversation. */
+class Moved extends Refusal {
+  readonly hasLeft: boolean;
+
+  constructor(message: string, { hasLeft = false } = {}) {
+    super(message);
+    this.hasLeft = hasLeft;
+  }
+}
 
 /** A refusal of `restore` to act on a slot, with its reason. */
 class RestoreRefusal extends Refusal {
@@ -475,16 +488,17 @@ export class Pool {
         const conversation = describeConversation(task, name, started);
         const recorded = await this.exclusive(async () => {
           const sessions = await this.deps.sessions.list().catch((error: unknown) => {
-            throw new Moved(`The sessions could not be listed: ${messageOf(error)} ${nothing}`);
+            throw new Moved(`The sessions could not be listed: ${messageOf(error)}`);
           });
           // In one go with the record, so that no step of another call comes between.
-          this.refuseMoved(task, name, started, sessions, nothing);
+          this.refuseMoved(task, name, started, sessions);
           return this.recordDispatch(task, name, (started.goesOn ?? started.session).sessionId);
         }).catch((error: unknown) => {
-          if (started.goesOn) throw error;
-          if (error instanceof Moved) throw new Refusal(`${conversation} ${messageOf(error)}`);
-          // task-conversation::REQ-004/AC-03: the session that was started keeps running, whatever stopped the dispatch.
-          throw new Refusal(`${conversation} That session keeps running, but the task was not dispatched, because the board refused it: ${messageOf(error)}`);
+          const moved = error instanceof Moved ? error : undefined;
+          // task-conversation::REQ-004/AC-03: whatever stopped the dispatch, the session that was started keeps running, unless the slot has left it.
+          if (!started.goesOn && !moved?.hasLeft) throw new Refusal(`${conversation} That session keeps running, but the task was not dispatched: ${messageOf(error)}`);
+          if (moved === undefined) throw error;
+          throw new Refusal(`${started.goesOn ? "" : `${conversation} `}${moved.message} ${nothing}`);
         });
         const text = `${conversation}\n${recorded.text}`;
         if (recorded.failures.length > 0) throw new Refusal(`${text} ${recorded.failures.join(" ")}`);
@@ -494,25 +508,29 @@ export class Pool {
   }
 
   /**
-   * Refuses right before the dispatch is recorded, `nothing` saying what was not done, where the slot's session is no
-   * longer in the conversation in which the call has `started` the task or found it, where the keeper is ending the
-   * session it found, or where the board no longer has the task go on or start anew as it did when the call settled that
-   * (task-conversation::REQ-004/AC-06): another call's step can have come since.
+   * Refuses right before the dispatch is recorded where the slot's session is no longer in the conversation in which the
+   * call has `started` the task or found it, where the keeper is ending the session it found, where the board no longer
+   * has the task go on or start anew as it did when the call settled that, or where the conversation it found new is not
+   * any more (task-conversation::REQ-004/AC-06): another call's step can have come since.
    */
-  private refuseMoved(task: number, name: string, started: Started<Start & Given> | (GoesOn & Given), sessions: SessionEntry[], nothing: string): void {
+  private refuseMoved(task: number, name: string, started: Started<Start & Given> | (GoesOn & Given), sessions: SessionEntry[]): void {
     const { pid, sessionId } = started.goesOn ?? started.session;
     const { isNew } = started.goesOn ? started : started.start;
     const now = this.resolveIn(sessions, name);
     if (now.state !== "live" || now.session.pid !== pid || now.session.sessionId !== sessionId) {
-      throw new Moved(`The slot "${name}" has left ${sessionId === undefined ? "that session" : `session ${sessionId}`} meanwhile, and is now ${this.describeResolved(now)}. ${nothing}`);
+      throw new Moved(`The slot "${name}" has left ${sessionId === undefined ? "that session" : `session ${sessionId}`} meanwhile, and is now ${this.describeResolved(now)}.`, { hasLeft: true });
     }
     // The keeper marks a session first and then looks at the board once more, so that it leaves one that this call records a task for before the mark is there.
     const mark = started.goesOn && this.hibernation(name);
     if (mark !== undefined && Math.abs(this.deps.clock.now() - Date.parse(mark.hibernatedAt)) < LIMITS.hibernatingMs) {
-      throw new Moved(`The slot "${name}" is being hibernated, since ${mark.hibernatedAt}, and its session is about to end. Dispatch the task again in a few seconds. ${nothing}`);
+      throw new Moved(`The slot "${name}" is being hibernated, since ${mark.hibernatedAt}, and its session is about to end. Dispatch the task again in a few seconds.`);
     }
-    const back = this.board.planDispatch(task, name).back !== undefined;
-    if (back === isNew) throw new Moved(`The board has changed since this call began: task #${task} no longer ${isNew ? "gets a new conversation" : "goes on in the conversation that reported it"}. ${nothing}`);
+    const { back, given } = this.board.planDispatch(task, name);
+    if ((back === undefined) !== isNew) throw new Moved(`The board has changed since this call began: task #${task} no longer ${isNew ? "gets a new conversation" : "goes on in the conversation that reported it"}.`);
+    // One that the call has begun itself is the task's, whatever has started in it.
+    if (started.goesOn && isNew && !this.isUnused(now.session, given)) {
+      throw new Moved(`Session ${sessionId}, in which task #${task} was to begin, is no longer idle in an empty conversation: the slot "${name}" is now ${this.describeResolved(now)}.`);
+    }
   }
 
   /** Dispatches the task on the board, in the conversation `sessionId`; `failures`: what else could not be done for the dispatch, which stands. */
@@ -577,10 +595,10 @@ export class Pool {
         throw new Refusal(`The slot "${name}" is ${describeSession(session)}, session ${session.sessionId}, which would be ended to give task #${task} ${wanted}. Dispatch the task once the turn or the compaction there has ended${elsewhere}. ${nothing}`);
       }
     }
-    const argv = resumed === undefined ? this.freshCommand(name, startedWith) : this.resumingCommand(name, resumed, startedWith);
-    const start: Start = { argv, startedWith, keepsSlot: true, ends: session };
-    if (resumed !== undefined) start.resumes = { sessionId: resumed, known: `the conversation that reported task #${task}` };
-    return { ...start, isNew };
+    const start = { startedWith, keepsSlot: true, ends: session, isNew };
+    if (resumed !== undefined) return { ...start, argv: this.resumingCommand(name, resumed, startedWith), sessionId: resumed, resumes: `the conversation that reported task #${task}` };
+    const sessionId = randomUUID();
+    return { ...start, argv: this.freshCommand(name, sessionId, startedWith), sessionId };
   }
 
   /** Whether the slot's session is idle in a conversation that is empty and that no task was given before, `given` being those that were (task-conversation::US-001/AC-02, task-conversation::REQ-001). */
@@ -788,7 +806,7 @@ export class Pool {
       effort === undefined ? "no --effort" : effort === "auto" ? "the effort auto (no --effort)" : `--effort ${effort}`,
     ];
     const own = model === undefined || effort === undefined || permissionMode === undefined ? " Claude Code chose what was not passed." : "";
-    const ofTask = start.task === undefined ? "" : `, ${start.resumes.known},`;
+    const ofTask = start.task === undefined ? "" : `, ${start.resumes},`;
     const seen = start.entry === undefined ? "" : `; the look record last saw it ${start.entry.state} at ${start.entry.seenAt}`;
     return `Session ${session.sessionId}${ofTask} is idle${told}${seen}.${left} Passed ${passed[0]}, ${passed[1]} and ${passed[2]}.${own}`;
   }
@@ -830,7 +848,7 @@ export class Pool {
         `The roster records for "${name}" a value that may not be passed: ${messageOf(error)} Nothing was opened; pass model, effort and permissionMode to start it with others.`,
       );
     }
-    return { argv: this.resumingCommand(name, sessionId, startedWith), startedWith, keepsSlot: true, resumes: { sessionId, known }, ends, task, entry };
+    return { argv: this.resumingCommand(name, sessionId, startedWith), startedWith, keepsSlot: true, sessionId, resumes: known, ends, task, entry };
   }
 
   /** The command of a session of the slot `name` that resumes the conversation `sessionId`, with these values (claude-session-pool::US-008/AC-02). */
@@ -839,15 +857,15 @@ export class Pool {
   }
 
   /**
-   * The command of a session of the slot `name` with a new conversation, with these values. In a Terminal pool, `auto`
-   * that no call gave is passed as `bypassPermissions` where the owner's switch and the model say so
-   * (claude-session-pool::REQ-009/AC-03).
+   * The command of a session of the slot `name` with a new conversation, whose session ID is `sessionId`, with these
+   * values. In a Terminal pool, `auto` that no call gave is passed as `bypassPermissions` where the owner's switch and the
+   * model say so (claude-session-pool::REQ-009/AC-03).
    */
-  private freshCommand(name: string, { model, effort, permissionMode, permissionModeOmitted = false }: Recorded): string[] {
+  private freshCommand(name: string, sessionId: string, { model, effort, permissionMode, permissionModeOmitted = false }: Recorded): string[] {
     const slash = model?.indexOf("/") ?? -1;
     const useBypass = !this.startedByApp && permissionModeOmitted && permissionMode === "auto" &&
       slash > 0 && slash < model!.length - 1 && terminalWorkerBypassEnabled(this.deps.terminalUserSettings);
-    return ["claude", "-n", this.sessionNameOf(name), ...valueArguments({ model, effort, permissionMode: useBypass ? "bypassPermissions" : permissionMode }), ...this.workerArguments()];
+    return ["claude", "-n", this.sessionNameOf(name), "--session-id", sessionId, ...valueArguments({ model, effort, permissionMode: useBypass ? "bypassPermissions" : permissionMode }), ...this.workerArguments()];
   }
 
   /** Refuses to end the slot's session `session` for the conversation of the task `task` (task-conversation::REQ-002/AC-03, task-conversation::US-003/AC-02). */
@@ -878,9 +896,11 @@ export class Pool {
     const since = seconds < 120 ? `${seconds} seconds` : `${Math.floor(seconds / 60)} minutes`;
     const started = `A session was started for the slot "${name}" ${since} ago, and Claude Code does not list it`;
     if (pid === undefined || seconds * 1000 < LIMITS.openReadyMs) return `${started} yet. ${nothing}`;
-    const ending = this.roster.read().some((slot) => slot.name === name) ? "; close or recycle with force ends it" : "";
+    const answered = this.roster.read().some((slot) => slot.name === name)
+      ? "the slot has its session again; close or recycle with force ends it"
+      : `the session answers to "${this.sessionNameOf(name)}" without being in the roster: ${this.startedByApp ? "end it there, and open the slot again" : "adopt takes it in"}`;
     // One that has just been asked to end is not listed for a moment either.
-    return `${started}: it waits for an answer in its ${this.host.window}, or is about to end. ${nothing} Once it is answered there, the slot has its session again${ending}. The window shows:\n${await this.quoteWindow(() => this.findTab(pid))}`;
+    return `${started}: it waits for an answer in its ${this.host.window}, or is about to end. ${nothing} Once it is answered there, ${answered}. The window shows:\n${await this.quoteWindow(() => this.findTab(pid))}`;
   }
 
   /** What the tab that `find` gives shows, quoted, or why that is not known. */
@@ -942,7 +962,8 @@ export class Pool {
     const recycling = recycleValues !== undefined;
     const startedWith: Recorded = { ...(recycleValues ?? this.startValues(args)), permissionModeOmitted: args.permissionMode === undefined };
     const sessionName = this.sessionNameOf(name);
-    const argv = this.freshCommand(name, startedWith);
+    const sessionId = randomUUID();
+    const argv = this.freshCommand(name, sessionId, startedWith);
     const settle: Settle<Start> = async (listed) => {
       const sessions = listed ?? (await this.deps.sessions.list());
       // claude-session-pool::US-001/AC-05
@@ -950,7 +971,7 @@ export class Pool {
       if (taken) throw new Refusal(nameTaken(sessionName, taken));
       await this.refuseUnlisted(name, sessions, "Nothing was opened.");
       // A name that is already a slot stays in the roster whatever happens next.
-      return { argv, startedWith, keepsSlot: recycling || this.roster.read().some((slot) => slot.name === name), recycling };
+      return { argv, startedWith, keepsSlot: recycling || this.roster.read().some((slot) => slot.name === name), sessionId, recycling };
     };
     const { session } = await this.launch(name, settle, change, given);
     return `Opened "${name}"${this.answersTo(name)}: idle, session ${session.sessionId}.`;
@@ -1044,20 +1065,21 @@ export class Pool {
    * hosts that session by `find`. Terminal can take long to say what does, so the session is judged once more after that:
    * no turn it has started meanwhile is cut off unseen.
    */
-  private async lastLook<J>({ name, found, after }: Claim, judge: () => Promise<J>, endsIn: (judged: J) => LiveSession | undefined, find: (session: LiveSession, judged: J) => Promise<Host>): Promise<{ judged: J; host?: Host }> {
+  private async lastLook<J>({ name, found, after }: Claim, judge: () => Promise<J>, endsIn: (judged: J) => SlotSession | undefined, find: (session: SlotSession) => Promise<Host>): Promise<{ judged: J; host?: Host }> {
     const first = await judge();
     const session = endsIn(first);
     if (session === undefined) return { judged: first };
     this.refuseAnother(name, found ?? after?.found, session);
-    const host = await find(session, first);
+    const host = await find(session);
     const judged = await judge();
     this.refuseAnother(name, { session }, endsIn(judged));
     return { judged, host };
   }
 
   /** Refuses to end `session`, where the call has `found` another one in the slot `name`, or none: the owner may have started it since, whom nothing tells of the call. */
-  private refuseAnother(name: string, found: Claim["found"], session: LiveSession | undefined): void {
+  private refuseAnother(name: string, found: Claim["found"], session: SlotSession | undefined): void {
     if (found === undefined || session === undefined || found.session?.pid === session.pid) return;
+    if (session.isUnlisted) throw new Refusal(`A session was started for the slot "${name}" after this call had begun (pid ${session.pid}), and Claude Code does not list it yet. Nothing was done.`);
     const now: Resolved = { state: "live", session };
     const came = found.session === undefined
       ? `was gone and is now ${this.describeResolved(now)}: its session came back while this call waited its turn`
@@ -1134,24 +1156,24 @@ export class Pool {
    * Waits until the session that `start` began in the slot `name` is idle, and records it in the roster. `ended` is the
    * session that was ended for it. When it is not idle in time, refuses with what was done, `did`, and what `tab` shows.
    */
-  private async awaitStarted(name: string, { startedWith, keepsSlot, recycling, resumes }: Start, ended: LiveSession | undefined, did: string, tab: Tab | undefined): Promise<LiveSession> {
+  private async awaitStarted(name: string, start: Start, ended: LiveSession | undefined, did: string, tab: Tab | undefined): Promise<LiveSession> {
+    const { keepsSlot, recycling } = start;
     const deadline = this.deps.clock.now() + LIMITS.openReadyMs;
-    const record = (pid: number | undefined) => this.recordOpened(name, pid, startedWith, resumes !== undefined, did);
     let seen: Observed;
     let other: LiveSession | undefined;
     for (;;) {
       seen = await this.observe(name);
       // The listing can still have the session that was ended.
       const session = seen.state === "live" && seen.session.pid !== ended?.pid ? seen.session : undefined;
-      const started = session !== undefined && (resumes === undefined || session.sessionId === resumes.sessionId);
-      other = started ? undefined : session;
-      if (started && session.status === "idle") {
-        await record(session.pid);
-        return session;
+      const started = session?.sessionId === start.sessionId ? session : undefined;
+      other = started === undefined ? session : undefined;
+      if (started?.status === "idle") {
+        await this.recordOpened(name, { pid: started.pid }, start, did);
+        return started;
       }
       if (this.deps.clock.now() >= deadline) {
         // A slot that stays in the roster must record the session just opened for it, or forget the one it recorded.
-        if (keepsSlot) await record(started ? session.pid : undefined);
+        if (keepsSlot) await this.recordOpened(name, { pid: started?.pid, other: other?.pid }, start, did);
         break;
       }
       await this.deps.clock.sleep(LIMITS.pollMs);
@@ -1162,16 +1184,11 @@ export class Pool {
         ? `Its window was left open. "${name}" stays in the roster.`
         : `Its window was left open and "${name}" was not added to the roster.`;
     const listing = seen.state === "unknown" ? ` The sessions could not be listed: ${seen.error}` : "";
-    const notResumed =
-      other === undefined || resumes === undefined
-        ? ""
-        : other.sessionId === undefined
-          ? ` A session that the listing gives no session ID answers to "${name}", so it is not confirmed that it resumed session ${resumes.sessionId}, ${resumes.known}.`
-          : ` Session ${other.sessionId} answers to "${name}", not session ${resumes.sessionId}, ${resumes.known}; the conversation was not resumed.`;
+    const answered = other === undefined ? "" : ` ${describeOther(name, other, start)}`;
     const waits = seen.state === "gone" && (await this.runsUnlisted(name))
       ? " Claude Code does not list it, so it may wait for an answer there, and no other session is started for the slot while it runs."
       : "";
-    throw new Refusal(`${did}, but its session was not idle after ${LIMITS.openReadyMs / 1000} seconds. ${kept}${waits}${notResumed}${listing} The window shows:\n${await this.quoteWindow(() => tab)}`);
+    throw new Refusal(`${did}, but its session was not idle after ${LIMITS.openReadyMs / 1000} seconds. ${kept}${waits}${answered}${listing} The window shows:\n${await this.quoteWindow(() => tab)}`);
   }
 
   /** Whether a session that was started for the slot `name` runs and is not listed; false too where that cannot be told. */
@@ -1336,14 +1353,17 @@ export class Pool {
       await this.unlessTaken(name, `"${name}" was not closed.`, { own: claim }, () => undefined);
       // Judged when the call began, so that a refusal does not wait for the call's turn, and again in its turn: another call's
       // step before it can take up to 15 seconds, and meanwhile the session can end, start a turn or come back.
-      const { judged: { session }, host } = await this.lastLook(claim, () => this.closable(name, force), ({ session }) => session, (session, { isUnlisted }) => this.hostOf(name, session, { isUnlisted }));
+      const { judged: { session }, host } = await this.lastLook(claim, () => this.closable(name, force), ({ session }) => session, (session) => this.hostOf(name, session));
       if (session === undefined || host === undefined) {
         await change(() => { if (!keepSlot) this.dropRosterSlot(name); });
         return undefined;
       }
       if (host.failure !== undefined) throw new Error(host.failure);
       const ended = `Closed "${name}": its session (pid ${session.pid}) ended.`;
-      await change(() => this.endSession(name, session.pid, "The slot stays in the roster and no window was closed."));
+      // In the app's tmux server the process can still be the owner's login shell, which is to run Claude Code in its place: it
+      // ignores the request while one of its start-up files waits for an answer or hangs, and ends when its terminal closes.
+      const closes = session.isUnlisted && this.startedByApp ? host.tab : undefined;
+      await change(() => this.endSession(name, session.pid, "The slot stays in the roster and no window was closed.", closes));
       if (keepSlot && session.sessionId !== undefined) {
         try {
           this.recordEnded(name, session.sessionId);
@@ -1364,16 +1384,33 @@ export class Pool {
     return this.leaveWindow(closed.ended, closed.host);
   }
 
-  /** Asks the process `pid` of the slot's session to end and waits for that; refuses, with what follows from it, when it has not in time (claude-session-pool::US-006/AC-05). */
-  private async endSession(name: string, pid: number, consequence: string): Promise<void> {
+  /**
+   * Asks the process `pid` of the slot's session to end and waits for that; refuses, with what follows from it, when it has
+   * not in time (claude-session-pool::US-006/AC-05). `closes`: the tab whose window is closed then, which ends what runs in
+   * it, before the process is waited for once more (task-conversation::REQ-005/AC-02).
+   */
+  private async endSession(name: string, pid: number, consequence: string, closes?: Tab): Promise<void> {
+    const within = `${LIMITS.exitMs / 1000} seconds`;
+    const lives = `The session of the slot "${name}" (pid ${pid}) had not exited ${within} after it was asked to end`;
     this.deps.processes.terminate(pid);
+    if (await this.hasEnded(pid)) return;
+    if (closes === undefined) throw new Refusal(`${lives}. ${consequence}`);
+    try {
+      await this.deps.terminal.close(closes.windowId);
+    } catch (error) {
+      throw new Refusal(`${lives}, and its ${this.host.window} could not be closed: ${messageOf(error)} The slot stays in the roster.`);
+    }
+    if (!(await this.hasEnded(pid))) throw new Refusal(`${lives}, nor ${within} after its ${this.host.window} was closed. The slot stays in the roster.`);
+  }
+
+  /** Waits up to `LIMITS.exitMs` for the process `pid` to end, and returns whether it has. */
+  private async hasEnded(pid: number): Promise<boolean> {
     const deadline = this.deps.clock.now() + LIMITS.exitMs;
     while (this.deps.processes.isAlive(pid)) {
-      if (this.deps.clock.now() >= deadline) {
-        throw new Refusal(`The session of the slot "${name}" (pid ${pid}) had not exited ${LIMITS.exitMs / 1000} seconds after it was asked to end. ${consequence}`);
-      }
+      if (this.deps.clock.now() >= deadline) return false;
       await this.deps.clock.sleep(LIMITS.pollMs);
     }
+    return true;
   }
 
   /**
@@ -1401,10 +1438,9 @@ export class Pool {
 
   /**
    * The slot `name` with the session that closing it ends, none while it is gone; refuses where closing it may not
-   * (claude-session-pool::US-006/AC-03, task-conversation::REQ-005/AC-02). `isUnlisted`: that session was started for the slot,
-   * and Claude Code does not list it.
+   * (claude-session-pool::US-006/AC-03, task-conversation::REQ-005/AC-02).
    */
-  private async closable(name: string, force: boolean): Promise<{ slot: Slot; session?: LiveSession; isUnlisted?: boolean }> {
+  private async closable(name: string, force: boolean): Promise<{ slot: Slot; session?: SlotSession }> {
     checkSlotName(name);
     const slot = this.requireSlot(name);
     const sessions = await this.deps.sessions.list();
@@ -1413,7 +1449,7 @@ export class Pool {
       const started = await this.unlisted(name, sessions);
       if (started === undefined) return { slot };
       if (!force || started.pid === undefined) throw new Refusal(await this.describeUnlisted(name, started, "Nothing was done."));
-      return { slot, session: { kind: "interactive", cwd: this.directory, name: this.sessionNameOf(name), pid: started.pid }, isUnlisted: true };
+      return { slot, session: { kind: "interactive", cwd: this.directory, name: this.sessionNameOf(name), pid: started.pid, isUnlisted: true } };
     }
     if (resolved.state === "ambiguous") throw new Refusal(`${resolved.count} sessions answer to the slot "${name}"; none was ended.`);
     const { session } = resolved;
@@ -1426,12 +1462,12 @@ export class Pool {
 
   /**
    * What hosts the running `session` of the slot `name`. The server closes only a window it opened itself, the one that hosts
-   * the session it opened for the slot, which the roster records only once that session is listed (`isUnlisted`); of any
-   * other the tab is looked for only when `any`.
+   * the session it opened for the slot, which the roster records only once that session is listed; of any other the tab is
+   * looked for only when `any`.
    */
-  private async hostOf(name: string, session: LiveSession, { any = false, isUnlisted = false }: { any?: boolean; isUnlisted?: boolean }): Promise<Host> {
+  private async hostOf(name: string, session: SlotSession, { any = false } = {}): Promise<Host> {
     const { origin, pid } = this.requireSlot(name);
-    const serverOpened = isUnlisted || (origin === "opened" && pid === session.pid);
+    const serverOpened = session.isUnlisted === true || (origin === "opened" && pid === session.pid);
     if (!serverOpened && !any) return { serverOpened };
     const tty = await this.deps.processes.ttyOf(session.pid);
     if (tty === undefined) return { serverOpened };
@@ -1501,9 +1537,9 @@ export class Pool {
   }
 
   /** Records the session started for a slot. A failure here follows what was done for it, `did`, so the error says so. */
-  private async recordOpened(name: string, pid: number | undefined, startedWith: Recorded, resumed: boolean, did: string): Promise<void> {
+  private async recordOpened(name: string, answers: { pid?: number; other?: number }, start: Start, did: string): Promise<void> {
     try {
-      await this.registerOpened(name, pid, startedWith, resumed);
+      await this.registerOpened(name, answers, start);
     } catch (error) {
       throw new Refusal(`${did}, but the roster could not be updated: ${messageOf(error)}`);
     }
@@ -1522,17 +1558,19 @@ export class Pool {
   }
 
   /**
-   * Records a new session the server opened for the slot, which keeps its place in the roster
-   * (task-conversation::REQ-002/AC-05); what an earlier session of the slot left there goes.
-   * Where no session is recorded (`pid` undefined: none alone answers to the name, or, for `restore`, the one that
-   * answers has not the entry's session ID), the conversation that was ended for a new one stays recorded
-   * (docs/specs/claude-session-pool.md, "Roster file").
+   * Records the new session that `start` began for the slot, by its process `pid`; the slot keeps its place in the roster
+   * (task-conversation::REQ-002/AC-05), and what an earlier session of the slot left there goes.
+   * Where it is not the only one that answers to the name (`pid` undefined), no session is recorded, and the conversation
+   * that was ended for a new one stays recorded (docs/specs/claude-session-pool.md, "Roster file"); but the entry stays as
+   * it is where it records the session that answers instead, of the process `other`: the desktop app's restore has started
+   * that one meanwhile.
    */
-  private registerOpened(name: string, pid: number | undefined, { model, effort, permissionMode, permissionModeOmitted }: Recorded, resumed: boolean): Promise<void> {
+  private registerOpened(name: string, { pid, other }: { pid?: number; other?: number }, { startedWith: { model, effort, permissionMode, permissionModeOmitted }, resumes }: Start): Promise<void> {
     return this.updateRoster((slots) => {
       const slot: Slot = { name, origin: "opened" };
       const at = slots.findIndex((candidate) => candidate.name === name);
       const before = slots[at];
+      if (other !== undefined && before?.pid === other) return slots;
       if (pid !== undefined) slot.pid = pid;
       else if (before?.endedSessionId !== undefined) slot.endedSessionId = before.endedSessionId;
       if (model !== undefined) slot.model = model;
@@ -1540,7 +1578,7 @@ export class Pool {
       if (permissionMode !== undefined) slot.permissionMode = permissionMode;
       if (permissionModeOmitted) slot.permissionModeOmitted = true;
       // The task name holds for the conversation, which `restore` resumes and `open` replaces (session-workspace::REQ-002/AC-07).
-      const task = resumed ? before?.task : undefined;
+      const task = resumes === undefined ? undefined : before?.task;
       if (task !== undefined) slot.task = task;
       return at === -1 ? [...slots, slot] : slots.with(at, slot);
     });
@@ -1706,6 +1744,13 @@ function describeUnrecorded({ model, effort, permissionMode }: StartedWith): str
   if (missing.length === 0) return "";
   const last = missing.pop()!;
   return ` The roster records no ${missing.length === 0 ? last : `${missing.join(", ")} or ${last}`} for the slot, so Claude Code chose ${missing.length === 0 ? "it" : "them"}.`;
+}
+
+/** That the session `other` answers to the name of the slot `name`, and not the one that `start` began. */
+function describeOther(name: string, other: LiveSession, { sessionId, resumes }: Start): string {
+  const wanted = `session ${sessionId}, ${resumes ?? "which was started"}`;
+  if (other.sessionId === undefined) return `A session that the listing gives no session ID answers to "${name}", so it is not confirmed that it ${resumes === undefined ? "is" : "resumed"} ${wanted}.`;
+  return `Session ${other.sessionId} answers to "${name}", not ${wanted}${resumes === undefined ? "" : "; the conversation was not resumed"}.`;
 }
 
 /** The refusal of a name that a live session already answers to (claude-session-pool::US-001/AC-05). */

@@ -37,6 +37,7 @@ import type { SessionEntry } from "../src/ports.ts";
 import { RosterStore } from "../src/roster.ts";
 import { WakeState } from "../src/wake.ts";
 import { dispatcher } from "./support/dispatcher-mod.ts";
+import { NEW_SESSION } from "./support/new-session.ts";
 import { OTHER_SESSION, modelTurn } from "./support/sessions.ts";
 import { connect } from "./support/mcp-client.ts";
 import markForms from "./fixtures/hibernation-marks.json" with { type: "json" };
@@ -663,7 +664,7 @@ describe("a dispatch to a hibernated worker", () => {
     const started = group.mac.session("atlas.d1.w1").sessionId!;
     expect(started).not.toBe(group.ids.w1);
     expect(outcome.text).toMatch(new RegExp(`^Task #1 has a new conversation: session ${started} in a new window as "atlas\\.d1\\.w1"\\.\nDispatch [0-9a-f]{12}\\. Pass this text to w1: #1 Ship it\\.`));
-    expect(group.launched()).toEqual([["claude", "-n", "atlas.d1.w1", "--model", "opus", "--permission-mode", "auto", ...WORKER_ARGUMENTS]]);
+    expect(group.launched()).toEqual([["claude", "-n", "atlas.d1.w1", "--session-id", NEW_SESSION, "--model", "opus", "--permission-mode", "auto", ...WORKER_ARGUMENTS]]);
     expect(group.markAtOpen).toEqual([false]);
     expect(group.markOf("w1")).toBeUndefined();
     expect(group.pool.board.list()).toBe("#1 Ship it\n  status: dispatched\n  slot: w1 (on it)");
@@ -814,7 +815,7 @@ describe("a dispatch to a hibernated worker", () => {
     const started = group.mac.session("atlas.d1.w1").sessionId!;
     expect(outcome).toEqual({
       ok: false,
-      text: `Task #1 has a new conversation: session ${started} in a new window as "atlas.d1.w1". That session keeps running, but the task was not dispatched, because the board refused it: Slot w1 already holds task #1. Nothing was changed.`,
+      text: `Task #1 has a new conversation: session ${started} in a new window as "atlas.d1.w1". That session keeps running, but the task was not dispatched: Slot w1 already holds task #1. Nothing was changed.`,
     });
     expect(group.launched()).toHaveLength(1);
   });

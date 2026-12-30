@@ -2,8 +2,8 @@
 // `stand-in-claude.ts <scenario.json> <claude's arguments>` from the run's `bin/claude`:
 //
 // - `-n <name> …`, as the app starts a dispatcher and the harness a worker: records the session (its process id, name,
-//   folder and conversation, the one `--resume <id>` names or else a new one) in the scenario's registry, prints the
-//   scenario's screen for that name and runs until it is stopped;
+//   folder and conversation, the one `--resume <id>` or `--session-id <id>` names or else a new one) in the scenario's
+//   registry, prints the scenario's screen for that name and runs until it is stopped;
 // - `agents --json`, as the app reads the sessions' states: lists the recorded sessions that still run, in the shape
 //   `claude agents --json` gives (desktop/src-tauri/tests/status.rs), each in the scenario's state for its name; or, when
 //   the scenario says the listing fails, prints its reason on stderr and exits with 1.
@@ -38,17 +38,17 @@ function main(): void {
     process.stdout.write(JSON.stringify(listed(scenario)));
     return;
   }
-  const flag = args.indexOf("-n");
-  const name = flag >= 0 ? args[flag + 1] : undefined;
+  const option = (flag: string) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
+  const name = option("-n");
   if (name === undefined) fail(`the stand-in claude does not take ${JSON.stringify(args)}`);
-  const resume = args.indexOf("--resume");
-  record(scenario, name, resume >= 0 ? args[resume + 1] : undefined);
+  record(scenario, name, { resumed: option("--resume"), given: option("--session-id") });
   process.stdout.write(`${scenario.sessions[name]?.screen ?? name}\n`);
   // Runs until tmux closes its session.
   setInterval(() => {}, 2 ** 30);
 }
 
-function record(scenario: Scenario, name: string, resumed: string | undefined): void {
+/** `resumed`: the conversation it resumes; `given`: the session ID it was started with for a new one. */
+function record(scenario: Scenario, name: string, { resumed, given }: { resumed: string | undefined; given: string | undefined }): void {
   mkdirSync(scenario.registry, { recursive: true });
   const session: Recorded = {
     pid: process.pid,
@@ -56,7 +56,7 @@ function record(scenario: Scenario, name: string, resumed: string | undefined): 
     cwd: process.cwd(),
     startedAt: Date.now(),
     // Claude Code keeps a resumed conversation's session ID.
-    sessionId: resumed ?? randomUUID(),
+    sessionId: resumed ?? given ?? randomUUID(),
     resumed: resumed !== undefined,
   };
   writeFileSync(join(scenario.registry, `${process.pid}.json`), JSON.stringify(session));

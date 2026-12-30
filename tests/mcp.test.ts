@@ -1008,7 +1008,7 @@ describe("board messages", () => {
       const { call } = await connect({ dispatcher: true, app: "atlas.d1", boardSocket });
       await call("open", { name: "a" });
       return [await call("task_create", { title: "Ship" }), await call("task_dispatch", { task: 1, slot: "a" }), await call("board")]
-        .map(({ isError, text }) => ({ isError, text: text.replace(/[a-f0-9]{12}/g, "<id>") }));
+        .map(({ isError, text }) => ({ isError, text: text.replace(/([a-f0-9]{4,8}-){4}[a-f0-9]{12}|[a-f0-9]{12}/g, "<id>") }));
     };
     const expected = await run(socket.path);
 
