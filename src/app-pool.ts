@@ -13,16 +13,19 @@ import { FileTranscripts } from "./adapters/transcripts.ts";
 import { BOARD_SOCKET_VARIABLE } from "./board-messages.ts";
 import { inlineOptionSettings } from "./plugin-options.ts";
 import type { PoolDeps } from "./pool.ts";
+import { StartOrders } from "./start-orders.ts";
+import { STATE_DIRECTORY } from "./state-directory.ts";
 
 /** The plugin this server is part of: the directory beside the server's own `src`. */
 export const pluginDirectory = join(dirname(import.meta.dirname), "plugin");
 
 /** How a pool reaches this Mac: Claude Code's session listing, Terminal, processes, transcripts and the clock. */
 export function macAdapters() {
+  const processes = new SystemProcesses(run);
   return {
     sessions: new ClaudeCli(run),
-    terminal: new TerminalApp(run),
-    processes: new SystemProcesses(run),
+    terminal: new TerminalApp(run, processes, new StartOrders(STATE_DIRECTORY, () => Date.now())),
+    processes,
     transcripts: new FileTranscripts(join(homedir(), ".claude", "projects")),
     clock: {
       now: () => Date.now(),

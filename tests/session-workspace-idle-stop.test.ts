@@ -240,7 +240,7 @@ class World {
       "worker" in session
         ? { ...empty, workerOf: `atlas.${session.of}`, workerFolder: this.folder, slot: session.worker }
         : { ...empty, project: "atlas", folder: this.link, ...session };
-    this.tmux.push({ id, created: this.now - createdAgo, panePid: pid, ...options });
+    this.tmux.push({ id, started: this.now - createdAgo, panePid: pid, ...options });
     this.alive.add(pid);
     if (status !== "unlisted") this.listing.push({ kind: "interactive", cwd: this.folder, pid, name: "x", sessionId, status });
     if (exchangeAgo !== undefined) this.exchanges.set(sessionId, this.now - exchangeAgo);

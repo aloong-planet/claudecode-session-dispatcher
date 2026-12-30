@@ -16,9 +16,12 @@ const EXIT_POLL_MS = 200;
 export type TmuxSessionRow = {
   /** `$<n>`. */
   id: string;
-  /** When the tmux session was created, in milliseconds since the epoch. */
-  created: number;
-  /** The process running in its pane: Claude Code itself once the login shell has handed over. */
+  /**
+   * When its session was started, in milliseconds since the epoch: the time its pool gives for one that it replaced
+   * there, and otherwise when the tmux session was created (session-workspace::US-002/AC-02).
+   */
+  started: number;
+  /** The process running in its pane: Claude Code itself once the login shell has handed over; none while the session in it is being replaced. */
   panePid: number | undefined;
   project: string;
   /** A dispatcher's name. */
@@ -38,12 +41,18 @@ export type TmuxClientRow = { name: string; activity: number; sessionId: string 
 
 /** The app's tmux server as the keeper sees it. */
 export interface AppServer {
-  /** The server's tmux sessions; none when no server runs. */
+  /**
+   * The server's tmux sessions; none when no server runs. One in which no program runs is left out 15 seconds after its
+   * start (docs/specs/session-workspace.md, "A worker's tmux session").
+   */
   sessions(): Promise<TmuxSessionRow[]>;
   /** The server's clients; none when no server runs. */
   clients(): Promise<TmuxClientRow[]>;
-  /** Ends the tmux session `id`; one that is gone already counts as ended. */
-  kill(id: string): Promise<void>;
+  /**
+   * Ends the tmux session `id` while the process of its pane is still `pid`, and leaves one in which another session has
+   * been started since; one that is gone already counts as ended.
+   */
+  kill(id: string, pid: number): Promise<void>;
 }
 
 export interface ConversationTimes {
@@ -75,7 +84,7 @@ type Kind = "dispatcher" | "worker" | "standalone";
 type AppSession = {
   kind: Kind;
   tmuxId: string;
-  created: number;
+  started: number;
   panePid: number | undefined;
   /** Its Claude Code session name (session-workspace::REQ-002/AC-03). */
   name: string;
@@ -129,7 +138,7 @@ export class Keeper {
   /** The sessions of the workspace running in the app's tmux server, the keeper's own and any other tmux session left out. */
   private async appSessions(): Promise<AppSession[]> {
     return (await this.deps.server.sessions()).flatMap((row): AppSession[] => {
-      const common = { tmuxId: row.id, created: row.created, panePid: row.panePid };
+      const common = { tmuxId: row.id, started: row.started, panePid: row.panePid };
       if (row.workerOf !== "" && row.workerFolder !== "" && row.slot !== "") {
         return [{ ...common, kind: "worker", name: `${row.workerOf}.${row.slot}`, folder: row.workerFolder, dispatcherName: row.workerOf }];
       }
@@ -161,7 +170,7 @@ export class Keeper {
       this.deps.log(`The transcript of ${session.name} could not be read, so it was not judged: ${messageOf(error)}`);
       return false;
     }
-    const since = Math.max(session.created, exchange ?? 0, this.keystrokes.get(session.tmuxId) ?? 0);
+    const since = Math.max(session.started, exchange ?? 0, this.keystrokes.get(session.tmuxId) ?? 0);
     return this.deps.clock.now() - since >= timeoutMs;
   }
 
@@ -188,7 +197,7 @@ export class Keeper {
     const deadline = this.deps.clock.now() + EXIT_WAIT_MS;
     while (this.deps.processes.isAlive(pid) && this.deps.clock.now() < deadline) await this.deps.clock.sleep(EXIT_POLL_MS);
     try {
-      await this.deps.server.kill(session.tmuxId);
+      await this.deps.server.kill(session.tmuxId, pid);
     } catch (error) {
       this.deps.log(`The tmux session ${session.tmuxId} of ${session.name} could not be ended: ${messageOf(error)}`);
     }

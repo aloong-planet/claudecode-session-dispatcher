@@ -22,6 +22,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { run } from "../src/adapters/exec.ts";
 import { SystemProcesses } from "../src/adapters/processes.ts";
 import { TerminalApp } from "../src/adapters/terminal-app.ts";
+import { StartOrders } from "../src/start-orders.ts";
 import { eventually, eventuallyAsync } from "./support/eventually.ts";
 import { pluginDirectory, repository } from "./support/plugin-processes.ts";
 import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
@@ -29,6 +30,7 @@ import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/tempo
 const keylogger = join(dirname(fileURLToPath(import.meta.url)), "support", "keylogger.ts");
 
 const frontWindowId = async () => Number((await run("osascript", ["-e", 'tell application "Terminal" to id of front window'])).trim());
+const terminalWithOrdersIn = (home: string) => new TerminalApp(run, new SystemProcesses(run), new StartOrders(join(home, "state"), () => Date.now()));
 
 describe.skipIf(process.env.CLAUDE_SESSION_POOL_LIVE !== "1")("Terminal, live", () => {
   it("opens a window in a directory, keeps the earlier window in front, types a command after an interrupt and a text without one, and closes the window", async () => {
@@ -37,7 +39,7 @@ describe.skipIf(process.env.CLAUDE_SESSION_POOL_LIVE !== "1")("Terminal, live", 
     mkdirSync(directory);
     const log = join(home, "keys.log");
     const lines = () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : []);
-    const terminal = new TerminalApp(run);
+    const terminal = terminalWithOrdersIn(home);
     const frontBefore = await frontWindowId();
     let windowId: number | undefined;
     try {
@@ -82,12 +84,49 @@ describe.skipIf(process.env.CLAUDE_SESSION_POOL_LIVE !== "1")("Terminal, live", 
     }
   }, 60_000);
 
+  // task-conversation::REQ-002/AC-01, docs/specs/task-conversation.md, "A worker's window in Terminal"
+  it("starts the next program where the last one ran: the window keeps its device, its place and its index, the front window stays, and the window closes after it without a question", async () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "claude-session-pool-")));
+    const log = join(home, "keys.log");
+    const starts = () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter((line) => line.startsWith("ready")).length : 0);
+    const terminal = terminalWithOrdersIn(home);
+    const processes = new SystemProcesses(run);
+    const launch = { directory: home, argv: [process.execPath, keylogger, log], slot: "w1" };
+    const { windowId, tty } = await terminal.open(launch);
+    const facts = async () =>
+      (await run("osascript", ["-e", `tell application "Terminal" to {tty of tab 1 of window id ${windowId}, bounds of window id ${windowId}, index of window id ${windowId}, count of windows, id of front window}`])).trim();
+    const keyloggerPid = async () => (await processes.onTty(tty)).find((left) => left.command.endsWith("node"))?.pid;
+    try {
+      await eventually(() => (starts() === 1 ? true : undefined), "the first program to start");
+      const first = (await keyloggerPid())!;
+      const before = await facts();
+
+      const next = await terminal.prepare({ pid: first, tty }, launch);
+      processes.terminate(first);
+      await eventually(() => (starts() === 2 ? true : undefined), "the next program to start");
+
+      expect(await facts()).toBe(before);
+      expect(await next!.cancel()).toBe(false);
+      const second = (await keyloggerPid())!;
+      expect(second).not.toBe(first);
+      await terminal.typeText((await terminal.findTab(tty))!, "typed");
+      await eventually(() => (readFileSync(log, "utf8").includes(Buffer.from("typed").toString("hex")) ? true : undefined), "the text to reach the next program");
+      processes.terminate(second);
+      await eventuallyAsync(async () => ((await processes.onTty(tty)).length === 0 ? true : undefined), "the window to be empty");
+    } finally {
+      const left = await keyloggerPid();
+      if (left !== undefined) processes.terminate(left);
+      await terminal.close(windowId);
+      rmSync(home, { recursive: true, force: true });
+    }
+  }, 60_000);
+
   // docs/specs/claude-session-pool.md, "Which window hosts a session"
   it("passes over a window whose program ended when a later window got its terminal device", async () => {
     const home = realpathSync(mkdtempSync(join(tmpdir(), "claude-session-pool-")));
     const log = join(home, "keys.log");
     const lines = () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : []);
-    const terminal = new TerminalApp(run);
+    const terminal = terminalWithOrdersIn(home);
     const processes = new SystemProcesses(run);
     const opened: { windowId: number; tty: string }[] = [];
     let keyloggerPid: number | undefined;

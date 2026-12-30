@@ -21,9 +21,10 @@ export interface PluginLister {
   installed(): Promise<InstalledPlugin[]>;
 }
 
-/** What a newly opened Terminal window runs: change to `directory`, then become `argv`. */
+/** What a newly opened Terminal window runs: change to `directory`, then start `argv`. */
 export type Launch = {
   directory: string;
+  /** `claude` and its arguments. */
   argv: string[];
   /** The slot the session is opened for. */
   slot: string;
@@ -37,9 +38,26 @@ export type TabRef = {
   tabCount: number;
 };
 
+/** The next session of a place that `Terminal.prepare` has made ready for it. */
+export interface NextStart {
+  /** Starts it where the last one ran, once that one has ended. */
+  start(): Promise<void>;
+  /**
+   * Takes it back, as the last one has not ended in time. False when that one ended all the same just now, in which
+   * case the next one is to be started, or has been already.
+   */
+  cancel(): Promise<boolean>;
+}
+
 export interface Terminal {
   /** Opens a new window, starts `launch` in it, and puts the previously frontmost window back in front. */
   open(launch: Launch): Promise<{ windowId: number; tty: string }>;
+  /**
+   * Makes the place where the session process `pid` runs, whose terminal device is `tty`, ready for `launch` to start
+   * there after it (task-conversation::REQ-002/AC-01): no window opens, closes or comes to the front. Undefined where
+   * nothing can start after that session (task-conversation::REQ-002/AC-02).
+   */
+  prepare(session: { pid: number; tty: string }, launch: Launch): Promise<NextStart | undefined>;
   /**
    * The tab whose terminal device is `tty` and in which Terminal lists a process, if it has one. A tab whose processes
    * have all ended is passed over: it still answers its old device, which the system may since have given another tab.
@@ -64,6 +82,8 @@ export interface Processes {
    * Rejects when they cannot be listed.
    */
   onTty(tty: string): Promise<{ pid: number; group: number; command: string }[]>;
+  /** The parent of a process, with its command line, or undefined when either cannot be found. */
+  parentOf(pid: number): Promise<{ pid: number; command: string } | undefined>;
   /** Asks the process to end. */
   terminate(pid: number): void;
   isAlive(pid: number): boolean;

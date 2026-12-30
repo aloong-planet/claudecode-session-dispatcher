@@ -17,8 +17,11 @@ export type FakeSession = SessionEntry & {
   queued?: string[];
 };
 
-/** `group`: the process group of the window's tab, that of its login process, which the session it runs and what that session starts are in. */
-type FakeWindow = { id: number; tty: string; group: number; open: boolean; tabCount: number; text: string };
+/**
+ * `group`: the process group of the window's tab, that of its login process, which the session it runs and what that session starts are in.
+ * `startsNext`: whether another session can start in it once its session has ended: the server opened it. `next`: the one that is to.
+ */
+type FakeWindow = { id: number; tty: string; group: number; open: boolean; tabCount: number; text: string; startsNext: boolean; next?: Launch };
 
 /**
  * A stand-in for the Mac the pool runs on: Claude Code's session listing, the Terminal application, process
@@ -132,18 +135,24 @@ export class FakeMac {
       this.failIfTerminalBroken();
       if (this.openFailure) throw new Error(this.openFailure);
       const window = this.addWindow();
-      this.launches.push(launch);
-      const session = this.sessionFromLaunch(launch, window);
-      if (this.startupMs === undefined) {
-        this.sessions.push({ ...session, status: "busy" });
-        window.text = "Do you trust the files in this folder?\n❯ 1. Yes, proceed\n  2. No, exit";
-      } else {
-        this.at(this.startupMs, () => {
-          this.sessions.push(session);
-          this.sessionStarted(session, "startup");
-        });
-      }
+      window.startsNext = true;
+      this.start(launch, window);
       return { windowId: window.id, tty: window.tty };
+    }),
+    // As in Terminal, where the window's program starts the next session by itself once the last one has ended.
+    prepare: ({ pid }, launch) => soon(() => {
+      const session = this.sessions.find((candidate) => candidate.pid === pid);
+      const window = session && this.windowOf(session);
+      if (!window?.startsNext) return undefined;
+      window.next = launch;
+      return {
+        start: () => Promise.resolve(),
+        cancel: () => soon(() => {
+          const inTime = window.next !== undefined;
+          window.next = undefined;
+          return inTime;
+        }),
+      };
     }),
     findTab: async (tty) => {
       this.failIfTerminalBroken();
@@ -207,6 +216,7 @@ export class FakeMac {
         if (this.processListingFailure) throw new Error(this.processListingFailure);
         return this.processesOn(tty);
       }),
+    parentOf: (pid) => soon(() => (this.sessions.some((session) => session.pid === pid) ? { pid: 1, command: "/sbin/launchd" } : undefined)),
     terminate: (pid) => {
       this.terminated.push(pid);
       if (this.endsWhenAsked) this.at(this.endsAfterMs, () => this.endSession(pid));
@@ -252,7 +262,13 @@ export class FakeMac {
 
   endSession(pid: number): void {
     const session = this.sessions.find((candidate) => candidate.pid === pid);
+    const window = session?.tty === undefined ? undefined : this.windows.find((candidate) => candidate.tty === session.tty && candidate.group === session.group);
     this.sessions = this.sessions.filter((candidate) => candidate.pid !== pid);
+    if (window?.next !== undefined) {
+      const { next } = window;
+      window.next = undefined;
+      this.start(next, window);
+    }
     if (session?.tty === undefined || this.childrenOutliveMs === undefined) return;
     const until = this.childrenOutliveMs === "forever" ? Number.POSITIVE_INFINITY : this.now + this.childrenOutliveMs;
     for (const command of ["npm exec chrome-devtools-mcp@1.13.0", "node"]) {
@@ -413,6 +429,21 @@ export class FakeMac {
     session.status = "busy";
   }
 
+  /** Starts the session of `launch` in `window`; it is listed once it has started up. */
+  private start(launch: Launch, window: FakeWindow): void {
+    this.launches.push(launch);
+    const session = this.sessionFromLaunch(launch, window);
+    if (this.startupMs === undefined) {
+      this.sessions.push({ ...session, status: "busy" });
+      window.text = "Do you trust the files in this folder?\n❯ 1. Yes, proceed\n  2. No, exit";
+      return;
+    }
+    this.at(this.startupMs, () => {
+      this.sessions.push(session);
+      this.sessionStarted(session, "startup");
+    });
+  }
+
   private sessionFromLaunch(launch: Launch, window: FakeWindow): FakeSession {
     const option = (flag: string) => {
       const index = launch.argv.indexOf(flag);
@@ -436,7 +467,7 @@ export class FakeMac {
 
   private addWindow(): FakeWindow {
     const id = this.nextWindowId++;
-    const window = { id, tty: this.nextWindowTty ?? `/dev/ttys${id}`, group: this.nextGroup++, open: true, tabCount: 1, text: "" };
+    const window: FakeWindow = { id, tty: this.nextWindowTty ?? `/dev/ttys${id}`, group: this.nextGroup++, open: true, tabCount: 1, text: "", startsNext: false };
     this.nextWindowTty = undefined;
     this.windows.push(window);
     return window;

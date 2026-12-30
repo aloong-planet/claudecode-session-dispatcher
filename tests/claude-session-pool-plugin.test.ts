@@ -139,17 +139,17 @@ describe("the server, as the plugin declares it", { timeout: 20_000 }, () => {
     const setOption = (dir: string, value: boolean) => writeFileSync(join(dir, ".claude", "settings.json"), JSON.stringify({
       pluginConfigs: { "cc-session-pool@cc-session-pool": { options: { terminal_worker_bypass_permissions: value } } },
     }));
-    const command = join(home, "terminal-command");
-    // Capture the command at Terminal's process boundary without opening a window.
-    const { path } = standIns([], { osascript: `for arg do last="$arg"; done; printf '%s' "$last" > '${command}'; exit 1` });
+    const order = join(home, "start-order");
+    // Capture what the window is to start at Terminal's process boundary, without opening one.
+    const { path } = standIns([], { osascript: `cp "$HOME"/.claude-session-pool/next-starts/* '${order}'; exit 1` });
     await withServer({ cwd: project, env: { HOME: home, PATH: path, ...startedByStartupCommand } }, async client => {
       for (const [enabled, mode] of [[false, "auto"], [true, "bypassPermissions"]] as const) {
         setOption(project, !enabled);
         setOption(home, enabled);
         const result = await callText(client, "open", { name: "w1", model: "team/fast" });
         expect(result.isError).toBe(true);
-        expect(readFileSync(command, "utf8")).toBe(`cd '${realpathSync(project)}' && exec 'claude' '-n' 'w1' '--model' 'team/fast' '--permission-mode' '${mode}'`);
-        rmSync(command);
+        expect(readFileSync(order, "utf8").split("\n").slice(2)).toEqual(["-n", "w1", "--model", "team/fast", "--permission-mode", mode, ""]);
+        rmSync(order);
       }
     });
   });

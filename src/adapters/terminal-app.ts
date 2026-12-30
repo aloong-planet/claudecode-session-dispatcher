@@ -1,4 +1,6 @@
-import type { Launch, TabRef, Terminal } from "../ports.ts";
+import { join } from "node:path";
+import type { Launch, NextStart, Processes, TabRef, Terminal } from "../ports.ts";
+import type { StartOrders } from "../start-orders.ts";
 import type { Run } from "./exec.ts";
 
 const OPEN = `on run argv
@@ -79,19 +81,52 @@ end run`;
 
 const LAST_LINES = 15;
 
+/** What a worker's window runs (docs/specs/task-conversation.md, "A worker's window in Terminal"). */
+const WINDOW_PROGRAM = "worker-window.sh";
+const WINDOW_PROGRAM_PATH = join(import.meta.dirname, "..", WINDOW_PROGRAM);
+
+/** What Terminal types into a new tab is cut at this many bytes, its Return included, when it arrives before the tab's shell reads it. */
+const TYPED_BYTES = 1024;
+
 /** The macOS Terminal application, driven through its scripting interface with `osascript`. */
 export class TerminalApp implements Terminal {
   private readonly run: Run;
+  private readonly processes: Pick<Processes, "parentOf">;
+  private readonly orders: StartOrders;
 
-  constructor(run: Run) {
+  constructor(run: Run, processes: Pick<Processes, "parentOf">, orders: StartOrders) {
     this.run = run;
+    this.processes = processes;
+    this.orders = orders;
   }
 
   async open(launch: Launch): Promise<{ windowId: number; tty: string }> {
-    const reply = (await this.script(OPEN, shellCommandFor(launch))).trim();
-    const [windowId, tty] = reply.split(" ");
-    if (!windowId || !/^\d+$/.test(windowId) || !tty) throw new Error(`Terminal gave an unexpected reply when opening a window: ${reply}`);
-    return { windowId: Number(windowId), tty };
+    const [program = "", ...args] = launch.argv;
+    const order = this.orders.first(args);
+    try {
+      const command = windowCommand(launch.directory, order, program);
+      if (Buffer.byteLength(command) >= TYPED_BYTES) throw new Error(`The path ${launch.directory} is too long: Terminal would cut the command that opens a worker's window there.`);
+      const reply = (await this.script(OPEN, command)).trim();
+      const [windowId, tty] = reply.split(" ");
+      if (!windowId || !/^\d+$/.test(windowId) || !tty) throw new Error(`Terminal gave an unexpected reply when opening a window: ${reply}`);
+      return { windowId: Number(windowId), tty };
+    } catch (error) {
+      // A window that comes up after all then finds no order and starts no session.
+      this.orders.withdraw(order);
+      throw error;
+    }
+  }
+
+  async prepare(session: { pid: number; tty: string }, launch: Launch): Promise<NextStart | undefined> {
+    const program = await this.processes.parentOf(session.pid);
+    // By the program's file name: an update of the plugin moves it, and one that already runs stays as it is.
+    if (!program?.command.includes(`/${WINDOW_PROGRAM} ${this.orders.folder}/`)) return undefined;
+    const order = this.orders.next(program.pid, launch.argv.slice(1));
+    return {
+      // The window's program starts it by itself once the last session has ended.
+      start: () => Promise.resolve(),
+      cancel: () => Promise.resolve(this.orders.withdraw(order)),
+    };
   }
 
   async findTab(tty: string): Promise<TabRef | undefined> {
@@ -134,9 +169,12 @@ export function lastNonEmptyLines(contents: string): string {
     .join("\n");
 }
 
-/** The shell command a new window runs: change to the directory, then replace the shell with the program. */
-export function shellCommandFor(launch: Launch): string {
-  return `cd ${shellQuote(launch.directory)} && exec ${launch.argv.map(shellQuote).join(" ")}`;
+/**
+ * The shell command a new window runs: change to the directory, then replace the shell with the window's program, which
+ * starts `program` with the arguments that the start order `order` holds.
+ */
+export function windowCommand(directory: string, order: string, program: string): string {
+  return `cd ${shellQuote(directory)} && exec /bin/sh ${[WINDOW_PROGRAM_PATH, order, program].map(shellQuote).join(" ")}`;
 }
 
 function shellQuote(word: string): string {

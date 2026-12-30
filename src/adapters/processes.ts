@@ -40,6 +40,18 @@ export class SystemProcesses implements Processes {
     return found;
   }
 
+  async parentOf(pid: number): Promise<{ pid: number; command: string } | undefined> {
+    try {
+      const parent = (await this.run("ps", ["-o", "ppid=", "-p", String(pid)])).trim();
+      if (!/^\d+$/.test(parent)) return undefined;
+      // `-ww`: the whole command line, however long it is.
+      const command = (await this.run("ps", ["-ww", "-o", "command=", "-p", parent])).trim();
+      return command === "" ? undefined : { pid: Number(parent), command };
+    } catch {
+      return undefined;
+    }
+  }
+
   terminate(pid: number): void {
     try {
       process.kill(pid, "SIGTERM");
