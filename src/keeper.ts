@@ -49,10 +49,10 @@ export interface AppServer {
   /** The server's clients; none when no server runs. */
   clients(): Promise<TmuxClientRow[]>;
   /**
-   * Ends the tmux session `id` while the process of its pane is still `pid`, and leaves one in which another session has
-   * been started since; one that is gone already counts as ended.
+   * Ends the tmux session `id` whose session was started at `started`, and leaves it once its pool has set out to start
+   * another session in it; one that is gone already counts as ended.
    */
-  kill(id: string, pid: number): Promise<void>;
+  kill(id: string, started: number): Promise<void>;
 }
 
 export interface ConversationTimes {
@@ -197,7 +197,7 @@ export class Keeper {
     const deadline = this.deps.clock.now() + EXIT_WAIT_MS;
     while (this.deps.processes.isAlive(pid) && this.deps.clock.now() < deadline) await this.deps.clock.sleep(EXIT_POLL_MS);
     try {
-      await this.deps.server.kill(session.tmuxId, pid);
+      await this.deps.server.kill(session.tmuxId, session.started);
     } catch (error) {
       this.deps.log(`The tmux session ${session.tmuxId} of ${session.name} could not be ended: ${messageOf(error)}`);
     }

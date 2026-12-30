@@ -156,7 +156,8 @@ describe("start orders", () => {
 
 // task-conversation::REQ-002/AC-01, task-conversation::REQ-002/AC-02, task-conversation::REQ-002/AC-04
 describe("the next session in a worker's window", () => {
-  const terminal = (orders: StartOrders) => new TerminalApp(() => Promise.reject(new Error("Terminal is not scripted here")), new SystemProcesses(run), orders);
+  const processes = new SystemProcesses(run);
+  const terminal = (orders: StartOrders) => new TerminalApp(() => Promise.reject(new Error("Terminal is not scripted here")), processes, orders);
   const launch = (...args: string[]) => ({ directory: "/", argv: [claude, ...args], slot: "w1" });
   const nth = (seen: () => { pid: number }[], n: number) => eventually(() => seen()[n], `session ${n + 1} of the window`);
 
@@ -165,7 +166,7 @@ describe("the next session in a worker's window", () => {
     const window = spawn("/bin/sh", [PROGRAM, world.orders.first(["-n", "w1"]), claude], { env: world.env, stdio: "ignore" });
     started.push(window);
     const ended = new Promise<number | null>((resolve) => window.on("exit", resolve));
-    return { ...world, ended, terminal: terminal(world.orders) };
+    return { ...world, window, ended, terminal: terminal(world.orders) };
   }
 
   it("starts when the last one has ended, and the window ends with that one when nothing else is to start", async () => {
@@ -197,6 +198,34 @@ describe("the next session in a worker's window", () => {
     expect(given()).toEqual([["-n", "w1"]]);
     expect(left()).toEqual([]);
   }, 20_000);
+
+  // The new session then gets a window of its own, so none may start here after that.
+  it("is said not to have begun, and does not begin later, when its window is closed, when its program refuses the order, and when it does not take it in 5 seconds", async () => {
+    const closed = openWindow([{ waits: true }, { waits: true }]);
+    const inClosed = await nth(closed.seen, 0);
+    const first = await closed.terminal.prepare({ pid: inClosed.pid, tty: "/dev/ttys001" }, launch("second"));
+    closed.window.kill("SIGKILL");
+    await closed.ended;
+    process.kill(inClosed.pid, "SIGTERM");
+    await expect(first!.start()).rejects.toThrow("the program of its window has ended");
+    expect([closed.given().length, closed.left()]).toEqual([1, []]);
+
+    // As when the Mac slept between the order and the end of the session.
+    const late = openWindow([{ waits: true }, { waits: true }]);
+    const inLate = await nth(late.seen, 0);
+    const second = await terminal(new StartOrders(late.root, () => Date.now() - 120_000)).prepare({ pid: inLate.pid, tty: "/dev/ttys001" }, launch("second"));
+    process.kill(inLate.pid, "SIGTERM");
+    await expect(second!.start()).rejects.toThrow("the program of its window has ended");
+    expect([late.given().length, late.left()]).toEqual([1, []]);
+
+    const slow = openWindow([{ waits: true }, { waits: true }]);
+    const inSlow = await nth(slow.seen, 0);
+    const third = await slow.terminal.prepare({ pid: inSlow.pid, tty: "/dev/ttys001" }, launch("second"));
+    await expect(third!.start()).rejects.toThrow("the program of its window had not begun it 5 seconds later");
+    process.kill(inSlow.pid, "SIGTERM");
+    await slow.ended;
+    expect([slow.given().length, slow.left()]).toEqual([1, []]);
+  }, 30_000);
 
   it("cannot start in a window that a shell of the owner or an earlier version of the plugin started the session in", async () => {
     const { orders, env, seen } = setUp([{ waits: true }]);

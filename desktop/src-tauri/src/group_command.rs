@@ -67,7 +67,7 @@ pub struct SlotJudgement {
     /// The session name the slot's session answers to.
     pub session_name: String,
     pub verdict: Verdict,
-    /// The conversation the pool's look record names for the slot.
+    /// The conversation it is of: that of the task the slot holds, or the one the pool's look record names for the slot.
     pub session_id: Option<String>,
     /// For a slot `restore` would resume: whether the transcript of its conversation can be found.
     pub transcript: Option<bool>,

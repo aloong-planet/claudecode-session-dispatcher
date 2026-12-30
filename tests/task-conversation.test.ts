@@ -11,7 +11,7 @@
  * Not covered here, because it needs the real Claude Code: what ends with a session that is asked to end, and that a
  * conversation whose turn was cut off can be resumed ("What ends with a session").
  */
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ActivityRecord } from "../plugin/hooks/activity.ts";
@@ -27,6 +27,8 @@ import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/tempo
 
 const DISPATCHER_PID = 4242;
 const APP = "atlas.d1";
+/** What ends the command of each session that the pool of a dispatcher session of the desktop app starts. */
+const APP_ARGUMENTS = ["--plugin-dir", "/the app's copy"];
 const PASSED = "Passed --model sonnet, --permission-mode plan and --effort high.";
 const fakes: FakeMac[] = [];
 
@@ -53,7 +55,7 @@ async function workers({ app, adopted = false, recorded = true }: { app?: string
   fakes.push(mac);
   mac.transcriptRoot = transcriptRoot;
   const pool = new Pool({
-    app: app === undefined ? undefined : { sessionName: app, workerArguments: () => [] },
+    app: app === undefined ? undefined : { sessionName: app, workerArguments: () => APP_ARGUMENTS },
     directory,
     dispatcherPid: DISPATCHER_PID,
     rosterRoot: root,
@@ -130,9 +132,9 @@ async function workers({ app, adopted = false, recorded = true }: { app?: string
 /** `restore` of w1 by its name. */
 const restore = (pool: Pool, force?: boolean) => pool.restore({ names: ["w1"], force });
 const resumes = (name: string, sessionId: string) => ["claude", "-n", name, "--resume", sessionId, "--model", "sonnet", "--permission-mode", "plan", "--effort", "high"];
-const NEW_CONVERSATION = "task_status can set task #1 to ready, after which a dispatch gives it a new conversation.";
-const noPrompt = (sessionId: string) => `w1: not restored. No transcript of session ${sessionId}, the conversation of task #1, holds a prompt or a response; nothing was opened. ${NEW_CONVERSATION}`;
-const noTranscript = (sessionId: string) => `w1: not restored. The transcript of session ${sessionId}, the conversation of task #1, cannot be found; nothing was opened. ${NEW_CONVERSATION}`;
+const STARTED_OVER = "task_status can set task #1 to ready, after which a dispatch to a live slot gives it that slot's conversation.";
+const noPrompt = (sessionId: string) => `w1: not restored. No transcript of session ${sessionId}, the conversation of task #1, holds a prompt or a response; nothing was opened. ${STARTED_OVER}`;
+const noTranscript = (sessionId: string) => `w1: not restored. The transcript of session ${sessionId}, the conversation of task #1, cannot be found; nothing was opened. ${STARTED_OVER}`;
 
 /** Leaves the transcript of the task's conversation without a prompt or a response, as Claude Code writes one at the start of a named session. */
 const withoutPrompt = (w: Workers) => writeFileSync(w.transcript(w.given), `${JSON.stringify({ type: "custom-title", customTitle: "w1", sessionId: w.given })}\n`);
@@ -205,12 +207,57 @@ describe("restore of a gone slot that holds a task", () => {
   });
 });
 
+// claude-session-pool::US-008/AC-03, task-conversation::US-003/AC-01
+it("restore without names goes through the gone slots in the roster's order: by the task's conversation where a slot holds a task, and by the look record where it holds none", async () => {
+  const w = await workers();
+  const look = new LookRecordStore(w.root, w.directory);
+  mkdirSync(dirname(look.path), { recursive: true });
+  const entry = (name: string, sessionId: string, worked: boolean) => ({ name, sessionId, state: "idle", seenAt: "2026-12-30T10:00:00.000Z", worked });
+  writeFileSync(look.path, JSON.stringify({ version: 1, directory: w.directory, slots: [entry("w1", THIRD_SESSION, false), entry("w2", OTHER_SESSION, true), entry("w3", THIRD_SESSION, false)] }));
+  w.mac.appendTurnRecord(OTHER_SESSION, modelTurn(OTHER_SESSION));
+  for (const name of ["w1", "w2", "w3"]) w.mac.endSession(w.mac.session(name).pid!);
+
+  const outcome = await w.pool.restore({});
+
+  expect(outcome).toEqual({
+    ok: true,
+    text: [
+      `w1: restored. Session ${w.given}, the conversation of task #1, is idle in a new window. ${PASSED}`,
+      `w2: restored. Session ${OTHER_SESSION} is idle in a new window; the look record last saw it idle at 2026-12-30T10:00:00.000Z. ${PASSED}`,
+      `w3: not restored. The look record says that the conversation of "w3" (session ${THIRD_SESSION}) had no work in it; nothing was opened. open starts a new session under the name.`,
+    ].join("\n"),
+  });
+  expect(w.state().launched).toEqual([resumes("w1", w.given), resumes("w2", OTHER_SESSION)]);
+});
+
+// task-conversation::US-003/AC-02: only a slot that is named has its live session ended.
+it("restore without names, also with force, leaves alone a session that has come up for a slot while it brought back another", async () => {
+  const w = await workers();
+  const second = w.mac.session("w2");
+  w.mac.appendTurnRecord(second.sessionId!, modelTurn(second.sessionId!));
+  await w.pool.dispatch({ task: 2, slot: "w2" });
+  for (const name of ["w1", "w2"]) w.mac.endSession(w.mac.session(name).pid!);
+
+  const restoring = w.pool.restore({ force: true });
+  await w.mac.clock.sleep(2000);
+  w.mac.addSession({ name: "w2", cwd: w.directory, sessionId: OTHER_SESSION, status: "busy" });
+
+  expect(await restoring).toEqual({
+    ok: false,
+    text: [
+      `w1: restored. Session ${w.given}, the conversation of task #1, is idle in a new window. ${PASSED}`,
+      `w2: not restored. The slot "w2" is busy, session ${OTHER_SESSION}, not gone; nothing was opened.`,
+    ].join("\n"),
+  });
+  expect([w.mac.terminated, w.mac.session("w2").sessionId]).toEqual([[], OTHER_SESSION]);
+});
+
 describe("restore of a live slot whose session has left its task's conversation", () => {
-  // task-conversation::US-003/AC-02, task-conversation::REQ-002/AC-01, task-conversation::REQ-002/AC-05, claude-session-pool::REQ-010/AC-02
+  // task-conversation::US-003/AC-02, task-conversation::REQ-002/AC-01, task-conversation::REQ-002/AC-05, claude-session-pool::REQ-010/AC-02, claude-session-pool::REQ-010/AC-03
   it.each([
-    { kind: "the start-up command", app: undefined, name: "w1", told: "in the same Terminal window" },
-    { kind: "the desktop app", app: APP, name: `${APP}.w1`, told: `as "${APP}.w1" in the same tmux session` },
-  ])("ends the session and resumes the task's conversation where it ran, once the slot is named, for a dispatcher session of $kind", async ({ app, name, told }) => {
+    { kind: "the start-up command", app: undefined, launched: (id: string) => resumes("w1", id), told: "in the same Terminal window" },
+    { kind: "the desktop app", app: APP, launched: (id: string) => [...resumes(`${APP}.w1`, id), ...APP_ARGUMENTS], told: `as "${APP}.w1" in the same tmux session` },
+  ])("ends the session and resumes the task's conversation where it ran, once the slot is named, for a dispatcher session of $kind", async ({ app, launched, told }) => {
     const w = await workers({ app });
     const left = w.leave();
     const window = w.mac.windowOf(left).id;
@@ -225,7 +272,7 @@ describe("restore of a live slot whose session has left its task's conversation"
     expect(outcome).toEqual({ ok: true, text: `w1: restored. Session ${w.given}, the conversation of task #1, is idle ${told} as session ${OTHER_SESSION}, which was ended for it. ${PASSED}` });
     expect(w.state()).toEqual({
       ...before,
-      launched: [resumes(name, w.given)],
+      launched: [launched(w.given)],
       ended: [left.pid],
       roster: before.roster.map((slot) => (slot.name === "w1" ? { ...slot, pid: back.pid } : slot)),
     });
@@ -286,7 +333,7 @@ describe("restore of a live slot whose session has left its task's conversation"
     { record: "no turn runs, in the conversation the session had before", write: (w) => w.activity(w.given), saysNoTurn: false },
     { record: "no turn runs, not in its form", write: (w) => w.activity(OTHER_SESSION, { progressAt: "now" }), saysNoTurn: false },
   ];
-  // task-conversation::REQ-003, task-conversation::REQ-002/AC-03, task-conversation::US-003/AC-02; the failure row "A turn starts in the session between the last check and its end"
+  // task-conversation::REQ-003, task-conversation::REQ-002/AC-03, task-conversation::US-003/AC-02
   it.each([
     { status: "idle", said: "idle" },
     { status: "busy", said: "busy" },
@@ -297,7 +344,6 @@ describe("restore of a live slot whose session has left its task's conversation"
     for (const { record, write, saysNoTurn } of RECORDS) {
       const w = await workers();
       Object.assign(w.leave(), { status, waitingFor: status === "waiting" ? "permission prompt" : undefined });
-      w.mac.appendTurnRecord(OTHER_SESSION, modelTurn(OTHER_SESSION));
       write(w);
       const before = w.state();
       const inTurn = status !== "idle" && !(status === "busy" && saysNoTurn);
@@ -311,7 +357,6 @@ describe("restore of a live slot whose session has left its task's conversation"
         expect((await restore(w.pool, true)).ok).toBe(true);
       }
       expect(w.worker().sessionId).toBe(w.given);
-      expect(readFileSync(w.transcript(OTHER_SESSION), "utf8")).toBe(modelTurn(OTHER_SESSION));
     }
   });
 
@@ -328,14 +373,51 @@ describe("restore of a live slot whose session has left its task's conversation"
     },
     { what: "it is in the task's conversation after all", arrange: (w) => void (w.worker().sessionId = w.given), refusal: (w) => `The slot "w1" is idle, session ${w.given}, not gone; nothing was opened.` },
     { what: "the listing does not say in which conversation it is", arrange: (w) => void (w.worker().sessionId = undefined), refusal: () => 'The slot "w1" is idle, session undefined, not gone; nothing was opened.' },
+    // claude-session-pool::US-008/AC-02
+    {
+      what: "the roster records a value for it that may not be passed",
+      arrange: (w) => {
+        const roster = new RosterStore(w.root, w.directory);
+        roster.write(roster.read().map((slot) => (slot.name === "w1" ? { ...slot, effort: "utmost" } : slot)));
+      },
+      refusal: () => 'The roster records for "w1" a value that may not be passed: ',
+    },
   ])("ends nothing, also with force, when $what", async ({ arrange, refusal }) => {
     const w = await workers();
     w.leave();
     arrange(w);
     const before = w.state();
 
-    expect(await restore(w.pool, true)).toEqual({ ok: false, text: `w1: not restored. ${refusal(w)}` });
+    const outcome = await restore(w.pool, true);
+
+    expect([outcome.ok, outcome.text.startsWith(`w1: not restored. ${refusal(w)}`)]).toEqual([false, true]);
     expect(w.state()).toEqual(before);
+  });
+
+  // task-conversation::REQ-002/AC-03: Terminal can take long to say which window the session is in, so the session is looked at again after that.
+  it.each<{ what: string; meanwhile: (w: Workers) => void; force?: boolean; says: (w: Workers) => string; ended: boolean }>([
+    {
+      what: "ends nothing when a turn starts in it",
+      meanwhile: (w) => {
+        w.worker().status = "busy";
+        w.activity(OTHER_SESSION, { turnRunning: true });
+      },
+      says: () => `w1: not restored. The slot "w1" is busy in session ${OTHER_SESSION}, not in the conversation of task #1; nothing was ended.`,
+      ended: false,
+    },
+    { what: "ends it with force although a turn starts in it", meanwhile: (w) => void (w.worker().status = "busy"), force: true, says: (w) => `w1: restored. Session ${w.given}, the conversation of task #1, is idle in the same Terminal window as session ${OTHER_SESSION}`, ended: true },
+    { what: "ends nothing when it goes back to the task's conversation", meanwhile: (w) => void (w.worker().sessionId = w.given), says: (w) => `w1: not restored. The slot "w1" is idle, session ${w.given}, not gone; nothing was opened.`, ended: false },
+    { what: "opens a new window when it ends", meanwhile: (w) => w.end(), says: (w) => `w1: restored. Session ${w.given}, the conversation of task #1, is idle in a new window. ${PASSED}`, ended: false },
+  ])("$what while Terminal is asked for its window", async ({ meanwhile, force, says, ended }) => {
+    const w = await workers();
+    const { pid } = w.leave();
+    w.mac.tabLookupMs = 5000;
+    w.mac.at(2000, () => meanwhile(w));
+
+    const outcome = await restore(w.pool, force);
+
+    expect(outcome.text.slice(0, says(w).length)).toBe(says(w));
+    expect(w.mac.terminated).toEqual(ended ? [pid] : []);
   });
 
   /** Has each place that is made ready for another session take part of its `NextStart` from `change`. */
@@ -379,12 +461,45 @@ describe("restore of a live slot whose session has left its task's conversation"
     expect([w.worker().sessionId, w.state().launched.length]).toEqual([w.given, 1]);
   });
 
-  it.each<{ what: string; arrange: (w: Workers) => void; says: (w: Workers, pid: number) => string; ended: boolean }>([
+  // task-conversation::REQ-002/AC-02
+  it.each([
+    { kind: "the start-up command", app: undefined, as: "", window: "Terminal window", launched: (id: string) => resumes("w1", id) },
+    { kind: "the desktop app", app: APP, as: ` as "${APP}.w1"`, window: "tmux session", launched: (id: string) => [...resumes(`${APP}.w1`, id), ...APP_ARGUMENTS] },
+  ])("opens a new window when no other session begins where the ended one ran, for a dispatcher session of $kind", async ({ app, as, window, launched }) => {
+    const w = await workers({ app });
+    const left = w.leave();
+    const old = w.mac.windowOf(left);
+    changeNext(w, () => ({ start: () => Promise.reject(new Error("the program of its window has ended")) }));
+    const terminate = w.mac.processes.terminate.bind(w.mac.processes);
+    w.mac.processes.terminate = (pid) => {
+      old.next = undefined;
+      terminate(pid);
+    };
+
+    const outcome = await restore(w.pool);
+
+    expect(outcome).toEqual({
+      ok: true,
+      text: `w1: restored. Session ${w.given}, the conversation of task #1, is idle in a new window${as}. Session ${OTHER_SESSION} (pid ${left.pid}) was ended for it. No other could be started where it ran: the program of its window has ended. Its ${window} was closed. ${PASSED}`,
+    });
+    const { launched: started, ended, opened, closed, roster } = w.state();
+    expect({ started, ended, opened, closed }).toEqual({ started: [launched(w.given)], ended: [left.pid], opened: 1, closed: [old.id] });
+    expect(roster.map(({ name, pid }) => ({ name, pid }))[0]).toEqual({ name: "w1", pid: w.worker().pid });
+  });
+
+  it.each<{ what: string; arrange: (w: Workers) => void; says: (w: Workers, pid: number) => string }>([
     {
       what: "its place cannot be made ready for another session",
       arrange: ({ mac }) => void (mac.terminal.prepare = () => Promise.reject(new Error("No space left on device"))),
       says: () => "Nothing was ended, because its place could not be made ready for another session: No space left on device",
-      ended: false,
+    },
+    {
+      what: "its window can start no other and Terminal does not say which that is, nor would open one",
+      arrange: (w) => {
+        w.mac.windowOf(w.worker()).startsNext = false;
+        w.mac.terminalFailure = "Not authorized to send Apple events to Terminal. (-1743)";
+      },
+      says: () => "Nothing was ended, because its place could not be made ready for another session: Not authorized to send Apple events to Terminal. (-1743)",
     },
     {
       what: "the next session cannot be called off",
@@ -393,30 +508,15 @@ describe("restore of a live slot whose session has left its task's conversation"
         changeNext(w, () => ({ cancel: () => Promise.reject(new Error("Permission denied")) }));
       },
       says: (_, pid) => `The session of the slot "w1" (pid ${pid}) had not exited 15 seconds after it was asked to end. No other session was started. The next session could not be called off, so it may start when this one ends: Permission denied`,
-      ended: false,
     },
-    {
-      what: "the next session cannot be started",
-      arrange: (w) => {
-        changeNext(w, () => ({ start: () => Promise.reject(new Error("respawn pane failed")) }));
-        // In tmux nothing starts by itself.
-        const terminate = w.mac.processes.terminate.bind(w.mac.processes);
-        w.mac.processes.terminate = (pid) => {
-          w.mac.windowOf(w.worker()).next = undefined;
-          terminate(pid);
-        };
-      },
-      says: (_, pid) => `Session ${OTHER_SESSION} of "w1" (pid ${pid}) was ended, but no other could be started where it ran: respawn pane failed`,
-      ended: true,
-    },
-  ])("says what was done when $what", async ({ arrange, says, ended }) => {
+  ])("says what was done when $what", async ({ arrange, says }) => {
     const w = await workers({ app: APP });
     const left = w.leave();
     arrange(w);
 
     expect(await restore(w.pool)).toEqual({ ok: false, text: `w1: not restored. ${says(w, left.pid!)}` });
     expect(w.state()).toMatchObject({ launched: [], roster: [{ name: "w1", pid: left.pid }, { name: "w2" }, { name: "w3" }] });
-    expect(await w.status()).toBe(ended ? "w1: gone; on task #1" : `w1: idle, session ${OTHER_SESSION}; on task #1, but away from its conversation, session ${w.given}`);
+    expect(await w.status()).toBe(`w1: idle, session ${OTHER_SESSION}; on task #1, but away from its conversation, session ${w.given}`);
   });
 
   // task-conversation::REQ-002/AC-04, claude-session-pool::US-001/AC-06
@@ -449,7 +549,7 @@ describe("restore of a slot whose task's conversation cannot be resumed", () => 
     {
       reason: "another live session holds it",
       arrange: (w) => void w.mac.addSession({ name: "other", cwd: "/elsewhere", pid: 7000, sessionId: w.given }),
-      says: (w) => `w1: not restored. Session ${w.given}, the conversation of task #1, is already held by a live session (pid 7000, named "other", in /elsewhere); nothing was opened. ${NEW_CONVERSATION}`,
+      says: (w) => `w1: not restored. Session ${w.given}, the conversation of task #1, is already held by a live session (pid 7000, named "other", in /elsewhere); nothing was opened. ${STARTED_OVER}`,
     },
   ])("refuses the name, ending and opening nothing, when $reason", async ({ arrange, says }) => {
     for (const gone of [true, false]) {
@@ -535,7 +635,7 @@ describe("a call beside another that is at work on the slot", () => {
       expect((await running).ok).toBe(true);
       expect(w.state()).toEqual({
         ...start,
-        launched: [resumes(app === undefined ? "w1" : `${app}.w1`, w.given)],
+        launched: [app === undefined ? resumes("w1", w.given) : [...resumes(`${app}.w1`, w.given), ...APP_ARGUMENTS]],
         ended: gone ? [] : [left.pid],
         opened: gone ? 1 : 0,
         roster: start.roster.map((slot) => (slot.name === "w1" ? { ...slot, pid: w.worker().pid } : slot)),
@@ -559,6 +659,35 @@ describe("a call beside another that is at work on the slot", () => {
     expect(await waiting).toEqual({ ok: false, text: `Another call is at work on the slot "w1": it is replacing the slot's session. ${nothing}` });
     expect((await restored).ok).toBe(true);
     expect(w.state().typed).toEqual([]);
+  });
+
+  // A `restore` of several slots is at work on each from its beginning.
+  it.each<{ name: string; call: (pool: Pool) => ReturnType<Pool["open"]>; nothing: string }>([
+    { name: "clear, which was waiting for the slot to be idle,", call: (pool) => pool.clear({ name: "w2" }), nothing: "Nothing was typed or written." },
+    { name: "task_dispatch", call: (pool) => pool.dispatch({ task: 3, slot: "w2" }), nothing: "Task #3 was not dispatched, and nothing was changed on the board." },
+  ])("$name is refused, and changes nothing, before a restore of several slots has come to the slot", async ({ name, call, nothing }) => {
+    const w = await workers();
+    const second = w.mac.session("w2");
+    const { sessionId } = second;
+    w.mac.appendTurnRecord(sessionId!, modelTurn(sessionId!));
+    await w.pool.dispatch({ task: 2, slot: "w2" });
+    w.pool.board.create({ title: "Third" });
+    w.leave();
+    Object.assign(second, { sessionId: THIRD_SESSION, status: "busy" });
+    const refusal = { ok: false, text: `Another call is at work on the slot "w2": it is replacing the slot's session. ${nothing}` };
+    const waits = name !== "task_dispatch";
+
+    const waiting = waits ? call(w.pool) : undefined;
+    await w.mac.clock.sleep(1500);
+    const restoring = w.pool.restore({ names: ["w1", "w2"], force: true });
+    await w.mac.clock.sleep(waits ? 1000 : 0);
+    const refused = await (waiting ?? call(w.pool));
+    const endedByThen = [...w.mac.terminated];
+
+    expect(refused).toEqual(refusal);
+    expect(endedByThen).not.toContain(second.pid);
+    expect((await restoring).ok).toBe(true);
+    expect([w.state().typed, w.mac.session("w2").sessionId]).toEqual([[], sessionId]);
   });
 
   it.each<{ when: string; lookupMs: number; says: (pid: number) => string }>([

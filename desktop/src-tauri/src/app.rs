@@ -471,8 +471,8 @@ const JUDGED_FOR_SECONDS: u64 = 30;
 
 impl AppState {
     /// How the plugin judges the slots of `groups` (session-workspace::US-003/AC-09), reused while the listing `agents`,
-    /// the groups' rosters and look records are as they were and less than `JUDGED_FOR_SECONDS` have passed. Without
-    /// Node or Claude Code nothing is judged, and neither is a group the plugin cannot judge.
+    /// the groups' rosters, look records and task boards are as they were and less than `JUDGED_FOR_SECONDS` have passed.
+    /// Without Node or Claude Code nothing is judged, and neither is a group the plugin cannot judge.
     fn judge(&self, tools: &Tools, agents: &Agents, groups: &[Group]) -> Judged {
         let (Some(command), Some(_)) = (&tools.group_command, &tools.claude) else {
             return Judged::new();
@@ -482,12 +482,13 @@ impl AppState {
         for (folder, session_name) in groups {
             folder.hash(&mut made_from);
             session_name.hash(&mut made_from);
-            let file = format!("{}.json", group_key(folder, session_name));
+            let key = group_key(folder, session_name);
             for kept in ["groups", "group-states"] {
-                std::fs::read(tools.pool_state.join(kept).join(&file))
+                std::fs::read(tools.pool_state.join(kept).join(format!("{key}.json")))
                     .ok()
                     .hash(&mut made_from);
             }
+            crate::task_board::last_written(&tools.pool_state, &key).hash(&mut made_from);
         }
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)

@@ -2,7 +2,7 @@
 // `worker-window.sh`, starts, first and each time one has ended. The server writes them and that program takes them; each
 // is a text of lines, which a shell reads without a parser.
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const VERSION = 1;
@@ -29,6 +29,11 @@ export class StartOrders {
   /** Writes the order that the window's program `pid` takes when its session has ended, and returns its path. */
   next(pid: number, args: readonly string[]): string {
     return this.write(String(pid), args);
+  }
+
+  /** Whether the order at `path` still waits for the window's program to take it. */
+  waits(path: string): boolean {
+    return existsSync(path);
   }
 
   /** Takes the order at `path` back; false when the window's program has taken it. */

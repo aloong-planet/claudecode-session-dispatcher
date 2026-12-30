@@ -39,9 +39,10 @@
 // The module imports nothing but the files of the plugin beside it, which Claude Code 2.1.327 loads with it: Claude Code
 // gives a mod neither Node's modules nor the repository's packages. The types
 // below state the part of Claude Code's interface for mods that it uses, as measured on Claude Code 2.1.322; what the
-// clear order uses (the watch paths of classic.SessionStart, classic.FileChanged and $.command.run) was measured on 2.1.327.
+// clear order uses (the watch paths of classic.SessionStart, classic.FileChanged and $.command.run) was measured on 2.1.327,
+// and the state that $.session.info() gives, on 2.1.354.
 
-import { callReturned, callStarted, loadActivity, lookAtActivity, newActivity, turnEnded, turnStarted, writeActivity, type Activity } from "./activity.ts";
+import { callReturned, callStarted, loadActivity, lookAtActivity, newActivity, turnEnded, turnStarted, writeActivity, type Activity, type ActivityEngine } from "./activity.ts";
 import { FLOOR_OPTION, compactionRefusal, floorOf, optionRefusal, type Floor } from "./compaction-limit.ts";
 import { markReported, newNotices, scanNotices, taskReportText } from "./task-notices.ts";
 import { dispatcherPool, entriesWrittenAfter, lookAtPool, newPoolLook, recordPool, slotBroughtBack, slotsActedOn, takePoolDirectory, type PoolEngine, type PoolLook } from "./pool-look.ts";
@@ -61,6 +62,7 @@ type Engine = WatchEngine & PoolEngine & MonitorEngine & {
   session: WatchEngine["session"] & {
     usage: () => Promise<{ context: ContextFigures }>;
     id: () => Promise<string>;
+    info: ActivityEngine["session"]["info"];
     /** Rejects while a turn is in progress, and when the user cancels the compaction. */
     compact: (args: Record<string, never>) => Promise<{ skip?: string }>;
   };

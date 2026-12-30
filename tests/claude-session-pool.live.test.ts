@@ -26,6 +26,7 @@ import { StartOrders } from "../src/start-orders.ts";
 import { eventually, eventuallyAsync } from "./support/eventually.ts";
 import { pluginDirectory, repository } from "./support/plugin-processes.ts";
 import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
+import { DEFINITIONS } from "./support/tool-definitions.ts";
 
 const keylogger = join(dirname(fileURLToPath(import.meta.url)), "support", "keylogger.ts");
 
@@ -162,28 +163,6 @@ const POOL = "mcp__plugin_cc-session-pool_pool__";
 const START = "Reply OK to begin the ordinary session.";
 const ASK = "Call the exact pool status tool once and return its result.";
 const EMPTY_ROSTER = "The roster has no slots.";
-/** Each tool the server offers a dispatcher session: the arguments its definition names, and those it requires. */
-const DEFINITIONS: Record<string, [names: string[], required: string[]]> = {
-  adopt: [["name"], ["name"]],
-  board: [[], []],
-  clear: [["name"], ["name"]],
-  close: [["force", "name"], ["name"]],
-  compact: [["name", "timeoutMinutes"], ["name"]],
-  compact_self: [[], []],
-  init: [["effort", "model", "names", "permissionMode"], ["names"]],
-  open: [["effort", "model", "name", "permissionMode"], ["name"]],
-  recycle: [["effort", "force", "model", "name", "permissionMode"], ["name"]],
-  release: [["name"], ["name"]],
-  restore: [["effort", "model", "names", "permissionMode"], []],
-  status: [[], []],
-  gate_answer: [["answer", "task"], ["answer", "task"]],
-  gate_put: [["options", "question", "task"], ["question", "task"]],
-  task_create: [["dependsOn", "description", "tier", "title"], ["title"]],
-  task_dispatch: [["slot", "task"], ["slot", "task"]],
-  task_status: [["status", "task"], ["status", "task"]],
-  task_update: [["dependsOn", "description", "task", "tier", "title"], ["task"]],
-};
-
 /** The parts of a Messages API request that the checks read, as Claude Code 2.1.327 sends them. */
 type Tool = { name: string; description?: string; defer_loading?: boolean; input_schema?: { type?: string; properties?: Record<string, unknown>; required?: string[] } };
 type Block = { type: string; text?: string; tool_use_id?: string; is_error?: boolean; content?: string | Block[] };

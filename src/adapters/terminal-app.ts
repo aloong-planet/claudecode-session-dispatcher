@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Launch, NextStart, Processes, TabRef, Terminal } from "../ports.ts";
 import type { StartOrders } from "../start-orders.ts";
 import type { Run } from "./exec.ts";
@@ -88,13 +89,19 @@ const WINDOW_PROGRAM_PATH = join(import.meta.dirname, "..", WINDOW_PROGRAM);
 /** What Terminal types into a new tab is cut at this many bytes, its Return included, when it arrives before the tab's shell reads it. */
 const TYPED_BYTES = 1024;
 
+/** How long the program of a window may take to begin the next session once the last one has ended. */
+const BEGINS_WITHIN_MS = 5000;
+const POLL_MS = 100;
+/** The program ends at once when it starts nothing from an order it has taken, as from one too old; this long after, it has. */
+const REFUSES_WITHIN_MS = 200;
+
 /** The macOS Terminal application, driven through its scripting interface with `osascript`. */
 export class TerminalApp implements Terminal {
   private readonly run: Run;
-  private readonly processes: Pick<Processes, "parentOf">;
+  private readonly processes: Pick<Processes, "parentOf" | "isAlive">;
   private readonly orders: StartOrders;
 
-  constructor(run: Run, processes: Pick<Processes, "parentOf">, orders: StartOrders) {
+  constructor(run: Run, processes: Pick<Processes, "parentOf" | "isAlive">, orders: StartOrders) {
     this.run = run;
     this.processes = processes;
     this.orders = orders;
@@ -129,10 +136,22 @@ export class TerminalApp implements Terminal {
     if (!program?.command.includes(`/${WINDOW_PROGRAM} ${this.orders.folder}/`)) return undefined;
     const order = this.orders.next(program.pid, launch.argv.slice(1));
     return {
-      // The window's program starts it by itself once the last session has ended.
-      start: () => Promise.resolve(),
+      start: () => this.begun(program.pid, order),
       cancel: () => Promise.resolve(this.orders.withdraw(order)),
     };
+  }
+
+  /** Waits until the window's program `pid`, which starts the next session by itself, has begun the one of `order`. */
+  private async begun(pid: number, order: string): Promise<void> {
+    const deadline = Date.now() + BEGINS_WITHIN_MS;
+    const ended = "the program of its window has ended";
+    while (this.orders.waits(order)) {
+      const failure = !this.processes.isAlive(pid) ? ended : Date.now() >= deadline ? `the program of its window had not begun it ${BEGINS_WITHIN_MS / 1000} seconds later` : undefined;
+      if (failure !== undefined && this.orders.withdraw(order)) throw new Error(failure);
+      await sleep(POLL_MS);
+    }
+    await sleep(REFUSES_WITHIN_MS);
+    if (!this.processes.isAlive(pid)) throw new Error(ended);
   }
 
   async findTab(tty: string): Promise<TabRef | undefined> {

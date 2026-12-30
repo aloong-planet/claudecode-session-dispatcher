@@ -1,6 +1,9 @@
 use rusqlite::Connection;
 use serde_json::{Value, json};
-use session_workspace::{group::group_key, task_board::read};
+use session_workspace::{
+    group::group_key,
+    task_board::{last_written, read},
+};
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -105,6 +108,44 @@ fn rejects_states_whose_dispatch_report_or_gate_does_not_match() {
         )
         .unwrap();
     }
+}
+
+// By it the app takes the plugin's judgement of a pool's slots, which goes by the tasks they hold, as out of date.
+#[test]
+fn a_board_is_known_to_be_written_after_each_write_and_not_after_a_read() {
+    let (_temp, folder, path) = owners_board(json!([["create", "Read the board"]]));
+    let key = group_key(&folder, "owner");
+    let written = || last_written(&folder, &key);
+    let titles = |title: &str| format!("UPDATE tasks SET title='{title}'");
+    let first = written();
+    board(&folder, "owner");
+    board(&folder, "owner");
+    assert_eq!(written(), first);
+
+    // A write stays in the log beside the file while another program has the board open.
+    let open = Connection::open(&path).unwrap();
+    open.execute_batch("BEGIN; SELECT count(*) FROM tasks;")
+        .unwrap();
+    let mut seen = vec![first];
+    for title in ["Write it", "Write it again"] {
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(&titles(title))
+            .unwrap();
+        assert!(!seen.contains(&written()), "{title}");
+        seen.push(written());
+        board(&folder, "owner");
+        assert_eq!(seen.last(), Some(&written()), "{title}");
+    }
+    open.execute_batch("COMMIT").unwrap();
+    drop(open);
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(&titles("Alone"))
+        .unwrap();
+    assert!(!seen.contains(&written()));
+
+    assert_eq!(last_written(&folder, "none"), [None, None]);
 }
 
 #[test]

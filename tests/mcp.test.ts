@@ -18,6 +18,7 @@ import { appVariables, callText, standIns, startedByStartupCommand, withServer }
 import { connect } from "./support/mcp-client.ts";
 import { modelTurn } from "./support/sessions.ts";
 import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
+import { DEFINITIONS } from "./support/tool-definitions.ts";
 
 afterEach(cleanUpTemporaryDirectories);
 
@@ -31,6 +32,24 @@ describe("the MCP server", () => {
     expect(instructions).toMatch(/keep the run's tasks on the board.*task_dispatch.*pass its returned text.*message.*merged under the authorization rules.*accept it with task_status.*gate only with the owner's decision or under the owner's authorization/is);
 
     expect(await toolNames()).toEqual(["adopt", "board", "clear", "close", "compact", "compact_self", "gate_answer", "gate_put", "init", "open", "recycle", "release", "restore", "status", "task_create", "task_dispatch", "task_status", "task_update"]);
+  });
+
+  // docs/specs/claude-session-pool.md, "Tools", and docs/specs/task-board.md, "Tools"
+  it("names for each tool of a dispatcher session its arguments and those it requires, and says what the tool does", async () => {
+    const tools = await (await connect({ dispatcher: true })).tools();
+
+    expect(Object.fromEntries(tools.map(({ name, inputSchema }) => [name, [Object.keys(inputSchema.properties ?? {}).sort(), [...(inputSchema.required ?? [])].sort()]]))).toEqual(DEFINITIONS);
+    expect(tools.filter(({ description }) => !description?.trim())).toEqual([]);
+  });
+
+  // task-conversation::US-003/AC-01, task-conversation::US-003/AC-02
+  it("says of restore which conversation it brings back, and when it ends a session for that", async () => {
+    const restore = (await (await connect({ dispatcher: true })).tools()).find(({ name }) => name === "restore")!;
+    const force = (restore.inputSchema.properties as Record<string, { description?: string }>).force;
+
+    expect(restore.description).toMatch(/the conversation of the task the slot holds or, when it holds none, the one the pool's look record names/);
+    expect(restore.description).toMatch(/With names, also ends the session of a live slot that has gone to another conversation than its task's/);
+    expect(force?.description).toMatch(/turn/);
   });
 
   // claude-session-pool::REQ-008/AC-01 to AC-04.

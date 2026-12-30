@@ -1,0 +1,21 @@
+/** Each tool the server offers a dispatcher session: the arguments its definition names, and those it requires. */
+export const DEFINITIONS: Record<string, [names: string[], required: string[]]> = {
+  adopt: [["name"], ["name"]],
+  board: [[], []],
+  clear: [["name"], ["name"]],
+  close: [["force", "name"], ["name"]],
+  compact: [["name", "timeoutMinutes"], ["name"]],
+  compact_self: [[], []],
+  init: [["effort", "model", "names", "permissionMode"], ["names"]],
+  open: [["effort", "model", "name", "permissionMode"], ["name"]],
+  recycle: [["effort", "force", "model", "name", "permissionMode"], ["name"]],
+  release: [["name"], ["name"]],
+  restore: [["effort", "force", "model", "names", "permissionMode"], []],
+  status: [[], []],
+  gate_answer: [["answer", "task"], ["answer", "task"]],
+  gate_put: [["options", "question", "task"], ["question", "task"]],
+  task_create: [["dependsOn", "description", "tier", "title"], ["title"]],
+  task_dispatch: [["slot", "task"], ["slot", "task"]],
+  task_status: [["status", "task"], ["status", "task"]],
+  task_update: [["dependsOn", "description", "task", "tier", "title"], ["task"]],
+};

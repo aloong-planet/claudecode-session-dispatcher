@@ -1,6 +1,10 @@
 //! Reads the plugin's task board. No SQL or database handle crosses the webview boundary.
 
-use std::{fs, io, path::Path, time::Duration};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime},
+};
 
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
@@ -48,11 +52,26 @@ fn open(path: &Path) -> rusqlite::Result<Connection> {
     Ok(db)
 }
 
+/// The board file of the pool whose key is `key` ([`crate::group::group_key`]).
+fn board_file(state: &Path, key: &str) -> PathBuf {
+    state.join("group-boards").join(format!("{key}.sqlite"))
+}
+
 pub fn read(state: &Path, folder: &Path, dispatcher: &str) -> Result<Board, String> {
     let folder = fs::canonicalize(folder).unwrap_or_else(|_| folder.to_owned());
-    let key = crate::group::group_key(&folder, dispatcher);
-    let path = state.join("group-boards").join(format!("{key}.sqlite"));
+    let path = board_file(state, &crate::group::group_key(&folder, dispatcher));
     load(&path, &folder, dispatcher).map_err(|err| format!("{}: {err}", path.display()))
+}
+
+/// What differs after each write to the board of the pool whose key is `key`, and not after a read: of its file, and of the
+/// log beside it that takes the latest writes, the time of the last change and the length. A log without writes is left
+/// out, as reading the board makes one.
+pub fn last_written(state: &Path, key: &str) -> [Option<(SystemTime, u64)>; 2] {
+    let board = board_file(state, key);
+    [board.clone(), board.with_extension("sqlite-wal")].map(|file| {
+        let held = fs::metadata(file).ok().filter(|held| held.len() > 0)?;
+        Some((held.modified().ok()?, held.len()))
+    })
 }
 
 fn load(path: &Path, folder: &Path, dispatcher: &str) -> Result<Board, Error> {

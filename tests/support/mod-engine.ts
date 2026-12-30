@@ -106,6 +106,11 @@ export async function modSetup({
   register(on, loadedWith);
   /** `idFails`: Claude Code does not give the mod the session's ID. */
   const session = { id: SESSION, idFails: false };
+  /**
+   * What the session is doing, as Claude Code 2.1.354 gives it in `$.session.info()` (measured): `busy` while a turn, or a
+   * subagent in the background, runs. A version that does not give it leaves it out.
+   */
+  const doing = { status: "idle" as "idle" | "busy" | "waiting" | undefined };
   // The user's home directory, where the server keeps its wake requests; `wake` is how the server leaves one.
   const home = temporaryDirectory();
   const wake = new WakeState(join(home, ".claude-session-pool"));
@@ -216,7 +221,7 @@ export async function modSetup({
     session: {
       usage: () => usage.answer(),
       id: () => (session.idFails ? Promise.reject(new Error("no session")) : Promise.resolve(session.id)),
-      info: () => Promise.resolve({ transcriptPath: conversation.transcriptPath }),
+      info: () => Promise.resolve({ transcriptPath: conversation.transcriptPath, ...(doing.status === undefined ? {} : { state: { status: doing.status } }) }),
       root: () => Promise.resolve(root.path),
       compact: () =>
         new Promise<{ skip?: string }>((resolve, reject) => {
@@ -282,6 +287,7 @@ export async function modSetup({
 
   return {
     session,
+    doing,
     home,
     wake,
     variables,
@@ -413,11 +419,13 @@ export async function modSetup({
     },
     /** A turn starts: of the main conversation, or of the subagent `agentId`. */
     turnStarts: async (agentId?: string) => {
+      if (agentId === undefined) doing.status &&= "busy";
       await tell("turn.start", { text: "", turnId: "t", ...(agentId === undefined ? {} : { agentId }) });
       await settle();
     },
     /** A turn ends (of the main conversation, or of the subagent `agentId`); then whatever the mod set a timer of no delay for runs. */
     turnEnds: async (reason = "answer", agentId?: string) => {
+      if (agentId === undefined) doing.status &&= "idle";
       await tell("turn.complete", { reason, turnId: "t", answer: "", ...(agentId === undefined ? {} : { agentId }) }, { text: "" });
       await runTimers(0);
     },

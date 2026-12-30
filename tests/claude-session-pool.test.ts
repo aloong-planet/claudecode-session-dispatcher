@@ -505,6 +505,22 @@ describe("calls that meet at a slot", () => {
     expect(await w1()).toBe(`w1: busy, session ${worker.sessionId}; on task #1`);
   });
 
+  // claude-session-pool::US-006/AC-03: Terminal can take long to say which window hosts the session.
+  it.each([{ name: "recycle", call: recycle }, { name: "close", call: close }])("$name without force ends no session that started a turn while Terminal was asked for its window", async ({ call }) => {
+    const { mac, pool, w1 } = await threeSlots();
+    await pool.dispatch({ task: 1, slot: "w1" });
+    const worker = mac.session("w1");
+    mac.tabLookupMs = 5000;
+
+    const closing = call(pool);
+    await mac.clock.sleep(2000);
+    worker.status = "busy";
+
+    expect(await closing).toEqual({ ok: false, text: 'The slot "w1" is busy; it was not closed. Pass force to close it anyway.' });
+    expect(mac.terminated).toEqual([]);
+    expect(await w1()).toBe(`w1: busy, session ${worker.sessionId}; on task #1`);
+  });
+
   // task-conversation::REQ-004/AC-04, task-board::REQ-002/AC-01: the step of the call would take the dispatch from the slot again.
   it.each<{ name: string; call: Call; gone: string[]; does: string }>([
     { name: "open", call: open, gone: ["w1"], does: "starting" },

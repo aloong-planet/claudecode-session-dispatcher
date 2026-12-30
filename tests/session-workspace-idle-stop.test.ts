@@ -176,10 +176,10 @@ class World {
       server: {
         sessions: () => Promise.resolve(this.tmux.map((row) => ({ ...row }))),
         clients: () => Promise.resolve(this.clients.map((row) => ({ ...row }))),
-        kill: (id) => {
-          const row = this.tmux.find((candidate) => candidate.id === id);
-          this.events.push(`kill ${id} (process alive: ${row?.panePid !== undefined && this.alive.has(row.panePid)})`);
-          this.tmux = this.tmux.filter((candidate) => candidate.id !== id);
+        kill: (id, started) => {
+          const row = this.tmux.find((candidate) => candidate.id === id && candidate.started === started);
+          if (row !== undefined) this.events.push(`kill ${id} (process alive: ${row.panePid !== undefined && this.alive.has(row.panePid)})`);
+          this.tmux = this.tmux.filter((candidate) => candidate !== row);
           return Promise.resolve();
         },
       },
@@ -349,6 +349,28 @@ describe("a keeper's look", () => {
 
     expect(world.events).toEqual([`terminate ${session.pid} (marked: true)`, `kill ${session.id} (process alive: true)`]);
     expect(world.now - NOW).toBe(10_000);
+  });
+
+  // The failure row "A worker's pool replaces its session while the keeper hibernates it": the pool sets out to when both end the session.
+  it("leaves the tmux session of a worker whose pool has set out to start another session in it, and unmarks it at the next look", async () => {
+    const world = new World();
+    world.exitAfterSleeps = 3;
+    const worker = world.add({ worker: "w1", of: "d1" }, { exchangeAgo: 2 * HOUR });
+    let listings = 0;
+    world.afterListing = () => {
+      listings += 1;
+      if (listings === 2) world.tmux[0]!.started = world.now;
+    };
+
+    await world.keeper.look();
+    const next = 2002;
+    Object.assign(world.tmux[0]!, { panePid: next });
+    world.listing.push({ kind: "interactive", cwd: world.folder, pid: next, name: "x", sessionId: worker.sessionId, status: "idle" });
+    await world.keeper.look();
+
+    expect(world.events).toEqual([`terminate ${worker.pid} (marked: true)`]);
+    expect(world.running()).toEqual([worker.id]);
+    expect(readHibernationMark(world.root, world.folder, "atlas.d1.w1")).toBeUndefined();
   });
 
   // session-workspace-idle-stop::US-001/AC-03; the failure row "A session's state changes from idle between the look that finds it due and the end of the session".

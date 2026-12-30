@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { BOARD_SOCKET_VARIABLE } from "../board-messages.ts";
 import type { AppServer, TmuxClientRow, TmuxSessionRow } from "../keeper.ts";
 import type { Launch, NextStart, TabRef, Terminal } from "../ports.ts";
@@ -24,6 +25,9 @@ export type TmuxServer = {
 const EMPTY_COUNTS_MS = 15_000;
 /** How long after its start a session that Claude Code does not list may still be coming up: as long as `open` waits for one. */
 const COMING_UP_MS = 60_000;
+/** How long tmux may take to find that the program of a pane has ended. */
+const FOUND_DEAD_WITHIN_MS = 5000;
+const POLL_MS = 100;
 
 /**
  * The desktop app's tmux server, in which each worker session of a dispatcher session the app started runs in a
@@ -86,27 +90,55 @@ export class TmuxTerminal implements Terminal {
   }
 
   async prepare(session: { pid: number; tty: string }, launch: Launch): Promise<NextStart | undefined> {
-    const tab = await this.findTab(session.tty);
-    if (tab === undefined) return undefined;
-    const target = `$${tab.windowId}`;
-    const pane = ["-p", "-t", target];
+    const place = await this.paneOf(session.tty);
+    if (place === undefined) return undefined;
+    // The pane the session runs in, which need not be the active one: a session can open panes beside its own.
+    const { session: target, pane } = place;
+    const ofPane = ["-p", "-t", pane];
     // When the pool set out to replace the session, by which the app and the keeper take it as starting.
     const setStarted = (seconds: string) => ["set-option", "-t", target, "@sw-started", seconds];
     const now = () => String(Math.floor(Date.now() / 1000));
-    const before = (await this.tmux("display-message", ...pane, "#{@sw-started}")).trim();
+    const before = (await this.tmux("display-message", ...ofPane, "#{@sw-started}")).trim();
     // The pane stays when its program ends, and tmux writes nothing of its own on it.
-    await this.tmux("set-option", ...pane, "remain-on-exit", "on", ";", "set-option", "-q", ...pane, "remain-on-exit-format", "", ";", ...setStarted(now()));
-    const closesAgain = ["set-option", "-u", ...pane, "remain-on-exit", ";", "set-option", "-q", "-u", ...pane, "remain-on-exit-format"];
+    await this.tmux("set-option", ...ofPane, "remain-on-exit", "on", ";", "set-option", "-q", ...ofPane, "remain-on-exit-format", "", ";", ...setStarted(now()));
+    const closesAgain = ["set-option", "-u", ...ofPane, "remain-on-exit", ";", "set-option", "-q", "-u", ...ofPane, "remain-on-exit-format"];
+    const asBefore = [...closesAgain, ";", ...(/^\d+$/.test(before) ? setStarted(before) : ["set-option", "-u", "-t", target, "@sw-started"])]
+      .map((word) => (word === ";" ? word : `'${word}'`))
+      .join(" ");
     return {
       start: async () => {
-        await this.tmux(...setStarted(now()), ";", "respawn-pane", "-t", target, ...this.program(launch), ";", ...closesAgain);
+        try {
+          await this.foundDead(pane);
+          await this.tmux(...setStarted(now()), ";", "respawn-pane", "-t", pane, ...this.program(launch), ";", ...closesAgain);
+        } catch (error) {
+          // What stays as it was made ready would count as a session of the slot that is coming up.
+          await this.tmux("if-shell", "-F", "-t", pane, "#{pane_dead}", `kill-pane -t '${pane}'`, asBefore).catch(() => undefined);
+          throw error;
+        }
       },
       cancel: async () => {
-        const back = [...closesAgain, ";", ...(/^\d+$/.test(before) ? setStarted(before) : ["set-option", "-u", "-t", target, "@sw-started"])];
-        const commands = back.map((word) => (word === ";" ? word : `'${word}'`)).join(" ");
-        return (await this.tmux("if-shell", "-F", "-t", target, "#{pane_dead}", "display-message -p ended", `${commands} ; display-message -p running`)).trim() !== "ended";
+        try {
+          return (await this.tmux("if-shell", "-F", "-t", pane, "#{pane_dead}", "display-message -p ended", `${asBefore} ; display-message -p running`)).trim() !== "ended";
+        } catch (error) {
+          // In a pane that is gone nothing starts any more.
+          if (gone(messageOf(error))) return true;
+          throw error;
+        }
       },
     };
+  }
+
+  /** Waits until tmux has found that the program of `pane` has ended, which it learns a moment after the end; until then it starts no other in the pane. */
+  private async foundDead(pane: string): Promise<void> {
+    const deadline = Date.now() + FOUND_DEAD_WITHIN_MS;
+    for (;;) {
+      // tmux does not fail on a pane that is gone, of which it prints nothing.
+      const [id, dead] = (await this.tmux("display-message", "-p", "-t", pane, "#{pane_id} #{pane_dead}")).trim().split(" ");
+      if (id !== pane) throw new Error("its tmux pane has closed");
+      if (dead === "1") return;
+      if (Date.now() >= deadline) throw new Error(`a program still ran in its tmux pane ${FOUND_DEAD_WITHIN_MS / 1000} seconds later`);
+      await sleep(POLL_MS);
+    }
   }
 
   /** What `new-session` and `respawn-pane` are told of the program they start: its directory, its variables and its command. */
@@ -123,17 +155,23 @@ export class TmuxTerminal implements Terminal {
   }
 
   async findTab(tty: string): Promise<TabRef | undefined> {
+    const place = await this.paneOf(tty);
+    return place && { windowId: Number(place.session.slice(1)), tab: 1, tabCount: 1 };
+  }
+
+  /** The pane whose terminal device is `tty` and in which a program runs, with its tmux session, each by its ID. */
+  private async paneOf(tty: string): Promise<{ session: string; pane: string } | undefined> {
     let panes: string;
     try {
-      panes = await this.tmux("list-panes", "-a", "-F", "#{session_id} #{pane_tty} #{pane_dead}");
+      panes = await this.tmux("list-panes", "-a", "-F", "#{session_id} #{pane_id} #{pane_tty} #{pane_dead}");
     } catch (error) {
       if (noServer(messageOf(error))) return undefined;
       throw error;
     }
     for (const line of panes.split("\n")) {
-      const [id, device, dead] = line.split(" ");
+      const [session, pane, device, dead] = line.split(" ");
       // A pane whose program has ended still answers the device it had, which may since host another one.
-      if (device === tty && dead !== "1" && id !== undefined && /^\$\d+$/.test(id)) return { windowId: Number(id.slice(1)), tab: 1, tabCount: 1 };
+      if (device === tty && dead !== "1" && /^\$\d+$/.test(session ?? "") && /^%\d+$/.test(pane ?? "")) return { session: session!, pane: pane! };
     }
     return undefined;
   }
@@ -156,8 +194,7 @@ export class TmuxTerminal implements Terminal {
       await this.tmux("kill-session", "-t", `$${windowId}`);
     } catch (error) {
       // A tmux session closes when its program ends, so one that is gone is closed already.
-      const message = messageOf(error);
-      if (!noServer(message) && !message.includes("can't find session")) throw error;
+      if (!gone(messageOf(error))) throw error;
     }
   }
 
@@ -185,6 +222,11 @@ function startDirectory(directory: string): string {
 /** Whether tmux failed because no server runs on the socket; such a server has no sessions. */
 function noServer(message: string): boolean {
   return message.includes("no server running") || message.includes("error connecting to");
+}
+
+/** Whether tmux failed because the tmux session or pane it was to act on is gone, alone or with its server. */
+function gone(message: string): boolean {
+  return noServer(message) || /(can't find|no such) (session|pane)/.test(message);
 }
 
 /** Separates the fields tmux prints for one session or client: a character no folder or name of the app holds. */
@@ -266,9 +308,10 @@ export class TmuxAppServer implements AppServer {
     );
   }
 
-  async kill(id: string, pid: number): Promise<void> {
+  async kill(id: string, started: number): Promise<void> {
+    const startedAt = "#{?@sw-started,#{@sw-started},#{session_created}}";
     // On a tmux session that is gone, and where no server runs, there is nothing to end.
-    await rowsOf(() => this.tmux("if-shell", "-F", "-t", id, `#{==:#{pane_pid},${pid}}`, `kill-session -t '${id}'`));
+    await rowsOf(() => this.tmux("if-shell", "-F", "-t", id, `#{==:${startedAt},${started / 1000}}`, `kill-session -t '${id}'`));
   }
 
   /** The rows tmux prints for `command` with `fields`; none when no server runs. */

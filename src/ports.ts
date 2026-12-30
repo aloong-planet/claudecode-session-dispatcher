@@ -41,7 +41,10 @@ export type TabRef = {
 
 /** The next session of a place that `Terminal.prepare` has made ready for it. */
 export interface NextStart {
-  /** Starts it where the last one ran, once that one has ended. */
+  /**
+   * Starts it where the last one ran, once that one has ended, and resolves when it has begun there. Rejects, with the
+   * reason, when none begins there; none will after that, so that the session can be started elsewhere.
+   */
   start(): Promise<void>;
   /**
    * Takes it back, as the last one has not ended in time. False when that one ended all the same just now, in which

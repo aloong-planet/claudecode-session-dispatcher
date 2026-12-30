@@ -156,11 +156,17 @@ type Restoring = Start & { resumes: { sessionId: string; known: string }; task?:
 /** How `restore` judges a slot, and the task whose conversation it judges, where the slot holds one that the board records a conversation of. */
 type Judged = { judgement: RestoreJudgement; task?: number };
 
-/** The window that hosts a session, as the pool finds it before it ends the session. */
-type Host = { serverOpened: boolean; tty: string | undefined; tab: TabRef | undefined; group: number | undefined };
+/**
+ * What hosts a session, as the pool finds it before it ends the session. `serverOpened`: the window is one the server opened
+ * for that session, the only kind it closes. `failure`: why the tab could not be looked for.
+ */
+type Host = { serverOpened: boolean; tty?: string; tab?: TabRef; group?: number; failure?: string };
 
-/** Where a call has begun a slot's session: `tab`, where it is known; `host`, when the session was only ended yet, as its window can start no other. */
-type Place = { tab?: Tab; host?: Host };
+/**
+ * Where a call has begun a slot's session: `tab`, where it is known. `noneStarted`, when it has only ended the slot's last
+ * session yet, as no other starts where that one ran, with the reason where one was to start there.
+ */
+type Place = { tab?: Tab; noneStarted?: { reason?: string } };
 
 /** A session that has come up: `told`, where it runs, as a result says it after "is idle"; `left`, what became of the window of the session ended for it, where the new one is not in it. */
 type Started<S extends Start> = { session: LiveSession; start: S; told: string; left: string };
@@ -558,11 +564,13 @@ export class Pool {
   async *restoreSlots(args: RestoreArgs, how: RestoreHow = {}): AsyncGenerator<SlotRestore> {
     if (args.names !== undefined && args.names.length === 0) throw new Refusal("names lists no slot; nothing was restored.");
     checkGiven(args);
+    // Without names no slot is named, so one whose session has come back by its turn keeps it, whatever it runs (task-conversation::US-003/AC-02).
+    const each: RestoreHow = { goneOnly: how.goneOnly === true || args.names === undefined };
     const turns: Turn[] = args.names === undefined ? await this.restoreCandidates() : args.names.map((name) => ({ name }));
     const acted = turns.filter(({ named }) => named === undefined).map(({ name }) => name);
     const claims = await this.claimAll(acted, async (name, sessions) => {
       try {
-        return workOf(await this.settleRestore(name, args, how, sessions));
+        return workOf(await this.settleRestore(name, args, each, sessions));
       } catch {
         // Refused, with its reason, in the slot's turn, unless it can be restored by then.
         return undefined;
@@ -578,7 +586,7 @@ export class Pool {
         }
         let done: SlotRestore;
         try {
-          done = { name, outcome: "restored", text: await this.restoreSlot(name, args, how, claims.get(name)) };
+          done = { name, outcome: "restored", text: await this.restoreSlot(name, args, each, claims.get(name)) };
         } catch (error) {
           done = { name, outcome: "not restored", text: messageOf(error) };
           if (error instanceof RestoreRefusal) done.refusal = error.reason;
@@ -700,7 +708,7 @@ export class Pool {
     const { sessionId, entry } = judgement;
     const known = conversationKnown(task, name);
     if (!this.deps.transcripts.mark(sessionId)) {
-      throw new RestoreRefusal(`The transcript of session ${sessionId}, ${known}, cannot be found; nothing was opened.${newConversation(task)}`, "no transcript");
+      throw new RestoreRefusal(`The transcript of session ${sessionId}, ${known}, cannot be found; nothing was opened.${startedOver(task)}`, "no transcript");
     }
     // An activity record can say of a conversation that a turn has started in it before its transcript holds the prompt.
     if (task !== undefined && this.deps.transcripts.conversation(sessionId) === "none") {
@@ -759,14 +767,14 @@ export class Pool {
       case "no entry":
         return `The look record has no entry for "${name}"; nothing was opened.`;
       case "no work":
-        if (task !== undefined) return `No transcript of session ${judgement.sessionId}, ${known}, holds a prompt or a response; nothing was opened.${newConversation(task)}`;
+        if (task !== undefined) return `No transcript of session ${judgement.sessionId}, ${known}, holds a prompt or a response; nothing was opened.${startedOver(task)}`;
         return `The look record says that the conversation of "${name}" (session ${judgement.sessionId}) had no work in it; nothing was opened. ${anew}`;
       case "ended by recycle":
         return `Session ${judgement.sessionId}, ${known}, is the one recycle ended for it; nothing was opened. ${anew}`;
       case "conversation held": {
         const { pid, name: holder, cwd } = judgement.session;
         const called = holder === undefined ? "with no name" : `named "${holder}"`;
-        return `Session ${judgement.sessionId}, ${known}, is already held by a live session (pid ${pid}, ${called}, in ${cwd}); nothing was opened.${newConversation(task)}`;
+        return `Session ${judgement.sessionId}, ${known}, is already held by a live session (pid ${pid}, ${called}, in ${cwd}); nothing was opened.${startedOver(task)}`;
       }
     }
   }
@@ -843,18 +851,19 @@ export class Pool {
         return start;
       };
       const first = await this.exclusive(async () => {
-        const start = await settleInTurn();
+        const { judged: start, host } = await this.lastLook(settleInTurn, ({ ends }) => ends, (session) => this.hostOf(name, session, true));
         const { ends } = start;
-        return { start, ...(await change<Place>(() => (ends === undefined ? this.openWindow(name, start) : this.replace(name, start, ends)))) };
+        return { start, host, ...(await change<Place>(() => (ends === undefined || host === undefined ? this.openWindow(name, start) : this.replace(name, start, ends, host)))) };
       });
       let { start, tab } = first;
       const { ends } = start;
-      const { host } = first;
-      const inPlace = ends !== undefined && host === undefined;
+      const { host, noneStarted } = first;
+      const inPlace = ends !== undefined && noneStarted === undefined;
       let left = "";
-      if (ends !== undefined && host !== undefined) {
+      if (ends !== undefined && host !== undefined && noneStarted !== undefined) {
+        const why = noneStarted.reason === undefined ? "" : ` No other could be started where it ran: ${noneStarted.reason}.`;
         // That its window cannot be closed keeps the slot from no new session, which gets a window of its own.
-        left = ` ${await this.leaveWindow(`Session ${ends.sessionId} (pid ${ends.pid}) was ended for it.`, host).catch(messageOf)}`;
+        left = ` ${await this.leaveWindow(`Session ${ends.sessionId} (pid ${ends.pid}) was ended for it.${why}`, host).catch(messageOf)}`;
         try {
           ({ start, tab } = await this.exclusive(async () => {
             const start = await settleInTurn();
@@ -892,27 +901,41 @@ export class Pool {
   }
 
   /**
-   * Ends the session `ends` of the slot `name` and has `start` begin where it ran (task-conversation::REQ-002/AC-01).
-   * Where nothing can begin after it, only ends it, and gives the window that hosted it (task-conversation::REQ-002/AC-02).
+   * What `judge` says, in the call's turn, of the session that the call is to end, and what hosts that session by `find`.
+   * Terminal can take long to say what does, so the session is judged once more after that: no turn it has started
+   * meanwhile is cut off unseen.
    */
-  private async replace(name: string, start: Start, ends: LiveSession): Promise<Place> {
-    const slot = this.requireSlot(name);
-    this.dropHibernationMark(name, "nothing was ended");
-    const makeReady = async (): Promise<{ next: NextStart; tab?: Tab } | { host: Host }> => {
-      const tty = await this.deps.processes.ttyOf(ends.pid);
-      const next = tty === undefined ? undefined : await this.deps.terminal.prepare({ pid: ends.pid, tty }, this.launchOf(name, start));
-      if (tty === undefined || next === undefined) return { host: await this.hostOf(slot, ends) };
-      // Only for what the tab shows, should the next session not come up: the replacement itself does not script Terminal.
-      return { next, tab: await this.deps.terminal.findTab(tty).catch(() => undefined) };
-    };
-    const ready = await makeReady().catch((error: unknown) => {
-      throw new Refusal(`Nothing was ended, because its place could not be made ready for another session: ${messageOf(error)}`);
-    });
-    if ("host" in ready) {
-      await this.endSession(name, ends.pid, "No other session was started, and no window was closed.");
-      return ready;
+  private async lastLook<J>(judge: () => Promise<J>, endsIn: (judged: J) => LiveSession | undefined, find: (session: LiveSession) => Promise<Host>): Promise<{ judged: J; host?: Host }> {
+    let judged = await judge();
+    let host: Host | undefined;
+    let found: number | undefined;
+    for (let ends = endsIn(judged); ends !== undefined && ends.pid !== found; ends = endsIn(judged)) {
+      host = await find(ends);
+      found = ends.pid;
+      judged = await judge();
     }
-    const { next, tab } = ready;
+    return { judged, host };
+  }
+
+  /**
+   * Ends the session `ends` of the slot `name`, which `host` hosts, and has `start` begin where it ran
+   * (task-conversation::REQ-002/AC-01). Where nothing begins there after it, the session is only ended
+   * (task-conversation::REQ-002/AC-02).
+   */
+  private async replace(name: string, start: Start, ends: LiveSession, host: Host): Promise<Place> {
+    this.dropHibernationMark(name, "nothing was ended");
+    let next: NextStart | undefined;
+    try {
+      next = host.tty === undefined ? undefined : await this.deps.terminal.prepare({ pid: ends.pid, tty: host.tty }, this.launchOf(name, start));
+      // The new session then needs a window, which a Terminal that cannot be scripted opens no more than it finds this one.
+      if (next === undefined && host.failure !== undefined) throw new Error(host.failure);
+    } catch (error) {
+      throw new Refusal(`Nothing was ended, because its place could not be made ready for another session: ${messageOf(error)}`);
+    }
+    if (next === undefined) {
+      await this.endSession(name, ends.pid, "No other session was started, and no window was closed.");
+      return { noneStarted: {} };
+    }
     try {
       await this.endSession(name, ends.pid, "No other session was started.");
     } catch (error) {
@@ -928,9 +951,9 @@ export class Pool {
     try {
       await next.start();
     } catch (error) {
-      throw new Refusal(`Session ${ends.sessionId} of "${name}" (pid ${ends.pid}) was ended, but no other could be started where it ran: ${messageOf(error)}`);
+      return { noneStarted: { reason: messageOf(error) } };
     }
-    return { tab };
+    return { tab: host.tab };
   }
 
   private launchOf(slot: string, { argv }: Start): Launch {
@@ -1148,16 +1171,20 @@ export class Pool {
       this.refuseBeside(name, `"${name}" was not closed.`, claim);
       // Judged when the call began, so that a refusal does not wait for the call's turn, and again in its turn: another call's
       // step before it can take up to 15 seconds, and meanwhile the session can end, start a turn or come back.
-      const { slot, session } = await this.closable(name, force);
-      claim.begun = true;
-      if (session === undefined) {
+      const judge = async () => {
+        const judged = await this.closable(name, force);
+        claim.begun = true;
+        return judged;
+      };
+      const { judged: { session }, host } = await this.lastLook(judge, ({ session }) => session, (session) => this.hostOf(name, session));
+      if (session === undefined || host === undefined) {
         await change(() => { if (!keepSlot) this.dropRosterSlot(name); });
         return undefined;
       }
       if (wasGone) {
         throw new Refusal(`The slot "${name}" was gone and is now ${describeSession(session)}, session ${session.sessionId}: its session came back while this call waited its turn. Nothing was done.`);
       }
-      const host = await this.hostOf(slot, session);
+      if (host.failure !== undefined) throw new Error(host.failure);
       const ended = `Closed "${name}": its session (pid ${session.pid}) ended.`;
       await change(() => this.endSession(name, session.pid, "The slot stays in the roster and no window was closed."));
       // recycle: until a new session is recorded for the slot, the roster says which conversation was ended, so that
@@ -1236,14 +1263,23 @@ export class Pool {
     return { slot, session };
   }
 
-  /** Where the running `session` of `slot` runs, for closing its window once it has ended: the server closes only a window it opened itself, the one that hosts the session it opened for the slot. */
-  private async hostOf(slot: Slot, session: LiveSession): Promise<Host> {
-    const serverOpened = slot.origin === "opened" && slot.pid === session.pid;
-    const tty = serverOpened ? await this.deps.processes.ttyOf(session.pid) : undefined;
-    const tab = tty === undefined ? undefined : await this.deps.terminal.findTab(tty);
-    // Taken while the session runs: the group its tab's processes share, which a window opened later on the same device does not.
-    const group = tab === undefined ? undefined : await this.deps.processes.groupOf(session.pid);
-    return { serverOpened, tty, tab, group };
+  /**
+   * What hosts the running `session` of the slot `name`. The server closes only a window it opened itself, the one that hosts
+   * the session it opened for the slot; of any other the tab is looked for only when `any`.
+   */
+  private async hostOf(name: string, session: LiveSession, any = false): Promise<Host> {
+    const { origin, pid } = this.requireSlot(name);
+    const serverOpened = origin === "opened" && pid === session.pid;
+    if (!serverOpened && !any) return { serverOpened };
+    const tty = await this.deps.processes.ttyOf(session.pid);
+    if (tty === undefined) return { serverOpened };
+    try {
+      const tab = await this.deps.terminal.findTab(tty);
+      // Taken while the session runs: the group its tab's processes share, which a window opened later on the same device does not.
+      return tab === undefined ? { serverOpened, tty } : { serverOpened, tty, tab, group: await this.deps.processes.groupOf(session.pid) };
+    } catch (error) {
+      return { serverOpened, tty, failure: messageOf(error) };
+    }
   }
 
   /** Types a command into an idle slot's Terminal tab and returns the session as it was just before. */
@@ -1260,7 +1296,8 @@ export class Pool {
     const deadline = this.deps.clock.now() + LIMITS.idleBeforeTypingMs;
     for (;;) {
       const resolved = await this.resolve(name);
-      this.refuseBeside(name, sentence(nothing));
+      // Nothing is done to the slot yet, so a call that takes it meanwhile goes first (task-conversation::REQ-004/AC-04).
+      await this.unlessTaken(name, sentence(nothing), {}, () => undefined);
       if (resolved.state !== "live") {
         throw new Refusal(`The slot "${name}" is ${this.describeResolved(resolved)}; ${nothing}.`);
       }
@@ -1503,9 +1540,9 @@ function conversationKnown(task: number | undefined, name: string): string {
   return task === undefined ? `which the look record names for "${name}"` : `the conversation of task #${task}`;
 }
 
-/** task-conversation::US-003/AC-03, for a refusal that is of the conversation of the task `task`; it follows what the refusal says. */
-function newConversation(task: number | undefined): string {
-  return task === undefined ? "" : ` task_status can set task #${task} to ready, after which a dispatch gives it a new conversation.`;
+/** task-conversation::US-003/AC-03, for a refusal that is of the conversation of the task `task`; it follows what the refusal says. A dispatch takes the conversation that the slot's session has. */
+function startedOver(task: number | undefined): string {
+  return task === undefined ? "" : ` task_status can set task #${task} to ready, after which a dispatch to a live slot gives it that slot's conversation.`;
 }
 
 /**
