@@ -984,10 +984,10 @@ describe("argument validation", () => {
         await pool.recycle({ name }),
         await pool.release({ name }),
         await pool.restore({ names: [name] }),
+        await pool.dispatch({ task: 1, slot: name }),
       ];
 
-      expect(outcomes.map((outcome) => outcome.ok)).toEqual(outcomes.map(() => false));
-      expect(outcomes[0]!.text).toContain("is not a valid slot name");
+      expect(outcomes).toEqual(outcomes.map(() => ({ ok: false, text: expect.stringContaining("is not a valid slot name") as unknown })));
       expect([mac.launches, mac.typed, mac.terminated]).toEqual([[], [], []]);
     },
   );
@@ -2190,6 +2190,22 @@ describe("recycle", () => {
     expect(fresh.sessionId).not.toBe(old.sessionId);
     expect([fresh.model, fresh.effort, fresh.permissionMode]).toEqual(["sonnet", "high", "plan"]);
     expect(new RosterStore(rosterRoot, directory).read()).toEqual([{ name: "w1", origin: "opened", pid: fresh.pid, model: "sonnet", effort: "high", permissionMode: "plan" }]);
+    expect((await pool.status()).text).toBe(`w1: idle, session ${fresh.sessionId}; holds no task`);
+  });
+
+  // docs/specs/claude-session-pool.md, "gone — live"
+  it("opens a session for a slot that is gone, and ends none", async () => {
+    const { mac, pool } = setup();
+    await pool.open({ name: "w1" });
+    const old = { ...mac.session("w1") };
+    mac.endSession(old.pid!);
+
+    const outcome = await pool.recycle({ name: "w1" });
+
+    const fresh = mac.session("w1");
+    expect(outcome).toEqual({ ok: true, text: expect.stringMatching(/^No live session answered to "w1"\.\nOpened "w1": /) as unknown });
+    expect(mac.terminated).toEqual([]);
+    expect(fresh.sessionId).not.toBe(old.sessionId);
     expect((await pool.status()).text).toBe(`w1: idle, session ${fresh.sessionId}; holds no task`);
   });
 

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::activity::last_turn_ended_at;
-use crate::dispatcher::{Dispatcher, Kind, WorkerPane};
+use crate::dispatcher::{Dispatcher, Kind, WorkerPane, started, worker_panes};
 use crate::group::{Slot, group_key, roster};
 use crate::group_command::SlotJudgement;
 use crate::hibernation::read_mark;
@@ -14,6 +14,7 @@ use crate::offline::{Reason, dispatcher_reason, hibernated_can_start, worker_rea
 use crate::project::folder_name;
 use crate::restore::{GroupPlan, OfflineDispatcher, OfflineWorker, Plan, Scope};
 use crate::status::{Agents, SessionState};
+use crate::tmux::Tmux;
 use crate::transcript::Transcripts;
 use crate::workspace_file::{Saved, SavedDispatcher, SavedProject};
 
@@ -87,6 +88,32 @@ impl Hibernated {
             after_hours: mark.after_hours,
         })
     }
+}
+
+/// The running sessions as one refresh of the window finds them.
+pub struct Observed {
+    pub agents: Agents,
+    /// The dispatchers and standalone sessions of the app's server.
+    pub running: Vec<Dispatcher>,
+    /// The tmux sessions of the app's server in which a dispatcher's pool opened a worker.
+    pub panes: Vec<WorkerPane>,
+}
+
+/// Reads the sessions Claude Code lists, none while `claude` is not found, as no session has a state then
+/// (session-workspace-creation::US-001/AC-08), and only after them the tmux sessions of the app's server `tmux`. A pool
+/// that replaces a worker's session notes the new start in tmux before it ends the session, so a worker whose session
+/// the listing lacks for that reason is read with that start, and is starting (session-workspace::US-002/AC-02). Read
+/// the other way round, it could have the start of the session that has ended, and would show as waiting for the owner.
+pub fn observe(tmux: &Tmux, claude: Option<&Path>) -> Result<Observed, String> {
+    let agents = match claude {
+        Some(claude) => Agents::read(claude)?,
+        None => Agents::default(),
+    };
+    Ok(Observed {
+        agents,
+        running: started(tmux)?,
+        panes: worker_panes(tmux)?,
+    })
 }
 
 /// What the listing reads beside the dispatchers.
