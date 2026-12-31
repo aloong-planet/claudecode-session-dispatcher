@@ -13,7 +13,7 @@ import { logFrontendError } from "./backend.ts";
 import { ThrowProbe, throwIfAimed, useThrowProbe } from "./throwSwitch.ts";
 
 /** The window's parts, and the window around them, as the log names them. */
-export type PartName = "sidebar" | "sidebar foot" | "session" | "creation card" | "task board" | "settings" | "window";
+export type PartName = "sidebar" | "sidebar foot" | "session" | "creation card" | "task board" | "topology" | "settings" | "window";
 
 /**
  * The test build's switch: it makes a part throw, the window's own code (`useTestThrow`) or a computation

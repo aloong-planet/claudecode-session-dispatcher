@@ -13,6 +13,7 @@ import {
   type RefObject,
   type SetStateAction,
 } from "react";
+import { flushSync } from "react-dom";
 import {
   checkTools,
   chooseFolder,
@@ -48,7 +49,8 @@ import {
 } from "./backend.ts";
 import { AskBlock } from "./AskBlock.tsx";
 import { asksOf, nextAsk, type Ask } from "./asks.ts";
-import { useBoards } from "./boards.ts";
+import { completionOf, useBoards } from "./boards.ts";
+import { useCopy } from "./copying.ts";
 import { checkName, prefilledName, type StartKind, type TakenName } from "./dispatcherName.ts";
 import { Part, shared, testThrow, useTestThrow } from "./fault.tsx";
 import { TaskBoard } from "./TaskBoard.tsx";
@@ -77,6 +79,7 @@ import { StateLabel } from "./SessionState.tsx";
 import { heldTask, shownOf, subtitleOf, titleOf } from "./shown.ts";
 import { ancestorsOf, onlineCount, sidebarProjects, selectionOf, sessionKey } from "./sidebar.ts";
 import { TerminalView } from "./TerminalView.tsx";
+import { Topology } from "./Topology.tsx";
 import {
   defaultWorkerSettings,
   efforts,
@@ -153,12 +156,13 @@ export function App() {
   // What the terminal area is given to, which is independent of the selection and of the creation draft.
   const [destination, setDestination] = useState<"workspace" | "settings">("workspace");
   const settingsOpen = destination === "settings";
-  // The dispatcher whose task board the drawer shows, by what it is known by, so that the drawer stays while the
-  // dispatcher's id changes; null while the drawer is closed (session-workspace-task-board::US-005/AC-01).
-  const [board, setBoard] = useState<string | null>(null);
+  // What the drawer shows (session-workspace-topology::US-001/AC-02): the task board of a dispatcher, by what the dispatcher is known
+  // by, so that the drawer stays while its id changes, or the topology of a project, by the project's key; null while the
+  // drawer is closed.
+  const [inDrawer, setInDrawer] = useState<{ kind: "board" | "topology"; key: string } | null>(null);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
-  // How many times the owner has chosen something in 等你处理: each time its session's row is brought into view.
-  const [asksChosen, setAsksChosen] = useState(0);
+  // How many times the owner has chosen a session elsewhere than in its row: each time the row is brought into view.
+  const [chosenElsewhere, setChosenElsewhere] = useState(0);
   const sizeRef = useRef<TerminalSize>({ cols: 80, rows: 24 });
 
   // A session can be started once every tool its kind needs is found (session-workspace-creation::US-001/AC-08,
@@ -258,36 +262,37 @@ export function App() {
     }
   }
 
-  // Escape closes the task-board drawer (session-workspace-task-board::US-005/AC-01).
+  // Escape closes the drawer (session-workspace-task-board::US-005/AC-01).
   useEffect(() => {
-    if (board === null) return;
+    if (inDrawer === null) return;
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") closeBoard();
+      if (event.key === "Escape") closeDrawer();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [board]);
+  }, [inDrawer]);
 
-  /** Closes the drawer; the focus goes to the button of the dispatcher whose board it showed, whichever way it closes. */
-  function closeBoard() {
-    document.querySelector<HTMLElement>('.swdesk-boardbtn[aria-pressed="true"]')?.focus();
-    setBoard(null);
+  /** Closes the drawer; the focus goes to the button of the task board or topology it showed, whichever way it closes. */
+  function closeDrawer() {
+    document.querySelector<HTMLElement>('.swdesk-nav :is(.swdesk-boardbtn, .swdesk-projecttopology)[aria-pressed="true"]')?.focus();
+    setInDrawer(null);
   }
 
-  // The dispatcher whose board the drawer shows, while it is listed; without it there is no drawer.
-  const boardOf = board === null ? undefined : sessions.find((s) => s.kind === "dispatcher" && sessionKey(s, sessions) === board);
+  // The dispatcher whose board the drawer shows, or a session of the project whose topology it shows, while one is listed;
+  // without either there is no drawer.
+  const boardOf = inDrawer?.kind === "board" ? sessions.find((s) => s.kind === "dispatcher" && sessionKey(s, sessions) === inDrawer.key) : undefined;
+  const topologyOf = inDrawer?.kind === "topology" ? sessions.find((s) => s.kind !== "worker" && s.projectKey === inDrawer.key) : undefined;
 
   /**
-   * What 设置 does: it shows the settings, also in place of the task-board drawer over them
-   * (session-workspace-task-board::US-005/AC-01), and leaves them when they are what the terminal area shows
-   * (worker-settings::US-004/AC-01).
+   * What 设置 does: it shows the settings, also in place of the drawer over them (session-workspace-task-board::US-005/AC-01),
+   * and leaves them when they are what the terminal area shows (worker-settings::US-004/AC-01).
    */
   function chooseSettings() {
-    if (settingsOpen && !boardOf) {
+    if (settingsOpen && !boardOf && !topologyOf) {
       setDestination("workspace");
       return;
     }
-    setBoard(null);
+    setInDrawer(null);
     // In an empty workspace the creation card opens implicitly. Keep that draft open while settings shows
     // even if a session appears before the owner returns.
     if (destination === "workspace" && tools && (!listable || snapshot?.sessions.length === 0)) setCreating(true);
@@ -388,8 +393,8 @@ export function App() {
     return { restore: shown ? { state: restoreState(start, restores), onChoose: () => chooseRestore(start) } : null, name: "启动" };
   };
 
-  // The selection, which the sidebar, the session and the creation card need: an error in it is thrown within each of
-  // them, and the sidebar's foot, settings and the task board are drawn (session-workspace-part-failures::REQ-005).
+  // The selection, which the sidebar, the session, the creation card and a topology need: an error in it is thrown within
+  // each of them, and the sidebar's foot, settings and the task board are drawn (session-workspace-part-failures::REQ-005).
   const selection = shared(() => {
     testThrow?.("selection");
     return selectionOf(sessions, projectOrder, selected, shownKey);
@@ -404,20 +409,20 @@ export function App() {
   // Without a selection the card is not opened for the owner: the session's part shows the selection's error.
   const cardOpen = creating || (!selection.failed && !selection.value.active);
   const showCard = destination === "workspace" && cardOpen;
-  // Whether the terminal area shows the selected session, which its row then shows as selected.
-  const sessionShown = !settingsOpen && !showCard;
-  // Choosing a row shows its session in place of the creation card, settings and the task-board drawer
+  /** The id of the session whose row shows as selected: the selected one, while the terminal area shows it. */
+  const selectedRow = () => (settingsOpen || showCard ? undefined : selection.get().active?.id);
+  // Choosing a row shows its session in place of the creation card, settings and the drawer
   // (session-workspace-creation::US-001/AC-05, session-workspace-task-board::US-005/AC-01).
   const choose = (session: Session) => {
     setSelected(session.id);
-    setBoard(null);
+    setInDrawer(null);
     setCreating(false);
     if (settingsOpen) setDestination("workspace");
   };
-  // Opens the creation card with `kind` chosen, in place of settings and the task-board drawer, for the folder `path`
-  // when a project's menu opens it (session-workspace-creation::US-006/AC-02).
+  // Opens the creation card with `kind` chosen, in place of settings and the drawer, for the folder `path` when a
+  // project's menu opens it (session-workspace-creation::US-006/AC-02).
   const openCard = (kind: StartKind, path: string | null) => {
-    setBoard(null);
+    setInDrawer(null);
     setKind(kind);
     setSeed((was) => ({ path, serial: was.serial + 1 }));
     setCreating(true);
@@ -425,33 +430,36 @@ export function App() {
   };
   /** Expands the project with the key `key`. */
   const expand = (key: string) => setCollapsed((was) => new Set([...was].filter((each) => each !== key)));
-  // The task-board button of a dispatcher's row, whose completion is that of the board's last read
-  // (session-workspace-task-board::US-005/AC-01).
-  const boardButton = (dispatcher: Session): BoardButton => {
-    const key = sessionKey(dispatcher, sessions);
-    const read = readOf(dispatcher);
-    const tasks = read && "board" in read ? read.board.tasks : [];
-    return {
-      shown: key === board,
-      completion: tasks.length > 0 ? { done: tasks.filter((task) => task.status === "completed").length, total: tasks.length } : null,
-      onToggle: () => (key === board ? closeBoard() : setBoard(key)),
-    };
+  // Choosing a session elsewhere than in its row does what choosing the row does, in a project it expands for it, and
+  // brings the row into view (session-workspace::US-002/AC-16, session-workspace::US-007/AC-04).
+  const chooseElsewhere = (session: Session) => {
+    expand(session.projectKey);
+    choose(session);
+    setChosenElsewhere((was) => was + 1);
   };
+  // In the topology it also gives the row the keyboard focus (session-workspace-topology::US-002/AC-01), which the row can take once its
+  // project has been drawn open.
+  const chooseInTopology = (session: Session) => {
+    flushSync(() => chooseElsewhere(session));
+    document.querySelector<HTMLElement>(`.swdesk-nav [data-session="${CSS.escape(session.id)}"]`)?.focus({ preventScroll: true });
+  };
+  // A button that opens the drawer with a task board or a topology, or closes it while it shows that one already
+  // (session-workspace-task-board::US-005/AC-01, session-workspace-topology::US-001/AC-01).
+  const drawerButton = (kind: "board" | "topology", key: string) => {
+    const shown = inDrawer?.kind === kind && inDrawer.key === key;
+    return { shown, onToggle: () => (shown ? closeDrawer() : setInDrawer({ kind, key })) };
+  };
+  // The task-board button of a dispatcher's row, whose completion is that of the board's last read.
+  const boardButton = (dispatcher: Session): BoardButton => ({ ...drawerButton("board", sessionKey(dispatcher, sessions)), completion: completionOf(readOf(dispatcher)) });
   const sidebar = () => {
     const { active, activeKey } = selection.get();
     testThrow?.("sidebar projects");
     const projects = sidebarProjects(sessions, projectOrder).map((project) => ({ ...project, asks: asksOf(project, shown, readOf) }));
     const asks = projects.flatMap((project) => project.asks);
-    // Choosing something in 等你处理 does what its session's row does, in a project it expands for it
-    // (session-workspace::US-007/AC-04).
-    const chooseAsk = (ask: Ask) => {
-      expand(ask.session.projectKey);
-      choose(ask.session);
-      setAsksChosen((was) => was + 1);
-    };
+    const chooseAsk = (ask: Ask) => chooseElsewhere(ask.session);
     // The header's button collapses every project while one is open, and expands them all while none is.
     const anyOpen = projects.some((project) => !collapsed.has(project.key));
-    const selectedRow = sessionShown ? active?.id : undefined;
+    const chosen = selectedRow();
     return (
       <>
         <header className="swdesk-top">
@@ -484,11 +492,11 @@ export function App() {
           asks={asks}
           onChoose={chooseAsk}
           onNext={() => {
-            const next = nextAsk(asks, selectedRow);
+            const next = nextAsk(asks, chosen);
             if (next) chooseAsk(next);
           }}
         />
-        <ProjectList selected={active?.id} reveal={`${activeKey} ${asksChosen}`}>
+        <ProjectList selected={active?.id} reveal={`${activeKey} ${chosenElsewhere}`}>
           {!listable ? (
             <div className="swdesk-emptysidebar">
               <strong>找不到 tmux</strong>
@@ -509,6 +517,7 @@ export function App() {
                 asks={asks.length}
                 busy={sessions.filter((session) => session.projectKey === key && shown(session).state === "busy").length}
                 restore={restoreOf({ kind: "project", key })}
+                topology={drawerButton("topology", key)}
                 menuOpen={menu?.key === key}
                 onMenu={(anchor) => setMenu((was) => (was?.key === key ? null : { key, name, anchor }))}
               >
@@ -516,18 +525,18 @@ export function App() {
                   <div key={session.id} className="swdesk-pool">
                     <SessionRow
                       {...inRow(session)}
-                      selected={session.id === selectedRow}
+                      selected={session.id === chosen}
                       onSelect={() => choose(session)}
                       restore={restoreOf(rowScope(session))}
                       board={boardButton(session)}
                     />
-                    <Workers workers={workers.map(inPool)} selected={selectedRow} onSelect={choose} />
+                    <Workers workers={workers.map(inPool)} selected={chosen} onSelect={choose} />
                   </div>
                 ))}
                 {/* The project's standalone sessions, each at a dispatcher's level (session-workspace::US-006/AC-06). */}
                 {standalone.map((session) => (
                   <div key={session.id} className="swdesk-pool">
-                    <SessionRow {...inRow(session)} selected={session.id === selectedRow} onSelect={() => choose(session)} restore={restoreOf(rowScope(session))} />
+                    <SessionRow {...inRow(session)} selected={session.id === chosen} onSelect={() => choose(session)} restore={restoreOf(rowScope(session))} />
                   </div>
                 ))}
               </ProjectCard>
@@ -609,23 +618,54 @@ export function App() {
       </Part>
     </div>
   ) : null;
-  // The task-board drawer (session-workspace-task-board::US-005/AC-01), drawn while a listed dispatcher is the one it shows. Its
-  // close button is outside the board's part, so that a board that failed can be closed, and the part is drawn anew
-  // when the drawer is opened again or changed to another dispatcher's board (session-workspace-part-failures::REQ-005/AC-07).
+  // What the drawer shows is a part, drawn anew when the drawer is opened again or changed to another task board or topology
+  // (session-workspace-part-failures::REQ-005/AC-07).
   const drawer = boardOf ? (
-    <aside className="swdesk-drawer" role="dialog" aria-label={`${boardOf.project} / ${boardOf.name} · 任务板`}>
-      <Button variant="ghost" size="icon-sm" className="swdesk-drawerclose" aria-label="关闭任务板" title="关闭任务板" onClick={closeBoard}>
-        <CloseIcon size={14} />
-      </Button>
-      <Part key={board} name="task board">
+    <Drawer of={`${boardOf.project} / ${boardOf.name}`} what="任务板" onClose={closeDrawer}>
+      <Part key={inDrawer?.key} name="task board">
         {() => (
           <TaskBoard key={boardOf.board} boards={boards} dispatcher={boardOf} shown={shown(boardOf)}
             workers={sessions.filter((s) => s.dispatcherId === boardOf.id)} workerShown={shown} />
         )}
       </Part>
-    </aside>
+    </Drawer>
+  ) : topologyOf ? (
+    <Drawer of={topologyOf.project} what="拓扑" onClose={closeDrawer}>
+      <Part key={inDrawer?.key} name="topology">
+        {() => {
+          const project = sidebarProjects(sessions, projectOrder).find((each) => each.key === topologyOf.projectKey)!;
+          return (
+            <Topology
+              project={project}
+              online={onlineCount(sessions.filter((session) => session.projectKey === project.key))}
+              asks={asksOf(project, shown, readOf).length}
+              boards={boards}
+              rowOf={inRow}
+              readOf={readOf}
+              selected={selectedRow()}
+              onChoose={chooseInTopology}
+            />
+          );
+        }}
+      </Part>
+    </Drawer>
   ) : null;
   return <Shell sidebar={sidebar} foot={foot} detail={<>{detail}{draft}</>} drawer={drawer} />;
+}
+
+/**
+ * The drawer over the terminal area (session-workspace-task-board::US-005/AC-01), with `what`, 任务板 or 拓扑, of `of` as its
+ * children. Its close button is outside their part, so that one that failed can be closed.
+ */
+function Drawer({ of, what, onClose, children }: { of: string; what: string; onClose: () => void; children: ReactNode }) {
+  return (
+    <aside className="swdesk-drawer" role="dialog" aria-label={`${of} · ${what}`}>
+      <Button variant="ghost" size="icon-sm" className="swdesk-drawerclose" aria-label={`关闭${what}`} title={`关闭${what}`} onClick={onClose}>
+        <CloseIcon size={14} />
+      </Button>
+      {children}
+    </aside>
+  );
 }
 
 function Shell({
@@ -640,7 +680,7 @@ function Shell({
   foot: () => ReactNode;
   /** The terminal area: the part of each destination shown. */
   detail: ReactNode;
-  /** The task-board drawer over the terminal area, while it is open. */
+  /** The drawer over the terminal area, while it is open. */
   drawer?: ReactNode;
 }) {
   return (
@@ -831,7 +871,7 @@ function CreateMenu({
       event.preventDefault();
       items[(focused + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
     } else if (event.key === "Escape") {
-      // The menu's own Escape: the task-board drawer under it stays (session-workspace-task-board::US-005/AC-01).
+      // The menu's own Escape: the drawer under it stays (session-workspace-task-board::US-005/AC-01).
       event.stopPropagation();
       event.nativeEvent.stopImmediatePropagation();
       onClose(true);
@@ -938,32 +978,10 @@ function ToolsCard({
 
 /** Copies `text` to the clipboard, and says for a moment whether that worked. */
 function CopyButton({ text }: { text: string }) {
-  const [outcome, setOutcome] = useState<"copied" | "failed" | null>(null);
-
-  useEffect(() => {
-    if (outcome === null) return;
-    const timer = setTimeout(() => setOutcome(null), 1500);
-    return () => clearTimeout(timer);
-  }, [outcome]);
-
-  function copy() {
-    // Written within the click, which is what lets the page write to the clipboard.
-    let written: Promise<void>;
-    try {
-      written = navigator.clipboard.writeText(text);
-    } catch (error) {
-      // A page without the clipboard, as one outside a secure context is.
-      written = Promise.reject(error instanceof Error ? error : new Error(String(error)));
-    }
-    written.then(
-      () => setOutcome("copied"),
-      () => setOutcome("failed"),
-    );
-  }
-
+  const { copy, said } = useCopy(text);
   return (
     <Button size="sm" onClick={copy}>
-      {outcome === "copied" ? "已复制" : outcome === "failed" ? "复制失败" : "复制"}
+      {said ?? "复制"}
     </Button>
   );
 }

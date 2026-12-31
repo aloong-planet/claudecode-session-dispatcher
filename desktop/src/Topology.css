@@ -1,0 +1,78 @@
+/* A project's topology in the drawer (docs/specs/session-workspace-topology.md), drawn as its confirmed prototype draws it. The
+   drawer's title, a session's icon, dot and label, and the chip of a task's number are those of the whole window. */
+.swtopo-view { display: flex; flex: 1; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; color: var(--foreground); font-size: var(--text-sm); line-height: 18px; }
+/* The counts at the right end of the title's line, or under it where they do not fit there. */
+.swtopo-header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; min-width: 0; margin-top: 1px; }
+.swtopo-counts { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-left: auto; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.swtopo-counts strong, .swtopo-progress strong { color: var(--foreground); font-weight: 600; }
+.swtopo-counts [data-waiting="true"], .swtopo-counts [data-waiting="true"] strong { color: var(--amber-ink); }
+
+/* The lanes, each as high as what is in it. They end where the header does whether there is something to scroll or not: the
+   list always has its scroll bar's 6 px, which with a gap before it lie in the drawer's padding. */
+.swtopo-lanes { flex: 1; display: flex; flex-direction: column; gap: 12px; min-height: 0; margin-right: -10px; padding: 0 4px 4px 0; overflow-y: scroll; }
+.swtopo-lane { flex: none; min-width: 0; border: 1px solid var(--line); border-radius: var(--radius-inner); background: var(--side); }
+.swtopo-lane > * + * { border-top: 1px solid var(--line); }
+.swtopo-lane > header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; padding: 7px 12px 7px 4px; }
+.swtopo-lane h3 { flex: none; margin: 0; color: var(--muted-foreground); font: 600 var(--text-xs)/18px var(--sans); }
+.swtopo-progress { flex: none; display: flex; align-items: center; gap: 8px; margin-left: 8px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.swtopo-bar { width: 72px; height: 6px; border-radius: 999px; background: var(--pill); overflow: hidden; }
+.swtopo-bar > div { height: 100%; border-radius: inherit; background: var(--green); }
+.swtopo-message { padding: 14px 12px; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.swtopo-message [role="log"] { max-width: 420px; }
+/* 工位 and 普通会话 */
+.swtopo-sessions { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; min-width: 0; padding: 6px 12px; }
+.swtopo-sessions > h3 { margin-right: 4px; }
+
+/* A session's node. The selected session's has a ground of its own, which it keeps under the pointer. */
+.swtopo-session { display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; padding: 4px 8px; border: 0; border-radius: var(--radius-small); background: transparent; color: var(--foreground); text-align: left; }
+button.swtopo-session { cursor: pointer; }
+button.swtopo-session:hover { background: var(--ghost-hover); }
+.swtopo-view .swtopo-session[aria-current="true"] { background: var(--chosen); }
+.swtopo-session > .swdesk-rowicon { margin-right: 0; }
+.swtopo-name { min-width: 0; font: 500 var(--text-sm)/18px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.swtopo-session:not([data-kind="worker"]) > .swtopo-name { font-weight: 650; }
+.swtopo-session[data-s="offline"] > .swtopo-name { color: var(--muted-foreground); }
+
+/* The tasks of a board: the list 已完成 and the columns of 未完成, with a dashed line between them, which scroll sideways where
+   they are wider than the lane. The lines lie under the nodes, whose offsets are from the area of both parts, so nothing
+   between that and a node may be positioned. */
+.swtopo-graph { overflow-x: auto; padding: 12px; }
+.swtopo-parts { position: relative; isolation: isolate; display: flex; align-items: flex-start; gap: 18px; width: max-content; min-width: 100%; }
+.swtopo-part { flex: none; display: flex; flex-direction: column; gap: 6px; }
+.swtopo-part + .swtopo-part { padding-left: 17px; border-left: 1px dashed var(--line); }
+.swtopo-columns { display: flex; align-items: flex-start; gap: 36px; }
+.swtopo-column { flex: none; display: flex; flex-direction: column; gap: 8px; width: 170px; }
+.swtopo-part[data-part="settled"] > .swtopo-column { gap: 4px; width: 160px; }
+.swtopo-gap { flex: none; height: 2px; }
+.swtopo-lines { position: absolute; z-index: -1; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.swtopo-lines > path { fill: none; stroke: var(--green); stroke-width: 1.5; }
+.swtopo-lines > path[data-done="false"] { stroke: var(--amber-dot); stroke-dasharray: 5 4; }
+
+/* A task's node. The ring that shows where a worker's task is lies over the nodes beside it, and is clear but for its
+   animation; what is brought into view has room for it. */
+.swtopo-task { position: relative; display: grid; gap: 5px; min-width: 0; padding: 7px 10px 8px; border: 1px solid var(--line); border-radius: var(--radius-small); background: var(--card); box-shadow: 0 1px 2px var(--lift-soft); scroll-margin: 24px; }
+.swtopo-task[data-status="gated"] { border-color: var(--amber-dot); }
+.swtopo-task[data-status="failed"] { border-color: var(--fail-dot); }
+.swtopo-task::after { content: ""; position: absolute; z-index: 1; inset: -1px; border-radius: inherit; box-shadow: 0 0 0 2px var(--primary), 0 6px 18px -8px var(--primary); opacity: 0; pointer-events: none; }
+.swtopo-tasktop { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.swtopo-mark { flex: none; align-self: center; width: 8px; height: 8px; border: 1.5px solid var(--idle-ring); border-radius: 50%; }
+[data-status="pending"] > .swtopo-tasktop > .swtopo-mark { border-style: dotted; }
+[data-status="dispatched"] > .swtopo-tasktop > .swtopo-mark { border-color: var(--green); background: var(--green); }
+[data-status="awaiting_acceptance"] > .swtopo-tasktop > .swtopo-mark { border-color: var(--review-dot); background: var(--review-dot); }
+[data-status="gated"] > .swtopo-tasktop > .swtopo-mark { border-color: var(--amber-dot); background: var(--amber-dot); }
+[data-status="failed"] > .swtopo-tasktop > .swtopo-mark { border-color: var(--fail-dot); background: var(--fail-dot); }
+[data-status="completed"] > .swtopo-tasktop > .swtopo-mark { width: 14px; height: 14px; border: 0; color: var(--green); }
+.swtopo-number { flex: none; color: var(--muted-foreground); font: 600 var(--text-xs)/18px var(--mono); }
+.swtopo-title { min-width: 0; font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.swtopo-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; color: var(--muted-foreground); font-size: var(--text-xs); }
+[data-status="awaiting_acceptance"] > .swtopo-meta > .swtopo-status { color: var(--review-ink); font-weight: 600; }
+[data-status="gated"] > .swtopo-meta > .swtopo-status { color: var(--amber-ink); font-weight: 600; }
+[data-status="failed"] > .swtopo-meta > .swtopo-status { color: var(--fail-ink); font-weight: 600; }
+/* A worker's dot stands under the mark of its task; the ground of its node reaches out beyond the text's edges. */
+.swtopo-meta > .swtopo-session { max-width: calc(100% + 16px); margin: -2px -8px -3px; padding-block: 2px; }
+/* A completed task's node is lower and on the lane's ground, which hides a line that passes behind it. The text of its
+   conversation's button stands under the task's number. */
+.swtopo-task[data-status="completed"] { gap: 0; padding: 3px 10px 4px; background: var(--side); box-shadow: none; }
+[data-status="completed"] > .swtopo-tasktop > .swtopo-title { color: var(--muted-foreground); font-weight: 500; -webkit-line-clamp: 1; }
+.swtopo-conversation { justify-self: start; margin-left: 14px; padding: 0 6px; border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--muted-foreground); font: 500 var(--text-xs)/15px var(--mono); text-align: left; cursor: pointer; }
+.swtopo-conversation:hover { background: var(--ghost-hover); color: var(--foreground); }

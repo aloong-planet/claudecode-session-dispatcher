@@ -8,6 +8,18 @@ import { BoardReads } from "./boardReads.ts";
 /** What a read of a board found: the board or, where it cannot be read, the error's own text. */
 export type BoardRead = { board: Board } | { error: string };
 
+/** How many of a board's tasks are completed, and how many it has. */
+export interface Completion {
+  done: number;
+  total: number;
+}
+
+/** The completion of the board that `read` found; null while there is none, as it has no tasks, cannot be read or was not yet. */
+export function completionOf(read: BoardRead | undefined): Completion | null {
+  const tasks = read && "board" in read ? read.board.tasks : [];
+  return tasks.length > 0 ? { done: tasks.filter((task) => task.status === "completed").length, total: tasks.length } : null;
+}
+
 /** What the drawer can do with the board it shows. */
 export interface Watch {
   /** Cards are in flight: the board is not read again until `release`. */
@@ -45,8 +57,8 @@ export class Boards {
     for (const [key, dispatcher] of dispatchers) if (!this.followed.has(key)) this.start(key, dispatcher);
   }
 
-  /** A board message for the board `key`. */
-  readonly message = (key: string): void => this.followed.get(key)?.reads.ask();
+  /** Reads the board `key` once more: for a board message, and as the drawer starts to show it in a topology. */
+  readonly ask = (key: string): void => this.followed.get(key)?.reads.ask();
 
   /** The drawer starts to show the board `key`, which is followed: `show` is given what each read from now on finds. */
   watch(key: string, show: (read: BoardRead) => void): Watch {
@@ -88,7 +100,7 @@ export function useBoards(sessions: readonly Session[]): { boards: Boards; lastR
   const [boards] = useState(() => new Boards());
   // The window listens before it first reads, so that no change between the two goes unread.
   useLayoutEffect(() => {
-    const listening = onBoardMessage(boards.message).catch(() => undefined);
+    const listening = onBoardMessage(boards.ask).catch(() => undefined);
     return () => {
       void listening.then((unlisten) => unlisten?.());
       boards.follow([]);

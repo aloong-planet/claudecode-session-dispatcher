@@ -100,9 +100,9 @@
 .swdesk-mark { flex: none; width: 22px; height: 22px; border-radius: 7px; background: var(--mark-tile); box-shadow: var(--mark-shadow); display: grid; place-items: center; }
 .swdesk-mark::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--mark-dot); box-shadow: 0 0 0 2.5px var(--mark-halo); }
 .swdesk-top h1 { flex: 1; min-width: 0; margin-left: 6px; font-size: var(--text-base); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* While the creation card, or a project's create menu, is open, its button is marked by the card colour and a ring inside
-   its box, which hovering does not give it; so is a restore button while its restore waits. */
-.swdesk-add[aria-expanded="true"], .swdesk-projectadd[aria-expanded="true"], .swdesk-restorebtn[data-restore="waiting"] { background: var(--card); color: var(--primary-strong); box-shadow: inset 0 0 0 1px var(--control-border); }
+/* While the creation card, a project's create menu or its topology is open, its button is marked by the card colour and a
+   ring inside its box, which hovering does not give it; so is a restore button while its restore waits. */
+.swdesk-add[aria-expanded="true"], .swdesk-projectadd[aria-expanded="true"], .swdesk-projecttopology[aria-pressed="true"], .swdesk-restorebtn[data-restore="waiting"] { background: var(--card); color: var(--primary-strong); box-shadow: inset 0 0 0 1px var(--control-border); }
 
 /* 等你处理 (session-workspace::US-007): a heading with the count, and the items, whose text starts under the heading's. An
    item's question and where it waits are cut with … on a line of their own each. */
@@ -141,11 +141,12 @@
 
 /* A project's card, made as a task's card on the board is: flat, with a thin edge and hardly a shadow. Its strip stays at
    the top of the list while the project's rows pass under it, over whatever is in them; a collapsed project is its strip
-   alone. The strip is a grid of name, counts, restore button and create button; the button that collapses the project
-   spans it and lays its own parts on the same columns. Its box, which the focus ring is drawn in, leaves the strip's edge
-   free, and what lies behind it takes the pointer there. The folder icon stands over the icons of the rows. */
+   alone. The strip is a grid of name, counts, restore button, topology button and create button; the button that
+   collapses the project spans it and lays its own parts on the same columns. Its box, which the focus ring is drawn in,
+   leaves the strip's edge free, and what lies behind it takes the pointer there. The folder icon stands over the icons of
+   the rows. */
 .swdesk-project + .swdesk-project { margin-top: 8px; }
-.swdesk-strip { position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; height: 35px; padding-right: 6px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--strip); box-shadow: 0 1px 2px var(--lift-soft); color: var(--strip-ink); }
+.swdesk-strip { position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr) repeat(4, auto); align-items: center; height: 35px; padding-right: 6px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--strip); box-shadow: 0 1px 2px var(--lift-soft); color: var(--strip-ink); }
 .swdesk-project[data-open="true"] > .swdesk-strip { border-radius: var(--radius-card) var(--radius-card) 0 0; border-bottom-color: var(--strip-line); box-shadow: none; }
 .swdesk-strip:has(> .swdesk-projecttoggle:hover) { background: var(--strip-hover); }
 .swdesk-projectbody { padding: 4px; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 var(--radius-card) var(--radius-card); background: var(--glass); box-shadow: 0 1px 2px var(--lift-soft); }
@@ -160,10 +161,11 @@
 .swdesk-projectcounts { display: flex; gap: 8px; margin-right: 6px; font-size: var(--text-xs); font-weight: 600; font-variant-numeric: tabular-nums; }
 .swdesk-projectcounts > span { display: flex; align-items: center; gap: 4px; }
 .swdesk-strip > .swdesk-restorebtn { grid-area: 1 / 3; }
-.swdesk-projectadd { grid-area: 1 / 4; }
+.swdesk-projecttopology { grid-area: 1 / 4; }
+.swdesk-projectadd { grid-area: 1 / 5; }
 /* On the strip a button has the strip's text colour, and is lit under the pointer. */
-.swdesk-strip > .swdesk-restorebtn:not([data-restore]), .swdesk-projectadd[aria-expanded="false"] { color: inherit; }
-.swdesk-strip > .swdesk-restorebtn:not([data-restore]):hover, .swdesk-projectadd[aria-expanded="false"]:hover { background: var(--strip-lit); }
+.swdesk-strip > .swdesk-restorebtn:not([data-restore]), .swdesk-projecttopology[aria-pressed="false"], .swdesk-projectadd[aria-expanded="false"] { color: inherit; }
+.swdesk-strip > .swdesk-restorebtn:not([data-restore]):hover, .swdesk-projecttopology[aria-pressed="false"]:hover, .swdesk-projectadd[aria-expanded="false"]:hover { background: var(--strip-lit); }
 /* A restore button while its restore runs cannot be chosen, and keeps its colours under the pointer; it still takes the
    pointer, so that a press on it does not reach the row or the strip behind it. Its icon turns, unless the system asks
    for reduced motion (session-workspace::US-003/AC-11). */
@@ -291,14 +293,15 @@
 /* Its left side is the narrower one, as the sidebar leaves a gap of its own beside it. */
 .swdesk-content { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 16px clamp(12px, 2vw, 26px) 18px 16px; }
 /* What the terminal area shows is laid out as the area's own children; the element around it only makes it inert
-   under the task-board drawer. */
+   under the drawer. */
 .swdesk-under { display: contents; }
-/* The task-board drawer covers the terminal area, with the area's padding, and opens and closes without a transition
-   (session-workspace-task-board::US-005/AC-01). Its close button stands at the top right of the board's header, whose first line
-   keeps clear of it. */
+/* The drawer covers the terminal area, with the area's padding, and opens and closes without a transition
+   (session-workspace-task-board::US-005/AC-01). Its close button stands at the top right of the header of what it shows, a task
+   board or a project's topology; the header's first line keeps clear of it, and its title is the same for both. */
 .swdesk-drawer { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; padding: 16px clamp(12px, 2vw, 26px) 18px; background: var(--paper); border-left: 1px solid var(--line); box-shadow: -14px 0 30px -18px var(--lift-deep); }
 .swdesk-drawerclose { position: absolute; z-index: 1; top: 16px; right: clamp(12px, 2vw, 26px); }
-.swdesk-drawer .swboard-view > header > .swdesk-kicker { min-height: 22px; padding-right: 30px; }
+.swdesk-drawer header > .swdesk-kicker { min-height: 22px; padding-right: 30px; }
+.swdesk-drawer h2 { flex: none; font: 650 21px/1.3 var(--sans); }
 .swdesk-head { position: relative; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 /* The name's line runs up to the session's state (session-workspace::US-002/AC-07). */
 .swdesk-head > div:first-child { min-width: 0; flex: 0 1 auto; }
@@ -398,6 +401,7 @@
   .swdesk-content { padding: 12px 10px; gap: 10px; }
   .swdesk-drawer { padding: 12px 10px; gap: 10px; }
   .swdesk-drawerclose { top: 12px; right: 10px; }
+  .swdesk-drawer h2 { font-size: 17px; }
   .swdesk-head h2 { font-size: 17px; }
   .swdesk-head > div:first-child { flex: 1 1 auto; }
   .swdesk-screen { padding: 10px 10px 6px; }

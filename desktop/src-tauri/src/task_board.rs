@@ -26,17 +26,22 @@ struct Task {
     title: String,
     tier: Option<String>,
     status: String,
+    /// The tasks it depends on, whatever their status.
     dependencies: Vec<i64>,
     slot: Option<String>,
     report: Option<Report>,
     gate: Option<Gate>,
 }
 
+/// The latest task report of a task.
 #[derive(Debug, Serialize)]
 struct Report {
     slot: String,
     summary: String,
+    /// The session ID of the conversation that gave it; none where the board has none recorded.
+    conversation: Option<String>,
 }
+
 #[derive(Debug, Serialize)]
 struct Gate {
     question: String,
@@ -102,9 +107,13 @@ fn load(path: &Path, folder: &Path, dispatcher: &str) -> Result<Board, Error> {
     let mut tasks = Vec::new();
     let mut stmt = tx.prepare("SELECT number,title,tier,status FROM tasks ORDER BY number")?;
     let mut rows = stmt.query([])?;
-    let mut deps = tx.prepare("SELECT depends_on FROM dependencies JOIN tasks ON tasks.number=depends_on WHERE task=? AND status!='completed' ORDER BY depends_on")?;
+    let mut deps =
+        tx.prepare("SELECT depends_on FROM dependencies WHERE task=? ORDER BY depends_on")?;
     let mut slots = tx.prepare("SELECT slot FROM dispatches WHERE task=? AND ended_at IS NULL")?;
-    let mut reports = tx.prepare("SELECT slot,summary FROM reports JOIN dispatches ON dispatches.id=reports.dispatch WHERE task=? ORDER BY reports.rowid DESC LIMIT 1")?;
+    let mut reports = tx.prepare(&format!(
+        "SELECT slot,summary,{} FROM reports JOIN dispatches ON dispatches.id=reports.dispatch WHERE task=? ORDER BY reports.rowid DESC LIMIT 1",
+        records::added(&tx, "reports", "session_id")?
+    ))?;
     let mut gates =
         tx.prepare("SELECT question,options FROM gates WHERE task=? AND answered_at IS NULL")?;
     while let Some(row) = rows.next()? {
@@ -143,6 +152,7 @@ fn load(path: &Path, folder: &Path, dispatcher: &str) -> Result<Board, Error> {
                 Ok::<_, rusqlite::Error>(Report {
                     slot: r.get(0)?,
                     summary: r.get(1)?,
+                    conversation: r.get(2)?,
                 })
             })
             .transpose()?;

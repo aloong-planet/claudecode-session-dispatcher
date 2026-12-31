@@ -39,6 +39,21 @@ export function BoardIcon({ size }: IconProps) {
   );
 }
 
+/** Lucide `waypoints`: a project's topology. */
+export function TopologyIcon({ size }: IconProps) {
+  return (
+    <Icon size={size}>
+      <circle cx="12" cy="4.5" r="2.5" />
+      <path d="m10.2 6.3-3.9 3.9" />
+      <circle cx="4.5" cy="12" r="2.5" />
+      <path d="M7 12h10" />
+      <circle cx="19.5" cy="12" r="2.5" />
+      <path d="m13.8 17.7 3.9-3.9" />
+      <circle cx="12" cy="19.5" r="2.5" />
+    </Icon>
+  );
+}
+
 /** Lucide `folder`. */
 export function FolderIcon({ size }: IconProps) {
   return (
@@ -144,6 +159,16 @@ export function LoaderIcon({ size }: IconProps) {
   return (
     <Icon size={size}>
       <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+    </Icon>
+  );
+}
+
+/** Lucide `circle-check`: a completed task. */
+export function CircleCheckIcon({ size }: IconProps) {
+  return (
+    <Icon size={size}>
+      <circle cx="12" cy="12" r="10" />
+      <path d="m9 12 2 2 4-4" />
     </Icon>
   );
 }

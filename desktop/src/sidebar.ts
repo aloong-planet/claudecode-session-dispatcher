@@ -59,6 +59,9 @@ export function ancestorsOf(session: Session, sessions: readonly Session[]): str
 /** The `parts` that are there, as the window writes them on one line. */
 export const joined = (...parts: (string | null)[]): string => parts.filter((part) => part !== null).join(" · ");
 
+/** `text` with each line break as a space, as the window draws it: a tooltip would break the line. */
+export const oneLine = (text: string): string => text.replace(/\s*[\n\r\u2028\u2029]\s*/g, " ");
+
 /**
  * What a session is known by whatever its id, which is its tmux session's while it runs and names its project,
  * dispatcher and slot while it is offline: a dispatcher or a standalone session by its project and name, a worker by
