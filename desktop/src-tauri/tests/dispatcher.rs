@@ -19,11 +19,12 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use common::{TestWorkspace, no_sessions, wait_for};
+use common::{TestWorkspace, no_sessions, wait_for, write_executable};
 use session_workspace::dispatcher::{Dispatcher, Kind, started, worker_panes};
 use session_workspace::hibernation::mark_path;
 use session_workspace::offline::Reason;
 use session_workspace::restore::Failure;
+use session_workspace::snapshot::observe;
 use session_workspace::status::Agents;
 use session_workspace::terminal::Terminal;
 use session_workspace::tmux::Tmux;
@@ -753,6 +754,45 @@ fn a_replaced_worker_started_when_its_pool_says_so_and_its_tmux_session_without_
     );
     set_started(now() - 15);
     assert_eq!(worker(), None);
+}
+
+// session-workspace::US-002/AC-02: a refresh of the window that comes as a worker's session is replaced
+#[test]
+fn a_worker_whose_session_has_just_left_the_listing_has_the_start_its_pool_gave_it() {
+    let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
+    let folder = test.folder("atlas");
+    let marks = [
+        ("@sw-worker-of", "atlas.dispatcher"),
+        ("@sw-worker-folder", folder.to_str().unwrap()),
+        ("@sw-slot", "worker-01"),
+    ];
+    let id = test
+        .tmux
+        .new_session(&folder, &[], &marks, &["/bin/cat"].map(OsString::from))
+        .unwrap();
+    // Stands in for `claude agents --json` at the moment after the pool has noted the new start and ended the session.
+    let replaced = 4_102_444_800;
+    let claude = test.dir.path().join("lists-no-session-any-more");
+    write_executable(
+        &claude,
+        &format!(
+            "#!/bin/sh\n'{}' -L '{}' set-option -t '{id}' @sw-started {replaced} && echo '[]'\n",
+            test.tmux_bin.display(),
+            test.socket
+        ),
+    );
+
+    let observed = observe(&test.tmux, Some(&claude)).unwrap();
+
+    let workers: Vec<_> = observed
+        .panes
+        .iter()
+        .map(|worker| {
+            let state = observed.agents.by_pid(worker.pid.unwrap());
+            (worker.id.as_str(), worker.started, state)
+        })
+        .collect();
+    assert_eq!(workers, [(id.as_str(), replaced, None)]);
 }
 
 /// A stand-in for Claude Code that records in `.launch` of its folder each variable a dispatcher session is given, as

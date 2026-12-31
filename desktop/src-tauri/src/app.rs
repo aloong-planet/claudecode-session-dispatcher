@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, ResourceId, State, Webview};
 
-use crate::dispatcher::{Kind, Workspace, started, worker_panes};
+use crate::dispatcher::{Kind, Workspace, started};
 use crate::frontend_log::{self, FrontendError, FrontendLog};
 use crate::group::group_key;
 use crate::group_command::{self, GroupCommand, Restoring};
@@ -23,7 +23,9 @@ use crate::restore::{
     Failure, OfflineDispatcher, Progress, RestoreResult, Scope, Steps, wait_until_ready,
 };
 use crate::settings::{SaveFailure, Saved};
-use crate::snapshot::{Group, Judged, SessionView, Sources, plan, session_views};
+use crate::snapshot::{
+    Group, Judged, Observed, SessionView, Sources, observe, plan, session_views,
+};
 use crate::status::Agents;
 use crate::terminal::Terminal;
 use crate::tmux::Tmux;
@@ -317,13 +319,11 @@ impl AppState {
 /// The workspace's sessions, and the keys of its projects in the workspace file's order, once the running dispatchers
 /// and standalone sessions are recorded in the workspace file.
 fn listing(state: &AppState, tools: &Tools) -> Result<(Vec<SessionView>, Vec<PathBuf>), String> {
-    let running = started(&tools.tmux)?;
-    let panes = worker_panes(&tools.tmux)?;
-    // Without Claude Code no session has a state (session-workspace-creation::US-001/AC-08).
-    let agents = match &tools.claude {
-        Some(claude) => Agents::read(claude)?,
-        None => Agents::default(),
-    };
+    let Observed {
+        agents,
+        running,
+        panes,
+    } = observe(&tools.tmux, tools.claude.as_deref())?;
     let saved = state.saved.record(
         &running,
         |dispatcher| Some(agents.by_pid(dispatcher.pid?)?.session_id),
