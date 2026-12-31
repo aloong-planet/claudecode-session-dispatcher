@@ -1130,6 +1130,13 @@ function boardButton(screen: Awaited<ReturnType<typeof showApp>>, path: string) 
   return screen.getByRole("button", { name: new RegExp(`^任务板 · ${path}( · |$)`) });
 }
 
+/** The topology button on the strip of `project`, and the drawer while it shows that project's topology. */
+const topologyButton = (screen: Awaited<ReturnType<typeof showApp>>, project = "atlas") => screen.getByRole("button", { name: `拓扑 · ${project}`, exact: true });
+const topologyOf = (screen: Awaited<ReturnType<typeof showApp>>, project = "atlas") => screen.getByRole("dialog", { name: `${project} · 拓扑`, exact: true });
+
+/** The text of `element` as it is shown, with a space between what stands apart. */
+const shownText = (element: Element) => (element as HTMLElement).innerText.replace(/\s*\n\s*/g, " ");
+
 const settingsButton = (screen: Awaited<ReturnType<typeof showApp>>) => screen.getByRole("button", { name: "设置", exact: true });
 
 const boxOf = (of: Locator | Element) => (of instanceof Element ? of : of.element()).getBoundingClientRect();
@@ -1610,13 +1617,13 @@ describe("the tasks that workers hold", () => {
   const atlasBoard: Board = {
     tasks: [
       task(1, "修复登录", { status: "dispatched", slot: "worker-01" }),
-      task(2, "整理发布说明", { status: "awaiting_acceptance", report: { slot: "worker-02", summary: "写好了" } }),
-      task(3, "下载依赖", { status: "failed", report: { slot: "worker-03", summary: "超时" } }),
+      task(2, "整理发布说明", { status: "awaiting_acceptance", report: { slot: "worker-02", summary: "写好了", conversation: null } }),
+      task(3, "下载依赖", { status: "failed", report: { slot: "worker-03", summary: "超时", conversation: null } }),
       task(4, "选择发布方式", { status: "gated", gate: { question: "怎样发布？", options: [] } }),
       task(5, "补充截图"),
       task(6, "核对清单", { status: "completed" }),
       task(7, "键盘验收", { status: "dispatched", slot: "worker-07" }),
-      task(8, "复查文档", { status: "awaiting_acceptance", report: { slot: "worker-08", summary: "复查过" } }),
+      task(8, "复查文档", { status: "awaiting_acceptance", report: { slot: "worker-08", summary: "复查过", conversation: null } }),
       task(9, "搜索回归", { status: "dispatched", slot: "worker-09" }),
     ],
     slots: [
@@ -1715,6 +1722,76 @@ describe("the tasks that workers hold", () => {
       ["工位 worker-07已休眠", `dotted ${green}`],
       ["工位 worker-09工作中", `filled ${green}`],
     ]);
+  });
+
+  // session-workspace-topology::US-001/AC-06, session-workspace-topology::US-001/AC-10, session-workspace-topology::US-001/AC-11 and
+  // docs/specs/session-workspace-topology.md, "A task's node"
+  test("in the topology a worker shows what its row does, in 工位 and on the task it holds, whose status is said beside a label that is another", async () => {
+    // worker-10 works again after its report.
+    const board = {
+      tasks: [...atlasBoard.tasks, task(10, "归档记录", { status: "awaiting_acceptance", report: { slot: "worker-10", summary: "归档了", conversation: null } })],
+      slots: [...atlasBoard.slots, holding("worker-10", 10, true)],
+    };
+    backend({ sessions: [...pool, { ...worker(10, { state: "busy" }), name: "worker-10" }], boards: { "atlas.dispatcher": board } });
+    const screen = await showApp();
+    await expect.element(row(screen, "worker-01").getByText("已停下")).toBeVisible();
+    await topologyButton(screen).click();
+    await expect.element(topologyOf(screen).getByRole("article").first()).toBeVisible();
+    const within = (selector: string) => [...topologyOf(screen).element().querySelectorAll(selector)];
+
+    const tasks = within("[data-task]").sort((one, other) => Number(one.getAttribute("data-task")) - Number(other.getAttribute("data-task")));
+    expect(tasks.map(shownText)).toEqual([
+      "#1 修复登录 worker-01 已停下",
+      "#2 整理发布说明 worker-02 待验收",
+      "#3 下载依赖 worker-03 失败",
+      "#4 选择发布方式 worker-04 闸门",
+      "#5 补充截图 可开工 worker-05 待派工",
+      "#6 核对清单",
+      "#7 键盘验收 worker-07 已休眠",
+      "#8 复查文档 worker-08 待验收",
+      "#9 搜索回归 worker-09 工作中",
+      "#10 归档记录 待验收 worker-10 工作中",
+    ]);
+    const pooled = within(".swtopo-sessions > .swtopo-session");
+    expect(pooled.map(shownText)).toEqual([
+      "worker-01 已停下 #1",
+      "worker-02 待验收 #2",
+      "worker-03 失败 #3",
+      "worker-04 闸门 #4",
+      "worker-05 待派工 #5",
+      "worker-06 空闲",
+      "worker-07 已休眠 #7",
+      "worker-08 待验收 #8",
+      "worker-09 工作中 #9",
+      "worker-10 工作中 #10",
+    ]);
+
+    // Each node has its row's dot, its label's colours and its tooltip, which in 工位 says that the worker's task is found from there.
+    const look = (element: Element) => {
+      const { color, backgroundColor } = getComputedStyle(element.querySelector(".swdesk-pill")!);
+      return [dot(element), color, backgroundColor];
+    };
+    for (const node of [...pooled, ...tasks.flatMap((each) => [...each.querySelectorAll(".swtopo-session")])]) {
+      const name = node.querySelector(".swtopo-name")!.textContent;
+      if (name === "worker-06") continue;
+      const inRow = row(screen, name).element();
+      const tooltip = inRow.getAttribute("title")!;
+      expect(look(node)).toEqual(look(inRow));
+      expect(node.getAttribute("title")).toBe(pooled.includes(node) ? tooltip.replace(" · #", " · 定位到 #") : tooltip);
+    }
+    expect(pooled[0]!.getAttribute("title")).toBe("worker-01 · 定位到 #1 修复登录 · 没有在运行，任务还没有交报告");
+    expect([dot(pooled[5]!), pooled[5]!.getAttribute("title")]).toEqual([`hollow ${grey}`, "worker-06"]);
+    const dispatcher = within("header > .swtopo-session")[0]!;
+    expect([shownText(dispatcher), dispatcher.getAttribute("title")]).toEqual(["dispatcher 闸门 1", row(screen, "dispatcher").element().getAttribute("title")]);
+    expect(getComputedStyle(dispatcher.querySelector(".swdesk-rowicon")!).color).toBe(amber);
+
+    // The mark of each task names its status, and has the status's colour.
+    const marks = tasks.map((each) => each.querySelector<HTMLElement>("[role=img]")!);
+    const names = ["进行中", "待验收", "失败", "闸门", "可开工", "已完成", "进行中", "待验收", "进行中", "待验收"];
+    expect(marks.map((mark) => [mark.title, mark.getAttribute("aria-label")])).toEqual(names.map((name) => [name, name]));
+    expect(marks.slice(0, 5).map((mark) => getComputedStyle(mark).borderTopColor)).toEqual([green, purple, red, amber, grey]);
+    expect([getComputedStyle(marks[5]!).color, marks[5]!.querySelector("path")!.getAttribute("d")]).toEqual([green, "m9 12 2 2 4-4"]);
+    expect([3, 2].map((at) => getComputedStyle(tasks[at]!).borderTopColor)).toEqual([amber, red]);
   });
 
   // session-workspace::US-002/AC-13
@@ -3556,6 +3633,591 @@ describe("the task-board drawer", () => {
     await expect.element(screen.getByRole("button", { name: "保存" })).toBeEnabled();
     expect(rust.calls("worker_settings")).toHaveLength(1);
     expect(rust.calls("save_settings")).toEqual([]);
+  });
+});
+
+describe("a project's topology", () => {
+  type Screen = Awaited<ReturnType<typeof showApp>>;
+  const row = (screen: Screen, path: string) => screen.getByRole("button", { name: new RegExp(`^${path} · `) });
+  const lane = (screen: Screen, name: string) => screen.getByRole("dialog").getByRole("region", { name, exact: true });
+  const lanes = (screen: Screen) => [...screen.getByRole("dialog").element().querySelectorAll("section")].map((each) => each.getAttribute("aria-label"));
+  /** The nodes of sessions under `selector` in the drawer, each by its text. */
+  const nodes = (screen: Screen, selector: string) => [...screen.getByRole("dialog").element().querySelectorAll(`${selector} > .swtopo-session`)].map(shownText);
+  const taskNode = (screen: Screen, number: number) => screen.getByRole("dialog").element().querySelector<HTMLElement>(`[data-task="${number}"]`)!;
+  const pressed = (screen: Screen) => [...screen.container.querySelectorAll('.swdesk-nav [aria-pressed="true"]:not(.swdesk-row)')].map((each) => each.getAttribute("aria-label"));
+  const inert = (locator: Locator) => locator.element().closest("[inert]") !== null;
+  const reads = (rust: ReturnType<typeof backend>) => rust.calls("read_task_board").map(({ dispatcher }) => dispatcher);
+
+  const offline: Partial<Session> = { state: null, created: 0, offline: { code: "restorable" } };
+  const notes: Session = { ...atlasDispatcher, id: "$20", kind: "standalone", name: "notes", board: null, title: "记要点" };
+  const scratch: Session = { ...notes, id: "$21", name: "scratch", state: "waiting", waitingFor: "input needed", title: "试一下" };
+  // The task that worker-01 is on, between one that is completed and one that waits for it.
+  const chain: Board = {
+    tasks: [
+      task(1, "修复登录", { status: "completed", report: { slot: "worker-01", summary: "修好了", conversation: "0b6f3c1e-5d4a-4e8b-9f2a-7c1d2e3f4a5b" } }),
+      task(2, "补充截图", { status: "dispatched", dependencies: [1], slot: "worker-01" }),
+      task(3, "核对清单", { status: "pending", dependencies: [1, 2] }),
+    ],
+    slots: [holding("worker-01", 2)],
+  };
+
+  /** The app with the topology of atlas in the drawer. */
+  async function opened(options: Parameters<typeof backend>[0] = { sessions: workspaceWithWorkers }) {
+    const rust = backend(options);
+    const screen = await showApp();
+    await topologyButton(screen).click();
+    await expect.element(topologyOf(screen)).toBeVisible();
+    return { rust, screen };
+  }
+
+  // session-workspace-topology::US-001/AC-01, session-workspace::US-002/AC-17
+  test.each([{ width: 1200 }, { width: 720 }, { width: 400 }])("its button stands between the restore and the create button of an open and of a collapsed project, at $width px", async ({ width }) => {
+    await page.viewport(width, 780);
+    backend({ sessions: [atlasDispatcher, { ...atlasQa, ...offline }, { ...harborDispatcher, ...offline }] });
+    const screen = await showApp();
+    await projectStrip(screen, "harbor").click();
+    await expect.element(projectStrip(screen, "harbor")).toHaveAttribute("aria-expanded", "false");
+
+    for (const project of ["atlas", "harbor"]) {
+      const button = topologyButton(screen, project);
+      const inLine = [screen.getByRole("button", { name: `恢复项目 · ${project}` }), button, screen.getByRole("button", { name: `在 ${project} 新建会话` })];
+      const [restore, topology, create] = inLine.map((each) => boxOf(each)) as [DOMRect, DOMRect, DOMRect];
+      expect(restore.right).toBeLessThanOrEqual(topology.left);
+      expect(topology.right).toBeLessThanOrEqual(create.left);
+      expect([restore.top, create.top]).toEqual([topology.top, topology.top]);
+      expect(inLine.every(takesPointer)).toBe(true);
+      await expect.element(button).toHaveAttribute("title", "拓扑");
+      await expect.element(button).toHaveAttribute("aria-pressed", "false");
+      expect(button.element().querySelector("path")!.getAttribute("d")).toBe("m10.2 6.3-3.9 3.9");
+    }
+  });
+
+  // session-workspace-topology::US-001/AC-01
+  test.each([
+    { way: "its button", close: (screen: Screen) => topologyButton(screen).click() },
+    { way: "the drawer's close button", close: (screen: Screen) => screen.getByRole("button", { name: "关闭拓扑" }).click() },
+    { way: "Escape", close: () => userEvent.keyboard("{Escape}") },
+  ])("opens over the session, which stays selected and takes no input, and $way closes it", async ({ close }) => {
+    const { rust, screen } = await opened();
+    const main = boxOf(screen.getByRole("main"));
+    const box = boxOf(topologyOf(screen));
+    expect([box.left, box.top, box.right, box.bottom]).toEqual([main.left, main.top, main.right, main.bottom]);
+    expect(pressed(screen)).toEqual(["拓扑 · atlas"]);
+    await expect.element(row(screen, "atlas / dispatcher")).toHaveAttribute("aria-pressed", "true");
+    expect(inert(screen.getByRole("region", { name: "终端", includeHidden: true }))).toBe(true);
+
+    await close(screen);
+
+    await expect.poll(() => screen.getByRole("dialog").query()).toBeNull();
+    expect(pressed(screen)).toEqual([]);
+    await expect.element(topologyButton(screen)).toHaveFocus();
+    expect(inert(screen.getByRole("region", { name: "终端" }))).toBe(false);
+    // The session was not left meanwhile.
+    expect(rust.calls("select_session").map(({ id }) => id)).toEqual(["$1"]);
+  });
+
+  // session-workspace-topology::US-001/AC-01
+  test("gives way to the session of a row, to the settings and to the creation card, and stays when a create menu closes on Escape", async () => {
+    const { rust, screen } = await opened();
+    await screen.getByRole("button", { name: "在 harbor 新建会话" }).click();
+    await expect.element(screen.getByRole("menu")).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => screen.getByRole("menu").query()).toBeNull();
+    await expect.element(topologyOf(screen)).toBeVisible();
+
+    await row(screen, "atlas / dispatcher / worker-02").click();
+    await expect.poll(() => screen.getByRole("dialog").query()).toBeNull();
+    await expect.poll(() => rust.calls("select_session").at(-1)?.id).toBe("$6");
+
+    for (const card of ["设置", "新建会话池"]) {
+      await topologyButton(screen).click();
+      await expect.element(topologyOf(screen)).toBeVisible();
+      await screen.getByRole("button", { name: card, exact: true }).click();
+      await expect.poll(() => screen.getByRole("dialog").query()).toBeNull();
+      expect(inert(screen.getByRole("region", { name: card, exact: true }))).toBe(false);
+    }
+  });
+
+  // session-workspace-topology::US-001/AC-01
+  test("over the creation card or the settings it leaves what the owner typed and chose there", async () => {
+    const saved: SettingsFile = { state: "usable", values: { model: "sonnet", effort: "xhigh", permissionMode: "plan" } };
+    backend({ sessions: workspaceWithWorkers, settingsFile: saved, chosen: "/wt/atlas/release", project: { name: "atlas", key: "/work/atlas", kind: "git", joins: true, renamedFrom: null } });
+    const screen = await showApp();
+    await screen.getByRole("button", { name: "新建会话池" }).click();
+    await screen.getByRole("button", { name: "选择…" }).click();
+    await screen.getByRole("textbox", { name: "名称" }).fill("unfinished");
+    await topologyButton(screen).click();
+    await expect.element(topologyOf(screen)).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(screen.getByRole("textbox", { name: "名称" })).toHaveValue("unfinished");
+
+    await settingsButton(screen).click();
+    await screen.getByRole("combobox", { name: "模型" }).click();
+    await screen.getByRole("option", { name: /^Haiku/ }).click();
+    await topologyButton(screen).click();
+    await expect.element(topologyOf(screen)).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(screen.getByRole("combobox", { name: "模型" })).toHaveTextContent("Haikuhaiku");
+  });
+
+  // session-workspace-topology::US-001/AC-02
+  test("the drawer changes between two projects' topologies and between a topology and a task board", async () => {
+    const { screen } = await opened();
+
+    await topologyButton(screen, "harbor").click();
+    await expect.element(topologyOf(screen, "harbor")).toBeVisible();
+    expect([screen.getByRole("dialog").elements().length, pressed(screen)]).toEqual([1, ["拓扑 · harbor"]]);
+
+    await boardButton(screen, "atlas / dispatcher").click();
+    await expect.element(screen.getByRole("dialog", { name: "atlas / dispatcher · 任务板", exact: true })).toBeVisible();
+    expect([screen.getByRole("dialog").elements().length, pressed(screen)]).toEqual([1, ["任务板 · atlas / dispatcher"]]);
+
+    await topologyButton(screen).click();
+    await expect.element(topologyOf(screen)).toBeVisible();
+    expect([screen.getByRole("dialog").elements().length, pressed(screen)]).toEqual([1, ["拓扑 · atlas"]]);
+  });
+
+  // session-workspace-topology::US-001/AC-03 and docs/specs/session-workspace-topology.md, the failure-mode row "The app cannot listen on the
+  // board socket"
+  test("reads the project's boards each time it opens, and shows what each later read and refresh found", async () => {
+    const rust = backend({ sessions: workspaceWithWorkers });
+    const screen = await showApp();
+    await expect.poll(() => reads(rust)).toEqual(["atlas.dispatcher", "atlas.dispatcher-qa", "harbor.dispatcher"]);
+
+    // A change that no board message told of.
+    rust.changeBoard("atlas.dispatcher", chain);
+    await topologyButton(screen).click();
+    await expect.element(topologyOf(screen).getByText("补充截图")).toBeVisible();
+    expect(reads(rust).slice(3)).toEqual(["atlas.dispatcher", "atlas.dispatcher-qa"]);
+    await topologyButton(screen, "harbor").click();
+    await topologyButton(screen).click();
+    await expect.poll(() => reads(rust).slice(5)).toEqual(["harbor.dispatcher", "atlas.dispatcher", "atlas.dispatcher-qa"]);
+
+    rust.changeBoard("atlas.dispatcher", { ...chain, tasks: chain.tasks.map((each) => (each.number === 2 ? { ...each, title: "补上截图" } : each)) });
+    await act(() => emit("board-message", "atlas.dispatcher"));
+    await expect.element(topologyOf(screen).getByText("补上截图")).toBeVisible();
+
+    rust.list([atlasDispatcher, { ...atlasWorkers[0]!, state: "idle" }, notes]);
+    await expect.element(topologyOf(screen).getByRole("region", { name: "普通会话" })).toBeVisible();
+    expect(lanes(screen)).toEqual(["dispatcher", "普通会话"]);
+    expect(shownText(taskNode(screen, 2))).toBe("#2 补上截图 worker-01 已停下");
+    // Once none of the project's sessions is listed there is nothing to show.
+    rust.list([harborDispatcher]);
+    await expect.element(topologyOf(screen)).not.toBeInTheDocument();
+  });
+
+  // session-workspace-topology::US-001/AC-04
+  test("its header counts the project's online sessions, what waits for the owner in it and its completed tasks", async () => {
+    const gate = task(4, "选择发布方式", { status: "gated", gate: { question: "怎样发布？", options: [] } });
+    const rust = backend({
+      sessions: [atlasDispatcher, atlasWorkers[0]!, { ...atlasWorkers[1]!, ...offline }, { ...atlasQa, state: "idle" }, harborDispatcher, notes, scratch],
+      boards: { "atlas.dispatcher": { ...chain, tasks: [...chain.tasks, gate] }, "atlas.dispatcher-qa": "invalid task board records" },
+    });
+    const screen = await showApp();
+    await topologyButton(screen).click();
+    const header = () => shownText(topologyOf(screen).getByRole("heading", { name: "拓扑" }).element().closest("header")!);
+    const waiting = (count: number) => topologyOf(screen).getByText(`${count} 等你处理`, { exact: true });
+
+    await expect.element(waiting(2)).toBeVisible();
+    expect([header(), getComputedStyle(waiting(2).element()).color]).toEqual(["atlas 拓扑 5 在线 2 等你处理 1/4 任务已完成", "rgb(143, 63, 6)"]);
+
+    rust.list([atlasDispatcher, harborDispatcher]);
+    rust.changeBoard("atlas.dispatcher", { tasks: [], slots: [] });
+    await act(() => emit("board-message", "atlas.dispatcher"));
+    await expect.element(waiting(0)).toBeVisible();
+    expect([header(), getComputedStyle(waiting(0).element()).color]).toEqual(["atlas 拓扑 1 在线 0 等你处理", "rgb(94, 91, 105)"]);
+  });
+
+  // session-workspace-topology::US-001/AC-05
+  test("has a lane for each dispatcher in the sidebar's order, with its completion, its tasks and its workers, and one for the standalone sessions", async () => {
+    const stray = workerOf(atlasDispatcher, { id: "$9", name: "worker-00", state: "idle", task: null });
+    const { screen } = await opened({
+      // worker-00 comes last, as the roster does not have its slot.
+      sessions: [atlasDispatcher, ...atlasWorkers.slice(0, 2), stray, { ...atlasQa, state: "busy" }, harborDispatcher, notes, scratch],
+      boards: { "atlas.dispatcher": chain },
+    });
+
+    expect(lanes(screen)).toEqual(["dispatcher", "dispatcher-qa", "普通会话"]);
+    const first = lane(screen, "dispatcher").element();
+    expect([...first.children].map((part) => part.className || part.tagName)).toEqual(["HEADER", "swtopo-graph", "swtopo-sessions"]);
+    expect(shownText(first.querySelector("header")!)).toBe("dispatcher 空闲 1/3 已完成");
+    const bar = first.querySelector<HTMLElement>("[role=progressbar]")!;
+    expect([bar.offsetWidth, bar.getAttribute("aria-valuenow"), boxOf(bar.firstElementChild!).width]).toEqual([72, "33", 24]);
+    expect(shownText(first.querySelector(".swtopo-sessions")!)).toBe("工位 worker-01 工作中 #2 worker-02 等你处理 worker-00 空闲");
+    // Without a worker there is no 工位, and without a task no completion.
+    expect(shownText(lane(screen, "dispatcher-qa").element())).toBe("dispatcher-qa 工作中 还没有任务");
+    expect(shownText(lane(screen, "普通会话").element())).toBe("普通会话 notes 空闲 scratch 等你处理");
+
+    await topologyButton(screen, "harbor").click();
+    await expect.element(topologyOf(screen, "harbor")).toBeVisible();
+    expect(lanes(screen)).toEqual(["dispatcher"]);
+  });
+
+  // session-workspace-topology::US-001/AC-06
+  test("gives the nodes of the selected session the ground and the edge of its row, also under the pointer, and another a lighter ground there", async () => {
+    const { screen } = await opened({ sessions: [atlasDispatcher, ...atlasWorkers.slice(0, 2), harborDispatcher], boards: { "atlas.dispatcher": chain } });
+    await row(screen, "atlas / dispatcher / worker-01").click();
+    await topologyButton(screen).click();
+    const all = () => [...topologyOf(screen).element().querySelectorAll<HTMLElement>(".swtopo-session")];
+    await expect.poll(() => all().map(shownText)).toEqual(["dispatcher 空闲", "worker-01 工作中", "worker-01 工作中 #2", "worker-02 等你处理"]);
+    const look = (node: Element) => {
+      const { backgroundColor, borderTopColor, borderTopWidth } = getComputedStyle(node);
+      return [backgroundColor, borderTopColor, borderTopWidth];
+    };
+    const looks = () => all().map(look);
+    const plain = ["rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)", "1px"];
+    const chosen = look(row(screen, "atlas / dispatcher / worker-01").element());
+    expect(all().map((node) => node.getAttribute("aria-current"))).toEqual([null, "true", "true", null]);
+    expect(looks()).toEqual([plain, chosen, chosen, plain]);
+
+    // Under the pointer: the selected one, the dispatcher's, and the worker that cannot be chosen.
+    await userEvent.hover(all()[1]!);
+    expect(looks()).toEqual([plain, chosen, chosen, plain]);
+    await userEvent.hover(all()[0]!);
+    const [ground, ...edge] = looks()[0]!;
+    expect([plain[0], chosen[0]]).not.toContain(ground);
+    expect(edge).toEqual(plain.slice(1));
+    await userEvent.hover(all()[3]!);
+    expect(looks()).toEqual([plain, chosen, chosen, plain]);
+
+    // While the terminal area shows the creation card, no session's row is selected.
+    await screen.getByRole("button", { name: "新建会话池" }).click();
+    await topologyButton(screen).click();
+    await expect.element(topologyOf(screen)).toBeVisible();
+    expect(all().map((node) => node.getAttribute("aria-current"))).toEqual([null, null, null, null]);
+  });
+
+  // session-workspace-topology::US-001/AC-06, session-workspace::US-002/AC-02
+  test("shows a starting session with a turning loader and without a label, and an offline one with its name in grey", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const starting = { state: null, created: now };
+    const { screen } = await opened({
+      sessions: [{ ...atlasDispatcher, ...starting }, { ...atlasWorkers[0]!, ...starting }, { ...atlasWorkers[1]!, ...offline }, { ...notes, ...starting }, { ...scratch, ...offline }],
+    });
+    const [dispatcher, worker, away, standalone, gone] = [...topologyOf(screen).element().querySelectorAll(".swtopo-session")] as [Element, Element, Element, Element, Element];
+
+    for (const [node, name] of [[dispatcher, "dispatcher"], [worker, "worker-01"], [standalone, "notes"]] as const) {
+      expect(shownText(node)).toBe(name);
+      expect(icon({ element: () => node } as Locator)).toEqual([loaderCircle, true]);
+    }
+    for (const [node, text] of [[away, "worker-02 已离线"], [gone, "scratch 已离线"]] as const) {
+      expect(shownText(node)).toBe(text);
+      expect(getComputedStyle(node.querySelector(".swtopo-name")!).color).toBe("rgb(94, 91, 105)");
+    }
+  });
+
+  // session-workspace-topology::US-001/AC-07, session-workspace-topology::US-001/AC-08, session-workspace-topology::US-001/AC-09 and
+  // docs/specs/session-workspace-topology.md, "Sizes"; where each task stands is the rule of tests/topology-layout.test.ts.
+  test("draws the tasks in two parts with the columns side by side, and each line from one node's right edge to the other's left edge without crossing a node", async () => {
+    const board: Board = {
+      tasks: [
+        task(1, "修复登录", { status: "completed" }),
+        task(2, "补充截图", { status: "completed", dependencies: [1] }),
+        task(3, "核对清单", { dependencies: [1] }),
+        task(4, "键盘验收", { status: "pending", dependencies: [3] }),
+        task(5, "整理发布说明，把每一处改动都写清楚，再附上相应的截图和链接", { status: "pending", dependencies: [2, 3, 4] }),
+        task(6, "复查文档", { status: "completed", dependencies: [4] }),
+        task(7, "搜索回归"),
+      ],
+      slots: [],
+    };
+    const { screen } = await opened({ sessions: [atlasDispatcher], boards: { "atlas.dispatcher": board } });
+    await expect.element(topologyOf(screen).getByRole("article").first()).toBeVisible();
+    const graph = topologyOf(screen).element().querySelector(".swtopo-graph")!;
+    const parts = [...graph.querySelectorAll(".swtopo-part")];
+    expect(parts.map((part) => [part.querySelector("h3")!.textContent, ...[...part.querySelectorAll(".swtopo-column")].map((column) => [...column.children].map((place) => place.getAttribute("data-place")).join(" "))])).toEqual([
+      ["已完成", "#1 #2"],
+      ["未完成", "#3 2>5@1 #7", "3>5@2 2>5@2 #4", "#5 #6"],
+    ]);
+    const columns = [...graph.querySelectorAll(".swtopo-column")].map(boxOf);
+    expect(columns.map(({ width }) => width)).toEqual([160, 170, 170, 170]);
+    expect(columns.slice(1).map(({ left }, at) => left - columns[at]!.right)).toEqual([36, 36, 36]);
+    expect(getComputedStyle(parts[1]!).borderLeftStyle).toBe("dashed");
+
+    const lines = [...graph.querySelectorAll<SVGPathElement>("[data-line]")];
+    const look = lines.map((line) => {
+      const { stroke, strokeDasharray } = getComputedStyle(line);
+      return [line.dataset.line, stroke, strokeDasharray];
+    });
+    const [done, waiting] = [["rgb(30, 142, 85)", "none"], ["rgb(217, 120, 15)", "5px, 4px"]] as const;
+    expect(look).toEqual([
+      ["1>3", ...done],
+      ["3>4", ...waiting],
+      ["2>5", ...done],
+      ["3>5", ...waiting],
+      ["4>5", ...waiting],
+      ["4>6", ...waiting],
+    ]);
+    for (const line of lines) {
+      const [from, to] = line.dataset.line!.split(">").map((number) => boxOf(taskNode(screen, Number(number)))) as [DOMRect, DOMRect];
+      const toWindow = line.getScreenCTM()!;
+      const at = (length: number) => line.getPointAtLength(length).matrixTransform(toWindow);
+      const [start, end] = [at(0), at(line.getTotalLength())];
+      expect([start.x, start.y]).toEqual([from.right, from.top + from.height / 2]);
+      expect([end.x, end.y]).toEqual([to.left, to.top + to.height / 2]);
+      const others = [...graph.querySelectorAll("[data-task]")].map(boxOf);
+      for (let length = 1; length < line.getTotalLength() - 1; length += 4) {
+        const { x, y } = at(length);
+        expect(others.some((box) => x > box.left && x < box.right && y > box.top && y < box.bottom)).toBe(false);
+      }
+    }
+  });
+
+  // session-workspace-topology::US-001/AC-07
+  test("a board whose tasks are all settled has 已完成 alone, and one with none settled has its columns without a heading", async () => {
+    const done = { status: "completed" } as const;
+    const { screen } = await opened({
+      sessions: [atlasDispatcher, atlasQa],
+      boards: { "atlas.dispatcher": { tasks: [task(1, "修复登录", done), task(2, "补充截图", done)], slots: [] }, "atlas.dispatcher-qa": { tasks: [task(1, "验收"), task(2, "汇总", { status: "pending", dependencies: [1] })], slots: [] } },
+    });
+    await expect.element(lane(screen, "dispatcher").getByRole("article").first()).toBeVisible();
+
+    const shape = (name: string) => [...lane(screen, name).element().querySelectorAll(".swtopo-part")].map((part) => [part.querySelector("h3")?.textContent, part.querySelectorAll(".swtopo-column").length]);
+    expect(shape("dispatcher")).toEqual([["已完成", 1]]);
+    expect(shape("dispatcher-qa")).toEqual([[undefined, 2]]);
+  });
+
+  // session-workspace-topology::US-001/AC-10, session-workspace-topology::US-001/AC-12 and docs/specs/session-workspace-topology.md, "A task's
+  // node" and the failure-mode row "A dispatched task is in a slot that the sidebar does not list"
+  test("a task that no listed worker holds shows its status, what it waits for, its slot or its reporter, and its conversation once completed", async () => {
+    const long = "把会话工作区离线原因的全部文案迁到共享的模块，补齐电脑重启后恢复失败时每一种原因的文案，并为每一种各写一条用例";
+    const report = (conversation: string | null) => ({ slot: "worker-09", summary: "说明", conversation });
+    const board: Board = {
+      tasks: [
+        task(1, long, { status: "completed", report: report("78744021-cd3b-490e-b601-5575fbb91cd6") }),
+        task(2, "没有记录会话", { status: "completed", report: report(null) }),
+        task(3, "没有交过报告", { status: "completed" }),
+        task(4, long),
+        task(5, "归档记录", { status: "dispatched", slot: "worker-09" }),
+        task(6, "等待别的", { status: "pending", dependencies: [1, 4, 5] }),
+        task(7, "交了报告", { status: "awaiting_acceptance", report: report(null) }),
+        task(8, "没能做完", { status: "failed", report: report(null) }),
+        task(9, "报告后提问", { status: "gated", report: report(null), gate: { question: "怎样发布？", options: [] } }),
+        task(10, "开工前提问", { status: "gated", gate: { question: "做不做？", options: [] } }),
+        task(11, "手动改成失败", { status: "failed" }),
+      ],
+      // The dispatcher's roster cannot be read, so the sidebar does not list the slots that hold them.
+      slots: [{ ...holding("worker-09", 5), dispatched: [1, 2, 5, 7, 8, 9] }],
+    };
+    const { screen } = await opened({ sessions: [atlasDispatcher], boards: { "atlas.dispatcher": board } });
+    await expect.element(topologyOf(screen).getByRole("article").first()).toBeVisible();
+
+    const under = (number: number) => shownText(taskNode(screen, number)).slice(`#${number} ${board.tasks[number - 1]!.title}`.length).trim();
+    expect(board.tasks.map(({ number }) => under(number))).toEqual([
+      "会话 78744021",
+      "",
+      "",
+      "可开工",
+      "进行中 worker-09",
+      "等待 #4 #5",
+      "待验收 报告来自 worker-09",
+      "失败 报告来自 worker-09",
+      "闸门 报告来自 worker-09",
+      "闸门",
+      "失败",
+    ]);
+    const chips = [...taskNode(screen, 6).querySelectorAll(".swboard-dep")];
+    expect(chips.map((chip) => chip.getAttribute("title"))).toEqual([`#4 ${long} · 可开工`, "#5 归档记录 · 进行中"]);
+    // A title has two lines, or one once its task is completed, and is whole in its tooltip.
+    for (const [number, lines] of [[4, 2], [1, 1]] as const) {
+      const title = taskNode(screen, number).querySelector<HTMLElement>(".swtopo-title")!;
+      expect([title.offsetHeight, title.title]).toEqual([18 * lines, long]);
+      expect(title.scrollHeight).toBeGreaterThan(title.clientHeight);
+    }
+
+    // The task board, whose read gives all the dependencies as well, names those not yet completed (session-workspace-task-board::US-005/AC-04).
+    await boardButton(screen, "atlas / dispatcher").click();
+    await expect.element(screen.getByRole("dialog", { name: /任务板$/ }).getByText("等待 #4#5", { exact: true })).toBeVisible();
+  });
+
+  // session-workspace-topology::US-001/AC-13, session-workspace::US-002/AC-14
+  test("a lane says that its board has no task, or why the board cannot be read, and its workers then have no label", async () => {
+    const { screen } = await opened({
+      sessions: [atlasDispatcher, { ...atlasWorkers[0]!, state: "idle" }, { ...atlasQa, state: "idle" }],
+      boards: { "atlas.dispatcher": "invalid task board records" },
+    });
+
+    await expect.element(lane(screen, "dispatcher").getByText("无法读取任务板（invalid task board records）。")).toBeVisible();
+    expect(nodes(screen, "header")).toEqual(["dispatcher 空闲", "dispatcher-qa 空闲"]);
+    expect(nodes(screen, ".swtopo-sessions")).toEqual(["worker-01"]);
+    await expect.element(lane(screen, "dispatcher").getByTitle("worker-01 · 任务板读不出来，不知道它手上有没有任务")).toBeVisible();
+    await expect.element(lane(screen, "dispatcher-qa").getByText("还没有任务", { exact: true })).toBeVisible();
+  });
+
+  // session-workspace-topology::US-002/AC-01, session-workspace::US-002/AC-16
+  test.each([
+    { node: "the dispatcher's", name: "dispatcher · 空闲", path: "atlas / dispatcher", id: "$1" },
+    { node: "a worker's on its task", name: "worker-01 · 工作中", path: "atlas / dispatcher / worker-01", id: "$5" },
+    { node: "a standalone session's", name: "scratch · 等你处理", path: "atlas / scratch", id: "$21" },
+  ])("choosing $node node shows the session, in a project it expands, and gives its row the focus, clear of the strip and of the list's end", async ({ name, path, id }) => {
+    // Too low for the list, which harbor's workers make long.
+    await page.viewport(1200, 420);
+    const harborWorkers = [1, 2, 3, 4, 5, 6].map((n) => workerOf(harborDispatcher, { id: `$3${n}`, name: `worker-0${n}`, state: "busy", task: null }));
+    const rust = backend({ sessions: [harborDispatcher, ...harborWorkers, atlasDispatcher, atlasWorkers[0]!, notes, scratch], boards: { "atlas.dispatcher": chain } });
+    const screen = await showApp();
+    await projectStrip(screen, "atlas").click();
+    await expect.element(row(screen, path)).not.toBeInTheDocument();
+    await topologyButton(screen).click();
+    await expect.element(topologyOf(screen).getByRole("article").first()).toBeVisible();
+
+    await topologyOf(screen).getByRole("button", { name, exact: true }).click();
+
+    await expect.poll(() => screen.getByRole("dialog").query()).toBeNull();
+    await expect.poll(() => rust.calls("select_session").at(-1)?.id).toBe(id);
+    await expect.element(row(screen, path)).toHaveAttribute("aria-pressed", "true");
+    await expect.element(row(screen, path)).toHaveFocus();
+    const list = boxOf(screen.container.querySelector(".swdesk-projects")!);
+    expect(boxOf(row(screen, path)).top).toBeGreaterThanOrEqual(Math.max(list.top, boxOf(projectStrip(screen, "atlas").element().parentElement!).bottom));
+    expect(boxOf(row(screen, path)).bottom).toBeLessThanOrEqual(list.bottom - 18);
+  });
+
+  // session-workspace-topology::US-002/AC-02
+  test("choosing a worker in 工位 brings the node of its task into view, scrolling no further than that takes, with a ring round it that fades", async () => {
+    await page.viewport(1000, 500);
+    // The last step stands out of view at the right, and the second lane is higher than the drawer.
+    const steps = [1, 2, 3, 4, 5, 6].map((number) => task(number, `第 ${number} 步`, { status: number === 6 ? "dispatched" : "completed", dependencies: [number === 1 ? 7 : number - 1] }));
+    const cases = Array.from({ length: 12 }, (_, at) => task(at + 1, `用例 ${at + 1}`, { status: at === 0 ? "dispatched" : "ready" }));
+    const { screen } = await opened({
+      sessions: [atlasDispatcher, ...atlasWorkers.slice(0, 2), atlasQa, atlasWorkers[2]!],
+      boards: {
+        "atlas.dispatcher": { tasks: [...steps, task(7, "重新打开的", { status: "dispatched" })], slots: [holding("worker-01", 6), holding("worker-02", 7)] },
+        "atlas.dispatcher-qa": { tasks: cases, slots: [holding("worker-01", 1)] },
+      },
+    });
+    const inPool = (name: string, number: number) => lane(screen, name).getByRole("button", { name: new RegExp(` · 定位到 #${number}$`) });
+    await expect.element(inPool("dispatcher", 6)).toBeVisible();
+    const view = topologyOf(screen).element().querySelector(".swtopo-lanes")!;
+    const graph = lane(screen, "dispatcher").element().querySelector(".swtopo-graph")!;
+    const node = (name: string, number: number) => lane(screen, name).element().querySelector(`[data-task="${number}"]`)!;
+    const ring = (of: Element) => {
+      const { opacity, boxShadow } = getComputedStyle(of, "::after");
+      return [opacity, boxShadow.startsWith("rgb(124, 86, 190) 0px 0px 0px 2px")];
+    };
+    const fading = (of: Element) => of.getAnimations({ subtree: true }).filter(({ effect }) => (effect as KeyframeEffect).pseudoElement === "::after");
+
+    // Its node is in view.
+    await inPool("dispatcher", 7).click();
+    expect(ring(node("dispatcher", 7))).toEqual(["1", true]);
+    const [fade] = fading(node("dispatcher", 7));
+    expect(fade!.effect!.getComputedTiming()).toMatchObject({ duration: 1600, iterations: 1 });
+    fade!.finish();
+    expect(ring(node("dispatcher", 7))).toEqual(["0", true]);
+    expect([view.scrollTop, graph.scrollLeft]).toEqual([0, 0]);
+
+    // Out of view at the right: the scrolling ends where the graph does, before the ring's room of 24 px is there.
+    expect(boxOf(node("dispatcher", 6)).left).toBeGreaterThan(boxOf(graph).right);
+    await inPool("dispatcher", 6).click();
+    expect(ring(node("dispatcher", 6))).toEqual(["1", true]);
+    await expect.poll(() => Math.round(boxOf(graph).right - boxOf(node("dispatcher", 6)).right)).toBe(12);
+    expect(view.scrollTop).toBe(0);
+
+    // Out of view above.
+    const above = () => Math.round(boxOf(node("dispatcher-qa", 1)).top - boxOf(view).top);
+    await inPool("dispatcher-qa", 1).click();
+    await expect.poll(above).toBe(24);
+    await expect.element(topologyOf(screen)).toBeVisible();
+
+    // Under reduced motion it is there at once.
+    await underReducedMotion(() => {
+      view.scrollTop = 10_000;
+      (inPool("dispatcher-qa", 1).element() as HTMLElement).click();
+      expect(above()).toBe(24);
+    });
+    view.scrollTop = 10_000;
+    (inPool("dispatcher-qa", 1).element() as HTMLElement).click();
+    expect(above()).toBeLessThan(0);
+  });
+
+  // session-workspace-topology::US-002/AC-03
+  test("neither a worker in 工位 that holds no task, whatever its state, nor a task's node can be chosen", async () => {
+    const states: [string, Partial<Session>][] = [
+      ["idle", { state: "idle" }],
+      ["busy", { state: "busy" }],
+      ["waiting", { state: "waiting" }],
+      ["starting", { state: null, created: Math.floor(Date.now() / 1000) }],
+      ["away", offline],
+      ["asleep", { ...offline, hibernated: { afterHours: 2 } }],
+    ];
+    const { screen } = await opened({
+      sessions: [atlasDispatcher, atlasWorkers[0]!, ...states.map(([name, fields], at) => workerOf(atlasDispatcher, { id: `$4${at}`, name, state: null, task: null, ...fields }))],
+      boards: { "atlas.dispatcher": chain },
+    });
+    await expect.element(topologyOf(screen).getByRole("article").first()).toBeVisible();
+
+    expect(nodes(screen, ".swtopo-sessions")).toEqual(["worker-01 工作中 #2", "idle 空闲", "busy 工作中", "waiting 等你处理", "starting", "away 已离线", "asleep 已休眠"]);
+    const buttons = [...topologyOf(screen).element().querySelectorAll("button, a, [tabindex]")].map((each) => each.getAttribute("aria-label"));
+    expect(buttons).toEqual(["关闭拓扑", "dispatcher · 空闲", "会话 0b6f3c1e-5d4a-4e8b-9f2a-7c1d2e3f4a5b · 复制", "worker-01 · 工作中", "worker-01 · 工作中 · 定位到 #2"]);
+  });
+
+  // session-workspace-topology::US-002/AC-04, session-workspace-creation::US-001/AC-02. The clipboard and the clock are faked as for the
+  // creation card's copy buttons.
+  test.each([
+    { refused: false, shown: "已复制" },
+    { refused: true, shown: "复制失败" },
+  ])("choosing a completed task's conversation copies its whole ID and says $shown in its place for 1.5 s", async ({ refused, shown }) => {
+    const written: string[] = [];
+    vi.spyOn(navigator.clipboard, "writeText").mockImplementation((text) => {
+      written.push(text);
+      return refused ? Promise.reject(new DOMException("refused", "NotAllowedError")) : Promise.resolve();
+    });
+    const frame = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
+    try {
+      const { screen } = await opened({ sessions: [atlasDispatcher], boards: { "atlas.dispatcher": chain } });
+      const id = "0b6f3c1e-5d4a-4e8b-9f2a-7c1d2e3f4a5b";
+      const line = topologyOf(screen).getByTitle(`会话 ${id} · 点击复制`);
+      await expect.element(line).toHaveAttribute("aria-label", `会话 ${id} · 复制`);
+      const button = line.element() as HTMLElement;
+      const width = button.offsetWidth;
+      const choose = () =>
+        acted(async () => {
+          button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+          await frame();
+        });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+      await choose();
+      expect([button.textContent, button.getAttribute("aria-label"), button.offsetWidth]).toEqual([shown, null, width]);
+      expect(written).toEqual([id]);
+
+      // Chosen again meanwhile it copies again, and the text comes back no later.
+      await acted(() => vi.advanceTimersByTime(1000));
+      await choose();
+      expect(written).toEqual([id, id]);
+      await acted(() => vi.advanceTimersByTime(499));
+      expect(button.textContent).toBe(shown);
+      await acted(() => vi.advanceTimersByTime(1));
+      expect(button.textContent).toBe("会话 0b6f3c1e");
+      expect(topologyOf(screen).query()).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  });
+
+  // docs/specs/session-workspace-topology.md, the failure-mode row "A task's title, or a session's or a project's name, holds line breaks,
+  // markup or a link"
+  test("shows titles and names as plain text, a line break as a space", async () => {
+    const [title, markup, link] = ["核对清单\n逐条核对", "<b>整理</b> <img src=x onerror=alert(1)>", "照 https://example.com/plan 做"];
+    const [dispatcher, worker, session] = [atlasDispatcher, workerOf(atlasDispatcher, { id: "$5", name: "worker-01", state: "idle", task: null }), notes].map((each) => ({ ...each, project: "a<i>b", projectKey: "/work/a<i>b" })) as [Session, Session, Session];
+    backend({
+      sessions: [dispatcher, worker, { ...session, name: "<u>notes" }],
+      boards: { "a<i>b.dispatcher": { tasks: [task(1, title, { status: "dispatched" }), task(2, markup), task(3, link), task(4, "汇总", { status: "pending", dependencies: [1] })], slots: [holding("worker-01", 1)] } },
+    });
+    const screen = await showApp();
+    await topologyButton(screen, "a<i>b").click();
+    const drawer = topologyOf(screen, "a<i>b");
+    await expect.element(drawer.getByRole("article").first()).toBeVisible();
+
+    const titles = [1, 2, 3].map((number) => taskNode(screen, number).querySelector<HTMLElement>(".swtopo-title")!);
+    expect(titles.map((each) => each.innerText)).toEqual(["核对清单 逐条核对", markup, link]);
+    expect(titles.map((each) => each.title)).toEqual(["核对清单 逐条核对", markup, link]);
+    expect(drawer.element().querySelectorAll("b, i, u, img, a")).toHaveLength(0);
+    await expect.element(drawer.getByText("a<i>b", { exact: true })).toBeVisible();
+    await expect.element(drawer.getByRole("button", { name: "<u>notes · 空闲" })).toBeVisible();
+    // The tooltips that name the task: of what waits for it, and of its worker on it and in 工位.
+    await expect.element(drawer.getByTitle("#1 核对清单 逐条核对 · 进行中")).toBeVisible();
+    await expect.element(drawer.getByTitle(/^worker-01 · #1 核对清单 逐条核对 · /)).toBeVisible();
+    await expect.element(drawer.getByTitle(/^worker-01 · 定位到 #1 核对清单 逐条核对 · /)).toBeVisible();
   });
 });
 

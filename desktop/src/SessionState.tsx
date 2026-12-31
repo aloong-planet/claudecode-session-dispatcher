@@ -1,6 +1,7 @@
-// A session's dot and label, drawn alike in the sidebar's rows, in headers and on a task's card.
+// A session's dot or icon and its label, drawn alike in the sidebar's rows, in headers, on a task's card and in the topology.
 
-import { LoaderIcon } from "./icons.tsx";
+import type { Session } from "./backend.ts";
+import { LoaderIcon, MessageSquareIcon, NetworkIcon } from "./icons.tsx";
 import type { Shown } from "./shown.ts";
 
 /** What styles.css colours a dot, a label or an icon by. */
@@ -16,6 +17,15 @@ export function StateDot({ shown }: { shown: Shown }) {
     </span>
   ) : (
     <span className="swdesk-dot" {...marked(shown)} />
+  );
+}
+
+/** The icon of a dispatcher or a standalone session: grey without a state, and a turning loader while the session is starting. */
+export function SessionIcon({ kind, shown }: { kind: Session["kind"]; shown: Shown }) {
+  return (
+    <span className="swdesk-rowicon" {...marked(shown)} aria-hidden="true">
+      {shown.state === "starting" ? <LoaderIcon size={14} /> : kind === "dispatcher" ? <NetworkIcon size={14} /> : <MessageSquareIcon size={14} />}
+    </span>
   );
 }
 

@@ -220,6 +220,10 @@ fn reads_a_board_of_an_earlier_version_alike_before_and_after_it_gained_what_it_
 
     let before = board(&folder, "owner");
     assert_eq!(held(&before), holds);
+    assert_eq!(
+        before["tasks"][0]["report"],
+        json!({"slot": "w1", "summary": "Merged", "conversation": null})
+    );
     assert_eq!(columns(), 0);
 
     node(
@@ -237,6 +241,49 @@ fn reads_a_board_of_an_earlier_version_alike_before_and_after_it_gained_what_it_
     let added = after["tasks"].as_array_mut().unwrap().pop().unwrap();
     assert_eq!(added["title"], "New");
     assert_eq!(after, before);
+}
+
+// session-workspace-topology::US-001/AC-07, session-workspace-topology::US-001/AC-12
+#[test]
+fn a_task_names_all_its_dependencies_and_the_conversation_of_its_latest_report() {
+    let (_temp, folder) = state_folder();
+    node(
+        r#"
+        const [, folder] = process.argv.slice(1);
+        const { TaskBoard, boardPath } = await load('src/board.ts');
+        const board = new TaskBoard(boardPath(folder, folder, 'owner'), folder, 'owner');
+        const report = (task, slot, outcome, conversation) =>
+          board.report({ dispatch: board.dispatch(task, slot).id, outcome, summary: 'Said' }, slot, conversation);
+        for (const title of ['One', 'Two', 'Three']) board.create({ title });
+        board.create({ title: 'Four', dependsOn: [3, 1] });
+        report(2, 'a', 'succeeded', '11111111-1111-4111-8111-111111111111');
+        board.setStatus({ task: 2, status: 'completed' });
+        board.update({ task: 1, dependsOn: [2] });
+        report(1, 'a', 'succeeded', '22222222-2222-4222-8222-222222222222');
+        report(1, 'b', 'failed', '33333333-3333-4333-8333-333333333333');
+        board.setStatus({ task: 1, status: 'completed' });
+        report(3, 'a', 'failed', null);
+        console.log('null');
+    "#,
+        &[folder.to_str().unwrap()],
+    );
+
+    let board = board(&folder, "owner");
+    let read: Vec<Value> = board["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|task| json!([task["status"], task["dependencies"], task["report"]]))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            json!(["completed", [2], {"slot": "b", "summary": "Said", "conversation": "33333333-3333-4333-8333-333333333333"}]),
+            json!(["completed", [], {"slot": "a", "summary": "Said", "conversation": "11111111-1111-4111-8111-111111111111"}]),
+            json!(["failed", [], {"slot": "a", "summary": "Said", "conversation": null}]),
+            json!(["pending", [1, 3], null]),
+        ]
+    );
 }
 
 // session-workspace::US-002/AC-18, session-workspace::US-002/AC-10

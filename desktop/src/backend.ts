@@ -67,9 +67,11 @@ export interface BoardTask {
   title: string;
   tier: "core" | "standard" | "light" | null;
   status: "ready" | "pending" | "dispatched" | "awaiting_acceptance" | "gated" | "failed" | "completed";
+  /** The numbers of the tasks it depends on, whatever their status, in order. */
   dependencies: number[];
   slot: string | null;
-  report: { slot: string; summary: string } | null;
+  /** Its latest task report, with the session ID of the conversation that gave it, where the board has that recorded. */
+  report: { slot: string; summary: string; conversation: string | null } | null;
   gate: { question: string; options: string[] } | null;
 }
 

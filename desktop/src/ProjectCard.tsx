@@ -4,9 +4,10 @@
 import { Button } from "@aloong-planet/ui";
 import { useRef, type ReactNode } from "react";
 import type { Session } from "./backend.ts";
+import type { Completion } from "./boards.ts";
 import { byWord, dotOf, isFree, type Placed } from "./freeWorkers.ts";
-import { BoardIcon, ChevronRightIcon, CloseIcon, FolderIcon, LoaderIcon, MessageSquareIcon, NetworkIcon, PlusIcon, RestoreIcon } from "./icons.tsx";
-import { marked, StateDot, StateLabel } from "./SessionState.tsx";
+import { BoardIcon, ChevronRightIcon, CloseIcon, FolderIcon, LoaderIcon, PlusIcon, RestoreIcon, TopologyIcon } from "./icons.tsx";
+import { SessionIcon, StateDot, StateLabel } from "./SessionState.tsx";
 import type { Shown } from "./shown.ts";
 import { joined } from "./sidebar.ts";
 
@@ -57,6 +58,7 @@ export function ProjectCard({
   asks,
   busy,
   restore,
+  topology,
   menuOpen,
   onMenu,
   children,
@@ -68,6 +70,8 @@ export function ProjectCard({
   busy: number;
   /** The project's restore button, while it is shown (session-workspace::US-003/AC-10). */
   restore: Restore | null;
+  /** Whether the drawer shows the project's topology, and what its button does (session-workspace-topology::US-001/AC-01). */
+  topology: { shown: boolean; onToggle: () => void };
   /** Whether the menu of the create button is open, and what the button does with itself as the menu's anchor (session-workspace-creation::US-006/AC-02). */
   menuOpen: boolean;
   onMenu: (anchor: HTMLElement) => void;
@@ -116,6 +120,17 @@ export function ProjectCard({
         <Button
           variant="ghost"
           size="icon-sm"
+          className="swdesk-projecttopology"
+          aria-label={joined("拓扑", name)}
+          title="拓扑"
+          aria-pressed={topology.shown}
+          onClick={topology.onToggle}
+        >
+          <TopologyIcon size={14} />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-sm"
           className="swdesk-projectadd"
           aria-label={`在 ${name} 新建会话`}
           title="新建会话"
@@ -135,8 +150,7 @@ export function ProjectCard({
 export interface BoardButton {
   /** Whether the drawer shows its board. */
   shown: boolean;
-  /** How many of the board's tasks are completed, and how many it has; null while the board has no completion. */
-  completion: { done: number; total: number } | null;
+  completion: Completion | null;
   onToggle: () => void;
 }
 
@@ -163,10 +177,7 @@ export function SessionRow({
   return (
     <div className="swdesk-rowline">
       <button className="swdesk-row" {...rowProps(row, selected, onSelect)}>
-        {/* The icon is grey without a state, and a turning loader in its place while the session is starting. */}
-        <span className="swdesk-rowicon" {...marked(shown)} aria-hidden="true">
-          {shown.state === "starting" ? <LoaderIcon size={14} /> : session.kind === "dispatcher" ? <NetworkIcon size={14} /> : <MessageSquareIcon size={14} />}
-        </span>
+        <SessionIcon kind={session.kind} shown={shown} />
         <span className="swdesk-rowname">{session.name}</span>
         <StateLabel shown={shown} />
       </button>

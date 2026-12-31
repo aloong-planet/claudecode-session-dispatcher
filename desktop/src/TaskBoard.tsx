@@ -1,10 +1,10 @@
-import { Alert } from "@aloong-planet/ui";
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { BoardTask, Session } from "./backend.ts";
 import { BAR, DOT, FLIGHT, along, countsOf, dotStart, easeInOut, heldCounts, motionReduced, movesBetween, tween, type Counts, type Move, type Point, type Status } from "./boardMotion.ts";
 import type { Boards, Watch } from "./boards.ts";
 import { StateDot, StateLabel } from "./SessionState.tsx";
 import type { Shown } from "./shown.ts";
+import { BoardError, statusLabels, WaitsFor } from "./TaskState.tsx";
 import "./TaskBoard.css";
 
 type Props = {
@@ -18,10 +18,6 @@ type Props = {
   boards: Boards;
 };
 
-const statusLabels = {
-  ready: "可开工", pending: "等待依赖", dispatched: "进行中", awaiting_acceptance: "待验收",
-  gated: "闸门", failed: "失败", completed: "已完成",
-} satisfies Record<BoardTask["status"], string>;
 const columns = ["todo", "dispatched", "awaiting_acceptance", "gated", "failed", "completed"] as const;
 const tierLabels = { core: "核心档", standard: "标准档", light: "轻档" };
 /** The cards of a list are spaced by this gap, which a closed place takes back with a negative margin. */
@@ -130,11 +126,7 @@ function Card({ task, byNumber, workers, workerShown, flyer = false }: CardProps
   const shown = worker && workerShown(worker);
   return <article className={flyer ? "swboard-card swboard-flyer" : "swboard-card"} data-status={task.status} data-task={flyer ? undefined : task.number} data-flyer={flyer ? task.number : undefined} aria-hidden={flyer || undefined}>
     <div className="swboard-task-title"><span className="swboard-number">#{task.number}</span>{task.tier && <span className="swboard-tier" data-tier={task.tier}>{tierLabels[task.tier]}</span>}{task.title}</div>
-    {task.status === "pending" && <div className="swboard-meta">等待 {task.dependencies.map(number => {
-      const dependency = byNumber.get(number);
-      if (dependency?.status === "completed") return null;
-      return <span className="swboard-dep" key={number} title={dependency && `#${number} ${dependency.title} · ${statusLabels[dependency.status]}`}>#{number}</span>;
-    })}</div>}
+    {task.status === "pending" && <div className="swboard-meta">等待 <WaitsFor task={task} byNumber={byNumber} /></div>}
     {task.status === "dispatched" && task.slot && <div className="swboard-meta">工位 {shown?.state && <StateDot shown={shown} />}<span className="swboard-slot">{task.slot}</span>{shown && <StateLabel shown={shown} />}</div>}
     {(task.status === "awaiting_acceptance" || task.status === "failed") && task.report && <Report report={task.report} />}
     {task.status === "gated" && task.gate && <div className="swboard-gate"><strong>{task.gate.question}</strong><ol>{task.gate.options.map((option, i) => <li key={i}>{option}</li>)}</ol></div>}
@@ -354,6 +346,6 @@ export function TaskBoard({ dispatcher, shown, workers, workerShown, boards }: P
           <Fragment key={status}><h4>{statusLabels[status]} {counts[status]}</h4>{list([status], false)}</Fragment>)}</div>
       </section>;
     })}{flight?.moves.map(move => <Card key={`flyer-${flight.id}-${move.number}`} task={move.old} byNumber={byNumber} workers={workers} workerShown={workerShown} flyer />)}</div>
-      : <div className="swboard-message">{"error" in result ? <Alert aria-label="无法读取任务板" messages={[{id: "read-error", text: `无法读取任务板（${result.error}）。`}]} /> : <><strong>还没有任务</strong><span>主会话建立的任务会按状态列在这里。</span></>}</div>)}
+      : <div className="swboard-message">{"error" in result ? <BoardError error={result.error} /> : <><strong>还没有任务</strong><span>主会话建立的任务会按状态列在这里。</span></>}</div>)}
   </div>;
 }
