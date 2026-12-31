@@ -122,6 +122,24 @@ export async function modSetup({
    * takes every prompt held so far, as Claude Code does once the session is idle.
    */
   const heldPrompts: (() => void)[] = [];
+  /**
+   * What the model has read of the prompts that Claude Code took, in order, and those it has yet to read. It reads one at
+   * once where no turn of the main conversation runs, in the turn that the prompt starts. Where one runs, it reads a prompt
+   * submitted with `wait: false` at that turn's next step, and any other, or one that finds no further step, once the turn
+   * has ended (measured on 2.1.354).
+   */
+  const read: string[] = [];
+  const unread: { text: string; wait: boolean; enter: () => void }[] = [];
+  /** The turn of the main conversation that runs, by its number. */
+  const turn = { running: undefined as number | undefined };
+  const readsUnread = async (which: (prompt: { wait: boolean }) => boolean) => {
+    for (const prompt of unread.filter(which)) {
+      unread.splice(unread.indexOf(prompt), 1);
+      read.push(prompt.text);
+      prompt.enter();
+    }
+    await settle();
+  };
   const promptAnswer = {
     kind: "take" as "take" | "drop" | "reject" | "hold",
     takeHeld: async () => {
@@ -232,12 +250,14 @@ export async function modSetup({
         }),
     },
     prompt: {
-      submit: ({ text }: { text: string }) => {
+      submit: ({ text, wait = true }: { text: string; wait?: boolean }) => {
         prompts.push(text);
         if (promptAnswer.kind === "drop") return Promise.resolve({ drop: "the session was stopped and nobody has sent input since" });
         if (promptAnswer.kind === "reject") return Promise.reject(new Error("cc-session-pool: $.prompt.submit: the session is stopping"));
         const taken = { text, origin: { kind: "plugin", name: "cc-session-pool" } };
         if (promptAnswer.kind === "hold") return new Promise((resolve) => void heldPrompts.push(() => resolve(taken)));
+        if (turn.running !== undefined) return new Promise((resolve) => void unread.push({ text, wait, enter: () => resolve(taken) }));
+        read.push(text);
         return Promise.resolve(taken);
       },
     },
@@ -344,6 +364,7 @@ export async function modSetup({
     },
     compactions,
     prompts,
+    read,
     promptAnswer,
     timers,
     intervals,
@@ -423,14 +444,24 @@ export async function modSetup({
       if (agentId === undefined) {
         doing.status &&= "busy";
         turnsMade += 1;
+        turn.running = turnsMade;
       }
       await tell("turn.start", { text: "", ...(agentId === undefined ? { turnId: `t${turnsMade}` } : { turnId: "of an agent", agentId }) });
       await settle();
     },
-    /** A turn ends (that of the main conversation that started last, or of the subagent `agentId`); then whatever the mod set a timer of no delay for runs. */
+    /** The running turn of the main conversation makes its next step, once its tool calls have returned: the model reads what was to enter it. */
+    turnSteps: () => readsUnread(({ wait }) => !wait),
+    /**
+     * A turn ends (that of the main conversation that started last, or of the subagent `agentId`). A prompt that waited for
+     * its end is read at once; then whatever the mod set a timer of no delay for runs.
+     */
     turnEnds: async (reason = "answer", agentId?: string) => {
       if (agentId === undefined) doing.status &&= "idle";
       await tell("turn.complete", { reason, answer: "", ...(agentId === undefined ? { turnId: `t${turnsMade}` } : { turnId: "of an agent", agentId }) }, { text: "" });
+      if (agentId === undefined) {
+        turn.running = undefined;
+        await readsUnread(() => true);
+      }
       await runTimers(0);
     },
     /**
@@ -440,12 +471,14 @@ export async function modSetup({
     turnEndsHeld: async () => {
       let release = () => {};
       const held = new Promise<void>((resolve) => (release = resolve));
-      const told = tell("turn.complete", { reason: "answer", answer: "", turnId: `t${turnsMade}` }, { text: "" }, held);
+      const ending = turnsMade;
+      const told = tell("turn.complete", { reason: "answer", answer: "", turnId: `t${ending}` }, { text: "" }, held);
       await settle();
       return {
         letGo: async () => {
           release();
           await told;
+          if (turn.running === ending) turn.running = undefined;
           await runTimers(0);
         },
       };
