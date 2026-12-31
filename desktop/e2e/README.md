@@ -27,6 +27,7 @@ The app runs `claude` from the PATH its owner's login shell sets up, so a run st
 ## Writing a case
 
 - Start dispatchers through the app's own command, from the page: `window.__TAURI_INTERNALS__.invoke('start_dispatcher', …)`, and standalone sessions likewise with `start_standalone`. The tmux server then has the server options the app gives its own. Either command shows the session it started in the app's terminal without the window selecting it: select a session in the window before reading the detail area or the terminal.
+- Type into the session the window shows with `typeInTerminal()` (`support/window.ts`).
 - The terminal follows a resize of the window or a selection only after a moment, up to about 0.3 s in the test build. Wait until it shows the screen the case expects before asserting on it or taking a screenshot.
 - Once the window has refreshed, the run's tmux server also holds the app's keeper: a tmux session with `@sw-keeper` set, running the plugin's keeper under the run's `node`. A case that lists or counts the server's sessions or panes leaves it out with `-f '#{==:#{@sw-keeper},}'`; `keeperOptions()` lists each session's `@sw-keeper`.
 - Open workers as the plugin's pool does: `TmuxTerminal` and `RosterStore` from the repository's `src/`.

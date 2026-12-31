@@ -14,6 +14,14 @@ export async function startDispatcher(run: Run, folder: string, name: string): P
   );
 }
 
+/** Types `text` into the terminal the window shows. */
+export async function typeInTerminal(run: Run, text: string): Promise<void> {
+  await run.driver.execute(
+    "document.querySelector('.xterm-helper-textarea').dispatchEvent(new InputEvent('input', { data: arguments[0], inputType: 'insertText', bubbles: true, composed: true }))",
+    text,
+  );
+}
+
 /** Clicks the element of `role` in the window whose text is `text`, as a pointer would. */
 export async function clickText(run: Run, role: string, text: string): Promise<void> {
   await run.driver.execute(

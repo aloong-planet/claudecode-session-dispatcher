@@ -2267,6 +2267,10 @@ describe("what waits for the owner", () => {
 });
 
 describe("the terminal", () => {
+  /** Prints `text` for the terminal of the window that `rust` was last asked to show a session in, or for `terminal`. */
+  const print = (rust: ReturnType<typeof backend>, text: string, terminal = rust.calls("select_session").at(-1)!.terminal) =>
+    emit("terminal-output", { terminal, bytes: [...new TextEncoder().encode(text)] });
+
   // session-workspace::REQ-003/AC-01
   test("opens a web link on ⌘-click and leaves a plain click to the session", async () => {
     const rust = backend({ sessions: [atlasDispatcher] });
@@ -2275,7 +2279,7 @@ describe("the terminal", () => {
     await expect.poll(() => rust.calls("select_session").length).toBeGreaterThan(0);
     // The app's tmux server asks its terminal for mouse reports, as here.
     const output = "\x1b[?1000h\x1b[?1002h\x1b[?1006hhttps://example.com/pr/12\r\n";
-    await emit("terminal-output", [...new TextEncoder().encode(output)]);
+    await print(rust, output);
     await expect.element(terminal.getByText("https://example.com/pr/12")).toBeVisible();
     // The text takes no pointer events: the mouse acts on the terminal at the link's place, the start of the row
     // xterm draws it in.
@@ -2350,6 +2354,65 @@ describe("the terminal", () => {
     },
   );
 
+  // session-workspace::REQ-003/AC-03: tmux tells a terminal what to report only as its client attaches, so the Rust side
+  // attaches one for each terminal, which it knows by its number.
+  test("is another one for the Rust side once another view stood in its place, and shows nothing printed for the one before", async () => {
+    const rust = backend({ sessions: [atlasDispatcher, harborDispatcher] });
+    const screen = await showApp();
+    const terminal = screen.getByRole("region", { name: "终端" });
+    const shown = () => rust.calls("select_session").map(({ id }) => id);
+    const numbers = () => rust.calls("select_session").map((call) => call.terminal);
+    await expect.poll(shown).toEqual([atlasDispatcher.id]);
+    await screen.getByRole("button", { name: /^harbor \/ dispatcher · / }).click();
+    await expect.poll(shown).toEqual([atlasDispatcher.id, harborDispatcher.id]);
+    expect(numbers()[1]).toBe(numbers()[0]);
+
+    await screen.getByRole("button", { name: "设置", exact: true }).click();
+    await expect.element(terminal).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: /^harbor \/ dispatcher · / }).click();
+    await expect.poll(shown).toEqual([atlasDispatcher.id, harborDispatcher.id, harborDispatcher.id]);
+
+    const [before, , now] = numbers();
+    expect(now).not.toBe(before);
+    await print(rust, "for the terminal before\r\n", before);
+    await print(rust, "for this one\r\n");
+    await expect.element(terminal.getByText("for this one")).toBeVisible();
+    expect(terminal.element().textContent).not.toContain("for the terminal before");
+    await terminal.click();
+    await userEvent.keyboard("ls");
+    await expect.poll(() => rust.calls("terminal_input").map((call) => [call.terminal, call.data])).toEqual([[now, "l"], [now, "s"]]);
+  });
+
+  // session-workspace::US-002/AC-03: the Rust side runs each call on a thread of its own, where two at once can change places.
+  test("hands over what is typed only once the session is shown, and one key after the other", async () => {
+    const rust = backend({ sessions: [atlasDispatcher] });
+    const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (command: string, ...rest: unknown[]) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    const { invoke } = internals;
+    const unanswered: (() => void)[] = [];
+    internals.invoke = async (command, ...rest) => {
+      const answer = await invoke(command, ...rest);
+      if (command === "select_session" || command === "terminal_input") await new Promise<void>((resolve) => unanswered.push(resolve));
+      return answer;
+    };
+    const answerOne = async () => {
+      await expect.poll(() => unanswered).toHaveLength(1);
+      unanswered.pop()!();
+    };
+    const typed = () => rust.calls("terminal_input").map((call) => call.data);
+    const screen = await showApp();
+    await expect.poll(() => rust.calls("select_session")).toHaveLength(1);
+
+    await screen.getByRole("region", { name: "终端" }).click();
+    await userEvent.keyboard("ls");
+
+    expect(typed()).toEqual([]);
+    await answerOne();
+    await expect.poll(typed).toEqual(["l"]);
+    await answerOne();
+    await expect.poll(typed).toEqual(["l", "s"]);
+    await answerOne();
+  });
+
   // session-workspace::US-002/AC-03
   test("shows what the session prints and sends what is typed", async () => {
     const rust = backend({ sessions: [atlasDispatcher] });
@@ -2357,7 +2420,7 @@ describe("the terminal", () => {
     const terminal = screen.getByRole("region", { name: "终端" });
     await expect.poll(() => rust.calls("select_session").length).toBeGreaterThan(0);
 
-    await emit("terminal-output", [...new TextEncoder().encode("hello from 调度\r\n")]);
+    await print(rust, "hello from 调度\r\n");
     await expect.element(terminal.getByText("hello from 调度")).toBeVisible();
 
     await terminal.click();

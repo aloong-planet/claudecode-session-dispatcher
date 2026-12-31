@@ -41,7 +41,7 @@ import { testIdentifier } from "./support/build.ts";
 import { DESKTOP, KEEPER_IDENTITY, OUTPUT } from "./support/paths.ts";
 import { Run, type SessionScript } from "./support/run.ts";
 import { waitUntil } from "./support/wait.ts";
-import { clickDropDown, clickText, ROW_LABELS, startDispatcher } from "./support/window.ts";
+import { clickDropDown, clickText, ROW_LABELS, startDispatcher, typeInTerminal } from "./support/window.ts";
 
 const SESSIONS: Record<string, SessionScript> = {
   "atlas.dispatcher": { status: "idle", screen: "atlas.dispatcher is waiting for the next task" },
@@ -60,7 +60,25 @@ const SESSIONS: Record<string, SessionScript> = {
 const NOT_KEEPER = ["-f", "#{==:#{@sw-keeper},}"] as const;
 const DETAIL =
   "return { kicker: document.querySelector('.swdesk-kicker')?.textContent ?? null, name: document.querySelector('.swdesk-head h2')?.textContent ?? null, terminal: document.querySelector('.xterm-rows')?.innerText ?? null }";
-const TERMINAL_LINES = "return [...document.querySelectorAll('.xterm-rows > div')].map((row) => row.textContent)";
+/**
+ * The text of the terminal's rows as far as it is seen: once the window has narrowed, a row keeps in the page, cut off at
+ * its edge, what it held beyond that.
+ */
+const TERMINAL_LINES = `return [...document.querySelectorAll('.xterm-rows > div')].map((row) => {
+  const edge = row.getBoundingClientRect().right + 1;
+  const texts = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+  const character = document.createRange();
+  let seen = '';
+  while (texts.nextNode()) {
+    for (let at = 0; at < texts.currentNode.length; at++) {
+      character.setStart(texts.currentNode, at);
+      character.setEnd(texts.currentNode, at + 1);
+      if (character.getBoundingClientRect().right > edge) return seen;
+      seen += character;
+    }
+  }
+  return seen;
+})`;
 /** The count of online sessions in the sidebar's foot; null while it is not shown. */
 const ONLINE = "return document.querySelector('.swdesk-online')?.textContent ?? null";
 const EMPTY_SIDEBAR = "return document.querySelector('.swdesk-emptysidebar')?.textContent ?? null";
@@ -972,7 +990,7 @@ describe("the session workspace when the owner closes the app and opens it again
       (shown) => shown.name === "worker-01" && (shown.terminal ?? "").includes("worker-01 of dispatcher is running the search regression"),
     );
     expect(worker).toMatchObject({ kicker: "atlas / dispatcher /", name: "worker-01" });
-    await run.driver.execute("return window.__TAURI_INTERNALS__.invoke('terminal_input', { data: 'typed to worker-01' })");
+    await typeInTerminal(run, "typed to worker-01");
     const pane = () => run.tmuxCommand("capture-pane", "-p", "-t", workers["worker-01"]!);
     expect(await waitUntil(() => pane().includes("typed to worker-01"))).toBe(true);
     await run.driver.screenshot(join(OUTPUT, "us-003-dispatcher-ended.png"));
@@ -2049,6 +2067,62 @@ function commandAndEnvironment(pid: string): string {
 // session-workspace-creation::US-006/AC-01 and AC-02, session-workspace::US-006/AC-06 and AC-07: the wiring from a
 // project's menu to the session the app starts, and from a standalone session's restore to the session it resumes. The rules of each are
 // covered by desktop/tests/ and desktop/src-tauri/tests/.
+describe("the terminal after another view stood in its place", () => {
+  // The session has printed more than a screen, and asks its terminal to bracket what is pasted, as Claude Code does.
+  const SCREENS: Record<string, SessionScript> = {
+    "atlas.session": { status: "idle", screen: `\x1b[?2004h${Array.from({ length: 120 }, (_, line) => `line ${line + 1}`).join("\n")}` },
+  };
+  const ROW = 'button.swdesk-row[aria-label^="atlas / session · "]';
+  const SHOWN = "return document.querySelector('.xterm-rows')?.innerText ?? null";
+  const WHEEL_UP =
+    "const screen = document.querySelector('.xterm-screen'); const { x, y, width, height } = screen.getBoundingClientRect(); for (let turn = 0; turn < 3; turn++) screen.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, clientX: x + width / 2, clientY: y + height / 2, bubbles: true, cancelable: true }))";
+  const PASTE =
+    "const clipboardData = new DataTransfer(); clipboardData.setData('text/plain', arguments[0]); document.querySelector('.xterm-helper-textarea').dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))";
+  let run: Run;
+  let id: string;
+
+  beforeAll(async () => {
+    run = await Run.start(SCREENS);
+    await run.driver.execute("return window.__TAURI_INTERNALS__.invoke('start_standalone', { path: arguments[0], name: 'session', cols: 100, rows: 30 })", run.folder("atlas"));
+    await run.driver.resize(1200, 780);
+    await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => labels.length === 1);
+    id = run.tmuxCommand("list-sessions", ...NOT_KEEPER, "-F", "#{session_id}").trim();
+  });
+
+  afterAll(async () => {
+    await run?.finish();
+  });
+
+  // session-workspace::REQ-003/AC-03
+  it.each([
+    { view: "the creation card", button: 'button[aria-label="新建会话池"]' },
+    { view: "the settings", button: SETTINGS_BUTTON },
+  ])("scrolls with the wheel and hands over several pasted lines as one text after $view", async ({ view, button }) => {
+    await run.driver.click(button);
+    expect(await run.driver.waitFor<string | null>(SHOWN, (text) => text === null)).toBeNull();
+    await run.driver.click(ROW);
+    expect(await run.driver.waitFor<string | null>(SHOWN, (text) => text?.includes("line 120") === true)).toContain("line 120");
+
+    await run.driver.execute(WHEEL_UP);
+
+    expect(await waitUntil(() => Number(run.tmuxCommand("display-message", "-p", "-t", id, "#{scroll_position}")) > 0)).toBe(true);
+    expect(await run.driver.waitFor<string | null>(SHOWN, (text) => text?.includes("line 120") === false)).not.toContain("line 120");
+    run.tmuxCommand("send-keys", "-t", id, "-X", "cancel");
+
+    const state = () => run.tmuxCommand("display-message", "-p", "-t", id, "in mode #{pane_in_mode} scroll #{scroll_position} clients #{session_attached}").trim();
+    console.log(view, "before the paste:", state());
+    await run.driver.execute(PASTE, `pasted after ${view},\ntwo lines after ${view}`);
+
+    // The pane's terminal echoes what it is given: the text with the marks round it, and nothing else, such as an answer
+    // of the window's terminal to what tmux had asked the one before.
+    const echoed = [`^[[200~pasted after ${view},`, `two lines after ${view}^[[201~`];
+    const pane = () => run.tmuxCommand("capture-pane", "-p", "-t", id).trimEnd().split("\n");
+    await waitUntil(() => pane().at(-1) === echoed[1]);
+    expect(pane().slice(-2)).toEqual(echoed);
+    await typeInTerminal(run, "\r");
+  });
+});
+
 describe("the session workspace's standalone sessions", () => {
   const SCREENS: Record<string, SessionScript> = {
     "atlas.dispatcher": { status: "idle", screen: "atlas.dispatcher is waiting for the next task" },
@@ -2119,7 +2193,7 @@ describe("the session workspace's standalone sessions", () => {
       ["", "session"],
     ]);
     const [dispatcher, standalone] = sessions as [[string, string, string, string], [string, string, string, string]];
-    await run.driver.execute("return window.__TAURI_INTERNALS__.invoke('terminal_input', { data: 'typed to session' })");
+    await typeInTerminal(run, "typed to session");
     expect(await waitUntil(() => run.tmuxCommand("capture-pane", "-p", "-t", standalone[0]).includes("typed to session"))).toBe(true);
     expect(run.tmuxCommand("capture-pane", "-p", "-t", dispatcher[0])).not.toContain("typed to session");
     // A dispatcher is given the plugin, the mark and the board socket; the standalone session none of them.

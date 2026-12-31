@@ -24,15 +24,18 @@ function openOnCommandClick(event: MouseEvent, url: string) {
 /**
  * The terminal of the selected session (session-workspace::US-002/AC-03). One tmux client shows whichever session is
  * selected, so this one terminal stays while the selection changes; what is typed goes to that client, and with it to
- * the selected session only. `sizeRef` is kept at the terminal's size in cells.
+ * the selected session only. A terminal drawn anew, as after another view stood in its place, has a number and with it a
+ * client of its own (session-workspace::REQ-003/AC-03). `sizeRef` is kept at the terminal's size in cells.
  */
 export function TerminalView({ sessionId, sizeRef }: { sessionId: string; sizeRef: RefObject<TerminalSize> }) {
   const host = useRef<HTMLDivElement>(null);
-  const terminal = useRef<{ xterm: Terminal; fit: FitAddon } | null>(null);
+  const terminal = useRef<{ number: number; xterm: Terminal; fit: FitAddon } | null>(null);
 
   useEffect(() => {
     const element = host.current;
     if (!element) return;
+    // Drawn at random, so that a page that is loaded again gives none of the numbers of the page before it.
+    const number = crypto.getRandomValues(new Uint32Array(1))[0]!;
     // The terminal's colours are the stylesheet's, read here because xterm takes them as values rather than CSS.
     const colour = (name: string) => getComputedStyle(element).getPropertyValue(name).trim();
     const xterm = new Terminal({
@@ -46,14 +49,14 @@ export function TerminalView({ sessionId, sizeRef }: { sessionId: string; sizeRe
     xterm.loadAddon(fit);
     xterm.loadAddon(new WebLinksAddon(openOnCommandClick));
     xterm.open(element);
-    terminal.current = { xterm, fit };
+    terminal.current = { number, xterm, fit };
 
     const typed = xterm.onData((data) => {
-      terminalInput(data).catch(reportFailure("Typing into the terminal"));
+      terminalInput(number, data).catch(reportFailure("Typing into the terminal"));
     });
     let stopListening: (() => void) | null = null;
     let stopped = false;
-    onTerminalOutput((bytes) => xterm.write(bytes))
+    onTerminalOutput(number, (bytes) => xterm.write(bytes))
       .then((unlisten) => (stopped ? unlisten() : (stopListening = unlisten)))
       .catch(reportFailure("Listening to the terminal"));
 
@@ -61,7 +64,7 @@ export function TerminalView({ sessionId, sizeRef }: { sessionId: string; sizeRe
       fit.fit();
       if (xterm.cols === sizeRef.current.cols && xterm.rows === sizeRef.current.rows) return;
       sizeRef.current = { cols: xterm.cols, rows: xterm.rows };
-      terminalResize(sizeRef.current).catch(reportFailure("Resizing the terminal"));
+      terminalResize(number, sizeRef.current).catch(reportFailure("Resizing the terminal"));
     });
     resized.observe(element);
 
@@ -80,7 +83,7 @@ export function TerminalView({ sessionId, sizeRef }: { sessionId: string; sizeRe
     if (!shown) return;
     shown.fit.fit();
     sizeRef.current = { cols: shown.xterm.cols, rows: shown.xterm.rows };
-    selectSession(sessionId, sizeRef.current).catch(reportFailure("Showing the session"));
+    selectSession(shown.number, sessionId, sizeRef.current).catch(reportFailure("Showing the session"));
   }, [sessionId, sizeRef]);
 
   return (

@@ -61,6 +61,20 @@ struct ToolCheck {
     environment: LoginEnvironment,
 }
 
+/// The tmux client that shows the selected session, and the terminal of the window that shows what it prints.
+struct Shown {
+    /// The number the window gave that terminal; none for a client attached while the window had none.
+    terminal: Option<u32>,
+    client: Terminal,
+}
+
+/// What the client attached for `terminal` printed, as the event `terminal-output` brings it to the window.
+#[derive(Clone, Serialize)]
+struct TerminalOutput {
+    terminal: Option<u32>,
+    bytes: Vec<u8>,
+}
+
 pub struct AppState {
     /// The app's copy of the plugin.
     plugin_dir: PathBuf,
@@ -68,7 +82,7 @@ pub struct AppState {
     socket: String,
     /// Tools and login environment from the same check, including checks that found no tmux.
     tool_check: Mutex<Option<ToolCheck>>,
-    terminal: Mutex<Option<Terminal>>,
+    shown: Mutex<Option<Shown>>,
     /// `~/.claude-session-pool/workspace.json`.
     saved: Arc<WorkspaceFile>,
     /// `~/.claude-session-pool/worker-settings.json`; held while the settings card's files are saved, so that two saves
@@ -100,7 +114,7 @@ impl AppState {
             plugin_dir,
             socket,
             tool_check: Mutex::new(None),
-            terminal: Mutex::new(None),
+            shown: Mutex::new(None),
             saved: Arc::new(WorkspaceFile::new(&home.join(".claude-session-pool"))),
             worker_settings: Mutex::new(WorkerSettingsFile::new(
                 &home.join(".claude-session-pool"),
@@ -569,7 +583,7 @@ pub fn start_dispatcher(
     let listed =
         Agents::read(&claude).map_err(|error| format!("无法列出 Claude Code 的会话：{error}"))?;
     let id = workspace.start_dispatcher(&path, &name, &listed)?;
-    show(&app, &state, &id, cols, rows)?;
+    show(&app, &state, None, &id, cols, rows)?;
     Ok(id)
 }
 
@@ -588,66 +602,94 @@ pub fn start_standalone(
     let listed =
         Agents::read(&claude).map_err(|error| format!("无法列出 Claude Code 的会话：{error}"))?;
     let id = workspace.start_standalone(&path, &name, &listed)?;
-    show(&app, &state, &id, cols, rows)?;
+    show(&app, &state, None, &id, cols, rows)?;
     Ok(id)
 }
 
+/// Shows session `id` in the window's terminal of the number `terminal`.
 #[tauri::command(async)]
 pub fn select_session(
     app: AppHandle,
     state: State<'_, AppState>,
+    terminal: u32,
     id: String,
     cols: u16,
     rows: u16,
 ) -> Result<(), String> {
-    show(&app, &state, &id, cols, rows)
+    show(&app, &state, Some(terminal), &id, cols, rows)
 }
 
-/// Shows session `id` in the terminal, attaching a client when there is none or the one there has gone.
-fn show(app: &AppHandle, state: &AppState, id: &str, cols: u16, rows: u16) -> Result<(), String> {
-    let mut terminal = state.terminal.lock().map_err(|error| error.to_string())?;
-    if let Some(attached) = terminal.as_ref()
-        && attached.select(id).is_ok()
+/// Shows session `id` in the window's terminal of the number `terminal`, or without one in the terminal there is. It
+/// attaches a client when there is none, the one there has gone or was attached for another terminal: tmux tells a
+/// terminal what to report only as its client attaches (docs/specs/session-workspace.md, "The terminal's client").
+fn show(
+    app: &AppHandle,
+    state: &AppState,
+    terminal: Option<u32>,
+    id: &str,
+    cols: u16,
+    rows: u16,
+) -> Result<(), String> {
+    let mut held = state.shown.lock().map_err(|error| error.to_string())?;
+    if let Some(shown) = held.as_ref()
+        && (terminal.is_none() || shown.terminal == terminal)
+        && shown.client.select(id).is_ok()
     {
-        return attached.resize(cols, rows);
+        return shown.client.resize(cols, rows);
+    }
+    if let Some(before) = held.take() {
+        before.client.retire();
     }
     let app = app.clone();
-    *terminal = Some(Terminal::attach(
+    let client = Terminal::attach(
         &state.tools(|tools| Some(tools.tmux.clone()))?,
         id,
         cols,
         rows,
         move |bytes| {
-            let _ = app.emit("terminal-output", bytes.to_vec());
+            let bytes = bytes.to_vec();
+            let _ = app.emit("terminal-output", TerminalOutput { terminal, bytes });
         },
-    )?);
+    )?;
+    *held = Some(Shown { terminal, client });
     Ok(())
 }
 
-#[tauri::command(async)]
-pub fn terminal_input(state: State<'_, AppState>, data: String) -> Result<(), String> {
+/// Has `act` done with the client attached for the window's terminal of the number `terminal`. What a terminal the window
+/// has left still sends, such as its answer to a question of tmux's, is dropped: the session shown now is not to get it.
+fn with_client(
+    state: &AppState,
+    terminal: u32,
+    act: impl FnOnce(&mut Terminal) -> Result<(), String>,
+) -> Result<(), String> {
     match state
-        .terminal
+        .shown
         .lock()
         .map_err(|error| error.to_string())?
         .as_mut()
     {
-        Some(terminal) => terminal.input(data.as_bytes()),
-        None => Ok(()),
+        Some(shown) if shown.terminal == Some(terminal) => act(&mut shown.client),
+        _ => Ok(()),
     }
 }
 
 #[tauri::command(async)]
-pub fn terminal_resize(state: State<'_, AppState>, cols: u16, rows: u16) -> Result<(), String> {
-    match state
-        .terminal
-        .lock()
-        .map_err(|error| error.to_string())?
-        .as_ref()
-    {
-        Some(terminal) => terminal.resize(cols, rows),
-        None => Ok(()),
-    }
+pub fn terminal_input(
+    state: State<'_, AppState>,
+    terminal: u32,
+    data: String,
+) -> Result<(), String> {
+    with_client(&state, terminal, |client| client.input(data.as_bytes()))
+}
+
+#[tauri::command(async)]
+pub fn terminal_resize(
+    state: State<'_, AppState>,
+    terminal: u32,
+    cols: u16,
+    rows: u16,
+) -> Result<(), String> {
+    with_client(&state, terminal, |client| client.resize(cols, rows))
 }
 
 #[tauri::command(async)]

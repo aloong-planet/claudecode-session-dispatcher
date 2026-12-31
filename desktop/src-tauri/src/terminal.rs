@@ -92,6 +92,11 @@ impl Terminal {
         self.tmux.switch_client(&self.client_tty, session)
     }
 
+    /// Ends the client in the background: it is given a moment to end on its own, which nothing has to wait for.
+    pub fn retire(self) {
+        thread::spawn(move || drop(self));
+    }
+
     /// A session can be switched to only once the server knows the client.
     fn wait_until_attached(&self) -> Result<(), String> {
         let deadline = Instant::now() + Duration::from_secs(5);

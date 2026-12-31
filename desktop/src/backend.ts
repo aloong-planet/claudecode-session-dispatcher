@@ -312,16 +312,30 @@ export function startStandalone(path: string, name: string, size: TerminalSize):
   return invoke<string>("start_standalone", { path, name, cols: size.cols, rows: size.rows });
 }
 
-export function selectSession(id: string, size: TerminalSize): Promise<void> {
-  return invoke<void>("select_session", { id, cols: size.cols, rows: size.rows });
+let terminalCalls: Promise<unknown> = Promise.resolve();
+
+/**
+ * Calls a command of the window's terminal once the one before has been answered. The Rust side runs each call on a
+ * thread of its own, so that of two at once the later could be done first: a key before the one typed before it, or the
+ * terminal drawn last given a client that the one before it then takes away.
+ */
+function callForTerminal(command: string, args: Record<string, unknown>): Promise<void> {
+  const call = terminalCalls.then(() => invoke<void>(command, args));
+  terminalCalls = call.catch(() => {});
+  return call;
 }
 
-export function terminalInput(data: string): Promise<void> {
-  return invoke<void>("terminal_input", { data });
+/** Shows the session `id` in the window's terminal of the number `terminal`, for which the Rust side keeps a tmux client. */
+export function selectSession(terminal: number, id: string, size: TerminalSize): Promise<void> {
+  return callForTerminal("select_session", { terminal, id, cols: size.cols, rows: size.rows });
 }
 
-export function terminalResize(size: TerminalSize): Promise<void> {
-  return invoke<void>("terminal_resize", { cols: size.cols, rows: size.rows });
+export function terminalInput(terminal: number, data: string): Promise<void> {
+  return callForTerminal("terminal_input", { terminal, data });
+}
+
+export function terminalResize(terminal: number, size: TerminalSize): Promise<void> {
+  return callForTerminal("terminal_resize", { terminal, cols: size.cols, rows: size.rows });
 }
 
 /** Opens a web link in the default browser; the Rust side refuses any other kind of link. */
@@ -329,9 +343,11 @@ export function openLink(url: string): Promise<void> {
   return invoke<void>("open_link", { url });
 }
 
-/** Calls `handler` with each chunk the terminal prints, until the returned function is called. */
-export function onTerminalOutput(handler: (bytes: Uint8Array) => void): Promise<UnlistenFn> {
-  return listen<number[]>("terminal-output", (event) => handler(Uint8Array.from(event.payload)));
+/** Calls `handler` with each chunk printed for the terminal of the number `terminal`, until the returned function is called. */
+export function onTerminalOutput(terminal: number, handler: (bytes: Uint8Array) => void): Promise<UnlistenFn> {
+  return listen<{ terminal: number | null; bytes: number[] }>("terminal-output", ({ payload }) => {
+    if (payload.terminal === terminal) handler(Uint8Array.from(payload.bytes));
+  });
 }
 
 /** What the worker settings card takes from Claude Code's model settings, read afresh. */
