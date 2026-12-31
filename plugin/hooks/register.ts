@@ -1,7 +1,7 @@
 // The plugin's mod: the hooks module that Claude Code loads into a session's own process.
 //
 // In an interactive session it answers a call to the server's tool compact_self in the server's place, has Claude
-// Code compact the conversation once the turn has ended, and then starts a turn itself. It types nothing and leaves
+// Code compact the conversation once the turn has ended, and then wakes the session itself. It types nothing and leaves
 // no wake request, so the plugin's PostCompact hook stays quiet after such a compaction, unless an earlier call that
 // the server handled left one in the conversation: then the hook wakes the session, and the mod does not. In a
 // session this module is not loaded in, the call reaches the server, which types /compact and leaves the waking to
@@ -69,8 +69,11 @@ type Engine = WatchEngine & PoolEngine & MonitorEngine & {
   /**
    * Starts a turn with `text` once the session is idle. Resolves with the prompt once the turn has started, or with `drop`
    * when Claude Code does not take it, as after the owner stopped the session and typed nothing since (measured on 2.1.327).
+   * With `wait: false`, a turn that is running takes the prompt in at its next step; where none runs, or that one has no
+   * further step, the prompt starts a turn as before (measured on 2.1.354). 2.1.333 brought the option; an earlier version
+   * passes over it (measured on 2.1.317).
    */
-  prompt: { submit: (args: { text: string }) => Promise<{ drop?: string }> };
+  prompt: { submit: (args: { text: string; wait?: boolean }) => Promise<{ drop?: string }> };
   /** `every` calls `run` at its interval while a turn runs and while none does (measured on 2.1.327). */
   clock: { now: () => Promise<number>; after: (ms: number, run: () => void) => unknown; every: (ms: number, run: () => void) => unknown };
   /** Appends a line to the transcript, or with `{ to: "debug" }` to Claude Code's debug log alone (measured on 2.1.325). */
@@ -173,9 +176,14 @@ type State = {
 // Claude Code lets a mod pass `$` only to functions declared at the top of a module (of an imported one as well, as
 // measured on 2.1.327), so these are not closures of `register` and take the session's state as an argument.
 
+/**
+ * Tells the model `text` of the compaction that has just ended. A message that was queued while the compaction ran can have
+ * started a turn first: the model is then told within that turn (claude-session-pool-compact-self::US-001/AC-12). Told only
+ * after it, as Claude Code does by itself, the model would take the text for word of a compaction it has asked for since.
+ */
 async function wake($: Engine, text: string): Promise<void> {
   try {
-    await $.prompt.submit({ text });
+    await $.prompt.submit({ text, wait: false });
   } catch {
     // The prompt was not taken. There is no other way to start a turn, so the session stays idle.
   }

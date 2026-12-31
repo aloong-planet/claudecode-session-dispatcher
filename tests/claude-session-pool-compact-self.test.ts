@@ -514,6 +514,45 @@ describe("a compaction that does not complete for another reason", () => {
   });
 });
 
+describe("a turn that something else starts before the mod wakes the session", () => {
+  // Such as the end of a background command that was queued while the compaction ran.
+  it.each([
+    { what: "that the compaction has finished", outcome: {}, sentence: SENTENCE },
+    { what: "that it did not complete", outcome: { skip: "PreCompact [guard] blocked it" }, sentence: notCompleted("PreCompact [guard] blocked it") },
+  ])("tells the model $what at its next step, and not after the next call to compact_self (claude-session-pool-compact-self::US-001/AC-12)", async ({ outcome, sentence }) => {
+    const { calls, turnStarts, turnSteps, turnEnds, compactions, read } = await modSetup();
+    await turnStarts();
+    await calls();
+    await turnEnds();
+
+    await turnStarts();
+    await compactions[0]!.finish(outcome);
+    await turnSteps();
+    expect(read).toEqual([sentence]);
+
+    // The same turn goes on until the session asks for its next compaction, which nothing holds up.
+    await calls();
+    await turnEnds();
+    expect(read).toEqual([sentence]);
+    expect(compactions).toHaveLength(2);
+  });
+
+  it("is followed by one that tells the model, when it makes no further step (claude-session-pool-compact-self::US-001/AC-12)", async () => {
+    const { calls, turnStarts, turnEnds, compactions, read } = await modSetup();
+    await turnStarts();
+    await calls();
+    await turnEnds();
+
+    await turnStarts();
+    await compactions[0]!.finish();
+    expect(read).toEqual([]);
+
+    await turnEnds();
+    expect(read).toEqual([SENTENCE]);
+    expect(compactions).toHaveLength(1);
+  });
+});
+
 describe("compact_self", () => {
   const usage = { input_tokens: 6, cache_creation_input_tokens: 13, cache_read_input_tokens: 299_980, output_tokens: 500 };
   const assistant = { sessionId: SESSION, isSidechain: false, type: "assistant", timestamp: "2026-11-11T06:40:02.000Z" };
