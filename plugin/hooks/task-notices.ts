@@ -1,4 +1,4 @@
-import { SESSION_ID_FORM, SLOT_NAME } from "./pool-rule.ts";
+import { DISPATCH_ID, SESSION_ID_FORM, SLOT_NAME } from "./pool-rule.ts";
 
 export type TaskNotice = {
   dispatch: string;
@@ -21,7 +21,6 @@ export function newNotices() {
   return { discovered: new Map<string, number>(), reported: new Set<string>(), dirty: false };
 }
 type State = ReturnType<typeof newNotices>;
-const dispatchId = /^[0-9a-f]{12}$/;
 
 function json(text: string): unknown {
   try { return JSON.parse(text); } catch { return undefined; }
@@ -51,9 +50,20 @@ function notice(dispatch: string, value: unknown): TaskNotice | undefined {
   return { dispatch, task, title, slot, sessionId, outcome, summary, reportedAt };
 }
 
+/** The notice of the report of the dispatch `dispatch` in the notices directory `directory`: "none", or "unusable" for one that cannot be read or is not in its form. */
+export async function noticeOf($: { fs: Pick<Engine["fs"], "read"> & { exists: (path: string) => Promise<boolean> } }, directory: string, dispatch: string): Promise<TaskNotice | "none" | "unusable"> {
+  const path = `${directory}/${dispatch}.json`;
+  try {
+    if (!(await $.fs.exists(path))) return "none";
+    return notice(dispatch, json(await $.fs.read(path))) ?? "unusable";
+  } catch {
+    return "unusable";
+  }
+}
+
 function ledger(value: unknown): string[] {
   if (!object(value) || value.version !== 1 || !Array.isArray(value.dispatches) ||
-      !value.dispatches.every(id => typeof id === "string" && dispatchId.test(id))) return [];
+      !value.dispatches.every(id => typeof id === "string" && DISPATCH_ID.test(id))) return [];
   return value.dispatches as string[];
 }
 

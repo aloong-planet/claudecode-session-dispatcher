@@ -664,6 +664,14 @@ async function givenBy(dispatching: ReturnType<Pool["dispatch"]>, task = 2): Pro
   return said;
 }
 
+/** What the roster records of the dispatch in force of the slot `name` (docs/specs/claude-session-pool.md, "Roster file"), by the board. */
+function dispatchOn(w: Workers, name = "w1") {
+  const { dispatch: id, task, conversation: sessionId } = w.pool.board.held().get(name)!;
+  return { id, task, sessionId };
+}
+/** `roster` with the dispatch in force of the slot `name` recorded for it. */
+const withDispatch = (w: Workers, roster: ReturnType<RosterStore["read"]>, name = "w1") => roster.map((slot) => (slot.name === name ? { ...slot, dispatch: dispatchOn(w, name) } : slot));
+
 /** `workers`, with w1 free again in the conversation in which it has reported the task #1. */
 async function reported(options?: Parameters<typeof workers>[0]) {
   const w = await workers(options);
@@ -681,7 +689,11 @@ describe("task_dispatch of a task that is new to the slot", () => {
     const said = await givenBy(w.pool.dispatch({ task: 2, slot: "w2" }));
 
     expect(said).toBe(`Task #2 has a new conversation: session ${fresh.sessionId}, which "w2" is in already.`);
-    expect(w.state()).toEqual({ ...before, board: before.board.replace("#2 Another\n  status: ready", "#2 Another\n  status: dispatched\n  slot: w2 (on it)") });
+    expect(w.state()).toEqual({
+      ...before,
+      roster: withDispatch(w, before.roster, "w2"),
+      board: before.board.replace("#2 Another\n  status: ready", "#2 Another\n  status: dispatched\n  slot: w2 (on it)"),
+    });
     expect(w.pool.board.held().get("w2")).toMatchObject({ task: 2, reported: false, conversation: fresh.sessionId });
   });
 
@@ -707,7 +719,7 @@ describe("task_dispatch of a task that is new to the slot", () => {
       ended: [last.pid],
       roster: before.roster.map((slot) => {
         if (slot.name !== "w1") return slot;
-        const now = { ...slot, pid: next.pid };
+        const now = { ...slot, pid: next.pid, dispatch: dispatchOn(w) };
         return task === undefined ? now : { ...now, task };
       }),
       // The one reported keeps its status and leaves the slot (task-board::US-002/AC-01).
@@ -873,7 +885,7 @@ describe("task_dispatch of a task back to the slot that reported it", () => {
     expect(await givenBy(dispatch(w.pool, 1), 1)).toBe(WENT_ON(w, ', which "w1" is in already.'));
 
     const after = w.state();
-    expect(after).toEqual({ ...before, board: after.board });
+    expect(after).toEqual({ ...before, roster: withDispatch(w, before.roster), board: after.board });
     expect(after.board).toContain("#1 Ship\n  status: dispatched\n");
     expect(w.pool.board.held().get("w1")).toMatchObject({ task: 1, reported: false, conversation: w.given });
   });
@@ -1094,9 +1106,9 @@ describe("a dispatch that is refused", () => {
       ].join("\n"),
     });
     expect(w.state()).toMatchObject({ launched: [[...startsNew(`${APP}.w1`), ...APP_ARGUMENTS]], ended: [last.pid], board });
-    // The slot's task name held for the conversation that was ended (session-workspace::REQ-002/AC-07).
+    // The slot's task name held for the conversation that was ended (session-workspace::REQ-002/AC-07); the slot holds the task still.
     expect(roster[0]).toHaveProperty("task", "#1 Ship");
-    expect(w.state().roster[0]).toEqual({ name: "w1", origin: "opened", pid: next.pid, model: "sonnet", effort: "high", permissionMode: "plan" });
+    expect(w.state().roster[0]).toEqual({ name: "w1", origin: "opened", pid: next.pid, model: "sonnet", effort: "high", permissionMode: "plan", dispatch: roster[0]!.dispatch });
 
     next.status = "idle";
     expect(await givenBy(dispatch(w.pool))).toBe(`Task #2 has a new conversation: session ${next.sessionId}, which "w1" is in already.`);
@@ -1141,6 +1153,7 @@ describe("a dispatch that is refused", () => {
     { what: "the owner has resumed the last conversation by hand", comes: (w) => w.mac.addSession({ name: "w1", cwd: w.directory, sessionId: w.given }), recorded: (w) => ({ endedSessionId: w.given }) },
   ])("gives the task no conversation of another session, once the one it started has ended before it was idle and $what", async ({ app, comes, recorded }) => {
     const w = await reported({ app });
+    const { dispatch: last } = w.state().roster[0]!;
     w.mac.asksAtStart = true;
 
     const dispatching = dispatch(w.pool);
@@ -1158,7 +1171,7 @@ describe("a dispatch that is refused", () => {
     });
     expect(outcome.text.split("\n").at(-1)).toBe(`The slot "w1" is now idle, session ${w.given}. ${undispatched(2)}`);
     expect(w.pool.board.held().get("w1")).toMatchObject({ task: 1, reported: true });
-    expect(w.state().roster[0]).toEqual({ name: "w1", origin: "opened", model: "sonnet", effort: "high", permissionMode: "plan", ...recorded(w) });
+    expect(w.state().roster[0]).toEqual({ name: "w1", origin: "opened", model: "sonnet", effort: "high", permissionMode: "plan", dispatch: last, ...recorded(w) });
 
     // The conversation has the earlier task in it, so the next dispatch replaces that session.
     await givenBy(dispatch(w.pool));
@@ -1340,6 +1353,109 @@ describe("a dispatch that is refused", () => {
       expect(outcome.ok).toBe(false);
       expect(outcome.text).toMatch(new RegExp(`^Session ${w.given} of "w1" was ended and another started in its place, but the roster could not be updated: EACCES[^\\n]*\\nThe slot "w1" is now idle, session ${next.sessionId}\\. Task #2 was not dispatched, and nothing was changed on the board\\.$`));
       expect(w.state().board).toBe(board);
+    } finally {
+      chmodSync(folder, 0o755);
+    }
+  });
+});
+
+describe('the dispatch that the roster records for a slot (docs/specs/claude-session-pool.md, "Roster file")', () => {
+  const VALUES = { model: "sonnet", effort: "high", permissionMode: "plan" };
+  /** What the roster records as the latest dispatch of each slot, by the slot's name. */
+  const recorded = (w: Workers) => Object.fromEntries(w.state().roster.map(({ name, dispatch }) => [name, dispatch]));
+
+  it("is its latest one, and stays when the task is reported", async () => {
+    const w = await workers();
+    const first = dispatchOn(w);
+    const onIt = recorded(w);
+    w.report(w.given);
+    const hasReported = recorded(w);
+    await givenBy(dispatch(w.pool));
+
+    expect(first).toMatchObject({ task: 1, sessionId: w.given });
+    expect([onIt, hasReported]).toEqual([{ w1: first }, { w1: first }]);
+    expect(dispatchOn(w)).toMatchObject({ task: 2, sessionId: w.worker().sessionId });
+    expect(recorded(w)).toEqual({ w1: dispatchOn(w) });
+  });
+
+  // task-board::REQ-003/AC-02
+  it.each<{ by: string; hasReported: boolean; act: (w: Workers) => unknown }>([
+    ...[false, true].flatMap((hasReported) => [
+      ...["completed", "failed", "ready"].map((status) => ({ by: `task_status, which sets the task to ${status}`, hasReported, act: ({ pool }: Workers) => pool.board.setStatus({ task: 1, status }) })),
+      { by: "clear", hasReported, act: ({ pool }: Workers) => pool.clear({ name: "w1" }) },
+      { by: "recycle", hasReported, act: ({ pool }: Workers) => pool.recycle({ name: "w1", ...VALUES }) },
+      { by: "open, once its session has ended", hasReported, act: (w: Workers) => (w.end(), w.pool.open({ name: "w1", ...VALUES })) },
+    ]),
+    { by: "gate_put, which puts a gate on the task", hasReported: true, act: ({ pool }) => pool.board.putGate({ task: 1, question: "Ship on Friday?" }) },
+    { by: "task_dispatch, which gives the task to another slot", hasReported: true, act: ({ pool }) => givenBy(pool.dispatch({ task: 1, slot: "w2" }), 1) },
+  ])("goes with $by (the task reported: $hasReported)", async ({ hasReported, act }) => {
+    const w = hasReported ? await reported() : await workers();
+    const before = recorded(w);
+
+    await act(w);
+
+    expect(before.w1).toBeDefined();
+    expect(w.state().roster[0]).toMatchObject({ name: "w1", origin: "opened" });
+    expect(recorded(w).w1).toBeUndefined();
+  });
+
+  it.each<{ what: string; act: (w: Workers) => unknown }>([
+    { what: "restore brings the slot back to its task's conversation", act: (w) => (w.leave(), restore(w.pool)) },
+    { what: "restore brings the slot's session back", act: (w) => (w.end(), restore(w.pool)) },
+    { what: "another task is dispatched to the slot, which is refused", act: ({ pool }) => dispatch(pool) },
+    { what: "a clear types nothing, as the session stays busy", act: (w) => (Object.assign(w.worker(), { status: "busy" }), w.pool.clear({ name: "w1" })) },
+    { what: "clear cannot end the dispatch on the board", act: ({ pool }) => (chmodSync(pool.board.path, 0o444), pool.clear({ name: "w1" })) },
+    { what: "another slot's is dropped", act: async ({ pool }) => (await pool.dispatch({ task: 2, slot: "w2" }), pool.board.setStatus({ task: 2, status: "completed" })) },
+  ])("stays when $what", async ({ act }) => {
+    const w = await workers();
+    const before = recorded(w);
+
+    await act(w);
+
+    expect(recorded(w)).toEqual(before);
+    expect(before.w1).toEqual(dispatchOn(w));
+  });
+
+  it("stays when a tool changes a task that the slot reported before", async () => {
+    const w = await reported();
+    await givenBy(dispatch(w.pool));
+    const before = recorded(w);
+
+    w.pool.board.setStatus({ task: 1, status: "completed" });
+
+    expect(before.w1).toMatchObject({ task: 2 });
+    expect(recorded(w)).toEqual(before);
+  });
+
+  it.each([undefined, "a-session"])("is none, also not the one before, where the listing gives the slot's session the session ID %s", async (listed) => {
+    const w = await workers();
+    w.report(undefined);
+    w.worker().sessionId = listed;
+
+    await givenBy(dispatch(w.pool, 1), 1);
+
+    expect(w.pool.board.held().get("w1")).toMatchObject({ task: 1, reported: false, conversation: null });
+    expect(recorded(w)).toEqual({});
+  });
+
+  // docs/specs/task-board.md, "The roster cannot be written"
+  it("is said to be wrong where the roster cannot be written, while what the tool has done stands", async () => {
+    const w = await workers();
+    const folder = dirname(new RosterStore(w.root, w.directory).path);
+    const before = recorded(w);
+    chmodSync(folder, 0o555);
+    try {
+      const dispatched = await w.pool.dispatch({ task: 2, slot: "w2" });
+      const cleared = await w.pool.clear({ name: "w1" });
+      const settled = await w.pool.writeBoard(() => w.pool.board.setStatus({ task: 1, status: "completed" }));
+
+      const refused = "EACCES: permission denied[^\\n]*";
+      expect([dispatched, cleared, settled].map(({ ok }) => ok)).toEqual([false, false, false]);
+      expect(dispatched.text).toMatch(new RegExp(`\\nDispatch [0-9a-f]{12}\\. Pass this text to w2: #2 Another\\. [^\\n]*\\. The dispatch stands, but it could not be recorded in the roster: ${refused}$`));
+      expect(cleared.text).toMatch(new RegExp(`^Cleared "w1": [^\\n]* The roster still records the last dispatch to w1: ${refused}$`));
+      expect(settled.text).toMatch(new RegExp(`^Task #1 is now completed\\. The change stands, but the roster still records the task’s last dispatch for its slot: ${refused}$`));
+      expect([...w.pool.board.held()]).toEqual([["w2", expect.objectContaining({ task: 2, reported: false })]]);
+      expect(recorded(w)).toEqual(before);
     } finally {
       chmodSync(folder, 0o755);
     }

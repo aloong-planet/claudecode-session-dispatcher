@@ -239,7 +239,6 @@ describe("the MCP server", () => {
     await call("open", { name: "a" });
     const original = mac.session("a");
     const roster = new RosterStore(join(home, "rosters"), directory);
-    const before = roster.read();
     await call("task_create", { title: "Ship" });
     await call("task_create", { title: "Prerequisite" });
     await call("task_status", { task: 2, status: "completed" });
@@ -248,6 +247,7 @@ describe("the MCP server", () => {
     if (reported) expect((await (await worker(original.pid!))(id, "succeeded", "Done")).error).toBe(false);
     await call("task_status", { task: 2, status: "ready" });
     if (operation === "open") mac.endSession(original.pid!);
+    const before = roster.read();
     const db = new DatabaseSync(boardPath(join(home, "rosters"), directory));
     try {
       db.exec("BEGIN IMMEDIATE");
