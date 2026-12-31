@@ -1,7 +1,8 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { BoardTask, Session } from "./backend.ts";
-import { BAR, DOT, FLIGHT, along, countsOf, dotStart, easeInOut, heldCounts, motionReduced, movesBetween, tween, type Counts, type Move, type Point, type Status } from "./boardMotion.ts";
+import { BAR, DOT, countsOf, dotStart, easeInOut, heldCounts, movesBetween, type Counts, type Move, type Status } from "./boardMotion.ts";
 import type { Boards, Watch } from "./boards.ts";
+import { FLIGHT, along, motionReduced, tween, type Point } from "./motion.ts";
 import { StateDot, StateLabel } from "./SessionState.tsx";
 import type { Shown } from "./shown.ts";
 import { BoardError, statusLabels, WaitsFor } from "./TaskState.tsx";

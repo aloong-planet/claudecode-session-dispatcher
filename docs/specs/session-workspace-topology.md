@@ -46,16 +46,14 @@ As the owner, I get from the picture to a session's terminal, to the task a work
 
 As the owner, I see a worker go to the task it is given and come back from it, so that I notice that something changed and what it was.
 
-> Pending: in the topology a worker that is given a task flies onto the task's node.
-
-- session-workspace-topology::US-003/AC-01: A change that a read or a refresh finds (session-workspace-topology::US-001/AC-03) is drawn at once, with the tasks' nodes and the lines in their new places, and the workers' nodes move as the criteria below state. Nothing moves when the drawer opens or changes to another project's topology, and a change scrolls nothing.
+- session-workspace-topology::US-003/AC-01: A change that a read or a refresh finds (session-workspace-topology::US-001/AC-03) is drawn at once, with the tasks' nodes and the lines in their new places, and the workers' nodes move as the criteria below state. Nothing moves when the drawer opens or changes to another project's topology, nor for a change found before each of that project's boards has been read. No worker flies for a read of its board that fails, nor for the first one after that. A change scrolls nothing.
 - session-workspace-topology::US-003/AC-02: A worker that holds a task it did not hold before flies onto that task's node in 400 ms, above everything else and on a curve that bows upwards; its node there appears as it lands, and the task's node then lifts with a green glow for a moment. It comes from its place in 工位, where its node stays, or, when it stood on the node of another task, from that node, which it leaves.
 - session-workspace-topology::US-003/AC-03: A worker that no longer holds its task and holds no other flies in the same way from that task's node to its place in 工位, where its node swells for a moment as it lands.
 - session-workspace-topology::US-003/AC-04: The nodes of a worker that the sidebar no longer lists fade out where they stood. A worker that the sidebar lists anew pops up in 工位.
 - session-workspace-topology::US-003/AC-05: The nodes of a worker that was started again fade out where they stood, and pop up where they stand then. A worker was started again when it runs in another tmux session than at the refresh before, at which it ran too. A worker whose session was replaced within its tmux session ([session-workspace](session-workspace.md), "A worker's tmux session"), as at a dispatch, and one that goes offline or runs again after it was offline, do not move for that: their dot and label change where they stand.
 - session-workspace-topology::US-003/AC-06: A worker's node that stands elsewhere for any other reason, as when 工位 closes the gap that another worker left, slides to its new place in 220 ms.
 - session-workspace-topology::US-003/AC-07: A worker that moves to a place out of view leaves the view at the edge of what the drawer shows, and one that comes from such a place enters there.
-- session-workspace-topology::US-003/AC-08: A change found while workers move ends these moves, and each of these workers goes on from where it was at that moment to its new place.
+- session-workspace-topology::US-003/AC-08: A worker that moves while a change is found moves on when the place it moves to stays the same. Otherwise it goes from where it is at that moment to its new place, as a move that starts there.
 - session-workspace-topology::US-003/AC-09: Under the system's reduced-motion setting a change shows at once: no node flies, slides, lifts, swells, fades out or pops up.
 
 ## Failure modes and boundaries
