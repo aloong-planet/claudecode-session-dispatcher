@@ -106,9 +106,11 @@ body{margin:0}
 .tp-nodemeta{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;min-width:0}
 .tp-node .tp-session{margin:-2px -8px -3px;padding-top:2px;padding-bottom:2px}
 /* A completed task keeps its title to one line, on the lane's ground, which hides a line passing behind it; under the
-   title it names the session that gave its accepted report, by the first characters of the session's ID */
+   title it names the session that gave its last report, by the first characters of the session's ID. That line is a button
+   that copies the whole ID, its text under the title's */
 .tp-node[data-k=done]{padding:3px 10px 4px;gap:0;box-shadow:none;background:var(--side)}
-.tp-sid{padding-left:20px;font:500 11px/1.35 var(--mono);color:var(--muted)}
+.tp-sid{justify-self:start;margin-left:14px;padding:0 6px;border:0;border-radius:5px;background:transparent;font:500 11px/1.35 var(--mono);color:var(--muted);text-align:left;cursor:pointer}
+.tp-sid:hover{background:var(--accent);color:var(--ink)}
 .tp-node[data-k=done] .tp-nodename{font-weight:500;color:var(--muted);-webkit-line-clamp:1}
 .tp-node[data-k=gate]{border-color:var(--amber-dot)}
 .tp-node[data-k=failed]{border-color:var(--tb-fail-mark)}
@@ -130,13 +132,13 @@ body{margin:0}
 </style></head><body><div class="swdesk-app" data-shared-block="app-shell"></div>
 <script src="../_shared/app-shell.js"></script>
 <script>AppShell.mount(document.querySelector('.swdesk-app'),{links:{settings:{goto:'session-workspace/single-window',href:'../session-workspace/prototype-single-window.html'},create:{goto:'session-workspace/single-window',href:'../session-workspace/prototype-single-window.html'}}})</script>
-<div data-demo-harness><span class="dh-tag">Demo ·</span><div class="dh-group"><span class="dh-title">任务板</span><div class="dh-opts" data-demo="load"><button type="button" class="dh-opt" data-v="loaded" aria-pressed="true">已读出</button><button type="button" class="dh-opt" data-v="empty" aria-pressed="false">都还没有任务</button><button type="button" class="dh-opt" data-v="error" aria-pressed="false">一个读取失败</button></div></div><div class="dh-group"><span class="dh-title">worker-01 的会话</span><div class="dh-opts" data-demo="session"><button type="button" class="dh-opt" data-v="busy" aria-pressed="true">在运行</button><button type="button" class="dh-opt" data-v="idle" aria-pressed="false">停着</button><button type="button" class="dh-opt" data-v="waiting" aria-pressed="false">等你处理</button><button type="button" class="dh-opt" data-v="starting" aria-pressed="false">启动中</button><button type="button" class="dh-opt" data-v="hibernated" aria-pressed="false">已休眠</button><button type="button" class="dh-opt" data-v="offline" aria-pressed="false">已离线</button></div></div><div class="dh-group dh-actions"><span class="dh-title">派工、报告与验收</span><div class="dh-acts"><button type="button" class="dh-act" data-act="r13">#13 报告完成</button><button type="button" class="dh-act" data-act="a15">#15 验收通过</button><button type="button" class="dh-act" data-act="d18">#18 改派空闲的 worker-05</button><button type="button" class="dh-act" data-act="n18">#18 改派待验收的 worker-02</button></div></div><div class="dh-group dh-actions"><span class="dh-title">worker 的进出</span><div class="dh-acts"><button type="button" class="dh-act" data-act="close">关闭 worker-06</button><button type="button" class="dh-act" data-act="restart">重启 worker-01</button><button type="button" class="dh-act" data-act="reset">复原</button></div></div><p class="dh-note">这些开关是演示用，App 内没有。各主会话的任务板读出什么，由它的任务板数据库决定——还没有建立任务时为空，数据库被锁住或已损坏时读取失败（这里是 dispatcher-qa 的）。「worker-01 的会话」换 atlas 的 dispatcher 的 worker-01 这个会话的状态，App 里由 Claude Code 的会话列表和 App 自己的 tmux 会话决定。「派工、报告与验收」「worker 的进出」模拟 atlas 的 dispatcher 派工、worker 报告、任务验收通过、关闭和重启 worker，App 里由读到的任务板与会话的变化触发；派工先给 worker 换会话，App 里这一步要 2 到 10 秒，这里只停 1.2 秒；「复原」回到最初的数据。拓扑显示哪个项目，由侧栏里按的是哪个项目条上的拓扑按钮决定。</p></div><script src="../demo-harness.js"></script>
+<div data-demo-harness><span class="dh-tag">Demo ·</span><div class="dh-group"><span class="dh-title">任务板</span><div class="dh-opts" data-demo="load"><button type="button" class="dh-opt" data-v="loaded" aria-pressed="true">已读出</button><button type="button" class="dh-opt" data-v="empty" aria-pressed="false">都还没有任务</button><button type="button" class="dh-opt" data-v="error" aria-pressed="false">一个读取失败</button></div></div><div class="dh-group"><span class="dh-title">worker-01 的会话</span><div class="dh-opts" data-demo="session"><button type="button" class="dh-opt" data-v="busy" aria-pressed="true">在运行</button><button type="button" class="dh-opt" data-v="idle" aria-pressed="false">停着</button><button type="button" class="dh-opt" data-v="waiting" aria-pressed="false">等你处理</button><button type="button" class="dh-opt" data-v="starting" aria-pressed="false">启动中</button><button type="button" class="dh-opt" data-v="hibernated" aria-pressed="false">已休眠</button><button type="button" class="dh-opt" data-v="offline" aria-pressed="false">已离线</button></div></div><div class="dh-group dh-actions"><span class="dh-title">派工、报告与验收</span><div class="dh-acts"><button type="button" class="dh-act" data-act="r13">#13 报告完成</button><button type="button" class="dh-act" data-act="a15">#15 验收通过</button><button type="button" class="dh-act" data-act="d18">#18 改派空闲的 worker-05</button><button type="button" class="dh-act" data-act="n18">#18 改派待验收的 worker-02</button></div></div><div class="dh-group dh-actions"><span class="dh-title">worker 的进出</span><div class="dh-acts"><button type="button" class="dh-act" data-act="close">关闭 worker-06</button><button type="button" class="dh-act" data-act="restart">重启 worker-01</button><button type="button" class="dh-act" data-act="reset">复原</button></div></div><p class="dh-note">这些开关是演示用，App 内没有。各主会话的任务板读出什么，由它的任务板数据库决定——还没有建立任务时为空，数据库被锁住或已损坏时读取失败（这里是 dispatcher-qa 的）。「worker-01 的会话」换 atlas 的 dispatcher 的 worker-01 这个会话的状态，App 里由 Claude Code 的会话列表和 App 自己的 tmux 会话决定。「派工、报告与验收」「worker 的进出」模拟 atlas 的 dispatcher 派工、worker 报告、任务验收通过、关闭和重启 worker，App 里由读到的任务板与会话的变化触发；派工先给 worker 换会话，App 里这一步要 2 到 10 秒，这里只停 1.2 秒；「复原」回到最初的数据。点已完成任务的会话 ID，App 里把完整的 ID 写进剪贴板，这里只显示「已复制」，不写剪贴板。拓扑显示哪个项目，由侧栏里按的是哪个项目条上的拓扑按钮决定。</p></div><script src="../demo-harness.js"></script>
 <script>
 const $=id=>document.getElementById(id);
 const {offlineLabels,lucide}=AppShell;
 // Each project: its dispatchers with their workers [slot, session's state, latest prompt where it is shown, what a prompt in
 // its terminal asks when it waits on one], every task of their boards [number, title, status, depends on, slot of its
-// dispatch or latest report, and for a completed task the session ID of its accepted report where the board recorded one,
+// dispatch or latest report, and for a completed task the session ID of its last report where the board recorded one,
 // and true for a reported task that no longer waits on its slot's worker] and the questions of their gates by number, and
 // its standalone sessions [name, latest prompt, state]
 const projects=[
@@ -243,6 +245,11 @@ function sessionNode(kind,id,name,{inert=false}={}){const v=viewOf(id),b=el(iner
 // Lucide circle-check for a completed task; a dot in the status's colour otherwise
 const CHECK=lucide('<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',14);
 const mark=k=>{const m=el('span',k==='done'?'tp-check':'tp-mark');if(k==='done')m.innerHTML=CHECK;else m.dataset.k=k;m.title=STATUS_NAMES[k];return m};
+// The session of a completed task: a button that copies its whole ID and says so in its own place for 1.5 s, keeping its
+// width. Here nothing is written to the clipboard
+function sessionLine(id){const b=el('button','tp-sid');b.type='button';b.title=`会话 ${id} · 点击复制`;let timer=0;
+ const rest=()=>{b.textContent='会话 '+id.slice(0,8);b.setAttribute('aria-label',`会话 ${id} · 复制`);b.style.minWidth=''};rest();
+ b.onclick=()=>{b.style.minWidth=b.offsetWidth+'px';b.textContent='已复制';b.removeAttribute('aria-label');clearTimeout(timer);timer=setTimeout(rest,1500)};return b}
 const statusName=k=>{const s=el('span','tp-statusname',STATUS_NAMES[k]);s.dataset.k=k;return s};
 // The dependencies a task still waits on, as chips
 function waits(t,byNum){const open=(t[3]||[]).filter(n=>byNum.get(n)[2]!=='done');return open.map(n=>{const d=byNum.get(n),chip=el('span','tp-dep','#'+n);chip.title=`${taskLine(d)} · ${STATUS_NAMES[d[2]]}`;return chip})}
@@ -299,7 +306,7 @@ function topology(pi){const p=projects[pi],out=[];
      const t=it.task;
      const node=el('article','tp-node'),top=el('div','tp-nodetop'),name=el('span','tp-nodename',t[1]);node.dataset.k=t[2];node.dataset.num=t[0];node.dataset.deps=drawn(t)?(t[3]||[]).join(' '):'';name.title=t[1];
      top.append(mark(t[2]),el('span','tp-num','#'+t[0]),name);node.append(top);
-     if(t[2]==='done'&&t[5]){const sid=el('span','tp-sid','会话 '+t[5].slice(0,8));sid.title='会话 '+t[5];node.append(sid)}
+     if(t[2]==='done'&&t[5])node.append(sessionLine(t[5]));
      if(t[2]!=='done'){const meta=el('div','tp-nodemeta');
       // The worker that holds the task stands on it. Its label names the status of a task it has reported; while it shows
       // something else, as when a turn runs in it, the status stands beside it. A reported task that waits on no worker any
