@@ -6,15 +6,15 @@
 // listed, the tools the app looks for on a Mac without tmux, the sessions it lists and shows on a Mac without Claude
 // Code, the known projects it lists from Claude Code's and Codex's files, the worker settings it saves for the
 // plugin's server, the sessions the keeper hibernated, with 启动 of one, the workers by the tasks they hold on a
-// board the plugin's own code writes, and what waits for the owner in all of them. The screenshots are saved in
-// e2e/output/.
+// board the plugin's own code writes, what waits for the owner in all of them, and a project's topology drawn from such
+// boards, with the way from it to a task and to a session. The screenshots are saved in e2e/output/.
 //
 // Gaps:
 // - A host restart is stood in for by ending the run's tmux server while the app is closed; the plugin's mod and Claude
 //   Code, which would have written the look records and transcripts meanwhile, are stood in for by files written in
 //   their shape. That a restored worker's report reaches its dispatcher needs real Claude Code sessions.
-// - No case copies an install command, as that would replace what the owner copied on the Mac's clipboard; the case on
-//   a Mac without tmux checks only that the window may write to the clipboard.
+// - No case copies an install command, or the ID of a conversation in the topology, as that would replace what the owner
+//   copied on the Mac's clipboard; the case on a Mac without tmux checks only that the window may write to the clipboard.
 // - The app is closed by closing its window, after which it quits on its own; no case quits it with ⌘Q or its menu,
 //   which would bring it to the front.
 // - A second start of the app brings the running app's window to the front only in the release build: the test build's
@@ -122,11 +122,13 @@ async function openWorkers(run: Run, folder: string, dispatcher: string, slots: 
 
 /** The task-board button on the row of the dispatcher at `label`, named with its board's completion, if it has one (session-workspace-task-board::US-005/AC-01). */
 const boardButton = (label: string) => `button.swdesk-boardbtn:is([aria-label="任务板 · ${label}"], [aria-label^="任务板 · ${label} · "])`;
-const BOARD_CLOSE = "aside.swdesk-drawer button.swdesk-drawerclose";
+/** The topology button on the strip of `project` (session-workspace-topology::US-001/AC-01). */
+const topologyButton = (project: string) => `button.swdesk-projecttopology[aria-label="拓扑 · ${project}"]`;
+const DRAWER_CLOSE = "aside.swdesk-drawer button.swdesk-drawerclose";
 /** 设置 in the sidebar's foot, which shows the settings and, chosen again, leaves them (worker-settings::US-004/AC-01). */
 const SETTINGS_BUTTON = ".swdesk-foot button.swdesk-settingsbtn";
-// The text of the task-board drawer; the terminal area under it keeps the session's.
-const BOARD_TEXT = "return document.querySelector('aside.swdesk-drawer')?.innerText ?? ''";
+// The text of the drawer; the terminal area under it keeps the session's.
+const DRAWER_TEXT = "return document.querySelector('aside.swdesk-drawer')?.innerText ?? ''";
 const LONG_SUMMARY = "已逐项复核任务状态和依赖关系，全部记录与预期一致。".repeat(12) + "最后一项也已完成。";
 
 /** The starts of the statements that put dispatches and reports of the past on a board. */
@@ -169,7 +171,7 @@ function populateBoard(board: TaskBoard): void {
 }
 
 async function expectBoardText(run: Run, text: string): Promise<string> {
-  const shown = await run.driver.waitFor<string>(BOARD_TEXT, (value) => value.includes(text));
+  const shown = await run.driver.waitFor<string>(DRAWER_TEXT, (value) => value.includes(text));
   expect(shown).toContain(text);
   return shown;
 }
@@ -205,10 +207,10 @@ boardScenario("distinguishes a missing board and an unreadable board", async (ru
   await startDispatcher(run, atlas, "dispatcher");
   await openBoard(run, "atlas / dispatcher");
   expect(await expectBoardText(run, "还没有任务")).toContain("主会话建立的任务会按状态列在这里。");
-  expect(await run.driver.execute(BOARD_TEXT)).not.toContain("当前进度");
+  expect(await run.driver.execute(DRAWER_TEXT)).not.toContain("当前进度");
   expect(await run.driver.execute("return [...document.querySelectorAll('.swboard-view article, .swboard-view [role=progressbar], .swboard-view button')].filter(el => el.checkVisibility()).length")).toBe(0);
   expect(existsSync(board.path)).toBe(false);
-  await run.driver.click(BOARD_CLOSE);
+  await run.driver.click(DRAWER_CLOSE);
   board.create({ title: "临时板" });
   const malformed = new DatabaseSync(board.path);
   try {
@@ -219,7 +221,7 @@ boardScenario("distinguishes a missing board and an unreadable board", async (ru
   }
   await openBoard(run, "atlas / dispatcher");
   expect(await expectBoardText(run, "无法读取任务板")).toContain("invalid task board records");
-  await run.driver.click(BOARD_CLOSE);
+  await run.driver.click(DRAWER_CLOSE);
   writeFileSync(board.path, "broken SQLite database");
   await openBoard(run, "atlas / dispatcher");
   const error = await expectBoardText(run, "无法读取任务板");
@@ -360,7 +362,7 @@ boardScenario("reads the board each time the drawer opens or changes, also an of
   expect(snapshot).toContain("初次打开");
   expect(snapshot).not.toContain("再次打开可见");
   // Closed and opened again, an offline dispatcher's row still has its button.
-  await run.driver.click(BOARD_CLOSE);
+  await run.driver.click(DRAWER_CLOSE);
   expect(await run.driver.waitFor<boolean>("return !document.querySelector('aside.swdesk-drawer')", Boolean)).toBe(true);
   await openBoard(run, "atlas / dispatcher");
   expect(await expectBoardText(run, "再次打开可见")).toContain("已离线");
@@ -396,6 +398,15 @@ async function slowPageClock(run: Run, slower: number): Promise<void> {
 
 async function realPageClock(run: Run): Promise<void> {
   await run.driver.execute("delete performance.now;");
+}
+
+/** Whether the page finds from now on that the system asks for reduced motion; the Mac's own setting is left as it is. */
+async function setReducedMotion(run: Run, asked: boolean): Promise<void> {
+  await run.driver.execute(
+    `const asked = arguments[0], real = (window.realMatchMedia ??= window.matchMedia.bind(window));
+    window.matchMedia = (query) => asked && query.includes('prefers-reduced-motion') ? { matches: true, media: query, addEventListener() {}, removeEventListener() {} } : real(query);`,
+    asked,
+  );
 }
 
 /** Screenshots `us-005-<name>-<n>.png` every `everyMs`, until `settled` holds in the page or after 30 frames. */
@@ -577,10 +588,8 @@ describe("the task board while the owner watches it", () => {
     const sheen = "return getComputedStyle(document.querySelector('.swboard-sheen')).opacity";
     expect(await run.driver.waitFor<string>(sheen, (opacity) => opacity === "0")).toBe("0");
     await run.driver.execute(RECORD_COMPLETIONS);
-    // The page takes the system's reduced-motion setting from this query; the Mac's own setting is left as it is.
+    await setReducedMotion(run, true);
     await run.driver.execute(`
-      const real = window.matchMedia.bind(window);
-      window.matchMedia = (query) => query.includes('prefers-reduced-motion') ? { matches: true, media: query, addEventListener() {}, removeEventListener() {} } : real(query);
       window.__motionSeen = [];
       new MutationObserver((records) => { for (const record of records) for (const node of record.addedNodes)
         if (node.nodeType === 1 && node.matches('.swboard-flyer, .swboard-energy, .swboard-flash, .swboard-closing, .swboard-opening')) window.__motionSeen.push(node.className); })
@@ -674,7 +683,7 @@ describe("the app when another app answers on its board socket", () => {
     board.putGate({ task: 1, question: "重跑还是放弃？" });
     await new Promise((resolve) => setTimeout(resolve, 3_000));
     expect([await run.driver.execute<string>(dispatcherRow), await run.driver.execute<string | null>(COLUMN_OF(1))]).toEqual(["atlas / dispatcher · atlas · 空闲", "失败"]);
-    await run.driver.click(BOARD_CLOSE);
+    await run.driver.click(DRAWER_CLOSE);
     await openBoard(run, "atlas / dispatcher");
     expect(await run.driver.waitFor<string>(dispatcherRow, (label) => label.endsWith("闸门 1"))).toBe("atlas / dispatcher · atlas · 闸门 1");
     expect(await run.driver.waitFor<string | null>(COLUMN_OF(1), (column) => column === "闸门")).toBe("闸门");
@@ -1387,7 +1396,7 @@ describe("the session workspace's workers and the tasks they hold", () => {
     const slots = "return [...document.querySelectorAll('[aria-label=\"进行中\"] .swboard-meta')].map((line) => line.textContent)";
     expect(await run.driver.execute<string[]>(slots)).toEqual(["工位 worker-02已停下", "工位 worker-07工作中", "工位 worker-08等你处理", "工位 worker-09已休眠"]);
     await run.driver.screenshot(join(OUTPUT, "us-002-held-tasks-board.png"));
-    await run.driver.click(BOARD_CLOSE);
+    await run.driver.click(DRAWER_CLOSE);
   });
 
   /** Expects the row of worker-10 to come to be named with `rest` after its place. */
@@ -1424,7 +1433,7 @@ describe("the session workspace's workers and the tasks they hold", () => {
 
     await shows(" · 空闲");
     expect(await run.driver.waitFor<string | null>(COLUMN_OF(10), (column) => column === "已完成")).toBe("已完成");
-    await run.driver.click(BOARD_CLOSE);
+    await run.driver.click(DRAWER_CLOSE);
   });
 
   // session-workspace::US-002/AC-09, task-board::REQ-007/AC-02
@@ -1440,7 +1449,7 @@ describe("the session workspace's workers and the tasks they hold", () => {
     await openBoard(run, "atlas / dispatcher");
     expect(await run.driver.waitFor<string | null>(COLUMN_OF(11), (column) => column !== null)).toBe("待验收");
     await run.driver.screenshot(join(OUTPUT, "us-002-cleared-after-report.png"));
-    await run.driver.click(BOARD_CLOSE);
+    await run.driver.click(DRAWER_CLOSE);
   });
 });
 
@@ -1552,7 +1561,7 @@ describe("what waits for the owner in the session workspace", () => {
 
     await openBoard(run, "atlas / dispatcher");
     await run.driver.click(item(1));
-    expect(await run.driver.waitFor<string>(BOARD_TEXT, (text) => text === "")).toBe("");
+    expect(await run.driver.waitFor<string>(DRAWER_TEXT, (text) => text === "")).toBe("");
     await expectShown("atlas /", "dispatcher", "atlas.dispatcher is waiting for the next task");
 
     // From atlas's dispatcher, whose gate is the first item, round to it again.
@@ -1638,6 +1647,267 @@ describe("what waits for the owner in the session workspace", () => {
     board.putGate({ task: 13, question: "要补几张截图？" });
     await expectAsks(["等你处理1", "要补几张截图？ | atlas · dispatcher | 闸门 #13"]);
     expect(await run.driver.execute<number>("return document.querySelector('.swdesk-projects').scrollTop")).toBe(0);
+  });
+});
+
+// session-workspace-topology in the app's own web view: a project drawn from the sessions the app lists and from boards the plugin's own
+// code writes, and the way from it to a task and to a session. What each node shows, the drawer around them and copying a
+// conversation's ID are covered by desktop/tests/session-workspace.test.tsx, and where each task stands by
+// desktop/tests/topology-layout.test.ts.
+describe("a project's topology in the session workspace", () => {
+  const POOL = "atlas.dispatcher";
+  const QA = "atlas.dispatcher-qa";
+  /** The tasks of the dispatcher's board, with the tasks each depends on. */
+  const TASKS: [string, number[]][] = [
+    ["梳理会话数据的来源", []],
+    ["定下对话文件的格式", [1]],
+    ["解析对话文件", [2]],
+    ["搜索对话内容", [3]],
+    ["搜索结果定位到对话", [4]],
+    ["搜索框接进侧栏", [5]],
+    ["键盘操作搜索结果", [6]],
+    ["发布说明写全每一处改动，再附上截图和链接", [2, 3, 7]],
+    ["修复离线原因的文案", []],
+    ["补齐恢复失败时每一种原因的文案", [9]],
+    ["导出对话记录", []],
+  ];
+  const EARLIER = "78744021-cd3b-490e-b601-5575fbb91cd6";
+  const SCREENS: Record<string, SessionScript> = {
+    [POOL]: { status: "busy", screen: "atlas.dispatcher is planning the next release" },
+    [`${POOL}.worker-01`]: { status: "busy", screen: "worker-01 is writing the parser" },
+    [`${POOL}.worker-02`]: { status: "waiting", screen: "Do you want to make this edit to offline.ts?\n> 1. Yes\n  2. No" },
+    [`${QA}.worker-01`]: { status: "busy", screen: "worker-01 of dispatcher-qa is running the first case" },
+  };
+  let run: Run;
+  let atlas: string;
+  let board: TaskBoard;
+  /** The ID of the dispatch of task 3 to worker-01. */
+  let parsing: string;
+
+  beforeAll(async () => {
+    run = await Run.start(SCREENS);
+    await run.driver.resize(1200, 780);
+    atlas = run.folder("atlas");
+    board = liveBoard(run, atlas, POOL);
+    for (const [title, dependsOn] of TASKS) board.create({ title, dependsOn });
+    for (const task of [1, 2]) {
+      board.report({ dispatch: board.dispatch(task, "worker-01").id, outcome: "succeeded", summary: "已交报告" }, "worker-01", EARLIER);
+      board.setStatus({ task, status: "completed" });
+    }
+    parsing = board.dispatch(3, "worker-01").id;
+    board.dispatch(9, "worker-02");
+    board.putGate({ task: 11, question: "导出成什么格式？" });
+    // Its lane is higher than the drawer.
+    const cases = liveBoard(run, atlas, QA);
+    for (let number = 1; number <= 12; number++) cases.create({ title: `验收用例 ${number}` });
+    cases.dispatch(1, "worker-01");
+    await startDispatcher(run, atlas, "dispatcher");
+    await startDispatcher(run, atlas, "dispatcher-qa");
+    await openWorkers(run, atlas, POOL, [["worker-01", null], ["worker-02", null]]);
+    await openWorkers(run, atlas, QA, [["worker-01", null]]);
+    await run.driver.execute("return window.__TAURI_INTERNALS__.invoke('start_standalone', { path: arguments[0], name: 'notes', cols: 100, rows: 30 })", atlas);
+    const labels = [
+      "atlas / dispatcher · atlas · 闸门 1",
+      "atlas / dispatcher / worker-01 · #3 解析对话文件 · 工作中",
+      "atlas / dispatcher / worker-02 · #9 修复离线原因的文案 · 等你处理",
+      "atlas / dispatcher-qa · atlas · 空闲",
+      "atlas / dispatcher-qa / worker-01 · #1 验收用例 1 · 工作中",
+      "atlas / notes · atlas · 空闲",
+    ];
+    expect(await run.driver.waitFor<string[]>(ROW_LABELS, (shown) => JSON.stringify(shown) === JSON.stringify(labels))).toEqual(labels);
+  });
+
+  afterAll(async () => {
+    await run?.finish();
+  });
+
+  /** What the scripts below go by: a lane by its name, a task's node in it, and the box of an element. */
+  const IN_PAGE = `
+    const lane = (name) => document.querySelector('.swtopo-lane[aria-label="' + name + '"]');
+    const task = (name, number) => lane(name).querySelector('[data-task="' + number + '"]');
+    const box = (element) => { const { left, top, right, bottom, width, height } = element.getBoundingClientRect(); return { left, top, right, bottom, width, height }; };`;
+  const inPage = <T>(script: string, ...args: unknown[]) => run.driver.execute<T>(`${IN_PAGE} ${script}`, ...args);
+  type Box = Record<"left" | "top" | "right" | "bottom" | "width" | "height", number>;
+
+  async function resize(width: number, height = 780): Promise<void> {
+    await run.driver.resize(width, height);
+    expect(await run.driver.waitFor<number>("return window.innerWidth", (inner) => inner === width)).toBe(width);
+  }
+
+  /** Opens the drawer with atlas's topology, over the terminal of atlas's first dispatcher, and returns once its boards are drawn. */
+  async function open(): Promise<void> {
+    await run.driver.click('button.swdesk-row[aria-label^="atlas / dispatcher · "]');
+    await run.driver.click(topologyButton("atlas"));
+    expect(await run.driver.waitFor<number>("return document.querySelectorAll('.swtopo-task').length", (count) => count === 23)).toBe(23);
+  }
+
+  // session-workspace-topology::US-001/AC-05, session-workspace-topology::US-001/AC-09, session-workspace-topology::US-001/AC-14 and
+  // docs/specs/session-workspace-topology.md, "Sizes"
+  it("joins the tasks' nodes by lines from edge to edge that cross none, in a lane that scrolls sideways within the drawer, which scrolls down", async () => {
+    await open();
+    const lines = await inPage<{ line: string; off: number; crossed: number }[]>(`
+      return [...lane('dispatcher').querySelectorAll('[data-line]')].map((line) => {
+        const [from, to] = line.dataset.line.split('>').map((number) => box(task('dispatcher', number)));
+        const toWindow = line.getScreenCTM(), length = line.getTotalLength();
+        const at = (along) => line.getPointAtLength(along).matrixTransform(toWindow);
+        const [start, end] = [at(0), at(length)];
+        const nodes = [...lane('dispatcher').querySelectorAll('[data-task]')].map(box);
+        let crossed = 0;
+        for (let along = 1; along < length - 1; along += 4) {
+          const { x, y } = at(along);
+          if (nodes.some((node) => x > node.left && x < node.right && y > node.top && y < node.bottom)) crossed += 1;
+        }
+        const off = Math.max(...[start.x - from.right, start.y - from.top - from.height / 2, end.x - to.left, end.y - to.top - to.height / 2].map(Math.abs));
+        return { line: line.dataset.line, off, crossed };
+      });`);
+    expect(lines.map(({ line }) => line)).toEqual(["2>3", "3>4", "4>5", "5>6", "6>7", "2>8", "3>8", "7>8", "9>10"]);
+    expect(lines.filter(({ off, crossed }) => off > 0.1 || crossed > 0)).toEqual([]);
+
+    const columns = await inPage<Box[]>("return [...lane('dispatcher').querySelectorAll('.swtopo-column')].map(box)");
+    expect(columns.map(({ width }) => width)).toEqual([160, ...Array<number>(6).fill(170)]);
+    expect(columns.slice(1).map(({ left }, at) => left - columns[at]!.right)).toEqual(Array<number>(6).fill(36));
+    expect(await inPage<number[]>("return [...document.querySelectorAll('.swtopo-bar')].map((bar) => box(bar).width)")).toEqual([72, 72]);
+
+    // Sideways: the tasks alone.
+    const around = "return [...lane('dispatcher').querySelectorAll('header, .swtopo-sessions, .swtopo-session')].filter((each) => !each.closest('.swtopo-graph')).map(box)";
+    const before = await inPage<Box[]>(around);
+    const graph = "const graph = lane('dispatcher').querySelector('.swtopo-graph');";
+    expect(await inPage<boolean>(`${graph} return box(task('dispatcher', 8)).left > box(graph).right`)).toBe(true);
+    expect(await inPage<number>(`${graph} graph.scrollLeft = 10_000; return box(graph).right - box(task('dispatcher', 8)).right`)).toBe(12);
+    expect(await inPage<Box[]>(around)).toEqual(before);
+    await run.driver.screenshot(join(OUTPUT, "topology-us-001-sideways.png"));
+    await inPage(`${graph} graph.scrollLeft = 0`);
+
+    // Down: all the lanes, under the drawer's header.
+    const drawn = "const view = document.querySelector('.swtopo-lanes'), last = box(lane('普通会话')); return { header: box(document.querySelector('.swtopo-view > header')).top, under: last.bottom - box(view).bottom };";
+    const atTop = await inPage<{ header: number; under: number }>(drawn);
+    expect(atTop.under).toBeGreaterThan(0);
+    await inPage("document.querySelector('.swtopo-lanes').scrollTop = 10_000");
+    const atEnd = await inPage<{ header: number; under: number }>(drawn);
+    expect(atEnd.header).toBe(atTop.header);
+    expect(atEnd.under).toBeLessThanOrEqual(0);
+    await run.driver.screenshot(join(OUTPUT, "topology-us-001-down.png"));
+  });
+
+  // session-workspace-topology::US-002/AC-02. The ring's fading is covered by desktop/tests/session-workspace.test.tsx: the hidden
+  // window's animations do not advance.
+  it("brings the task of a worker in 工位 into view, scrolling the tasks sideways and the drawer down no further than that takes, with a ring round it", async () => {
+    await open();
+    const inPool = (name: string, number: number) => `.swtopo-lane[aria-label="${name}"] > .swtopo-sessions button[aria-label$=" · 定位到 #${number}"]`;
+    /** How far the first lane's tasks and the drawer are scrolled. */
+    const scrolled = "return [lane('dispatcher').querySelector('.swtopo-graph').scrollLeft, document.querySelector('.swtopo-lanes').scrollTop]";
+    const ring = (name: string, number: number) => inPage<string>("return getComputedStyle(task(arguments[0], arguments[1]), '::after').opacity", name, number);
+    /** How far a node stands from the left edge of what its lane shows, and from the top of what the drawer shows. */
+    const away = (name: string, number: number) => `return ((node) => [node.left - box(lane('${name}').querySelector('.swtopo-graph')).left, node.top - box(document.querySelector('.swtopo-lanes')).top].map(Math.round))(box(task('${name}', ${number})))`;
+
+    // In view already.
+    await run.driver.click(inPool("dispatcher", 9));
+    expect(await ring("dispatcher", 9)).toBe("1");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(await inPage<number[]>(scrolled)).toEqual([0, 0]);
+
+    // Out of view at the left: 24 px are kept free round the node, for the ring.
+    await inPage("lane('dispatcher').querySelector('.swtopo-graph').scrollLeft = 10_000");
+    const [left] = await inPage<[number, number]>(away("dispatcher", 3));
+    expect(left).toBeLessThan(-170);
+    await run.driver.click(inPool("dispatcher", 3));
+    expect((await run.driver.waitFor<[number, number]>(`${IN_PAGE} ${away("dispatcher", 3)}`, ([now]) => now === 24))[0]).toBe(24);
+    expect(await ring("dispatcher", 3)).toBe("1");
+    expect((await inPage<[number, number]>(scrolled))[1]).toBe(0);
+
+    // Out of view above, first with the scrolling animated and then without.
+    const toEnd = "document.querySelector('.swtopo-lanes').scrollTop = 10_000;";
+    const chosenAtEnd = `${toEnd} document.querySelector(arguments[0]).click(); ${away("dispatcher-qa", 1)}`;
+    expect((await inPage<[number, number]>(chosenAtEnd, inPool("dispatcher-qa", 1)))[1]).toBeLessThan(-60);
+    expect((await run.driver.waitFor<[number, number]>(`${IN_PAGE} ${away("dispatcher-qa", 1)}`, ([, now]) => now === 24))[1]).toBe(24);
+    await setReducedMotion(run, true);
+    expect((await inPage<[number, number]>(chosenAtEnd, inPool("dispatcher-qa", 1)))[1]).toBe(24);
+    await setReducedMotion(run, false);
+    expect(await inPage<string | null>("return document.querySelector('aside.swdesk-drawer')?.getAttribute('aria-label') ?? null")).toBe("atlas · 拓扑");
+  });
+
+  // session-workspace-topology::US-002/AC-01, session-workspace::US-002/AC-16
+  it("goes from a worker on its task to the worker's terminal, and gives its row the focus in a project that was collapsed", async () => {
+    // Too low for the project's rows.
+    await resize(1200, 460);
+    await open();
+    await run.driver.click(".swdesk-projecttoggle");
+    expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => labels.length === 0)).toEqual([]);
+
+    await run.driver.click('.swtopo-lane[aria-label="dispatcher-qa"] [data-task="1"] .swtopo-session');
+
+    const screen = SCREENS[`${QA}.worker-01`]!.screen;
+    const shown = await run.driver.waitFor<{ kicker: string | null; name: string | null; terminal: string | null }>(DETAIL, ({ terminal }) => (terminal ?? "").includes(screen));
+    expect(shown).toMatchObject({ kicker: "atlas / dispatcher-qa /", name: "worker-01", terminal: expect.stringContaining(screen) as unknown });
+    expect(await run.driver.execute<string>(DRAWER_TEXT)).toBe("");
+    expect(
+      await inPage<unknown[]>(
+        "const row = document.querySelector('button.swdesk-row[aria-pressed=\"true\"]'), project = row.closest('.swdesk-project'); return [row.getAttribute('aria-label'), project.dataset.open, document.activeElement === row, document.querySelector('.swdesk-projects').scrollTop > 0, box(row).top >= box(project.querySelector('.swdesk-strip')).bottom, box(row).bottom <= box(document.querySelector('.swdesk-projects')).bottom - 18]",
+      ),
+    ).toEqual(["atlas / dispatcher-qa / worker-01 · #1 验收用例 1 · 工作中", "true", true, true, true, true]);
+    await run.driver.screenshot(join(OUTPUT, "topology-us-002-chosen.png"));
+    await resize(1200);
+  });
+
+  // session-workspace-topology::US-001/AC-01, session-workspace-topology::US-001/AC-04, session-workspace::US-002/AC-17
+  it("keeps its button between the project's restore and create buttons, and the drawer within the window, at each width", async () => {
+    // A session that a restore would bring back.
+    const file = join(run.home, ".claude-session-pool", "workspace.json");
+    const notes = () => (JSON.parse(readFileSync(file, "utf8")) as { sessions: { sessionId?: string }[] }).sessions[0]?.sessionId;
+    expect(await waitUntil(() => notes() !== undefined)).toBe(true);
+    writeTranscript(run, atlas, notes()!, "atlas.notes", "记要点");
+    const session = run.tmuxCommand("list-sessions", "-F", "#{session_id} #{@sw-session}").split("\n").find((line) => line.endsWith(" notes"))!;
+    run.tmuxCommand("kill-session", "-t", session.split(" ")[0]!);
+    expect(await run.driver.waitFor<boolean>("return document.querySelector('button[aria-label=\"恢复项目 · atlas\"]') !== null", Boolean)).toBe(true);
+
+    await open();
+    for (const width of [1200, 760, 480]) {
+      await resize(width);
+      const strip = await inPage<{ buttons: (string | null)[]; taken: boolean[]; apart: boolean }>(`
+        const buttons = [...document.querySelectorAll('.swdesk-strip > button:not(.swdesk-projecttoggle)')], boxes = buttons.map(box);
+        return { buttons: buttons.map((button) => button.getAttribute('aria-label')),
+          taken: buttons.map((button, at) => button.contains(document.elementFromPoint(boxes[at].left + boxes[at].width / 2, boxes[at].top + boxes[at].height / 2))),
+          apart: boxes.every(({ left }, at) => at === 0 || left >= boxes[at - 1].right) }`);
+      expect(strip).toEqual({ buttons: ["恢复项目 · atlas", "拓扑 · atlas", "在 atlas 新建会话"], taken: [true, true, true], apart: true });
+      // Nothing of the drawer lies beyond its right edge but what its lanes scroll to.
+      expect(await inPage<string[]>("const drawer = box(document.querySelector('aside.swdesk-drawer')); return [...document.querySelectorAll('aside.swdesk-drawer *')].filter((each) => !each.closest('.swtopo-graph') && box(each).right > drawer.right).map((each) => each.className)")).toEqual([]);
+      await run.driver.screenshot(join(OUTPUT, `topology-us-001-${width}.png`));
+    }
+    await resize(1200);
+  });
+
+  // session-workspace-topology::US-001/AC-03, session-workspace-topology::US-001/AC-07, session-workspace-topology::US-001/AC-11,
+  // session-workspace-topology::US-001/AC-12
+  it("follows a task from its worker's report to 已完成, where it names the conversation that gave the report, and the worker to its next task", async () => {
+    await open();
+    const worker = `${POOL}.worker-01`;
+    const conversation = run.conversation(worker)!;
+    /** Waits until the node of task `number` has this text. */
+    const shows = async (number: number, text: string) =>
+      expect(await run.driver.waitFor<string>(`${IN_PAGE} return task('dispatcher', ${number}).textContent`, (now) => now === text)).toBe(text);
+    const inPool = "return lane('dispatcher').querySelector('.swtopo-sessions').textContent";
+    const joined = "return [...lane('dispatcher').querySelectorAll('[data-line]')].map((line) => line.dataset.line).join(' ')";
+    await shows(3, "#3解析对话文件worker-01工作中");
+    expect(await inPage<string>(inPool)).toBe("工位worker-01工作中#3worker-02等你处理#9");
+
+    board.report({ dispatch: parsing, outcome: "succeeded", summary: "已交报告" }, "worker-01", conversation);
+    // It reported in the turn that still runs.
+    await shows(3, "#3解析对话文件待验收worker-01工作中");
+    run.setStatus(worker, "idle");
+    await shows(3, "#3解析对话文件worker-01待验收");
+
+    board.setStatus({ task: 3, status: "completed" });
+    await shows(3, `#3解析对话文件会话 ${conversation.slice(0, 8)}`);
+    expect(await inPage<unknown[]>("const node = task('dispatcher', 3); return [node.closest('.swtopo-part').dataset.part, node.querySelector('.swtopo-conversation').title]")).toEqual(["settled", `会话 ${conversation} · 点击复制`]);
+    expect(await inPage<string>(joined)).toBe("3>4 4>5 5>6 6>7 2>8 3>8 7>8 9>10");
+    await shows(4, "#4搜索对话内容可开工");
+    expect(await inPage<string>(inPool)).toBe("工位worker-01空闲worker-02等你处理#9");
+
+    board.dispatch(4, "worker-01");
+    run.setStatus(worker, "busy");
+    await shows(4, "#4搜索对话内容worker-01工作中");
+    expect(await inPage<string>(inPool)).toBe("工位worker-01工作中#4worker-02等你处理#9");
+    await run.driver.screenshot(join(OUTPUT, "topology-us-001-next-task.png"));
   });
 });
 
@@ -2065,7 +2335,7 @@ boardScenario("keeps the creation draft under the task-board drawer, and Cancel 
   const folder = await fillDraft(run);
   const scroll = await run.driver.execute<number>("const list = document.querySelector('.swdesk-known'); list.scrollTop = 64; return list.scrollTop");
   expect(scroll).toBeGreaterThan(0);
-  for (const close of [BOARD_CLOSE, boardButton("beacon / dispatcher")]) {
+  for (const close of [DRAWER_CLOSE, boardButton("beacon / dispatcher")]) {
     await openBoard(run, "beacon / dispatcher");
     expect(await expectBoardText(run, "beacon / dispatcher")).toContain("任务板");
     // The card stays under the drawer, takes no input there, and no row is selected.
@@ -2472,28 +2742,30 @@ describe("a part of the window that fails", () => {
     "return [...document.querySelectorAll('.swdesk-fault')].map((box) => ({ where: box.closest('.swdesk-foot') ? 'sidebar foot' : box.closest('nav.swdesk-nav') ? 'sidebar' : box.closest('main') ? 'main' : 'elsewhere', title: box.querySelector('strong')?.textContent ?? null, line: box.querySelector('code')?.textContent ?? null, select: box.querySelector('code') && getComputedStyle(box.querySelector('code')).webkitUserSelect, buttons: [...box.querySelectorAll('button')].map((button) => button.textContent) }))";
   /** What each part shows besides failure boxes. */
   const DRAWN =
-    "return { foot: document.querySelector('.swdesk-foot button.swdesk-settingsbtn') !== null, rows: document.querySelectorAll('nav.swdesk-nav button.swdesk-row').length, session: document.querySelector('main .swdesk-head h2')?.textContent ?? null, card: !!document.querySelector('main section[aria-label=\"新建会话池\"]:not([hidden] *)'), board: !!document.querySelector('main [class^=\"swboard\"]'), settings: document.querySelector('main section[aria-label=\"设置\"] .swdesk-cardtitle')?.textContent ?? null, selected: document.querySelector('button.swdesk-row[aria-pressed=\"true\"]')?.getAttribute('aria-label') ?? null }";
+    "return { foot: document.querySelector('.swdesk-foot button.swdesk-settingsbtn') !== null, rows: document.querySelectorAll('nav.swdesk-nav button.swdesk-row').length, session: document.querySelector('main .swdesk-head h2')?.textContent ?? null, card: !!document.querySelector('main section[aria-label=\"新建会话池\"]:not([hidden] *)'), board: !!document.querySelector('main .swboard-view'), topology: !!document.querySelector('main .swtopo-view'), settings: document.querySelector('main section[aria-label=\"设置\"] .swdesk-cardtitle')?.textContent ?? null, selected: document.querySelector('button.swdesk-row[aria-pressed=\"true\"]')?.getAttribute('aria-label') ?? null }";
   type Box = { where: string; title: string | null; line: string | null; select: string | null; buttons: string[] };
-  type Drawn = { foot: boolean; rows: number; session: string | null; card: boolean; board: boolean; settings: string | null; selected: string | null };
+  type Drawn = { foot: boolean; rows: number; session: string | null; card: boolean; board: boolean; topology: boolean; settings: string | null; selected: string | null };
+  /** The rows of the sidebar: atlas's two dispatchers and a worker, and beacon's dispatcher. */
+  const ROWS = 4;
   const DISPATCHER_ROW = 'button.swdesk-row[aria-label^="atlas / dispatcher · "]';
   const WORKER_ROW = 'button.swdesk-row[aria-label^="atlas / dispatcher / worker-01 · "]';
-  const DISPATCHER_BOARD = boardButton("atlas / dispatcher");
-  const SECOND_DISPATCHER_BOARD = boardButton("atlas / dispatcher-qa");
 
   beforeAll(async () => {
     run = await Run.start({
       "atlas.dispatcher": SESSIONS["atlas.dispatcher"]!,
       "atlas.dispatcher.worker-01": SESSIONS["atlas.dispatcher.worker-01"]!,
       "atlas.dispatcher-qa": SESSIONS["atlas.dispatcher-qa"]!,
+      "beacon.dispatcher": SESSIONS["beacon.dispatcher"]!,
     });
     log = join(run.home, "Library", "Logs", testIdentifier(DESKTOP), "frontend.log");
     const atlas = run.folder("atlas");
     await startDispatcher(run, atlas, "dispatcher");
     await openWorkers(run, atlas, "atlas.dispatcher", [["worker-01", "搜索回归"]]);
-    // A second dispatcher, whose task board is another than the first's.
+    // A second dispatcher, whose task board is another than the first's, and a second project, whose topology is another.
     await startDispatcher(run, atlas, "dispatcher-qa");
+    await startDispatcher(run, run.folder("beacon"), "dispatcher");
     await run.driver.resize(1200, 780);
-    await run.driver.waitFor<Drawn>(DRAWN, (drawn) => drawn.rows === 3);
+    await run.driver.waitFor<Drawn>(DRAWN, (drawn) => drawn.rows === ROWS);
   });
 
   afterAll(async () => {
@@ -2509,23 +2781,25 @@ describe("a part of the window that fails", () => {
 
   /** Where each part's box is, and what shows that the part is drawn. */
   const parts = {
-    sidebar: { where: "sidebar", isDrawn: (shown: Drawn) => shown.rows === 3 },
+    sidebar: { where: "sidebar", isDrawn: (shown: Drawn) => shown.rows === ROWS },
     "sidebar foot": { where: "sidebar foot", isDrawn: (shown: Drawn) => shown.foot },
     session: { where: "main", isDrawn: (shown: Drawn) => shown.session === "dispatcher" },
     "creation card": { where: "main", isDrawn: (shown: Drawn) => shown.card },
     "task board": { where: "main", isDrawn: (shown: Drawn) => shown.board },
+    topology: { where: "main", isDrawn: (shown: Drawn) => shown.topology },
     settings: { where: "main", isDrawn: (shown: Drawn) => shown.settings === "设置" },
   } as const;
   type PartName = keyof typeof parts;
 
   /**
-   * Chooses the destination of `part`, with the dispatcher selected and the task-board drawer closed, which choosing its
-   * row does; the sidebar and its foot go with its session, and the task board is the dispatcher's.
+   * Chooses the destination of `part`, with the dispatcher selected and the drawer closed, which choosing its row does;
+   * the sidebar and its foot go with its session, the task board is the dispatcher's and the topology its project's.
    */
   async function goTo(part: PartName): Promise<void> {
     await run.driver.click(DISPATCHER_ROW);
     if (part === "creation card") await run.driver.click("button.swdesk-add");
-    if (part === "task board") await run.driver.click(DISPATCHER_BOARD);
+    if (part === "task board") await run.driver.click(boardButton("atlas / dispatcher"));
+    if (part === "topology") await run.driver.click(topologyButton("atlas"));
     if (part === "settings") await run.driver.click(SETTINGS_BUTTON);
   }
 
@@ -2585,7 +2859,7 @@ describe("a part of the window that fails", () => {
     const others = await run.driver.execute<Drawn>(DRAWN);
     expect(others.foot).toBe(part !== "sidebar foot");
     if (part !== "sidebar") {
-      expect(others.rows).toBe(3);
+      expect(others.rows).toBe(ROWS);
       await run.driver.click(WORKER_ROW);
       expect((await drawn((shown) => shown.selected?.startsWith("atlas / dispatcher / worker-01 · ") ?? false)).selected).toMatch(/^atlas \/ dispatcher \/ worker-01 · /);
     }
@@ -2624,20 +2898,20 @@ describe("a part of the window that fails", () => {
     await toggle("stopThrowing()");
     await run.driver.click(".swdesk-fault button");
     await boxes(0);
-    expect(await drawn((shown) => shown.foot && shown.rows === 3)).toMatchObject({ foot: true, rows: 3 });
+    expect(await drawn((shown) => shown.foot && shown.rows === ROWS)).toMatchObject({ foot: true, rows: ROWS });
   });
 
-  // session-workspace-part-failures::REQ-005 (preamble): the selection, which the sidebar and the session need, throws within each.
+  // session-workspace-part-failures::REQ-005 (preamble): the selection, which the sidebar, the session and the topology in the drawer over
+  // it need, throws within each.
   it("shows the box of each part that needs a computation they share when it throws, and draws the sidebar's foot and settings", async () => {
-    await show("session");
+    await show("topology");
     await toggle("throwIn('selection')");
-    const shown = await run.driver.waitFor<Box[]>(BOXES, (all) => all.length === 2);
-    expect(shown.map((box) => box.where).sort()).toEqual(["main", "sidebar"]);
+    const shown = await run.driver.waitFor<Box[]>(BOXES, (all) => all.length === 3);
+    expect(shown.map((box) => box.where).sort()).toEqual(["main", "main", "sidebar"]);
     const line = shown[0]!.line!;
     expect(line).toMatch(/^Error: The test build made selection throw \(\d+\)$/);
-    expect(shown[1]!.line).toBe(line);
-    await entryFor("sidebar", line);
-    await entryFor("session", line);
+    expect(shown.map((box) => box.line)).toEqual([line, line, line]);
+    for (const part of ["sidebar", "session", "topology"]) await entryFor(part, line);
 
     expect((await run.driver.execute<Drawn>(DRAWN)).foot).toBe(true);
     await run.driver.click(SETTINGS_BUTTON);
@@ -2649,7 +2923,7 @@ describe("a part of the window that fails", () => {
     expect((await drawn(parts.session.isDrawn)).session).toBe("dispatcher");
     await run.driver.click(".swdesk-fault button");
     await boxes(0);
-    expect((await drawn(parts.sidebar.isDrawn)).rows).toBe(3);
+    expect((await drawn(parts.sidebar.isDrawn)).rows).toBe(ROWS);
   });
 
   // session-workspace-part-failures::REQ-005 (preamble) and AC-01: the sidebar's grouping of the sessions is computed within it.
@@ -2665,7 +2939,7 @@ describe("a part of the window that fails", () => {
     await toggle("stopThrowing()");
     await run.driver.click(".swdesk-fault button");
     await boxes(0);
-    expect((await drawn(parts.sidebar.isDrawn)).rows).toBe(3);
+    expect((await drawn(parts.sidebar.isDrawn)).rows).toBe(ROWS);
   });
 
   /**
@@ -2730,9 +3004,8 @@ describe("a part of the window that fails", () => {
     expect(await run.driver.execute<Box[]>(BOXES)).toEqual([]);
   });
 
-  // session-workspace-part-failures::REQ-005/AC-07: without 重试, the session's part once another session is selected, and the task
-  // board once its drawer is closed and opened again, or changed to another dispatcher's board.
-  it("draws the session that failed anew when the owner selects another, and the task board that failed when its drawer is opened again or changed to another board", async () => {
+  // session-workspace-part-failures::REQ-005/AC-07: without 重试, the session's part once another session is selected.
+  it("draws the session that failed anew when the owner selects another", async () => {
     await show("session");
     await toggle("throwIn('session')");
     await boxOf("session");
@@ -2742,26 +3015,32 @@ describe("a part of the window that fails", () => {
     expect(worker.session).toBe("worker-01");
     expect(worker.selected).toMatch(/^atlas \/ dispatcher \/ worker-01 · /);
     expect(await run.driver.execute<Box[]>(BOXES)).toEqual([]);
+  });
 
-    await show("task board");
-    await toggle("throwIn('task board')");
-    await boxOf("task board");
+  // session-workspace-part-failures::REQ-005/AC-07: without 重试, what the drawer shows once it is closed and opened again, or changed to
+  // another dispatcher's task board or another project's topology.
+  it.each([
+    { part: "task board", other: boardButton("atlas / dispatcher-qa"), shows: /^atlas\s*\/\s*dispatcher-qa\s*任务板/ },
+    { part: "topology", other: topologyButton("beacon"), shows: /^beacon\s*拓扑/ },
+  ] as const)("draws the $part that failed anew when the drawer is opened again or changed to another", async ({ part, other, shows }) => {
+    await show(part);
+    await toggle("throwIn(arguments[0])", part);
+    await boxOf(part);
     await toggle("stopThrowing()");
-    // The drawer's close button is outside the board's part.
-    await run.driver.click(BOARD_CLOSE);
+    // The drawer's close button is outside the part.
+    await run.driver.click(DRAWER_CLOSE);
     await boxes(0);
-    expect((await run.driver.execute<Drawn>(DRAWN)).board).toBe(false);
-    await run.driver.click(DISPATCHER_BOARD);
-    expect((await drawn(parts["task board"].isDrawn)).board).toBe(true);
+    expect(await run.driver.execute<string>(DRAWER_TEXT)).toBe("");
+    await show(part);
     expect(await run.driver.execute<Box[]>(BOXES)).toEqual([]);
 
-    await toggle("throwIn('task board')");
-    await boxOf("task board");
+    await toggle("throwIn(arguments[0])", part);
+    await boxOf(part);
     await toggle("stopThrowing()");
-    await run.driver.click(SECOND_DISPATCHER_BOARD);
-    expect((await drawn(parts["task board"].isDrawn)).board).toBe(true);
+    await run.driver.click(other);
+    expect(parts[part].isDrawn(await drawn(parts[part].isDrawn))).toBe(true);
     expect(await run.driver.execute<Box[]>(BOXES)).toEqual([]);
-    expect(await run.driver.execute(BOARD_TEXT)).toMatch(/atlas\s*\/\s*dispatcher-qa/);
+    expect(await run.driver.execute<string>(DRAWER_TEXT)).toMatch(shows);
   });
 
   // session-workspace-part-failures::REQ-005/AC-04: errors no part catches are only logged.

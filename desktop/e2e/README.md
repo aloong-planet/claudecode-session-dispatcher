@@ -36,7 +36,7 @@ The app runs `claude` from the PATH its owner's login shell sets up, so a run st
 
 What the hidden window changes:
 
-- Its document timeline does not advance, so CSS transitions and animations stay where they started. `WebDriver.screenshot` finishes those that end before it takes the picture; a looping one shows its first frame.
+- Its document timeline does not advance, so CSS transitions and animations stay where they started. `WebDriver.screenshot` finishes those that end before it takes the picture; a looping one shows its first frame. Smooth scrolling does go on.
 - A closed drop-down's list stays in the page, its leaving animation never ending: read the newest list (`NEWEST_OPTIONS` in `support/window.ts`).
 - A screenshot is the whole web view, which is taller than the page by the window's title bar: the strip below the page is the web view's background, not the app.
 - A case cannot show a flash to the front shorter than the 100 ms sampling, nor behaviour that depends on the window's focus (`document.hasFocus()` is false).

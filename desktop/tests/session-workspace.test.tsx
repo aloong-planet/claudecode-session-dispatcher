@@ -3854,26 +3854,31 @@ describe("a project's topology", () => {
   });
 
   // session-workspace-topology::US-001/AC-06
-  test("gives the nodes of the selected session a ground of their own, also under the pointer, and another a lighter one there", async () => {
+  test("gives the nodes of the selected session the ground and the edge of its row, also under the pointer, and another a lighter ground there", async () => {
     const { screen } = await opened({ sessions: [atlasDispatcher, ...atlasWorkers.slice(0, 2), harborDispatcher], boards: { "atlas.dispatcher": chain } });
     await row(screen, "atlas / dispatcher / worker-01").click();
     await topologyButton(screen).click();
     const all = () => [...topologyOf(screen).element().querySelectorAll<HTMLElement>(".swtopo-session")];
     await expect.poll(() => all().map(shownText)).toEqual(["dispatcher 空闲", "worker-01 工作中", "worker-01 工作中 #2", "worker-02 等你处理"]);
-    const grounds = () => all().map((node) => getComputedStyle(node).backgroundColor);
-    const clear = "rgba(0, 0, 0, 0)";
-    const chosen = getComputedStyle(row(screen, "atlas / dispatcher / worker-01").element()).backgroundColor;
+    const look = (node: Element) => {
+      const { backgroundColor, borderTopColor, borderTopWidth } = getComputedStyle(node);
+      return [backgroundColor, borderTopColor, borderTopWidth];
+    };
+    const looks = () => all().map(look);
+    const plain = ["rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)", "1px"];
+    const chosen = look(row(screen, "atlas / dispatcher / worker-01").element());
     expect(all().map((node) => node.getAttribute("aria-current"))).toEqual([null, "true", "true", null]);
-    expect(grounds()).toEqual([clear, chosen, chosen, clear]);
+    expect(looks()).toEqual([plain, chosen, chosen, plain]);
 
     // Under the pointer: the selected one, the dispatcher's, and the worker that cannot be chosen.
     await userEvent.hover(all()[1]!);
-    expect(grounds()).toEqual([clear, chosen, chosen, clear]);
+    expect(looks()).toEqual([plain, chosen, chosen, plain]);
     await userEvent.hover(all()[0]!);
-    const lit = grounds()[0]!;
-    expect([clear, chosen]).not.toContain(lit);
+    const [ground, ...edge] = looks()[0]!;
+    expect([plain[0], chosen[0]]).not.toContain(ground);
+    expect(edge).toEqual(plain.slice(1));
     await userEvent.hover(all()[3]!);
-    expect(grounds()).toEqual([clear, chosen, chosen, clear]);
+    expect(looks()).toEqual([plain, chosen, chosen, plain]);
 
     // While the terminal area shows the creation card, no session's row is selected.
     await screen.getByRole("button", { name: "新建会话池" }).click();

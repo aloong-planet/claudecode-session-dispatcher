@@ -47,7 +47,7 @@ As the owner, I can start a Claude Code session without workers beside a project
 | Situation | Governing condition |
 |---|---|
 | A tool is missing while the app's tmux server runs sessions | session-workspace-creation::US-001/AC-08 |
-| The owner opens the task-board drawer or settings while a dispatcher start is pending | The drawer stays open, or settings stays the current destination; session-workspace-creation::US-001/AC-05, session-workspace-creation::US-001/AC-06 and session-workspace-creation::US-001/AC-07 govern the return to the workspace |
+| The owner opens the drawer ([session-workspace-task-board::US-005/AC-01](session-workspace-task-board.md)) or settings while a dispatcher start is pending | The drawer stays open, or settings stays the current destination; session-workspace-creation::US-001/AC-05, session-workspace-creation::US-001/AC-06 and session-workspace-creation::US-001/AC-07 govern the return to the workspace |
 | Starting a dispatcher fails | session-workspace-creation::US-001/AC-07 |
 | Claude Code's sessions cannot be listed when the owner starts a dispatcher | Nothing is started: the start fails as session-workspace-creation::US-001/AC-07 states, with a reason that says the sessions could not be listed and why |
 | A file of "Known projects" does not exist, cannot be read or is not in the form described there | session-workspace-creation::US-001/AC-10 for the configurations; session-workspace-creation::US-001/AC-11 for the history |
