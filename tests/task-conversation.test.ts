@@ -1227,6 +1227,22 @@ describe("a dispatch that is refused", () => {
     expect(slots(w).read()[0]).not.toHaveProperty("endedSessionId");
   });
 
+  // docs/specs/claude-session-pool.md, "The open step of `recycle` fails": a dispatch that ended no session leaves none for `restore` to refuse.
+  it("leaves the last conversation of a gone slot that holds no task for restore to bring back when no window opens", async () => {
+    const w = await reported();
+    w.pool.board.setStatus({ task: 1, status: "completed" });
+    w.look(w.given);
+    w.end();
+    w.mac.openFailure = "AppleEvent timed out. (-1712)";
+
+    expect((await dispatch(w.pool)).ok).toBe(false);
+    expect(slots(w).read()[0]).not.toHaveProperty("endedSessionId");
+    w.mac.openFailure = undefined;
+
+    expect(await restore(w.pool)).toEqual({ ok: true, text: `w1: restored. Session ${w.given} is idle in a new window; the look record last saw it idle at 2026-12-30T10:00:00.000Z. ${PASSED}` });
+    expect(w.state().launched).toEqual([resumes("w1", w.given)]);
+  });
+
   // task-conversation::REQ-004/AC-03
   it("leaves the session running and says so when the task went to another slot while it was started", async () => {
     const w = await reported();
@@ -1438,7 +1454,7 @@ describe('the dispatch that the roster records for a slot (docs/specs/claude-ses
     expect(recorded(w)).toEqual({});
   });
 
-  // docs/specs/task-board.md, "The roster cannot be written"
+  // docs/specs/task-board.md, "The roster cannot record a dispatch" and "The roster cannot drop a dispatch"
   it("is said to be wrong where the roster cannot be written, while what the tool has done stands", async () => {
     const w = await workers();
     const folder = dirname(new RosterStore(w.root, w.directory).path);
@@ -1650,7 +1666,7 @@ describe("a call beside another that is at work on the slot", () => {
     expect(w.state().roster.map(({ name, pid }) => ({ name, pid }))).toEqual(["w2", "w1"].map((name) => ({ name, pid: w.mac.session(name).pid })));
   });
 
-  // Its step would take the task from the slot again, or have it recorded with the conversation that is about to go.
+  // task-conversation::REQ-004/AC-05: its step would take the task from the slot again, or have it recorded with the conversation that is about to go.
   it.each([
     { name: "clear", call: (pool: Pool) => pool.clear({ name: "w1" }), does: "clearing the slot's conversation" },
     { name: "close", call: (pool: Pool) => pool.close({ name: "w1" }), does: "closing the slot" },
