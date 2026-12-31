@@ -1,18 +1,19 @@
 // A project's topology, which the drawer shows (docs/specs/session-workspace-topology.md): a lane for each of its dispatchers, with
 // its workers and the tasks of its board as a graph, and one for its standalone sessions.
 
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Component, createRef, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { BoardTask, Session } from "./backend.ts";
-import { motionReduced } from "./boardMotion.ts";
 import { completionOf, type BoardRead, type Boards, type Completion } from "./boards.ts";
 import { useCopy } from "./copying.ts";
 import { CircleCheckIcon } from "./icons.tsx";
+import { motionReduced } from "./motion.ts";
 import type { InRow } from "./ProjectCard.tsx";
 import { SessionIcon, StateDot, StateLabel } from "./SessionState.tsx";
 import { heldTask } from "./shown.ts";
 import { joined, oneLine, type SidebarDispatcher, type SidebarProject } from "./sidebar.ts";
 import { BoardError, statusLabels, WaitsFor } from "./TaskState.tsx";
 import { layoutOf, route, type Place, type Stop } from "./topologyLayout.ts";
+import { WorkerMoves, type Seen, type Standing, type Standings } from "./topologyMotion.ts";
 import "./Topology.css";
 
 /** What the lanes draw the project's sessions from, and what choosing one does. */
@@ -35,6 +36,9 @@ export function Topology({ project, online, asks, boards, ...sessions }: Session
   });
   useEffect(() => readBoards(), []);
 
+  const standings = project.dispatchers.flatMap(({ session: dispatcher, workers }) =>
+    workers.map((worker) => [keyOf(worker), standingOf(worker, sessions.readOf(dispatcher))] as const),
+  );
   const completions = project.dispatchers.flatMap(({ session }) => completionOf(sessions.readOf(session)) ?? []);
   const inAll = (count: keyof Completion) => completions.reduce((sum, completion) => sum + completion[count], 0);
   return (
@@ -58,7 +62,7 @@ export function Topology({ project, online, asks, boards, ...sessions }: Session
           </div>
         </div>
       </header>
-      <div className="swtopo-lanes">
+      <Lanes workers={new Map(standings)} known={project.dispatchers.every(({ session }) => sessions.readOf(session) !== undefined)}>
         {project.dispatchers.map((dispatcher) => (
           <Lane key={dispatcher.session.board} {...dispatcher} {...sessions} />
         ))}
@@ -72,9 +76,65 @@ export function Topology({ project, online, asks, boards, ...sessions }: Session
             </div>
           </section>
         )}
-      </div>
+      </Lanes>
     </div>
   );
+}
+
+/** The key of `worker` among the workers of its project, which its nodes have as `data-worker`: its board is its dispatcher's. */
+const keyOf = (worker: Session): string => `${worker.board}/${worker.name}`;
+
+/** What `read`, the last read of its board, and its session tell of `worker`. */
+const standingOf = (worker: Session, read: BoardRead | undefined): Standing => ({
+  holds: read && "board" in read ? (heldTask(worker, read)?.number ?? null) : undefined,
+  runsIn: worker.offline === null ? worker.id : null,
+});
+
+type LanesProps = {
+  /** The workers in the lanes. */
+  workers: Standings;
+  /** Whether the board of each lane has been read. */
+  known: boolean;
+  children: ReactNode;
+};
+
+/**
+ * The lanes, which scroll, and over them the movements of their workers (session-workspace-topology::US-003). A class component, as
+ * React tells no other of a change right before it is drawn, when each worker is still seen where it was.
+ */
+class Lanes extends Component<LanesProps> {
+  private readonly layer = createRef<HTMLDivElement>();
+  private moves: WorkerMoves | null = null;
+
+  componentDidMount(): void {
+    this.moves = new WorkerMoves(this.layer.current!);
+  }
+
+  getSnapshotBeforeUpdate(was: LanesProps): Seen | null {
+    // The first reads of the boards belong to the opening of the drawer, at which nothing moves.
+    if (was.known && !motionReduced()) return this.moves!.before(was.workers, this.props.workers);
+    this.moves!.stop();
+    return null;
+  }
+
+  componentDidUpdate(_was: LanesProps, _state: unknown, seen: Seen | null): void {
+    if (seen) this.moves!.after(seen);
+  }
+
+  componentWillUnmount(): void {
+    this.moves!.stop();
+  }
+
+  render(): ReactNode {
+    return (
+      <div className="swtopo-lanes">
+        <div className="swtopo-content">
+          {this.props.children}
+          <div ref={this.layer} className="swtopo-flights" inert />
+        </div>
+      </div>
+    );
+  }
 }
 
 /** For how long, in milliseconds, the ring round a task's node shows that a worker's task was asked for. */
@@ -112,7 +172,7 @@ function Lane({ session: dispatcher, workers, rowOf, readOf, selected, onChoose 
           <Graph
             tasks={read.board.tasks}
             holders={holders}
-            holderNode={(row) => <SessionNode row={row} selected={selected} onChoose={() => onChoose(row.session)} />}
+            holderNode={(row) => <SessionNode key={row.session.name} row={row} selected={selected} onChoose={() => onChoose(row.session)} />}
           />
         ))}
       {pool.length > 0 && (
@@ -153,6 +213,7 @@ function SessionNode({ row, selected, holds = null, onChoose }: { row: InRow; se
     className: "swtopo-session",
     "data-kind": kind,
     "data-s": shown.state ?? undefined,
+    "data-worker": kind === "worker" ? keyOf(session) : undefined,
     "aria-current": session.id === selected ? true : undefined,
     // The subtitle of a worker that holds a task is that task (session-workspace::US-002/AC-18).
     title: oneLine(joined(name, holds === null ? subtitle : `定位到 ${subtitle}`, shown.hint)),

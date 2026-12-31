@@ -400,6 +400,37 @@ async function realPageClock(run: Run): Promise<void> {
   await run.driver.execute("delete performance.now;");
 }
 
+/**
+ * Takes the page's animation frames into the case's hand: until `releaseFrames` each comes by `window.__frames.next()` alone, 16 ms after the
+ * last. The timer of a hidden window soon gives no more than one a second.
+ */
+async function holdFrames(run: Run): Promise<void> {
+  await run.driver.execute(`
+    const { requestAnimationFrame, cancelAnimationFrame } = window, waiting = new Map();
+    let last = 0, now = performance.now();
+    window.requestAnimationFrame = (callback) => { waiting.set((last += 1), callback); return last; };
+    window.cancelAnimationFrame = (id) => void waiting.delete(id);
+    window.__frames = {
+      async next() {
+        now += 16;
+        for (const id of [...waiting.keys()]) {
+          const callback = waiting.get(id);
+          waiting.delete(id);
+          callback?.(now);
+          await null;
+        }
+      },
+      release() {
+        Object.assign(window, { requestAnimationFrame, cancelAnimationFrame });
+        for (const callback of waiting.values()) requestAnimationFrame(callback);
+      },
+    };`);
+}
+
+async function releaseFrames(run: Run): Promise<void> {
+  await run.driver.execute("window.__frames.release(); delete window.__frames;");
+}
+
 /** Whether the page finds from now on that the system asks for reduced motion; the Mac's own setting is left as it is. */
 async function setReducedMotion(run: Run, asked: boolean): Promise<void> {
   await run.driver.execute(
@@ -1908,6 +1939,105 @@ describe("a project's topology in the session workspace", () => {
     await shows(4, "#4搜索对话内容worker-01工作中");
     expect(await inPage<string>(inPool)).toBe("工位worker-01工作中#4worker-02等你处理#9");
     await run.driver.screenshot(join(OUTPUT, "topology-us-001-next-task.png"));
+  });
+
+  // session-workspace-topology::US-003/AC-02, session-workspace-topology::US-003/AC-03, session-workspace-topology::US-003/AC-07. What the
+  // other changes move is covered by desktop/tests/session-workspace.test.tsx.
+  it("flies a worker onto its task, from there to its next one and back into 工位, each on a curve that the drawer cuts where it is out of view", async () => {
+    await open();
+    type Place = { left: number; middle: number };
+    type Look = { copy: Place | null; scrollable: [number, number] };
+    const placeOf = (element: string) => `((node) => ({ left: node.left, middle: node.top + node.height / 2 }))(box(${element}))`;
+    const inPool = `lane('dispatcher').querySelector('.swtopo-sessions > [data-worker$="/worker-01"]')`;
+    const onTask = (number: number) => `task('dispatcher', ${number}).querySelector('.swtopo-session')`;
+    /** Lets `count` animation frames go by, 16 ms apart, and gives where the copy is before them and after each. */
+    async function pass(count: number): Promise<Look[]> {
+      await inPage(
+        `const look = () => {
+          const copy = document.querySelector('.swtopo-flights > *'), view = document.querySelector('.swtopo-lanes');
+          return { copy: copy && ${placeOf("copy")}, scrollable: [view.scrollWidth, view.scrollHeight] };
+        };
+        window.__looks = null;
+        const looks = [look()];
+        (async () => {
+          for (let frame = 0; frame < arguments[0]; frame += 1) {
+            await window.__frames.next();
+            looks.push(look());
+          }
+          window.__looks = looks;
+        })();`,
+        count,
+      );
+      return (await run.driver.waitFor<Look[] | null>("return window.__looks", (looks) => looks !== null))!;
+    }
+    /** What worker-01's copy does as `change` lets it fly, with a picture of it after `pictured` frames. */
+    async function flight(name: string, change: () => void, pictured = 6): Promise<{ places: Place[]; scrollable: Look["scrollable"][] }> {
+      // What an earlier change moves has come to rest.
+      await pass(60);
+      change();
+      expect(await run.driver.waitFor<number>("return document.querySelector('.swtopo-flights').childElementCount", (copies) => copies > 0)).toBe(1);
+      const looks = await pass(pictured);
+      await run.driver.screenshot(join(OUTPUT, `topology-us-003-${name}.png`));
+      looks.push(...(await pass(60)).slice(1));
+      return { places: looks.flatMap(({ copy }) => copy ?? []), scrollable: looks.map(({ scrollable }) => scrollable) };
+    }
+    /** Checks that a copy flew from `from` to `to` in the 400 ms after its first frame, on a way that bows upwards from the straight one. */
+    function expectCurve({ places }: { places: Place[] }, from: Place, to: Place): void {
+      expect(places).toHaveLength(26);
+      const [first, last] = [places[0]!, places.at(-1)!];
+      expect([first.left - from.left, first.middle - from.middle, last.left - to.left, last.middle - to.middle].filter((off) => Math.abs(off) > 1)).toEqual([]);
+      const [x, y] = [to.left - from.left, to.middle - from.middle];
+      const aside = places.map(({ left, middle }) => (y * (left - from.left) - x * (middle - from.middle)) / Math.hypot(x, y));
+      // Upwards is to the left of a way that leads straight up.
+      const up = aside.map((far) => (x === 0 ? (y < 0 ? far : -far) : x > 0 ? far : -far));
+      expect(Math.max(...up)).toBeGreaterThan(8);
+      expect(Math.min(...up)).toBeGreaterThan(-1);
+    }
+
+    await holdFrames(run);
+    const fourth = await inPage<Place>(`return ${placeOf(onTask(4))}`);
+    const back = await flight("back", () => board.setStatus({ task: 4, status: "completed" }));
+    const home = await inPage<Place>(`return ${placeOf(inPool)}`);
+    expectCurve(back, fourth, home);
+
+    let searching = "";
+    const out = await flight("from-pool", () => (searching = board.dispatch(5, "worker-01").id));
+    const fifth = await inPage<Place>(`return ${placeOf(onTask(5))}`);
+    expectCurve(out, home, fifth);
+
+    board.report({ dispatch: searching, outcome: "succeeded", summary: "已交报告" }, "worker-01", run.conversation(`${POOL}.worker-01`));
+    board.create({ title: "写搜索的使用说明" });
+    expect(await run.driver.waitFor<boolean>(`${IN_PAGE} return task('dispatcher', 12) !== null && task('dispatcher', 5).textContent.includes('待验收')`, Boolean)).toBe(true);
+    await pass(60);
+    const reported = await inPage<Place>(`return ${placeOf(onTask(5))}`);
+    const next = await flight("from-reported", () => board.dispatch(12, "worker-01"));
+    expectCurve(next, reported, await inPage<Place>(`return ${placeOf(onTask(12))}`));
+
+    // From a task that is scrolled out of view at the left it comes in there.
+    await resize(760);
+    const [beyond, edge] = await inPage<[Place, number]>(`lane('dispatcher').querySelector('.swtopo-graph').scrollLeft = 10_000; return [${placeOf(onTask(12))}, box(lane('dispatcher')).left]`);
+    expect(beyond.left).toBeLessThan(edge - 170);
+    const enters = await flight("enters", () => board.setStatus({ task: 12, status: "completed" }));
+    expectCurve(enters, beyond, await inPage<Place>(`return ${placeOf(inPool)}`));
+
+    // To a task that is scrolled out of view above it leaves there.
+    await resize(1200, 460);
+    board.setStatus({ task: 5, status: "ready" });
+    expect(await run.driver.waitFor<boolean>(`${IN_PAGE} return task('dispatcher', 5).textContent.includes('可开工')`, Boolean)).toBe(true);
+    const [start, top] = await inPage<[Place, number]>(`
+      const view = document.querySelector('.swtopo-lanes');
+      lane('dispatcher').querySelector('.swtopo-graph').scrollLeft = 0;
+      view.scrollTop += ${placeOf(inPool)}.middle - box(view).top - 60;
+      return [${placeOf(inPool)}, box(view).top]`);
+    expect(start.middle - top).toBeCloseTo(60, 0);
+    const leaves = await flight("leaves", () => board.dispatch(5, "worker-01"), 3);
+    const above = await inPage<Place>(`return ${placeOf(onTask(5))}`);
+    expect(above.middle).toBeLessThan(top - 20);
+    expectCurve(leaves, start, above);
+    // On neither way is there more to scroll than before.
+    for (const { scrollable } of [enters, leaves]) expect(new Set(scrollable.map(String)).size).toBe(1);
+    await releaseFrames(run);
+    await resize(1200);
   });
 });
 

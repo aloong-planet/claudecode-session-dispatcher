@@ -8,8 +8,13 @@
 .swtopo-counts [data-waiting="true"], .swtopo-counts [data-waiting="true"] strong { color: var(--amber-ink); }
 
 /* The lanes, each as high as what is in it. They end where the header does whether there is something to scroll or not: the
-   list always has its scroll bar's 6 px, which with a gap before it lie in the drawer's padding. */
-.swtopo-lanes { flex: 1; display: flex; flex-direction: column; gap: 12px; min-height: 0; margin-right: -10px; padding: 0 4px 4px 0; overflow-y: scroll; }
+   list always has its scroll bar's 6 px, which with a gap before it lie in the drawer's padding. A change scrolls nothing. */
+.swtopo-lanes { flex: 1; display: flex; flex-direction: column; min-height: 0; margin-right: -10px; padding: 0 4px 4px 0; overflow-y: scroll; overflow-anchor: none; }
+/* What the list scrolls, at least as high as the list: the lanes and, over them, the copies of workers that fly or fade out.
+   These are cut at its edges, so that they leave nothing more to scroll. */
+.swtopo-content { position: relative; isolation: isolate; flex: 1 0 auto; display: flex; flex-direction: column; gap: 12px; min-width: 0; overflow: clip; }
+.swtopo-flights { position: absolute; z-index: 2; inset: 0; pointer-events: none; }
+.swtopo-flights > .swtopo-session { position: absolute; top: 0; left: 0; max-width: none; margin: 0; background: var(--card); box-shadow: 0 6px 18px -6px var(--lift-deep); }
 .swtopo-lane { flex: none; min-width: 0; border: 1px solid var(--line); border-radius: var(--radius-inner); background: var(--side); }
 .swtopo-lane > * + * { border-top: 1px solid var(--line); }
 .swtopo-lane > header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; padding: 7px 12px 7px 4px; }
@@ -35,9 +40,9 @@ button.swtopo-session:hover { background: var(--ghost-hover); }
 
 /* The tasks of a board: the list 已完成 and the columns of 未完成, with a dashed line between them, which scroll sideways where
    they are wider than the lane. The lines lie under the nodes, whose offsets are from the area of both parts, so nothing
-   between that and a node may be positioned. */
-.swtopo-graph { overflow-x: auto; padding: 12px; }
-.swtopo-parts { position: relative; isolation: isolate; display: flex; align-items: flex-start; gap: 18px; width: max-content; min-width: 100%; }
+   between that and a node may be positioned. What a node that moves has beyond that area's edges is cut, not scrolled to. */
+.swtopo-graph { overflow-x: auto; }
+.swtopo-parts { position: relative; isolation: isolate; display: flex; align-items: flex-start; gap: 18px; width: max-content; min-width: 100%; padding: 12px; overflow: clip; }
 .swtopo-part { flex: none; display: flex; flex-direction: column; gap: 6px; }
 .swtopo-part + .swtopo-part { padding-left: 17px; border-left: 1px dashed var(--line); }
 .swtopo-columns { display: flex; align-items: flex-start; gap: 36px; }
@@ -49,10 +54,12 @@ button.swtopo-session:hover { background: var(--ghost-hover); }
 .swtopo-lines > path[data-done="false"] { stroke: var(--amber-dot); stroke-dasharray: 5 4; }
 
 /* A task's node. The ring that shows where a worker's task is lies over the nodes beside it, and is clear but for its
-   animation; what is brought into view has room for it. */
+   animation; what is brought into view has room for it. So is the glow, but for the moment in which the node lifts as a worker
+   lands on it. */
 .swtopo-task { position: relative; display: grid; gap: 5px; min-width: 0; padding: 7px 10px 8px; border: 1px solid var(--line); border-radius: var(--radius-small); background: var(--card); box-shadow: 0 1px 2px var(--lift-soft); scroll-margin: 24px; }
 .swtopo-task[data-status="gated"] { border-color: var(--amber-dot); }
 .swtopo-task[data-status="failed"] { border-color: var(--fail-dot); }
+.swtopo-task::before { content: ""; position: absolute; inset: -1px; border-radius: inherit; box-shadow: 0 0 0 3px var(--green-pulse), 0 8px 22px -10px var(--green); opacity: var(--lifted, 0); pointer-events: none; }
 .swtopo-task::after { content: ""; position: absolute; z-index: 1; inset: -1px; border-radius: inherit; box-shadow: 0 0 0 2px var(--primary), 0 6px 18px -8px var(--primary); opacity: 0; pointer-events: none; }
 /* The number's line is lower than the title's, so that setting it on the title's baseline makes the row no part of a pixel
    higher: the lines go by whole ones. */

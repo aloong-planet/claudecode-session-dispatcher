@@ -1,7 +1,8 @@
 import { describe, expect, test } from "vitest";
 import type { BoardTask } from "../src/backend.ts";
-import { along, countsOf, cubicBezier, dotStart, heldCounts, movesBetween } from "../src/boardMotion.ts";
+import { countsOf, dotStart, heldCounts, movesBetween } from "../src/boardMotion.ts";
 import { BoardReads } from "../src/boardReads.ts";
+import { along, cubicBezier } from "../src/motion.ts";
 
 const task = (number: number, status: BoardTask["status"], title = `task ${number}`): BoardTask =>
   ({ number, title, tier: null, status, dependencies: [], slot: null, report: null, gate: null });

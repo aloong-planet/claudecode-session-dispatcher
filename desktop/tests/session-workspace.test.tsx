@@ -60,13 +60,15 @@ function toolsWithout(missing: Tool[]) {
  * saves until it answers them. Its model settings are `modelSource`, and its model gateway, which `modelSource` says is
  * set or not, answers a request for the models with `gatewayAnswer` at once, or when the test answers it after
  * `holdGateway`. The task board of the dispatcher with the session name `name` is `boards[name]`, a text where it cannot be
- * read for that reason, and without tasks where `boards` has none; a test can change it, as the plugin's server does.
+ * read for that reason, and without tasks where `boards` has none; a test can change it, as the plugin's server does. A read
+ * waits for `waitForBoards`.
  */
 function backend({
   sessions = [],
   boards = {},
   projectOrder,
   waitForSnapshot,
+  waitForBoards,
   known = [],
   chosen = null,
   project,
@@ -81,6 +83,7 @@ function backend({
   boards?: Record<string, Board | string>;
   projectOrder?: string[];
   waitForSnapshot?: Promise<void>;
+  waitForBoards?: Promise<void>;
   known?: KnownProject[];
   chosen?: string | null;
   project?: Project;
@@ -120,12 +123,13 @@ function backend({
             sessions: [...listed],
             projects: projectOrder ?? [...new Set(listed.filter((each) => each.kind !== "worker").map((each) => each.projectKey))],
           }));
-        case "read_task_board": {
-          const board = held[args.dispatcher as string] ?? { tasks: [], slots: [] };
-          // The Rust side rejects with the error's text.
-          // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
-          return typeof board === "string" ? Promise.reject(board) : structuredClone(board);
-        }
+        case "read_task_board":
+          return Promise.resolve(waitForBoards).then(() => {
+            const board = held[args.dispatcher as string] ?? { tasks: [], slots: [] };
+            // The Rust side rejects with the error's text.
+            // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+            return typeof board === "string" ? Promise.reject(board) : structuredClone(board);
+          });
         case "known_projects":
           // A new list each time, as from the Rust side.
           return [...projects];
@@ -229,10 +233,10 @@ function icon(element: Locator) {
 }
 
 /** Runs `check` while the system asks for reduced motion. */
-async function underReducedMotion(check: () => void) {
+async function underReducedMotion(check: () => unknown) {
   await cdp().send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   try {
-    check();
+    await check();
   } finally {
     await cdp().send("Emulation.setEmulatedMedia", { features: [] });
   }
@@ -4218,6 +4222,339 @@ describe("a project's topology", () => {
     await expect.element(drawer.getByTitle("#1 核对清单 逐条核对 · 进行中")).toBeVisible();
     await expect.element(drawer.getByTitle(/^worker-01 · #1 核对清单 逐条核对 · /)).toBeVisible();
     await expect.element(drawer.getByTitle(/^worker-01 · 定位到 #1 核对清单 逐条核对 · /)).toBeVisible();
+  });
+
+  // session-workspace-topology::US-003. Each test has the frames in its hand: what moves goes on only while `pass` lets their time go by.
+  // A movement counts its time from its first frame, 16 ms after it starts.
+  describe("as its workers move", () => {
+    const FLIGHT_MS = 416;
+    const worker = (number: number, fields: Partial<Session> = {}) => workerOf(atlasDispatcher, { id: `$1${number}`, name: `worker-0${number}`, state: "busy", task: null, ...fields });
+    const report = { slot: "worker-01", summary: "都补上了", conversation: null };
+    const on = (slot: string): Partial<BoardTask> => ({ status: "dispatched", slot });
+    /** A board on which 1 is completed, 2 and 3 can be worked on and 4 waits for both, but for `fields`, by the number of the task. */
+    const boardWith = (fields: Record<number, Partial<BoardTask>>, ...slots: BoardSlot[]): Board => ({
+      tasks: [
+        task(1, "修复登录", { status: "completed" }),
+        task(2, "补充截图", { dependencies: [1] }),
+        task(3, "核对清单", { dependencies: [1] }),
+        task(4, "写发布说明", { status: "pending", dependencies: [2, 3] }),
+      ].map((each) => ({ ...each, ...fields[each.number] })),
+      slots,
+    });
+
+    const drawer = (screen: Screen) => screen.getByRole("dialog").element();
+    const inPool = (screen: Screen, name: string) => drawer(screen).querySelector<HTMLElement>(`.swtopo-sessions > [data-worker$="/${name}"]`)!;
+    const onTask = (screen: Screen, number: number) => taskNode(screen, number).querySelector<HTMLElement>(".swtopo-session")!;
+    const copies = (screen: Screen) => [...drawer(screen).querySelectorAll<HTMLElement>(".swtopo-flights > *")];
+    /** Where a node is seen: the left end and the middle of its box, to the pixel. */
+    const placeOf = (node: HTMLElement) => {
+      const { left, top, bottom } = boxOf(node);
+      return [Math.round(left), Math.round((top + bottom) / 2)] as const;
+    };
+    const seenPlaces = (screen: Screen) => copies(screen).map((copy) => [copy.querySelector(".swtopo-name")!.textContent, ...placeOf(copy)]);
+    /** What moves in the drawer, and what is hidden until it lands. */
+    const movements = (screen: Screen) =>
+      [...drawer(screen).querySelectorAll<HTMLElement>(".swtopo-task, .swtopo-session")].flatMap((element) => {
+        const { translate, scale, opacity, visibility } = element.style;
+        const number = element.closest<HTMLElement>(".swtopo-task")?.dataset.task;
+        if (element.dataset.task) return scale ? [`#${number} lifts`] : [];
+        const name = element.querySelector(".swtopo-name")!.textContent;
+        if (element.closest(".swtopo-flights")) return [`${name} ${opacity ? "fades out" : "flies"}`];
+        const what = [translate && "slides", opacity ? "pops up" : scale && "swells", visibility && "is hidden"].filter(Boolean);
+        return what.map((each) => `${name} ${each} ${number ? `on #${number}` : "in 工位"}`);
+      });
+    /** The same without the slides, which any change of a lane's height brings. */
+    const flights = (screen: Screen) => movements(screen).filter((each) => !each.includes(" slides "));
+
+    const holdFrames = () => vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+    afterEach(() => void vi.useRealTimers());
+
+    /** The topology of atlas with one dispatcher, whose board is `board` and whose workers are `workers`, until `read` or `refresh` finds others. */
+    async function drawn(board: Board, ...workers: Session[]) {
+      const { rust, screen } = await opened({ sessions: [atlasDispatcher, ...workers], boards: { "atlas.dispatcher": board } });
+      await expect.element(topologyOf(screen).getByRole("article").first()).toBeVisible();
+      holdFrames();
+      const read = (found: Board | string) => {
+        rust.changeBoard("atlas.dispatcher", found);
+        return acted(() => emit("board-message", "atlas.dispatcher"));
+      };
+      const refresh = (...listed: Session[]) => {
+        rust.list([atlasDispatcher, ...listed]);
+        // A restore's progress makes the window ask for the sessions at once.
+        return acted(() => emit("restore-progress", { pending: [] }));
+      };
+      return { screen, read, refresh };
+    }
+
+    // session-workspace-topology::US-003/AC-01
+    test("nothing moves when the drawer opens, gets its boards' first reads or changes to another project, and a change scrolls nothing", async () => {
+      await page.viewport(1000, 320);
+      let answer = () => {};
+      const waitForBoards = new Promise<void>((resolve) => (answer = resolve));
+      const steps = (...more: BoardTask[]) => [...[1, 2, 3, 4, 5].map((number) => task(number, `第 ${number} 步`, { status: "pending", dependencies: number === 1 ? [] : [number - 1] })), ...more];
+      const rust = backend({
+        sessions: [atlasDispatcher, worker(1), worker(2), { ...atlasQa, state: "idle" }, workerOf(atlasQa, { id: "$7", name: "worker-01", state: "busy", task: null }), harborDispatcher, workerOf(harborDispatcher, { id: "$8", name: "worker-01", state: "busy", task: null })],
+        boards: {
+          "atlas.dispatcher": { tasks: steps(), slots: [holding("worker-01", 1)] },
+          "atlas.dispatcher-qa": { tasks: [1, 2, 3, 4, 5, 6].map((number) => task(number, `用例 ${number}`, number === 2 ? on("worker-01") : {})), slots: [holding("worker-01", 2)] },
+          "harbor.dispatcher": boardWith({ 3: on("worker-01") }, holding("worker-01", 3)),
+        },
+        waitForBoards,
+      });
+      const screen = await showApp();
+      await expect.element(topologyButton(screen)).toBeVisible();
+      holdFrames();
+      const show = (project: string) => acted(() => (topologyButton(screen, project).element() as HTMLElement).click());
+
+      await show("atlas");
+      expect([drawer(screen).querySelectorAll("article").length, movements(screen)]).toEqual([0, []]);
+      await acted(answer);
+      expect([drawer(screen).querySelectorAll("article .swtopo-session").length, movements(screen)]).toEqual([2, []]);
+      await show("harbor");
+      expect([shownText(onTask(screen, 3)), movements(screen)]).toEqual(["worker-01 工作中", []]);
+      await show("atlas");
+      expect(movements(screen)).toEqual([]);
+
+      // The first lane, above what is in view, gets higher.
+      const [view, graph] = [".swtopo-lanes", ".swtopo-graph"].map((each) => drawer(screen).querySelector(each)!) as [Element, Element];
+      const height = view.scrollHeight;
+      [view.scrollTop, graph.scrollLeft] = [200, 60];
+      expect(boxOf(lane(screen, "dispatcher")).bottom).toBeLessThan(boxOf(view).top);
+      rust.changeBoard("atlas.dispatcher", { tasks: steps(task(6, "校对"), task(7, "归档")), slots: [holding("worker-01", 1), holding("worker-02", 6)] });
+      await acted(() => emit("board-message", "atlas.dispatcher"));
+      expect(movements(screen)).toContain("worker-02 flies");
+      expect(view.scrollHeight).toBeGreaterThan(height + 50);
+      await pass(1000);
+      expect([view.scrollTop, graph.scrollLeft, movements(screen)]).toEqual([200, 60, []]);
+    });
+
+    // session-workspace-topology::US-003/AC-02
+    test("a worker that is given a task flies from 工位, where its node stays, onto the task's node, which lifts as it lands", async () => {
+      const { screen, read } = await drawn(boardWith({}), worker(1));
+      const from = placeOf(inPool(screen, "worker-01"));
+
+      await read(boardWith({ 2: on("worker-01") }, holding("worker-01", 2)));
+
+      expect(movements(screen)).toEqual(["worker-01 is hidden on #2", "worker-01 flies"]);
+      expect(shownText(inPool(screen, "worker-01"))).toBe("worker-01 工作中 #2");
+      const to = placeOf(onTask(screen, 2));
+      const path: (readonly [number, number])[] = [];
+      for (let ms = 0; ms < FLIGHT_MS; ms += 16) {
+        path.push(placeOf(copies(screen)[0]!));
+        await pass(16);
+      }
+      expect([path[0], path.at(-1)]).toEqual([from, to]);
+      // It bows upwards from the straight way, and none of its steps goes back.
+      const above = path.map(([x, y]) => from[1] + ((to[1] - from[1]) * (x - from[0])) / (to[0] - from[0]) - y);
+      expect(Math.max(...above)).toBeGreaterThan(10);
+      expect(Math.min(...above)).toBeGreaterThanOrEqual(-1);
+      expect(path.map(([x]) => x)).toEqual(path.map(([x]) => x).toSorted((a, b) => a - b));
+
+      expect([movements(screen), placeOf(onTask(screen, 2))]).toEqual([["#2 lifts"], to]);
+      await pass(192);
+      const node = taskNode(screen, 2);
+      expect(Number(getComputedStyle(node).scale)).toBeCloseTo(1.035, 3);
+      expect(Number(getComputedStyle(node, "::before").opacity)).toBeCloseTo(1, 2);
+      await pass(300);
+      expect(movements(screen)).toEqual([]);
+      expect([getComputedStyle(node).scale, getComputedStyle(node, "::before").opacity]).toEqual(["none", "0"]);
+    });
+
+    // session-workspace-topology::US-003/AC-02
+    test.each([
+      { then: "still waits for acceptance", fields: { status: "awaiting_acceptance", report } },
+      { then: "is accepted in the same read", fields: { status: "completed", report } },
+    ] as const)("a worker that is given its next task flies there from the node of the one it reported, which $then", async ({ fields }) => {
+      const { screen, read } = await drawn(boardWith({ 2: { status: "awaiting_acceptance", report } }, holding("worker-01", 2, true)), worker(1));
+      const from = placeOf(onTask(screen, 2));
+
+      await read(boardWith({ 2: fields, 3: on("worker-01") }, holding("worker-01", 3)));
+
+      expect(flights(screen)).toEqual(["worker-01 is hidden on #3", "worker-01 flies"]);
+      expect([seenPlaces(screen), onTask(screen, 2)]).toEqual([[["worker-01", ...from]], null]);
+      await pass(FLIGHT_MS);
+      expect(movements(screen)).toEqual(["#3 lifts"]);
+    });
+
+    // session-workspace-topology::US-003/AC-03
+    test.each([
+      { how: "is accepted", fields: { status: "completed", report }, slots: [], others: [] },
+      { how: "is set by hand", fields: { status: "ready" }, slots: [], others: [] },
+      { how: "is given to another worker", fields: on("worker-00"), slots: [holding("worker-00", 2)], others: ["worker-00 is hidden on #2", "worker-00 flies"] },
+    ] as const)("a worker whose task $how flies from the task's node to its place in 工位, where its node swells as it lands", async ({ fields, slots, others }) => {
+      const { screen, read } = await drawn(boardWith({ 2: { status: "awaiting_acceptance", report } }, holding("worker-01", 2, true)), worker(1), worker(0));
+      const from = placeOf(onTask(screen, 2));
+
+      await read(boardWith({ 2: fields }, ...slots));
+
+      expect(flights(screen).toSorted()).toEqual([...others, "worker-01 flies"].toSorted());
+      expect(seenPlaces(screen)).toContainEqual(["worker-01", ...from]);
+      await pass(FLIGHT_MS - 16);
+      const pooled = inPool(screen, "worker-01");
+      expect(seenPlaces(screen)).toContainEqual(["worker-01", ...placeOf(pooled)]);
+      await pass(16);
+      expect(movements(screen)).toContain("worker-01 swells in 工位");
+      await pass(112);
+      expect(Number(getComputedStyle(pooled).scale)).toBeGreaterThan(1.07);
+      await pass(1000);
+      expect(movements(screen)).toEqual([]);
+    });
+
+    // session-workspace-topology::US-003/AC-04, session-workspace-topology::US-003/AC-06 and docs/specs/session-workspace-topology.md, the
+    // failure-mode row "A board's records and the sessions tell of the same change one after the other"
+    test("the nodes of a worker that is listed no more fade out where they stood, 工位 closes the gap, and a new worker pops up", async () => {
+      const { screen, read, refresh } = await drawn(boardWith({ 2: on("worker-01") }, holding("worker-01", 2)), worker(1), worker(2));
+      const stood = [inPool(screen, "worker-01"), onTask(screen, 2)].map((node) => ["worker-01", ...placeOf(node)]);
+      const other = placeOf(inPool(screen, "worker-02"));
+
+      // The sessions tell of it first, and then the board.
+      await refresh(worker(2));
+      expect(movements(screen)).toEqual(["worker-02 slides in 工位", "worker-01 fades out", "worker-01 fades out"]);
+      expect([seenPlaces(screen), placeOf(inPool(screen, "worker-02"))]).toEqual([stood, other]);
+      expect(shownText(taskNode(screen, 2))).toBe("#2 补充截图 进行中 worker-01");
+      await pass(64);
+      await read(boardWith({}));
+      expect(flights(screen)).toEqual(["worker-01 fades out", "worker-01 fades out"]);
+      const [left] = placeOf(inPool(screen, "worker-02"));
+      expect(left).toBeLessThan(other[0]);
+      expect(left).toBeGreaterThan(stood[0]![1] as number);
+      await pass(160);
+      expect(movements(screen)).toEqual(["worker-02 slides in 工位", "worker-01 fades out", "worker-01 fades out"]);
+      await pass(16);
+      expect([movements(screen), placeOf(inPool(screen, "worker-02"))[0]]).toEqual([[], stood[0]![1]]);
+
+      await refresh(worker(2), worker(3));
+      expect([movements(screen), getComputedStyle(inPool(screen, "worker-03")).opacity]).toEqual([["worker-03 pops up in 工位"], "0"]);
+      await pass(400);
+      expect(movements(screen)).toEqual([]);
+      // Another one has its task already as the sessions first tell of it.
+      await read(boardWith({ 3: on("worker-04") }, holding("worker-04", 3)));
+      await pass(1000);
+      await refresh(worker(2), worker(3), worker(4));
+      expect(flights(screen)).toEqual(["worker-04 is hidden on #3", "worker-04 pops up in 工位", "worker-04 flies"]);
+      await pass(1000);
+      expect(movements(screen)).toEqual([]);
+
+      // The board tells of it first: the worker is on its way back as the sessions do.
+      await read(boardWith({ 2: on("worker-02") }, holding("worker-02", 2)));
+      await pass(1000);
+      await read(boardWith({}));
+      expect(flights(screen)).toEqual(["worker-02 flies"]);
+      await pass(160);
+      const way = seenPlaces(screen)[0]!;
+      await refresh(worker(3), worker(4));
+      expect(flights(screen)).toEqual(["worker-02 fades out", "worker-02 fades out"]);
+      expect(seenPlaces(screen)).toContainEqual(way);
+      await pass(240);
+      expect(movements(screen)).toEqual([]);
+    });
+
+    // session-workspace-topology::US-003/AC-06
+    test("a worker's node on a task slides to where the task's node stands now", async () => {
+      const { screen, read } = await drawn(boardWith({ 3: on("worker-01") }, holding("worker-01", 3)), worker(1));
+      const from = placeOf(onTask(screen, 3));
+
+      await read(boardWith({ 3: { ...on("worker-01"), dependencies: [1, 2] } }, holding("worker-01", 3)));
+
+      expect(movements(screen)).toContain("worker-01 slides on #3");
+      expect(placeOf(onTask(screen, 3))).toEqual(from);
+      await pass(240);
+      expect([movements(screen), placeOf(onTask(screen, 3))[0]]).toEqual([[], from[0] + 170 + 36]);
+    });
+
+    // session-workspace-topology::US-003/AC-05
+    test("the nodes of a worker that was started again fade out and pop up, and no other change of its session moves it", async () => {
+      const held = boardWith({ 2: on("worker-01") }, holding("worker-01", 2));
+      const { screen, read, refresh } = await drawn(held, worker(1), worker(2));
+      const stood = [inPool(screen, "worker-01"), onTask(screen, 2)].map((node) => ["worker-01", ...placeOf(node)]);
+
+      await refresh(worker(1, { id: "$31" }), worker(2));
+      expect(movements(screen)).toEqual(["worker-01 pops up on #2", "worker-01 pops up in 工位", "worker-01 fades out", "worker-01 fades out"]);
+      expect(seenPlaces(screen)).toEqual(stood);
+      await pass(240);
+      expect(movements(screen)).toEqual(["worker-01 pops up on #2", "worker-01 pops up in 工位"]);
+      await pass(160);
+      expect(movements(screen)).toEqual([]);
+
+      const moves = async (fields: Partial<Session>) => {
+        await refresh(worker(1, fields), worker(2));
+        const seen = flights(screen);
+        await pass(1000);
+        return [shownText(inPool(screen, "worker-01")), seen];
+      };
+      // Its session was replaced within the tmux session; it went offline, was hibernated, and ran again each time.
+      expect(await moves({ id: "$31", created: 5000, state: "waiting" })).toEqual(["worker-01 等你处理 #2", []]);
+      expect(await moves({ ...offline, id: "gone-1" })).toEqual(["worker-01 已离线 #2", []]);
+      expect(await moves({ id: "$32" })).toEqual(["worker-01 工作中 #2", []]);
+      expect(await moves({ ...offline, id: "gone-1", hibernated: { afterHours: 2 } })).toEqual(["worker-01 已休眠 #2", []]);
+      expect(await moves({ id: "$33" })).toEqual(["worker-01 工作中 #2", []]);
+
+      // Nor does a board that can be read no more, or can be read again (session-workspace-topology::US-003/AC-01).
+      await read("invalid task board records");
+      expect([flights(screen), shownText(inPool(screen, "worker-01"))]).toEqual([[], "worker-01 工作中"]);
+      await pass(1000);
+      await read(held);
+      expect([flights(screen), shownText(onTask(screen, 2))]).toEqual([[], "worker-01 工作中"]);
+    });
+
+    // session-workspace-topology::US-003/AC-08
+    test("a worker in flight goes on from where it is to its new place, and lands in time where its place stays", async () => {
+      const { screen, read } = await drawn(boardWith({}), worker(1));
+      const where = () => seenPlaces(screen)[0];
+
+      await read(boardWith({ 2: on("worker-01") }, holding("worker-01", 2)));
+      await pass(160);
+      let seen = where();
+      await read(boardWith({ 2: on("worker-01"), 4: { title: "写说明" } }, holding("worker-01", 2)));
+      expect(where()).toEqual(seen);
+      await pass(FLIGHT_MS - 160 - 16);
+      expect(flights(screen)).toEqual(["worker-01 is hidden on #2", "worker-01 flies"]);
+      await pass(16);
+      expect(flights(screen)).toEqual(["#2 lifts"]);
+      await pass(1000);
+
+      await read(boardWith({ 3: on("worker-01") }, holding("worker-01", 3)));
+      const changes: [string, Board, string[]][] = [
+        ["its task's node is moved to the next column", boardWith({ 3: { ...on("worker-01"), dependencies: [1, 2] } }, holding("worker-01", 3)), ["worker-01 is hidden on #3", "worker-01 flies"]],
+        ["its task is taken from it", boardWith({}), ["worker-01 flies"]],
+        ["it is given another", boardWith({ 2: on("worker-01") }, holding("worker-01", 2)), ["worker-01 is hidden on #2", "worker-01 flies"]],
+      ];
+      for (const [change, board, then] of changes) {
+        await pass(160);
+        seen = where();
+        await read(board);
+        expect([change, where(), flights(screen)]).toEqual([change, seen, then]);
+      }
+      const to = placeOf(onTask(screen, 2));
+      await pass(FLIGHT_MS - 16);
+      expect(where()).toEqual(["worker-01", ...to]);
+      await pass(16);
+      expect(flights(screen)).toEqual(["#2 lifts"]);
+    });
+
+    // session-workspace-topology::US-003/AC-09
+    test("under reduced motion every change shows at once, and what moves then is where it goes", async () => {
+      const { screen, read, refresh } = await drawn(boardWith({}), worker(1), worker(2));
+      await read(boardWith({ 2: on("worker-01") }, holding("worker-01", 2)));
+      expect(flights(screen)).toEqual(["worker-01 is hidden on #2", "worker-01 flies"]);
+
+      await underReducedMotion(async () => {
+        const changes = [
+          () => read(boardWith({ 2: { status: "awaiting_acceptance", report }, 3: on("worker-01") }, holding("worker-01", 3))),
+          () => read(boardWith({})),
+          () => read(boardWith({ 2: on("worker-02") }, holding("worker-02", 2))),
+          () => refresh(worker(1, { id: "$31" }), worker(2, { id: "$32" })),
+          () => refresh(worker(2, { id: "$32" })),
+          () => refresh(worker(2, { id: "$32" }), worker(3)),
+        ];
+        for (const change of changes) {
+          await change();
+          expect(movements(screen)).toEqual([]);
+        }
+      });
+      expect([shownText(inPool(screen, "worker-02")), shownText(onTask(screen, 2)), shownText(inPool(screen, "worker-03"))]).toEqual(["worker-02 工作中 #2", "worker-02 工作中", "worker-03 工作中"]);
+    });
   });
 });
 
