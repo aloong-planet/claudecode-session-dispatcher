@@ -33,7 +33,7 @@ As the owner, I see the task board of a dispatcher the app started ([task-board]
 
 | Situation | Governing condition |
 |---|---|
-| The app cannot listen on the board socket: another app answers there, or the socket cannot be created | The app runs without board messages and says nothing of it in the window: the sidebar and an open drawer go on showing what the last read of session-workspace-task-board::US-005/AC-07 found |
+| The app cannot listen on the board socket: another app answers there, or the socket cannot be created | The app runs without board messages and says nothing of it in the window: the sidebar and an open drawer go on showing what the last read of a board (session-workspace-task-board::US-005/AC-07, [session-workspace-topology::US-001/AC-03](session-workspace-topology.md)) found |
 
 ## Implementation Decisions
 

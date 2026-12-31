@@ -3722,8 +3722,9 @@ describe("a project's topology", () => {
 
   // session-workspace-topology::US-001/AC-01
   test("gives way to the session of a row, to the settings and to the creation card, and stays when a create menu closes on Escape", async () => {
-    const { rust, screen } = await opened();
-    await screen.getByRole("button", { name: "在 harbor 新建会话" }).click();
+    const { rust, screen } = await opened({ sessions: workspaceWithWorkers, project: { name: "harbor", key: "/work/harbor", kind: "git", joins: true, renamedFrom: null } });
+    const create = screen.getByRole("button", { name: "在 harbor 新建会话" });
+    await create.click();
     await expect.element(screen.getByRole("menu")).toBeVisible();
     await userEvent.keyboard("{Escape}");
     await expect.poll(() => screen.getByRole("menu").query()).toBeNull();
@@ -3733,13 +3734,21 @@ describe("a project's topology", () => {
     await expect.poll(() => screen.getByRole("dialog").query()).toBeNull();
     await expect.poll(() => rust.calls("select_session").at(-1)?.id).toBe("$6");
 
-    for (const card of ["设置", "新建会话池"]) {
+    const givesWayTo = async (card: string, choose: () => Promise<void>) => {
       await topologyButton(screen).click();
       await expect.element(topologyOf(screen)).toBeVisible();
-      await screen.getByRole("button", { name: card, exact: true }).click();
+      await choose();
       await expect.poll(() => screen.getByRole("dialog").query()).toBeNull();
       expect(inert(screen.getByRole("region", { name: card, exact: true }))).toBe(false);
+    };
+    // The second time each card itself lies under the topology.
+    for (const card of ["设置", "设置", "新建会话池", "新建会话池"]) {
+      await givesWayTo(card, () => screen.getByRole("button", { name: card, exact: true }).click());
     }
+    await givesWayTo("新建普通会话", async () => {
+      await create.click();
+      await screen.getByRole("menuitem", { name: "普通会话" }).click();
+    });
   });
 
   // session-workspace-topology::US-001/AC-01
@@ -3781,17 +3790,18 @@ describe("a project's topology", () => {
     expect([screen.getByRole("dialog").elements().length, pressed(screen)]).toEqual([1, ["拓扑 · atlas"]]);
   });
 
-  // session-workspace-topology::US-001/AC-03 and docs/specs/session-workspace-topology.md, the failure-mode row "The app cannot listen on the
-  // board socket"
+  // session-workspace-topology::US-001/AC-03, and the failure-mode row "The app cannot listen on the board socket" of
+  // docs/specs/session-workspace-topology.md and docs/specs/session-workspace-task-board.md
   test("reads the project's boards each time it opens, and shows what each later read and refresh found", async () => {
     const rust = backend({ sessions: workspaceWithWorkers });
     const screen = await showApp();
     await expect.poll(() => reads(rust)).toEqual(["atlas.dispatcher", "atlas.dispatcher-qa", "harbor.dispatcher"]);
 
-    // A change that no board message told of.
+    // A change that no board message told of, which the sidebar shows from then on as well.
     rust.changeBoard("atlas.dispatcher", chain);
     await topologyButton(screen).click();
     await expect.element(topologyOf(screen).getByText("补充截图")).toBeVisible();
+    await expect.element(row(screen, "atlas / dispatcher / worker-01").getByText("补充截图", { exact: true })).toBeVisible();
     expect(reads(rust).slice(3)).toEqual(["atlas.dispatcher", "atlas.dispatcher-qa"]);
     await topologyButton(screen, "harbor").click();
     await topologyButton(screen).click();
