@@ -17,11 +17,8 @@ enabled = true
 source = "desktop/e2e/vitest.config.ts"
 enforced-by = ["pnpm --filter ./desktop test:e2e"]
 
-[mutation-testing]
-enabled = false
-
-[docs-auto-merge]
-enabled = false
+[auto-merge]
+enabled = true
 
 [theming]
 enabled = false
