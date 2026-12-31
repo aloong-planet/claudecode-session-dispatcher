@@ -277,7 +277,7 @@ The processes of the server and the hooks, and the attached session, are describ
 ## Out of Scope
 
 - **Ticket state.** The server does not know whether a ticket's pull request is merged, its worktree removed or its test processes stopped; checking these before a slot is cleared or closed stays with the dispatcher session.
-- **Ending any process other than a slot's session.** What Claude Code ends with the session is stated in [task-conversation](task-conversation.md), "What ends with a session"; the server ends no other process, those left in the session's tab included (claude-session-pool::US-006/AC-02).
+- **Ending any process other than a slot's session.** What Claude Code ends with the session is stated in [task-conversation](task-conversation.md), "What ends with a session"; the server ends no other process, those left in the session's tab included (claude-session-pool::US-006/AC-02). Exception: task-conversation::REQ-005/AC-02.
 - **Sending work to a slot.** Ticket briefs and answers go through cross-session messages, which the dispatcher session already uses.
 - **Windows.** Not supported; nothing in this plugin has been run there.
 - **Changing the owner's permission settings.** No auto-mode rule is added or proposed by the server.
