@@ -39,6 +39,9 @@ export type TabRef = {
   tabCount: number;
 };
 
+/** A session that was started for a slot: its process, which can have ended just now, and how many seconds ago it was started. Without `pid` it is about to start where another one has ended. */
+export type StartedSession = { pid?: number; seconds: number };
+
 /** The next session of a place that `Terminal.prepare` has made ready for it. */
 export interface NextStart {
   /**
@@ -60,10 +63,10 @@ export interface Terminal {
    */
   open(launch: Launch): Promise<{ windowId: number; tty: string } | undefined>;
   /**
-   * How many seconds ago a session was started for the slot, by whatever process, that may be coming up while Claude Code
-   * does not list it yet; undefined where none may.
+   * The sessions that were started for the slot, by whatever process, and that run or are about to, whether or not Claude
+   * Code lists them (task-conversation::REQ-005).
    */
-  startedLately(slot: Pick<Launch, "directory" | "slot">): Promise<number | undefined>;
+  startedFor(slot: Pick<Launch, "directory" | "slot">): Promise<StartedSession[]>;
   /**
    * Makes the place where the session process `pid` runs, whose terminal device is `tty`, ready for `launch` to start
    * there after it (task-conversation::REQ-002/AC-01): no window opens, closes or comes to the front. Undefined where
@@ -96,6 +99,8 @@ export interface Processes {
   onTty(tty: string): Promise<{ pid: number; group: number; command: string }[]>;
   /** The parent of a process, with its command line, or undefined when either cannot be found. */
   parentOf(pid: number): Promise<{ pid: number; command: string } | undefined>;
+  /** Every process on this Mac, with its parent, how many seconds ago it was started and its command line. Rejects when they cannot be listed. */
+  all(): Promise<{ pid: number; parent: number; seconds: number; command: string }[]>;
   /** Asks the process to end. */
   terminate(pid: number): void;
   isAlive(pid: number): boolean;

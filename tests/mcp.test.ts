@@ -52,6 +52,20 @@ describe("the MCP server", () => {
     expect(force?.description).toMatch(/turn/);
   });
 
+  // task-board::REQ-004/AC-03, task-board::REQ-004/AC-04; docs/specs/claude-session-pool.md, "claude-session-pool::US-003"
+  it("tells a dispatcher session that a dispatch gives its task a conversation of its own, and what follows for clearing, sending, correcting and choosing a worker", async () => {
+    for (const app of [undefined, "atlas.d1"]) {
+      const { instructions, tools } = await connect({ dispatcher: true, app });
+      const described = Object.fromEntries((await tools()).map(({ name, description }) => [name, description]));
+
+      expect(instructions).toMatch(/A dispatch gives the task a conversation of its own, so clear no worker between two tasks, and send a worker what a task needs after the task's dispatch, not before it\./);
+      expect(instructions).toMatch(/dispatch it again to the worker that reported it: it goes on in the conversation that reported it, unless task_status has set the task since\./);
+      expect(instructions).toMatch(/can take another before that task is settled, but choose a worker that holds no task over such a one: what that one left running for the acceptance ends with its next task\./);
+      expect(described.task_dispatch).toMatch(/in a conversation of the task's own: a new one or, .* the one that reported it\. .*ends the session, .*refuses while a turn or a compaction runs there\. .*sends the worker nothing\.$/);
+      expect(described.clear).toMatch(/for work that is no task of the task board/);
+    }
+  });
+
   // claude-session-pool::REQ-008/AC-01 to AC-04.
   it("tells a dispatcher session its part in a run, step by step, before anything else", async () => {
     const { instructions } = await connect({ dispatcher: true });
@@ -61,7 +75,7 @@ describe("the MCP server", () => {
     expect(step(1)).toMatch(/goal, scope and acceptance criteria.*use them as they are.*would change what is delivered.*authorization.*confirm with the user/s);
     expect(step(2)).toMatch(/to one worker session, even when there is only one ticket.*scope and the acceptance criteria.*implements, tests, fixes what review finds and delivers/s);
     expect(step(3)).toMatch(/premise no longer holds.*scope must change.*other tickets are affected.*check the grounds.*within your authorization.*new authorization, the user decides/s);
-    expect(step(4)).toMatch(/evidence against the acceptance criteria.*original source.*failing condition back to the same worker session.*delivers again.*acceptance criteria it affects.*authorization rules/s);
+    expect(step(4)).toMatch(/evidence against the acceptance criteria.*original source.*dispatch its task again to the worker that reported it, then send that worker the exact failing condition.*delivers again.*acceptance criteria it affects.*authorization rules/s);
   });
 
   // session-workspace::REQ-002/AC-02, session-workspace::REQ-002/AC-04, claude-session-pool::REQ-006/AC-01
@@ -342,24 +356,19 @@ describe("the MCP server", () => {
     await report(first);
     expect(recorded()).toEqual({ dispatched, reported: session.sessionId });
 
-    // A listing without a session ID in its form, one with two sessions of the slot's name, none and no listing at all.
+    // Sent back, it goes on where it was reported. Then the listing gives the session no ID in the form of one.
+    const second = await dispatch();
+    expect(recorded()).toEqual({ dispatched: "00000000-0000-4000-8000-0000000000aa", reported: null });
     session.sessionId = "not-a-uuid";
-    await report(await dispatch());
+    await report(second);
+    expect(recorded()).toEqual({ dispatched: "00000000-0000-4000-8000-0000000000aa", reported: null });
+
+    // task-conversation::US-002/AC-03: sent back without a record of where it was reported, it goes on in the slot's session.
+    const third = await dispatch();
     expect(recorded()).toEqual({ dispatched: null, reported: null });
     session.sessionId = dispatched;
-    const twin = mac.addSession({ name: "a", cwd: directory });
-    const third = await dispatch();
-    mac.endSession(twin.pid!);
     await report(third);
     expect(recorded()).toEqual({ dispatched: null, reported: dispatched });
-    mac.listingFailure = "`claude agents --json` did not print JSON";
-    const fourth = await dispatch();
-    mac.listingFailure = undefined;
-    await report(fourth);
-    expect(recorded()).toEqual({ dispatched: null, reported: dispatched });
-    mac.endSession(session.pid!);
-    await dispatch();
-    expect(recorded()).toEqual({ dispatched: null, reported: null });
   });
 
   it("runs another dispatcher write after a live close without blocking its event loop on its own lock", { timeout: 12000 }, async () => {
@@ -449,7 +458,7 @@ describe("the MCP server", () => {
       } else expect(mac.processes.isAlive(original.pid!)).toBe(false);
       if (operation === "open") expect(mac.launches).toHaveLength(2);
       if (operation === "recycle" && board === "unusable") {
-        expect((await call("restore", { names: ["a"] })).text).toContain("is the one recycle ended for it; nothing was opened");
+        expect((await call("restore", { names: ["a"] })).text).toContain("is the one that recycle or a dispatch ended for it; nothing was opened");
       }
       if (board === "absent") expect(existsSync(file)).toBe(false);
     } finally { lock?.close(); }
@@ -578,13 +587,14 @@ describe("the MCP server", () => {
     const { mac, home, directory, call, worker } = await connect();
     const notices = boardPath(join(home, "rosters"), directory).replace(/\.sqlite$/, ".notices");
     await call("open", { name: "a" });
-    const report = await worker(mac.session("a").pid!);
     const ids: string[] = [];
     for (const task of [1, 2]) {
       await call("task_create", { title: `Work ${task}` });
       const sent = await call("task_dispatch", { task, slot: "a" });
       const id = sent.text.match(/Dispatch ([a-f0-9]{12})/)![1]!;
-      expect((await report(id, "succeeded", "Done")).error).toBe(false);
+      const { pid, sessionId } = mac.session("a");
+      mac.appendTurnRecord(sessionId!, modelTurn(sessionId!));
+      expect((await (await worker(pid!))(id, "succeeded", "Done")).error).toBe(false);
       ids.push(`${id}.json`);
     }
     await call("task_create", { title: "Dependent", dependsOn: [1] });
@@ -998,7 +1008,7 @@ describe("board messages", () => {
       const { call } = await connect({ dispatcher: true, app: "atlas.d1", boardSocket });
       await call("open", { name: "a" });
       return [await call("task_create", { title: "Ship" }), await call("task_dispatch", { task: 1, slot: "a" }), await call("board")]
-        .map(({ isError, text }) => ({ isError, text: text.replace(/[a-f0-9]{12}/g, "<id>") }));
+        .map(({ isError, text }) => ({ isError, text: text.replace(/([a-f0-9]{4,8}-){4}[a-f0-9]{12}|[a-f0-9]{12}/g, "<id>") }));
     };
     const expected = await run(socket.path);
 

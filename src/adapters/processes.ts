@@ -52,6 +52,17 @@ export class SystemProcesses implements Processes {
     }
   }
 
+  async all(): Promise<{ pid: number; parent: number; seconds: number; command: string }[]> {
+    // `-ww`: whole command lines, however long they are.
+    const listing = await this.run("ps", ["-A", "-ww", "-o", "pid=,ppid=,etime=,command="]);
+    return listing.split("\n").flatMap((line) => {
+      const match = /^\s*(\d+)\s+(\d+)\s+(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)\s+(.*)$/.exec(line);
+      if (match === null) return [];
+      const [pid, parent, days, hours, minutes, seconds] = match.slice(1, 7).map((field) => Number(field ?? 0)) as [number, number, number, number, number, number];
+      return [{ pid, parent, seconds: ((days * 24 + hours) * 60 + minutes) * 60 + seconds, command: match[7]! }];
+    });
+  }
+
   terminate(pid: number): void {
     try {
       process.kill(pid, "SIGTERM");

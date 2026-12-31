@@ -1,7 +1,8 @@
 # The program of a worker's Terminal window (docs/specs/task-conversation.md, "A worker's window in Terminal"). `$2` is
 # the program that worker sessions run, `claude`. It is started with the arguments that the start order at the path `$1`
 # gives, and each time it has ended with those of the order that the server has left in the same folder under this
-# script's process ID. Without an order the script ends, and nothing is left in the tab.
+# script's process ID. Without an order the script ends, and nothing is left in the tab. `$3`, which it does not read,
+# names the pool and the slot the window is for: the server finds the slot's windows by it among the running processes.
 #
 # An order ("Start order") is a text of lines: `1`, its version; the time it was written, in whole seconds since
 # 1970-01-01 UTC; then the arguments, each on a line of its own. src/start-orders.ts writes them.

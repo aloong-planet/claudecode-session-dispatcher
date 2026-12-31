@@ -76,13 +76,13 @@ A dispatcher session the desktop app started opens its worker sessions in the ap
 | `adopt` | a dispatcher session the start-up command started | Adds a session you opened by hand to the roster. |
 | `assign` | a dispatcher session the desktop app started | Records a task name for a slot, which the app shows with the worker while it works on something that is not a task of the [task board](#task-board). Sends the worker session nothing. |
 | `status` | the dispatcher session | Lists each slot's state: `idle`, `busy`, `waiting` (and for what), `gone` or `ambiguous`. For a `gone` slot that the plugin's mod saw live at a look, it also gives that look's session ID, state and time, and whether the conversation had work in it. For a worker the desktop app hibernated, it says so and gives the time. It also says which task of the [task board](#task-board) each slot holds: one it is on, one it has reported, or none; and when the slot's session has left that task's conversation for another one. |
-| `clear` | the dispatcher session | Resets a worker session's conversation and confirms that its session ID changed. Where the plugin's hooks run in the worker session, the plugin's mod runs `/clear` there; otherwise the server types it into the session's Terminal tab. |
+| `clear` | the dispatcher session | For work that is not a task of the [task board](#task-board), whose tasks each get a conversation of their own: resets a worker session's conversation and confirms that its session ID changed. Where the plugin's hooks run in the worker session, the plugin's mod runs `/clear` there; otherwise the server types it into the session's Terminal tab. |
 | `compact` | the dispatcher session | Types `/compact` into a worker session's Terminal tab and confirms that it took effect. |
-| `close`, `recycle` | the dispatcher session | End a worker session, or end it and open a new one under the same name. |
+| `close`, `recycle` | the dispatcher session | End a worker session, or end it and open a new one under the same name. While the session is busy or waits for an answer, also to a question of Claude Code's at its start, only with `force`. |
 | `release` | the dispatcher session | Takes a slot off the roster and leaves its session alone. |
 | `restore` | the dispatcher session | After worker sessions have ended, as when the Mac restarts, resumes in a new Terminal window under each slot's name the conversation of the task the slot holds or, when it holds none, the one the plugin's mod last saw for it, when that conversation had work in it. For a slot it names whose session still runs but has left its task's conversation, as after a `/clear` you typed into it, it ends that session and resumes the task's conversation in the same window, or in a new one when no other session can start there, as in a window that you or an earlier version of the plugin opened; while a turn runs in the session, only with `force`. Sends the resumed session nothing. Without names, it leaves alone the workers the desktop app hibernated and names them. |
 | `task_create`, `task_update` | the dispatcher session | Put a task on the pool's [task board](#task-board) with a title and optional description, dependencies and risk tier (`light`, `standard` or `core`), or change one. A new task is `pending` while any dependency is unfinished, and `ready` otherwise. Editing dependencies recalculates a `pending` or `ready` task’s status and preserves any other status. |
-| `task_dispatch` | the dispatcher session | Hand a task to a registered slot. Pass the returned text, including the dispatch ID, in the message to the worker. The tool does not send it. A worker the desktop app hibernated is first brought back as `restore` brings it back, or started anew when it had no conversation. |
+| `task_dispatch` | the dispatcher session | Hand a task to a registered slot, in a conversation of the task's own (see [Task board](#task-board)). Pass the returned text, including the dispatch ID, in the message to the worker. The tool does not send it. For a worker whose session has ended, or that the desktop app hibernated, it starts one. |
 | `task_report` | any non-dispatcher session | Settle the dispatch in force that the session’s slot holds, named by its dispatch ID. Report finished work as `succeeded`, including check findings in the summary; use `failed` when the work could not be finished. Successful work awaits acceptance. |
 | `task_status` | the dispatcher session | Sets a task to `completed`, `failed` or `ready` by hand unless it is `gated`. Completing a task makes the `pending` tasks that depend on it and have all their dependencies `completed` `ready`; setting a `completed` task to anything else sends its `ready` dependents back to `pending`. |
 | `gate_put`, `gate_answer` | the dispatcher session | Hold a task for a decision with a question and an optional list of at least two options. Record an answer (one of the options, when the gate has them) to return the task to `pending` or `ready` according to its dependencies. |
@@ -98,13 +98,19 @@ A dispatcher session the desktop app started opens its worker sessions in the ap
 - **With the mod.** When a hook record shows that the plugin's hooks run in the worker session, the server leaves a clear order for the session's session ID, a file under `~/.claude-session-pool/clear-orders/`, and types nothing. The plugin's mod in that session has Claude Code watch that directory and runs `/clear` once no turn is running. The result says that the command was delivered as a clear order. If the session ID has not changed 30 seconds after the order was written, `clear` reports that the order was written and not confirmed, removes it, and does not type the command instead. A mod that Claude Code loads again, as it does when a file under a `--plugin-dir` directory is saved, is told of no more changes until the session starts again, so `clear` reports the same for that session.
 - **By typing.** With no such hook record, the server types `/clear` into the session's Terminal tab, as `compact` does, and the result says so.
 
-Only `clear` has the first way. `compact`, `init`, `open`, `adopt`, `close`, `recycle` and `restore` still use Terminal's scripting interface, or tmux for a dispatcher session the desktop app started.
+Only `clear` has the first way. `compact`, `init`, `open`, `adopt`, `close`, `recycle`, `restore` and `task_dispatch` still use Terminal's scripting interface, or tmux for a dispatcher session the desktop app started.
 
 ## Task board
 
 A pool keeps its tasks in a SQLite database of its own: `~/.claude-session-pool/pool-boards/<key>.sqlite`, or `~/.claude-session-pool/group-boards/<key>.sqlite` for a dispatcher session the desktop app started. Listing a missing board returns an empty list. Creating the first task creates the board, and every task stays on it. Only the plugin's servers write it, each change in one transaction through Node's built-in `node:sqlite`. A change that waits 5 seconds for another writer's lock is refused with an error and changes nothing, and so is every change to a file that is not a board this server reads.
 
 A slot holds the task it was last given: it is on the task, or, after its worker session's `task_report`, has reported it. The task leaves the slot when the dispatcher session sets its status with `task_status`, and, once it is reported, when it is dispatched again or the slot is given another task. `clear`, `recycle`, `close` and `release`, and `open` on a slot whose session has ended, also take the task off the slot: a task the slot was on becomes `ready` or `pending` again, and one it has reported keeps its status.
+
+**Each task has a conversation of its own.** `task_dispatch` gives a task to a worker in a new conversation, unless it sends the task back (below). A session that has just been opened goes on with it, as its conversation is still empty. Any other is ended, with what it still runs in the background, such as a development server, and another starts in the same window under the same name, with the model, effort and permission mode the slot was last opened or restored with. When no other session can start there, as in a window that you opened yourself, it gets a new window. For a worker that you opened yourself and the dispatcher adopted, the pool knows none of the three values, so Claude Code chooses them and the result says so. While a turn or a compaction runs in a session that it would have to end, the tool refuses. The conversation before is kept, and can be resumed for as long as Claude Code keeps its transcript.
+
+When the new session stops at a question of Claude Code's, such as whether to trust the folder, the task is not dispatched and the error shows the question. Answer it in the worker's window and have the task dispatched again: it goes on in that session, and no other is started beside it until then.
+
+When something is to be corrected, dispatch the task again to the worker that reported it. It then goes on in the conversation that reported it, also when that worker was cleared or has taken another task since. Once `task_status` has set the task, or when it goes to another worker, it gets a new one.
 
 ## Worker settings
 
@@ -114,9 +120,9 @@ The worker sessions that `init`, `open` and `recycle` open start with a model, a
 { "version": 1, "model": "sonnet", "effort": "high", "permissionMode": "acceptEdits" }
 ```
 
-Each value must be one the tools' `model`, `effort` and `permissionMode` arguments accept; the effort is one of `auto`, `low`, `medium`, `high`, `xhigh` and `max`. While the file cannot be read or holds a value that is not allowed, those three tools refuse with an error that names the file and what is wrong, and open nothing; a call that gives all three values does not read the file. `restore` starts a session with the values the call gives, or else those the roster recorded for its slot.
+Each value must be one the tools' `model`, `effort` and `permissionMode` arguments accept; the effort is one of `auto`, `low`, `medium`, `high`, `xhigh` and `max`. While the file cannot be read or holds a value that is not allowed, those three tools refuse with an error that names the file and what is wrong, and open nothing; a call that gives all three values does not read the file. `restore` starts a session with the values the call gives, or else those the roster recorded for its slot, and `task_dispatch` with those the roster recorded.
 
-**Optional: skip tool approval for qualified Terminal workers.** In `/plugin configure cc-session-pool@cc-session-pool`, turn on **Bypass permission prompts for new Terminal workers using provider/model IDs**. It is off by default. With the option on, a new Terminal worker starts with `bypassPermissions` when the call omits `permissionMode`, the worker setting is `auto`, and the resolved model has a `provider/model` name. This includes qualified Claude model names. Pass `permissionMode: "auto"` to keep normal approval for a particular worker. A change takes effect on the next eligible launch, including when the dispatcher is already running. Running workers keep their permission mode. The desktop app and `restore` do not apply this option.
+**Optional: skip tool approval for qualified Terminal workers.** In `/plugin configure cc-session-pool@cc-session-pool`, turn on **Bypass permission prompts for new Terminal workers using provider/model IDs**. It is off by default. With the option on, a new Terminal worker starts with `bypassPermissions` when the call omits `permissionMode`, the worker setting is `auto`, and the resolved model has a `provider/model` name. This includes qualified Claude model names. A session that `task_dispatch` starts for a new conversation goes by the call that opened its slot, or by a later `restore` that gave a `permissionMode`. Pass `permissionMode: "auto"` to keep normal approval for a particular worker. A change takes effect on the next eligible launch, including when the dispatcher is already running. Running workers keep their permission mode. The desktop app and `restore` do not apply this option.
 
 ## Running the dispatcher
 
@@ -125,7 +131,7 @@ The plugin gives the dispatcher session its tools, and its instructions to the d
 1. **Define the goal.** It makes your goal, scope and acceptance criteria clear, and takes them as they stand where a ticket or spec states them. An ambiguity that would change what is delivered, it decides under your authorization or confirms with you.
 2. **Dispatch the implementation.** It hands each implementation task that can be accepted on its own, whole, to one worker session, even when there is only one ticket. That worker session implements, tests, fixes what review finds and delivers.
 3. **Handle exceptions.** When a worker session reports a problem, or finds that a premise no longer holds, that the scope must change or that other tickets are affected, it checks the grounds and decides how to continue within its authorization. What needs new authorization is yours to decide.
-4. **Accept the result.** It checks the delivered evidence against the acceptance criteria, back to the original sources. A defect within the ticket goes back to the same worker session as the exact failing condition, and when that session delivers again it checks the change and the criteria it affects. It merges under the authorization rules already in place.
+4. **Accept the result.** It checks the delivered evidence against the acceptance criteria, back to the original sources. For a defect within the ticket it dispatches the task again to the worker that reported it and sends that worker the exact failing condition; when the worker delivers again, it checks the change and the criteria it affects. It merges under the authorization rules already in place.
 
 Three things still come from the instructions you give it:
 
@@ -150,14 +156,18 @@ back; the work itself is done in the worker sessions.
 
 ## The run
 
-1. Open the worker sessions with `init`.
-2. Send each idle worker one ticket in a message. Give it:
+1. Open the worker sessions with `init`. Put each ticket on the task board with `task_create`,
+   naming the tickets that block it.
+2. Give each free worker one ticket whose blockers are done. `task_dispatch` gives the ticket a
+   conversation of its own; clear no worker for that. Then send the worker one message with the
+   text that `task_dispatch` returned and:
    - the ticket's path;
    - your session name, to report to;
    - what to hand back: the pull request, or why it stopped.
 3. When a worker reports, check its result against the ticket's acceptance criteria. When one
-   fails, send the failing condition back to the same worker, without clearing it. When the
-   result passes, `clear` the worker and send it the next ticket whose blockers are done.
+   fails, dispatch the ticket to the same worker again, where it goes on in the conversation
+   that reported it, and send the failing condition. When the result passes, set the ticket to
+   `completed` with `task_status` and give the worker the next one.
 4. To read pool status, call only `mcp__plugin_cc-session-pool_pool__status`. If that exact
    function is missing from the callable tools, report that pool status is unavailable and stop
    the lookup. If the lookup identifies a stuck worker, use `recycle` as needed.
@@ -166,7 +176,7 @@ back; the work itself is done in the worker sessions.
 
 Write each of these decisions, with its reason, into the pull request's description:
 
-- which worker takes which ticket, and when to clear or recycle a worker;
+- which worker takes which ticket, and when to recycle a worker;
 - what to do with a review finding that a worker leaves for a decision.
 
 ## Ask the owner, and wait

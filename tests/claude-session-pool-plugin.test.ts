@@ -26,6 +26,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { dispatcher } from "./support/dispatcher-mod.ts";
 import { QUIET, hookSetup } from "./support/hook-state.ts";
 import { modSetup } from "./support/mod-engine.ts";
+import { NEW_SESSION } from "./support/new-session.ts";
 import { OTHER_SESSION, SESSION } from "./support/sessions.ts";
 import {
   MARK,
@@ -148,7 +149,7 @@ describe("the server, as the plugin declares it", { timeout: 20_000 }, () => {
         setOption(home, enabled);
         const result = await callText(client, "open", { name: "w1", model: "team/fast" });
         expect(result.isError).toBe(true);
-        expect(readFileSync(order, "utf8").split("\n").slice(2)).toEqual(["-n", "w1", "--model", "team/fast", "--permission-mode", mode, ""]);
+        expect(readFileSync(order, "utf8").split("\n").slice(2)).toEqual(["-n", "w1", "--session-id", NEW_SESSION, "--model", "team/fast", "--permission-mode", mode, ""]);
         rmSync(order);
       }
     });

@@ -29,6 +29,14 @@ export type SlotAction = "clear" | "close" | "release" | "recycle";
  */
 export type HeldTask = { slot: string; task: number; dispatch: string; reported: boolean; conversation: string | null };
 
+/**
+ * What the board says of the conversation that a task is to have when it is dispatched to a slot. `back`: the dispatch
+ * sends the task back to the conversation that reported it, null where the board does not record which one that is
+ * (task-conversation::US-002/AC-01, task-conversation::US-002/AC-03); without it the task gets a new one. `given`: the
+ * conversations that a task was given before (task-conversation::REQ-001/AC-02).
+ */
+export type DispatchPlan = { back?: { conversation: string | null }; given: ReadonlySet<string> };
+
 const VERSION = 1;
 const STATUSES = ["pending", "ready", "dispatched", "awaiting_acceptance", "gated", "failed", "completed"] as const;
 type Status = (typeof STATUSES)[number];
@@ -229,12 +237,29 @@ export class TaskBoard {
     } finally { db.close(); }
   }
 
-  /** Refuses, as `dispatch` would and changing nothing, a dispatch of the task `number` to `slot` that task-board::US-002/AC-01 does not allow. */
-  checkDispatch(number: number, slot: string): void {
-    this.read((db) => {
+  /**
+   * What a dispatch of the task `number` to `slot` does about the task's conversation. Refuses, as `dispatch` would and
+   * changing nothing, one that task-board::US-002/AC-01 does not allow.
+   */
+  planDispatch(number: number, slot: string): DispatchPlan {
+    return this.read((db) => {
       if (!db) throw notOnTheBoard(number);
       this.dispatchable(db, number, slot);
+      const given = new Set(columnsOf(db, "dispatches").has("session_id") ? db.prepare("SELECT session_id FROM dispatches WHERE session_id IS NOT NULL").all().map((row) => String(row.session_id)) : []);
+      const back = this.sentBack(db, number, slot);
+      return back === undefined ? { given } : { back, given };
     });
+  }
+
+  /** The conversation that a dispatch of the task `number` to `slot` sends it back to, null where it is not recorded; undefined for one that does not send it back. */
+  private sentBack(db: DatabaseSync, number: number, slot: string): DispatchPlan["back"] {
+    const report = db.prepare(`SELECT slot, ${added(db, "reports")} FROM reports JOIN dispatches ON dispatches.id = dispatch WHERE task = ? ORDER BY reports.rowid DESC LIMIT 1`).get(number);
+    if (report === undefined || report.slot !== slot || report.status_set_at !== null) return undefined;
+    // `inspect` has checked that the column holds a session ID or null.
+    const conversation = report.session_id as string | null;
+    // Without a record of it, the slot's conversation is that of the task only while the slot has taken no other since.
+    if (conversation === null && !this.heldBySlots(db).some((held) => held.task === number && held.slot === slot)) return undefined;
+    return { conversation };
   }
 
   /** The task `number`, when task-board::US-002/AC-01 allows dispatching it to `slot`; otherwise the refusal of task-board::US-002/AC-02. */
@@ -370,6 +395,14 @@ export class TaskBoard {
   /** The task each slot holds, by the slot's name (task-board::REQ-007); a slot that holds none is not in it. */
   held(): Map<string, HeldTask> {
     return this.read((db) => new Map(db === undefined ? [] : this.heldBySlots(db).map((held) => [held.slot, held])));
+  }
+
+  /** When the task that the slot is on was dispatched to it, in milliseconds since the epoch; undefined while it is on none. */
+  dispatchedAt(slot: string): number | undefined {
+    return this.read((db) => {
+      const row = db?.prepare("SELECT dispatched_at FROM dispatches WHERE slot = ? AND ended_at IS NULL").get(slot);
+      return row === undefined ? undefined : Date.parse(String(row.dispatched_at));
+    });
   }
 
   // --- reading and changing the file ---

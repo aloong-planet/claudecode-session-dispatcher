@@ -450,6 +450,32 @@ export async function modSetup({
         },
       };
     },
+    /**
+     * Claude Code compacts the conversation of the session, or that of the subagent `agentId`, and tells the mod of it as
+     * 2.1.354 does: `manual`, a `/compact` typed by the user; `auto`, one of its own; `plugin`, one that another plugin asked
+     * for, as it tells no mod of one that the mod itself asked for; `precompute`, one ahead of time. `ends` has it end, and
+     * `fails` has it fail, as when the user presses Escape.
+     */
+    compacts: async (trigger: "manual" | "auto" | "plugin" | "precompute", agentId?: string) => {
+      if (agentId === undefined && trigger !== "precompute") doing.status &&= "busy";
+      let end = () => {};
+      let fail: (error: Error) => void = () => {};
+      const ran = new Promise<void>((resolve, reject) => {
+        end = resolve;
+        fail = reject;
+      });
+      const told = tell("session.compact", { trigger, messages: [], ...(agentId === undefined ? {} : { agentId }) }, { messages: [] }, ran).then(
+        () => undefined,
+        (error: unknown) => (error as Error).message,
+      );
+      await settle();
+      const over = async () => {
+        const failure = await told;
+        await settle();
+        return failure;
+      };
+      return { ends: () => (end(), over()), fails: () => (fail(new Error("HooksError: API Error: Request was aborted.")), over()) };
+    },
     /** Runs the timers set with this delay, in the order they were set. */
     runTimers,
   };

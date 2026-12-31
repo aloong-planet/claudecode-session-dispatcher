@@ -24,7 +24,7 @@
 // starts a turn with a report when one of them makes no progress for 11 minutes (subagent-watch.ts).
 //
 // In an interactive session it also keeps the session's activity record, which it writes when Claude Code loads it, at
-// every look, and when a turn or a tool call of the main conversation starts or ends (activity.ts).
+// every look, and when a turn, a compaction or a tool call of the main conversation starts or ends (activity.ts).
 //
 // In a dispatcher session it also has Claude Code send the definitions of the pool's tools among a model request's
 // top-level tools, so that the model can call them at once, also in a conversation that began without them; the server
@@ -32,21 +32,21 @@
 // (measured on 2.1.327).
 //
 // In a dispatcher session it also writes the pool's look record at every look, with what the look found of each slot of
-// the roster, and writes a slot's entry anew when the session's call to `clear`, `open`, `recycle` or `restore` that names
-// the slot has returned, and the whole record when its call to `restore` without names has (pool-look.ts). From what
-// each look found it starts a turn with a report when a slot needs attention (pool-monitor.ts).
+// the roster, and writes a slot's entry anew when the session's call to `clear`, `open`, `recycle`, `restore` or
+// `task_dispatch` that names the slot has returned, and the whole record when its call to `restore` without names has
+// (pool-look.ts). From what each look found it starts a turn with a report when a slot needs attention (pool-monitor.ts).
 //
 // The module imports nothing but the files of the plugin beside it, which Claude Code 2.1.327 loads with it: Claude Code
 // gives a mod neither Node's modules nor the repository's packages. The types
 // below state the part of Claude Code's interface for mods that it uses, as measured on Claude Code 2.1.322; what the
 // clear order uses (the watch paths of classic.SessionStart, classic.FileChanged and $.command.run) was measured on 2.1.327,
-// and the state that $.session.info() gives, on 2.1.354.
+// and the state that $.session.info() gives, and session.compact, on 2.1.354.
 
-import { callReturned, callStarted, loadActivity, lookAtActivity, newActivity, turnEnded, turnStarted, writeActivity, type Activity, type ActivityEngine } from "./activity.ts";
+import { callReturned, callStarted, duringCompaction, loadActivity, lookAtActivity, newActivity, turnEnded, turnStarted, writeActivity, type Activity, type ActivityEngine } from "./activity.ts";
 import { FLOOR_OPTION, compactionRefusal, floorOf, optionRefusal, type Floor } from "./compaction-limit.ts";
 import { markReported, newNotices, scanNotices, taskReportText } from "./task-notices.ts";
-import { dispatcherPool, entriesWrittenAfter, lookAtPool, newPoolLook, recordPool, slotBroughtBack, slotsActedOn, takePoolDirectory, type PoolEngine, type PoolLook } from "./pool-look.ts";
-import { actingEnds, actingNow, actingStarts, judgePool, monitorReport, newMonitor, type Monitor, type MonitorEngine } from "./pool-monitor.ts";
+import { dispatcherPool, entriesWrittenAfter, lookAtPool, newPoolLook, recordPool, slotsActedOn, takePoolDirectory, type PoolEngine, type PoolLook } from "./pool-look.ts";
+import { actingEnds, actingNow, actingStarts, judgePool, monitorReport, newMonitor, seenAfterCall, type Monitor, type MonitorEngine } from "./pool-monitor.ts";
 import { lookAtSubagents, reportText, type Watch, type WatchEngine } from "./subagent-watch.ts";
 
 /** The context window's figures as the status line has them; `tokens` and `percent` are absent until the window's first response. */
@@ -77,7 +77,7 @@ type Engine = WatchEngine & PoolEngine & MonitorEngine & {
   ui: { log: (text: string, options?: { to?: "transcript" | "debug" }) => void };
 };
 /** A call's arguments are fields of the event beside `tool` (measured on 2.1.327). */
-type ToolCall = { tool: string; agentId?: string; name?: unknown; names?: unknown };
+type ToolCall = { tool: string; agentId?: string; name?: unknown; names?: unknown; slot?: unknown };
 type Hook<Input, Answer = unknown> = ($: Engine, e: Input, next: (e: Input) => Promise<Answer>) => Promise<unknown>;
 /** Why a turn ended: with the model's answer, by the user's interrupt, on a refusal by the model, or on an API error. `turnId` is that of its `turn.start`. */
 type TurnEnd = { agentId?: string; turnId: string; reason: "answer" | "aborted" | "refusal" | "error" };
@@ -88,6 +88,12 @@ type On = {
   (event: "tool.call", hook: Hook<ToolCall>): void;
   (event: "turn.start", hook: Hook<{ agentId?: string; turnId: string }>): void;
   (event: "turn.complete", hook: Hook<TurnEnd>): void;
+  /**
+   * A conversation is compacted, that of the subagent `agentId` where one is given: by the user (`manual`), by Claude Code
+   * (`auto`), by a plugin's `$.session.compact` (`plugin`), but not this mod's own, or ahead of time (`precompute`), which
+   * changes no conversation yet. `next` resolves once that has ended, and rejects when it fails or the user stops it.
+   */
+  (event: "session.compact", hook: Hook<{ trigger: string; agentId?: string }>): void;
   /** Claude Code's `SessionStart` hooks, which may name paths to watch; `next` resolves to what the hooks before this one returned. */
   (event: "classic.SessionStart", hook: Hook<{ source?: string }, { watchPaths?: string[] } | undefined>): void;
   /** Claude Code tells of a file that was added, changed or removed under a path that a `SessionStart` hook named. */
@@ -233,38 +239,57 @@ async function clearIfOrdered($: Engine, state: State, attempt: number): Promise
   }
 }
 
-async function compact($: Engine, state: State, asked: Request, turnEnd: number, attempt: number): Promise<void> {
-  if (state.request !== asked || state.due !== turnEnd) return;
-  let reported: string;
-  try {
-    if ((await $.session.id()) !== asked.sessionId) {
-      // The conversation was cleared: the request was for the one before it.
+/**
+ * Carries out the request `asked` once the turn that made it has ended, the `turnEnd`th at which one was due, and wakes the
+ * session. From that end until the request has been carried out or given up the session's activity record says that a turn
+ * runs, also while the mod waits to ask again: what ends the session then would lose the rest of its work. Claude Code does
+ * not tell this mod of the compaction that it asks for itself.
+ */
+async function compactAfterTurn($: Engine, state: State, asked: Request, turnEnd: number): Promise<void> {
+  const text = await duringCompaction($, state.activity, () => compact($, state, asked, turnEnd));
+  if (text !== undefined) await wake($, text);
+}
+
+/** Has Claude Code compact the conversation, trying again while a turn gets in first; resolves to what the session is then woken with, if the mod wakes it. */
+async function compact($: Engine, state: State, asked: Request, turnEnd: number): Promise<string | undefined> {
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
+    // Asked for from a timer also the first time, once the hook that was told of the turn's end has returned, as in every run measured.
+    await timer($, attempt === 0 ? 0 : RETRY_MS);
+    if (state.request !== asked || state.due !== turnEnd) return undefined;
+    let reported: string;
+    try {
+      if ((await $.session.id()) !== asked.sessionId) {
+        // The conversation was cleared: the request was for the one before it.
+        state.request = undefined;
+        return undefined;
+      }
+      // Read before the compaction: the hook deletes the request as the compaction finishes.
+      const hookWakes = await hasWakeRequest($, asked.sessionId);
+      const { skip } = await $.session.compact({});
       state.request = undefined;
-      return;
+      if (skip !== undefined) return notCompleted(skip);
+      return hookWakes ? undefined : WAKE_SENTENCE;
+    } catch (error) {
+      reported = messageOf(error);
     }
-    // Read before the compaction: the hook deletes the request as the compaction finishes.
-    const hookWakes = await hasWakeRequest($, asked.sessionId);
-    const { skip } = await $.session.compact({});
-    state.request = undefined;
-    if (skip !== undefined) await wake($, notCompleted(skip));
-    else if (!hookWakes) await wake($, WAKE_SENTENCE);
-    return;
-  } catch (error) {
-    reported = messageOf(error);
+    if (state.request !== asked) return undefined;
+    if (/Compaction canceled\.$/.test(reported)) {
+      // The owner pressed Escape during the compaction, and takes over from here.
+      state.request = undefined;
+      return undefined;
+    }
+    if (!state.isTurnRunning && !/compacts between turns/.test(reported)) {
+      state.request = undefined;
+      return notCompleted(reported);
+    }
   }
-  if (state.request !== asked) return;
-  if (/Compaction canceled\.$/.test(reported)) {
-    // The owner pressed Escape during the compaction, and takes over from here.
-    state.request = undefined;
-    return;
-  }
-  if (state.isTurnRunning || /compacts between turns/.test(reported)) {
-    // A turn got in first. After the last attempt the request stands, and the end of that turn brings it up again.
-    if (attempt < MAX_RETRIES) $.clock.after(RETRY_MS, () => void compact($, state, asked, turnEnd, attempt + 1));
-    return;
-  }
-  state.request = undefined;
-  await wake($, notCompleted(reported));
+  // A turn got in first each time: the request stands, and the end of that turn brings it up again.
+  return undefined;
+}
+
+/** Resolves from a timer of the session, `ms` milliseconds from now. */
+function timer($: Engine, ms: number): Promise<void> {
+  return new Promise((resolve) => void $.clock.after(ms, resolve));
 }
 
 function noticeWork<T>(state: State, work: () => Promise<T>): Promise<T> {
@@ -379,17 +404,15 @@ async function startActivity($: Engine, state: State): Promise<void> {
  */
 async function trackCall($: Engine, state: State, e: ToolCall, next: (e: ToolCall) => Promise<unknown>): Promise<unknown> {
   const call = e.agentId === undefined ? callStarted($, state.activity, e.tool) : undefined;
-  const broughtBack = await slotBroughtBack($, state.pool, e);
-  const acted = [...slotsActedOn(e), ...broughtBack];
+  const acted = slotsActedOn(e);
   actingStarts(state.monitor, acted);
   try {
     return await answerCall($, state, e, next);
   } finally {
     if (call !== undefined) callReturned($, state.activity, call);
     actingEnds(state.monitor, acted);
-    const written = entriesWrittenAfter(e) ?? (broughtBack.length > 0 ? broughtBack : undefined);
-    if (written === "every slot") void recordPool($, state.pool);
-    else if (written !== undefined) void recordPool($, state.pool, written);
+    const written = entriesWrittenAfter(e);
+    if (written !== undefined) void recordPool($, state.pool, written === "every slot" ? undefined : written).then((sight) => seenAfterCall(state.monitor, sight));
   }
 }
 
@@ -509,21 +532,25 @@ export const register = (on: On, options?: Readonly<Record<string, unknown>>): v
     return next(e);
   });
 
+  on("session.compact", ($, e, next) =>
+    state.isInteractive && e.agentId === undefined && e.trigger !== "precompute" ? duringCompaction($, state.activity, () => next(e)) : next(e),
+  );
+
   on("turn.complete", async ($, e, next) => {
     const answered = await next(e);
     if (e.agentId !== undefined) return answered;
     // Another plugin's hook under this one can hold the end of a turn until the next one is running.
     const nextRuns = state.lastTurn !== undefined && state.lastTurn !== e.turnId;
     state.isTurnRunning = nextRuns;
+    const asked = state.request;
+    if (asked !== undefined) {
+      state.due += 1;
+      // Before the end of the turn is recorded, so that no record in between says that none runs.
+      if (e.reason === "answer") void compactAfterTurn($, state, asked, state.due);
+      else state.request = undefined;
+    }
     if (state.isInteractive) void turnEnded($, state.activity, nextRuns);
     $.clock.after(0, () => void clearIfOrdered($, state, 0));
-    const asked = state.request;
-    if (asked === undefined) return answered;
-    state.due += 1;
-    const turnEnd = state.due;
-    // The compaction is asked for from a timer, once this hook has returned, as in every run measured.
-    if (e.reason === "answer") $.clock.after(0, () => void compact($, state, asked, turnEnd, 0));
-    else state.request = undefined;
     return answered;
   });
 };

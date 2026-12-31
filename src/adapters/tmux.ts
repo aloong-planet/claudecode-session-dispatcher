@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { BOARD_SOCKET_VARIABLE } from "../board-messages.ts";
 import type { AppServer, TmuxClientRow, TmuxSessionRow } from "../keeper.ts";
-import type { Launch, NextStart, TabRef, Terminal } from "../ports.ts";
+import type { Launch, NextStart, StartedSession, TabRef, Terminal } from "../ports.ts";
 import { messageOf } from "../report.ts";
 import type { Run } from "./exec.ts";
 import { lastNonEmptyLines } from "./terminal-app.ts";
@@ -23,8 +23,8 @@ export type TmuxServer = {
  * that it counts as none (docs/specs/session-workspace.md, "A worker's tmux session").
  */
 const EMPTY_COUNTS_MS = 15_000;
-/** How long after its start a session that Claude Code does not list may still be coming up: as long as `open` waits for one. */
-const COMING_UP_MS = 60_000;
+/** How long the session in a tmux session that does not name its pane, as one that an earlier version opened, counts as started: as long as `open` waits for one. */
+const UNNAMED_COUNTS_MS = 60_000;
 /** How long tmux may take to find that the program of a pane has ended. */
 const FOUND_DEAD_WITHIN_MS = 5000;
 const POLL_MS = 100;
@@ -34,8 +34,8 @@ const POLL_MS = 100;
  * detached tmux session of its own (claude-session-pool::REQ-010/AC-01). That tmux session stands for a Terminal window
  * with one tab; the window's ID is the number in the tmux session's ID (`$<n>`). It carries the user options
  * `@sw-worker-of`, the session name of the dispatcher session, `@sw-worker-folder`, the pool directory, and `@sw-slot`,
- * the slot's name, by which the app shows it under its dispatcher, and `@sw-started` once the pool has replaced the
- * session in it (docs/specs/session-workspace.md, "A worker's tmux session").
+ * the slot's name, by which the app shows it under its dispatcher, `@sw-pane`, the pane the session runs in, and
+ * `@sw-started` once the pool has replaced the session in it (docs/specs/session-workspace.md, "A worker's tmux session").
  */
 export class TmuxTerminal implements Terminal {
   private readonly run: Run;
@@ -63,6 +63,7 @@ export class TmuxTerminal implements Terminal {
         ...[";", "set-option", "@sw-worker-of", literal(this.dispatcher)],
         ...[";", "set-option", "@sw-worker-folder", literal(launch.directory)],
         ...[";", "set-option", "@sw-slot", literal(launch.slot)],
+        ...[";", "set-option", "-F", "@sw-pane", "#{pane_id}"],
       )
     ).trim();
     const match = /^\$(\d+) (\/dev\/\S+)$/.exec(reply);
@@ -73,19 +74,29 @@ export class TmuxTerminal implements Terminal {
     return { windowId: Number(match[1]), tty: match[2]! };
   }
 
-  /** As when the app has just restored the slot, or its session is being replaced (docs/specs/session-workspace.md, "A worker's tmux session"). */
-  async startedLately(slot: Pick<Launch, "directory" | "slot">): Promise<number | undefined> {
+  async startedFor(slot: Pick<Launch, "directory" | "slot">): Promise<StartedSession[]> {
     const now = Date.now();
-    const lately = (await this.sessionsOf(slot)).filter(({ dead, started }) => now - started < (dead ? EMPTY_COUNTS_MS : COMING_UP_MS));
-    return lately.length === 0 ? undefined : Math.max(0, Math.round((now - Math.max(...lately.map(({ started }) => started))) / 1000));
+    return (await this.sessionsOf(slot)).flatMap(({ started, dead, pid, named }) => {
+      const age = now - started;
+      const seconds = Math.max(0, Math.round(age / 1000));
+      // A program that runs there without a pane being named need not be the worker's session, which can have ended since.
+      if (dead) return age < EMPTY_COUNTS_MS ? [{ seconds }] : [];
+      return named || age < UNNAMED_COUNTS_MS ? [{ pid, seconds }] : [];
+    });
   }
 
-  /** The tmux sessions of the slot: when the session in each was started, in milliseconds since the epoch, and whether no program runs in it. */
-  private async sessionsOf({ directory, slot }: Pick<Launch, "directory" | "slot">): Promise<{ id: string; started: number; dead: boolean }[]> {
-    const fields = ["#{session_id}", "#{pane_dead}", "#{session_created}", "#{@sw-started}", "#{@sw-worker-of}", "#{@sw-worker-folder}", "#{@sw-slot}"];
-    const rows = await rowsOf(() => this.tmux("list-sessions", "-F", fields.join(FIELD_SEPARATOR)));
-    return rows.flatMap(([id = "", dead, created, started, workerOf, folder, ofSlot]) =>
-      workerOf === this.dispatcher && folder === directory && ofSlot === slot ? [{ id, started: secondsOf(started) ?? secondsOf(created) ?? 0, dead: dead === "1" }] : [],
+  /**
+   * The tmux sessions of the slot, by the pane that the worker's session runs in, or the active one where none is named:
+   * when that session was started, in milliseconds since the epoch, and its process, or that no program runs there. One
+   * whose pane has closed, kept by another program beside it, is none.
+   */
+  private async sessionsOf({ directory, slot }: Pick<Launch, "directory" | "slot">): Promise<{ id: string; started: number; dead: boolean; pid: number; named: boolean }[]> {
+    const fields = ["#{session_id}", "#{?@sw-pane,#{==:#{@sw-pane},#{pane_id}},#{&&:#{window_active},#{pane_active}}}", "#{?@sw-pane,1,0}", "#{pane_dead}", "#{pane_pid}", "#{session_created}", "#{@sw-started}", "#{@sw-worker-of}", "#{@sw-worker-folder}", "#{@sw-slot}"];
+    const rows = await rowsOf(() => this.tmux("list-panes", "-a", "-F", fields.join(FIELD_SEPARATOR)));
+    return rows.flatMap(([id = "", its, named, dead, pid, created, started, workerOf, folder, ofSlot]) =>
+      its === "1" && workerOf === this.dispatcher && folder === directory && ofSlot === slot
+        ? [{ id, started: secondsOf(started) ?? secondsOf(created) ?? 0, dead: dead === "1", pid: Number(pid), named: named === "1" }]
+        : [],
     );
   }
 
@@ -97,10 +108,12 @@ export class TmuxTerminal implements Terminal {
     const ofPane = ["-p", "-t", pane];
     // When the pool set out to replace the session, by which the app and the keeper take it as starting.
     const setStarted = (seconds: string) => ["set-option", "-t", target, "@sw-started", seconds];
+    // An earlier version did not name the pane.
+    const namePane = ["set-option", "-t", target, "@sw-pane", pane];
     const now = () => String(Math.floor(Date.now() / 1000));
     const before = (await this.tmux("display-message", ...ofPane, "#{@sw-started}")).trim();
     // The pane stays when its program ends, and tmux writes nothing of its own on it.
-    await this.tmux("set-option", ...ofPane, "remain-on-exit", "on", ";", "set-option", "-q", ...ofPane, "remain-on-exit-format", "", ";", ...setStarted(now()));
+    await this.tmux("set-option", ...ofPane, "remain-on-exit", "on", ";", "set-option", "-q", ...ofPane, "remain-on-exit-format", "", ";", ...namePane, ";", ...setStarted(now()));
     const closesAgain = ["set-option", "-u", ...ofPane, "remain-on-exit", ";", "set-option", "-q", "-u", ...ofPane, "remain-on-exit-format"];
     const startedAsBefore = /^\d+$/.test(before) ? setStarted(before) : ["set-option", "-u", "-t", target, "@sw-started"];
     const asBefore = asOneArgument([...closesAgain, ";", ...startedAsBefore]);

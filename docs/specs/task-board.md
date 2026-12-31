@@ -30,7 +30,6 @@ As a dispatcher session, I hand a task that can start to a slot I choose, so tha
 - task-board::US-002/AC-03: For a dispatcher session the desktop app started, a dispatch sets the slot's task name ([session-workspace::REQ-002/AC-04](session-workspace.md)) to `#<number> <title>`.
 - task-board::US-002/AC-04: A dispatch sends the slot's session nothing; the dispatcher session sends the work as a cross-session message.
 - task-board::US-002/AC-05: Before it dispatches the task, `task_dispatch` gives the slot's session the conversation in which the task is worked on ([task-conversation](task-conversation.md)); when it cannot, it refuses as [task-conversation::REQ-004](task-conversation.md) states.
-  > Pending: a dispatch gives its task a conversation of its own.
 
 ### task-board::US-003 End my task with a report
 
@@ -89,9 +88,7 @@ Every pool has one task board, created as specified under "Failure modes and bou
 - task-board::REQ-004/AC-01: To a dispatcher session the server offers `task_create`, `task_update`, `task_status`, `task_dispatch`, `gate_put`, `gate_answer` and `board`, beside the pool's tools ([claude-session-pool::REQ-006](claude-session-pool.md)). To any other attached session it offers `task_report`, and none of the others.
 - task-board::REQ-004/AC-02: The server's instructions to a dispatcher session tell it to keep its run's tasks on the board, to dispatch a task with `task_dispatch` and pass the text it returns in the message that hands over the work, to accept a task with `task_status` once its work is merged under the authorization rules in place, and to answer a gate only with the owner's decision or under the owner's authorization.
 - task-board::REQ-004/AC-03: They also tell it that a worker that has reported a task can take another before that task is settled, and to choose a worker that holds no task (task-board::REQ-007) over such a one, because what that one left running for the acceptance ends with its next task ([task-conversation::US-001/AC-05](task-conversation.md)).
-  > Pending: a dispatch gives its task a conversation of its own.
 - task-board::REQ-004/AC-04: They also tell it that a dispatch gives a task a conversation of its own, and that a task sent back to the worker that reported it goes on in the conversation that reported it, unless `task_status` has set the task since ([task-conversation](task-conversation.md)); so it clears no worker between two tasks, and sends a worker what a task needs after the task's dispatch, not before it.
-  > Pending: a dispatch gives its task a conversation of its own.
 
 ### task-board::REQ-005 Refusals and failures (direct acceptance)
 

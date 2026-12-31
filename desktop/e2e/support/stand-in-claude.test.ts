@@ -36,11 +36,11 @@ describe("the stand-in claude", () => {
     return list().map(({ name, sessionId }) => ({ name, sessionId }));
   }
 
-  it("lists a session started with --resume under the conversation it resumes, and one started without under a new one", async () => {
-    const resumed = await startedWith(["-n", "atlas.dispatcher", "--resume", "5848f792-6091-4f71-b52f-898b2cf6064e", "--plugin-dir", "/plugin"]);
+  it.each(["--resume", "--session-id"])("lists a session started with %s under the session ID it names, and one started without under a new one", async (flag) => {
+    const named = await startedWith(["-n", "atlas.dispatcher", flag, "5848f792-6091-4f71-b52f-898b2cf6064e", "--plugin-dir", "/plugin"]);
     const fresh = await startedWith(["-n", "atlas.dispatcher"]);
 
-    expect(resumed).toEqual([{ name: "atlas.dispatcher", sessionId: "5848f792-6091-4f71-b52f-898b2cf6064e" }]);
+    expect(named).toEqual([{ name: "atlas.dispatcher", sessionId: "5848f792-6091-4f71-b52f-898b2cf6064e" }]);
     expect(fresh).toEqual([{ name: "atlas.dispatcher", sessionId: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown }]);
     expect(fresh[0]!.sessionId).not.toBe("5848f792-6091-4f71-b52f-898b2cf6064e");
   });

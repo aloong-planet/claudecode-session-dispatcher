@@ -44,12 +44,13 @@ export class RosterStore {
     if (directory !== this.directory) throw this.unusable(`it belongs to the directory ${JSON.stringify(directory)}`);
     if (this.dispatcher !== undefined && dispatcher !== this.dispatcher) throw this.unusable(`it belongs to the dispatcher session ${JSON.stringify(dispatcher)}`);
     if (!Array.isArray(slots) || !slots.every(isRosterSlot)) throw this.unusable("its slots are not in the expected form");
-    return slots.map(({ name, origin, pid, model, effort, permissionMode, endedSessionId, task }) => {
+    return slots.map(({ name, origin, pid, model, effort, permissionMode, permissionModeOmitted, endedSessionId, task }) => {
       const slot: Slot = { name, origin };
       if (pid !== undefined) slot.pid = pid;
       if (model !== undefined) slot.model = model;
       if (effort !== undefined) slot.effort = effort;
       if (permissionMode !== undefined) slot.permissionMode = permissionMode;
+      if (permissionModeOmitted) slot.permissionModeOmitted = true;
       if (endedSessionId !== undefined) slot.endedSessionId = endedSessionId;
       if (task !== undefined) slot.task = task;
       return slot;
