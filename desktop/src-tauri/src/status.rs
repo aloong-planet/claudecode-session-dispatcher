@@ -57,7 +57,8 @@ impl Registry {
     pub fn moved_to(&self, pid: u32) -> Option<String> {
         let text = std::fs::read_to_string(self.root.join(format!("{pid}.json"))).ok()?;
         let process: Value = serde_json::from_str(&text).ok()?;
-        process.get("parkedJobId")?.as_str().map(str::to_string)
+        let id = process.get("parkedJobId")?.as_str()?;
+        (!id.is_empty()).then(|| id.to_string())
     }
 }
 

@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use crate::workspace_file::utc_stamp;
+use crate::utc::utc_stamp;
 
 /// The new text of a file, written beside it and not yet in its place. Dropping it removes what was written.
 pub struct Staged {

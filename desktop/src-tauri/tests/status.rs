@@ -134,11 +134,14 @@ fn a_process_names_the_background_session_that_its_session_was_moved_to() {
         (1, format!("{{{noted},\"parkedJobId\":\"c56abdd8\"}}")),
         (2, format!("{{{noted}}}")),
         (3, format!("{{{noted},\"parkedJobId\":7}}")),
-        (4, "{".to_string()),
+        (4, format!("{{{noted},\"parkedJobId\":\"\"}}")),
+        (5, "{".to_string()),
     ] {
         fs::write(root.path().join(format!("{pid}.json")), text).unwrap();
     }
 
-    let moved_to: Vec<Option<String>> = (1..=5).map(|pid| registry.moved_to(pid)).collect();
-    assert_eq!(moved_to, [Some("c56abdd8".into()), None, None, None, None]);
+    let moved_to: Vec<Option<String>> = (1..=6).map(|pid| registry.moved_to(pid)).collect();
+    let none = None::<String>;
+    assert_eq!(moved_to[0].as_deref(), Some("c56abdd8"));
+    assert_eq!(moved_to[1..], vec![none; 5]);
 }

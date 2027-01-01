@@ -14,7 +14,8 @@ use crate::folder::resolved;
 use crate::group::{NAMING, group_key, pool_folders, roster};
 use crate::hibernation::mark_path;
 use crate::tmux::Tmux;
-use crate::workspace_file::{WorkspaceFile, utc_stamp};
+use crate::utc::utc_stamp;
+use crate::workspace_file::WorkspaceFile;
 
 /// Takes the dispatcher or standalone session `name` of the project with the key `key` out of the workspace kept in
 /// `file`, whose sessions run in `tmux`. Errs while it or a worker of it runs, and when one of its files cannot be

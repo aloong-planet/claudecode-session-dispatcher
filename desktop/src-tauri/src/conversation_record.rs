@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use crate::group::group_key;
-use crate::workspace_file::is_utc_time;
+use crate::utc::is_utc_time;
 
 /// The conversation in which the keeper saw a session last.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

@@ -23,7 +23,8 @@ use session_workspace::restore::Scope;
 use session_workspace::snapshot::{Judged, Sources, plan, session_views};
 use session_workspace::status::{Agents, Registry};
 use session_workspace::transcript::Transcripts;
-use session_workspace::workspace_file::{Began, WorkspaceFile, utc_time};
+use session_workspace::utc::utc_time;
+use session_workspace::workspace_file::{Began, WorkspaceFile};
 
 const FOLDER: &str = "/work/atlas";
 /// The session name of `session`, which its conversations bear.

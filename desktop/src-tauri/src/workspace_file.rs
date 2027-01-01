@@ -2,7 +2,6 @@
 //! standalone sessions it started or found, so that it can list and restore them once its tmux server has gone
 //! (docs/specs/session-workspace.md, "The workspace file").
 
-use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -10,13 +9,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::conversation_record::{Seen, seen};
+use crate::conversation::{Look, Sightings};
 use crate::dispatcher::{Dispatcher, Kind};
-use crate::folder::resolved;
-use crate::hibernation::is_moment;
 use crate::staged_file::{Staged, stage};
 use crate::status::{Agents, Registry};
 use crate::transcript::Transcripts;
+use crate::utc::{utc_stamp, utc_time};
 
 const VERSION: u32 = 1;
 
@@ -51,8 +49,8 @@ pub struct SavedDispatcher {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
     /// From when on a look of the keeper's that found it in another conversation is the later one, as `utc_time` gives a
-    /// time: when the look began that found it in `session_id`, and until one has, when it started. None in an entry of an
-    /// earlier version until the app finds the session running.
+    /// time: when it was found in `session_id`, by a look of the app's or the record that told of it, and before that, when
+    /// it started. None in an entry of an earlier version until the app finds the session running.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation_since: Option<String>,
     /// The background session that Claude Code moved it to, by the ID under which it lists that one ("A session moved to the
@@ -63,12 +61,12 @@ pub struct SavedDispatcher {
 
 impl SavedDispatcher {
     /// Whether this is the entry of the running session `session`.
-    fn is_of(&self, session: &Dispatcher) -> bool {
+    pub fn is_of(&self, session: &Dispatcher) -> bool {
         self.project == session.project_key && self.name == session.name
     }
 
     /// The key of its project and its name, which no other entry has.
-    fn key(&self) -> (PathBuf, String) {
+    pub fn key(&self) -> (PathBuf, String) {
         (self.project.clone(), self.name.clone())
     }
 }
@@ -156,9 +154,7 @@ pub struct WorkspaceFile {
 struct Looks {
     /// When the latest look that the file follows began.
     latest: Option<Instant>,
-    /// By the key of its project and its name, the conversation in which each session's own process was listed last, and when
-    /// that look began, as `utc_time` gives a time.
-    seen: HashMap<(PathBuf, String), (String, String)>,
+    seen: Sightings,
 }
 
 type Held<'a> = MutexGuard<'a, Looks>;
@@ -359,121 +355,6 @@ fn add(saved: &mut Saved, running: &[Dispatcher], now: SystemTime) {
     }
 }
 
-/// A look at the sessions, by which the file follows each one from one conversation to the next.
-struct Look<'a> {
-    running: &'a [Dispatcher],
-    agents: &'a Agents,
-    registry: &'a Registry,
-    transcripts: &'a Transcripts,
-    /// The state folder, which holds the conversation records.
-    state: &'a Path,
-    /// When it began, as `utc_time` gives a time.
-    began: String,
-    /// What `Looks` holds of the looks before, which this one adds to.
-    seen: HashMap<(PathBuf, String), (String, String)>,
-}
-
-impl Look<'_> {
-    /// Brings `held`, the entry of a session of the kind `kind` in `project`, to the conversation that the session is in or,
-    /// once it has ended, was in last: first to the one in which the keeper saw it later than the app did, as while the app
-    /// was closed, and then to the one in which Claude Code lists it now.
-    fn follow(&mut self, held: &mut SavedDispatcher, kind: Kind, project: &SavedProject) {
-        let session_name = format!("{}.{}", project.name, held.name);
-        let noted = seen(self.state, &resolved(&held.folder), &session_name);
-        if let Some(noted) = &noted {
-            take_over(held, noted);
-        }
-        let mut running = self.running.iter();
-        let session = running.find(|session| session.kind == kind && held.is_of(session));
-        let pid = session.and_then(|session| session.pid);
-        let own = pid.and_then(|pid| self.agents.conversation(pid));
-        if own.is_some() {
-            held.background = None;
-        } else if session.is_some() {
-            held.background = pid.and_then(|pid| self.registry.moved_to(pid));
-        }
-        let in_background = || self.agents.in_background(held.background.as_deref()?);
-        if let Some(conversation) = own.or_else(in_background) {
-            let is_news = if held.session_id.as_deref() == Some(conversation) {
-                // A move out of it since was another window's, or the session has come back.
-                let moves = self.transcripts.moves(conversation);
-                moves
-                    .last()
-                    .is_some_and(|last| held.conversation_since.as_ref() < Some(&last.at))
-            } else {
-                // The new conversation of a session just started has no transcript.
-                self.transcripts.exists(conversation)
-            };
-            if is_news {
-                held.session_id = Some(conversation.to_string());
-                held.conversation_since = Some(self.began.clone());
-            }
-        } else if session.is_none() || held.background.is_some() {
-            self.went_on(held, noted.as_ref());
-        }
-        if let Some(conversation) = own {
-            let seen = (conversation.to_string(), self.began.clone());
-            self.seen.insert(held.key(), seen);
-        }
-    }
-
-    /// Claude Code lists the session of `held` no more, neither in its own process nor in the background. Takes it to the
-    /// conversation in which it went on there, where the transcript of its conversation tells of its move.
-    fn went_on(&self, held: &mut SavedDispatcher, noted: Option<&Seen>) {
-        let Some(conversation) = &held.session_id else {
-            return;
-        };
-        // When it was last seen in the conversation: by the keeper, by this app or by one before it.
-        let by_the_keeper = noted.filter(|noted| noted.session_id == *conversation);
-        let by_the_app = self.seen.get(&held.key());
-        let last_seen = by_the_keeper
-            .map(|noted| &noted.seen_at)
-            .max(by_the_app.and_then(|(seen_in, at)| (seen_in == conversation).then_some(at)))
-            .max(held.conversation_since.as_ref());
-        let mut moves = self.transcripts.moves(conversation).into_iter();
-        let own = moves.find(|each| {
-            Some(&each.at) > last_seen
-                && match &held.background {
-                    Some(id) => each.to.starts_with(id.as_str()),
-                    // One that came later was another window's, as the session, had it run until then, would have been seen.
-                    None => last_seen
-                        .and_then(|at| time_of(at))
-                        .is_some_and(|last_seen| {
-                            each.at <= utc_time(last_seen + SEEN_AGAIN_WITHIN)
-                        }),
-                }
-        });
-        if let Some(own) = own {
-            held.background = own.to.get(..BACKGROUND_ID).map(str::to_string);
-            if self.transcripts.exists(&own.to) {
-                held.session_id = Some(own.to);
-                held.conversation_since = Some(own.at);
-            }
-        }
-    }
-}
-
-/// How long a session that runs is out of sight at most: the keeper looks every 60 seconds (`LOOK_INTERVAL_MS` in
-/// src/keeper.ts), and a look takes its time.
-const SEEN_AGAIN_WITHIN: Duration = Duration::from_secs(90);
-
-/// How much of the ID of the conversation that a background session began with is the session's own ID.
-const BACKGROUND_ID: usize = 8;
-
-/// Takes for `held` the conversation of `noted`, its conversation record, where that is another one and the keeper saw the
-/// session there later than the app did. A record that a removed session of the same name left is older than the start of
-/// this one.
-fn take_over(held: &mut SavedDispatcher, noted: &Seen) {
-    if let Some(since) = &held.conversation_since
-        && noted.seen_at > *since
-        && held.session_id.as_ref() != Some(&noted.session_id)
-    {
-        held.session_id = Some(noted.session_id.clone());
-        held.conversation_since = Some(noted.seen_at.clone());
-        held.background = None;
-    }
-}
-
 /// The file's content, when it is in the file's form: version 1, and the project of every dispatcher and standalone
 /// session among its projects.
 fn parse(text: &str) -> Option<Saved> {
@@ -497,82 +378,4 @@ fn parse(text: &str) -> Option<Saved> {
 /// The number in a tmux session's id (`$<n>`), which tmux gives in the order the sessions were created.
 fn tmux_number(id: &str) -> u64 {
     id.trim_start_matches('$').parse().unwrap_or(u64::MAX)
-}
-
-/// `now` in UTC as `YYYYMMDDTHHMMSSZ`.
-pub fn utc_stamp(now: SystemTime) -> String {
-    let seconds = now
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs());
-    let (days, of_day) = (seconds / 86_400, seconds % 86_400);
-    let (year, month, day) = civil_date(days as i64);
-    format!(
-        "{year:04}{month:02}{day:02}T{:02}{:02}{:02}Z",
-        of_day / 3_600,
-        of_day % 3_600 / 60,
-        of_day % 60
-    )
-}
-
-/// `time` in UTC as `YYYY-MM-DDTHH:MM:SS.sssZ`, as the plugin writes times; such texts sort in the order of their times.
-pub fn utc_time(time: SystemTime) -> String {
-    let millis = time
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_millis());
-    let (days, of_day) = ((millis / 86_400_000) as i64, millis % 86_400_000);
-    let (year, month, day) = civil_date(days);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
-        of_day / 3_600_000,
-        of_day % 3_600_000 / 60_000,
-        of_day % 60_000 / 1_000,
-        of_day % 1_000
-    )
-}
-
-/// Whether `text` is a time as `utc_time` gives it.
-pub(crate) fn is_utc_time(text: &str) -> bool {
-    is_moment(text) && text.len() == "YYYY-MM-DDTHH:MM:SS.sssZ".len()
-}
-
-/// The time that `text` gives as `utc_time` does; none for a text in another form.
-pub fn time_of(text: &str) -> Option<SystemTime> {
-    if !is_utc_time(text) {
-        return None;
-    }
-    let number = |from: usize, to: usize| text[from..to].parse::<i64>().ok();
-    let days = days_to(number(0, 4)?, number(5, 7)?, number(8, 10)?);
-    let minutes = (days * 24 + number(11, 13)?) * 60 + number(14, 16)?;
-    let millis = (minutes * 60 + number(17, 19)?) * 1_000 + number(20, 23)?;
-    Some(UNIX_EPOCH + Duration::from_millis(u64::try_from(millis).ok()?))
-}
-
-/// The days from 1970-01-01 to a civil date (Howard Hinnant's days_from_civil).
-fn days_to(year: i64, month: i64, day: i64) -> i64 {
-    let year = year - i64::from(month <= 2);
-    let era = year.div_euclid(400);
-    let year_of_era = year.rem_euclid(400);
-    let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era - 719_468
-}
-
-/// The year, month and day `days` after 1970-01-01.
-fn civil_date(days: i64) -> (i64, i64, i64) {
-    // Days since 1970-01-01 to a civil date (Howard Hinnant's days_from_civil, inverted).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let day_of_era = z.rem_euclid(146_097);
-    let year_of_era =
-        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_index = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
-    let month = if month_index < 10 {
-        month_index + 3
-    } else {
-        month_index - 9
-    };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    (year, month, day)
 }

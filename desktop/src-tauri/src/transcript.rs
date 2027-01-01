@@ -11,7 +11,7 @@ use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-use crate::workspace_file::is_utc_time;
+use crate::utc::is_utc_time;
 
 /// How much of a transcript's end is read. Transcripts reach hundreds of megabytes, and the latest `last-prompt`
 /// record was at most 150 KB from the end in the 186 named transcripts of the owner's last 14 days.

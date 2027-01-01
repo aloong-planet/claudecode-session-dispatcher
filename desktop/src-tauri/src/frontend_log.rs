@@ -9,7 +9,7 @@ use std::time::SystemTime;
 
 use serde::Deserialize;
 
-use crate::workspace_file::utc_time;
+use crate::utc::utc_time;
 
 /// The size the log does not pass, in bytes.
 pub const LIMIT: u64 = 1_048_576;

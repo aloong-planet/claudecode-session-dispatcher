@@ -8,7 +8,6 @@ use std::fs;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use session_workspace::frontend_log::{FrontendError, FrontendLog, LIMIT, entry};
-use session_workspace::workspace_file::utc_time;
 
 fn at(millis: u64) -> SystemTime {
     UNIX_EPOCH + Duration::from_millis(millis)
@@ -22,21 +21,6 @@ fn error(place: &str, components: Option<&str>) -> FrontendError {
         stack: "SettingsCard@http://tauri.localhost/assets/index.js:41:3120\nrenderWithHooks@http://tauri.localhost/assets/index.js:8:210".into(),
         components: components.map(Into::into),
     }
-}
-
-#[test]
-fn times_are_written_in_utc_to_the_millisecond() {
-    assert_eq!(utc_time(at(0)), "1970-01-01T00:00:00.000Z");
-    // 2024-02-29T23:59:59.999Z, a leap day: 19782 days and 86399.999 s after the epoch.
-    assert_eq!(
-        utc_time(at(19_782 * 86_400_000 + 86_399_999)),
-        "2024-02-29T23:59:59.999Z"
-    );
-    // 2026-12-09T03:04:05.006Z: 20796 days after the epoch.
-    assert_eq!(
-        utc_time(at(20_796 * 86_400_000 + 11_045_006)),
-        "2026-12-09T03:04:05.006Z"
-    );
 }
 
 #[test]

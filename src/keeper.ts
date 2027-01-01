@@ -7,7 +7,10 @@ import { resolvedFolder } from "./folder.ts";
 import { hibernationSettingsPath, readHibernationSettings, removeHibernationMark, writeHibernationMark } from "./hibernation.ts";
 import { messageOf } from "./report.ts";
 
-/** How often the keeper looks (session-workspace-idle-stop::US-001/AC-03). */
+/**
+ * How often the keeper looks (session-workspace-idle-stop::US-001/AC-03). The app reckons with it (`SEEN_AGAIN_WITHIN` in
+ * desktop/src-tauri/src/conversation.rs).
+ */
 export const LOOK_INTERVAL_MS = 60_000;
 
 /** How long the keeper waits for a session's Claude Code process to exit before it ends the tmux session all the same. */
