@@ -855,7 +855,7 @@ fn a_started_standalone_session_runs_claude_under_its_session_name_without_the_m
     assert_eq!(dispatchers(&test.tmux).unwrap(), []);
     assert_eq!(
         test.saved
-            .record(&[], |_| None, std::time::SystemTime::now())
+            .record(&[], std::time::SystemTime::now())
             .holder(&folder, "session"),
         Some(Kind::Standalone)
     );

@@ -6,7 +6,9 @@
 //! `lastPrompt` (cut to about 200 characters). Records written before the conversation's first prompt have no
 //! `lastPrompt`, and neither do records marked `"explicit": true`, which also come after ones that have it. In the
 //! transcript of a session started with a name it also writes, again and again, a record
-//! `{"type": "custom-title", "customTitle": <name>, "sessionId": <id>}`. Claude Code does not document this file as stable.
+//! `{"type": "custom-title", "customTitle": <name>, "sessionId": <id>}`. A conversation that a session goes to by
+//! `/resume` keeps the name it has, or none, unless a live session has that name. Claude Code does not document this file
+//! as stable.
 
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
@@ -64,10 +66,22 @@ impl Transcripts {
         self.find(session_id).is_some()
     }
 
-    /// The conversation of the session named `session_name` that was started in `folder`: the most recently modified
-    /// transcript in the folder named after `folder`, its symbolic links resolved, whose last `custom-title` record names
+    /// When the transcript of conversation `session_id` was last modified; none while it has none.
+    pub fn modified(&self, session_id: &str) -> Option<SystemTime> {
+        modified(&self.find(session_id)?)
+    }
+
+    /// The conversation that bears the name `session_name` among those of sessions started in `folder`, other than those
+    /// `is_out` says are out of the question: the most recently modified transcript, if it was modified after `after`, in
+    /// the folder named after `folder`, its symbolic links resolved, whose last `custom-title` record names
     /// `session_name` (docs/specs/session-workspace.md, "A dispatcher's conversation").
-    pub fn named_conversation(&self, folder: &Path, session_name: &str) -> Option<String> {
+    pub fn named_conversation(
+        &self,
+        folder: &Path,
+        session_name: &str,
+        after: SystemTime,
+        is_out: impl Fn(&str) -> bool,
+    ) -> Option<String> {
         let folder = resolved(folder);
         let mut candidates: Vec<(SystemTime, PathBuf)> =
             fs::read_dir(self.root.join(folder_key(&folder)))
@@ -78,14 +92,14 @@ impl Transcripts {
                     path.extension()
                         .is_some_and(|extension| extension == "jsonl")
                 })
-                .filter_map(|path| Some((fs::metadata(&path).ok()?.modified().ok()?, path)))
+                .filter_map(|path| Some((modified(&path)?, path)))
+                .filter(|(modified, _)| *modified > after)
                 .collect();
         candidates.sort_by_key(|candidate| std::cmp::Reverse(candidate.0));
         candidates.into_iter().find_map(|(_, path)| {
-            let named = last_record(&path, title_of)?;
-            (named == session_name)
-                .then(|| path.file_stem()?.to_str().map(str::to_string))
-                .flatten()
+            let conversation = path.file_stem()?.to_str()?;
+            let bears_it = || last_record(&path, title_of).is_some_and(|name| name == session_name);
+            (!is_out(conversation) && bears_it()).then(|| conversation.to_string())
         })
     }
 
@@ -115,6 +129,11 @@ fn folder_key(folder: &Path) -> String {
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect()
+}
+
+/// When the file at `path` was last modified.
+fn modified(path: &Path) -> Option<SystemTime> {
+    fs::metadata(path).ok()?.modified().ok()
 }
 
 /// What `read` finds in the last record of the transcript at `path` from which it reads anything.

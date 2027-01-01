@@ -634,8 +634,8 @@ fn a_roster_that_names_another_dispatcher_gives_its_workers_no_task_names() {
     );
 }
 
-/// The conversation of the offline dispatcher qa in `listed_from_a_workspace_file`, named for it in its transcript.
-const NAMED: &str = "11111111-1111-4111-8111-111111111111";
+/// The conversation the workspace file recorded for the offline dispatcher qa in `listed_from_a_workspace_file`.
+const WORKED: &str = "11111111-1111-4111-8111-111111111111";
 /// The conversation the workspace file recorded for the offline dispatcher scribe, which has no transcript.
 const GONE: &str = "44444444-4444-4444-8444-444444444444";
 /// The conversation the workspace file recorded for the offline dispatcher review.
@@ -652,7 +652,6 @@ const LOST: &str = "77777777-7777-4777-8777-777777777777";
 /// live session answers to; notes's running chat, its offline memo and lost, and its running extra and early, which the
 /// file does not hold. With the groups the plugin was asked to judge.
 fn listed_from_a_workspace_file() -> (Vec<SessionView>, Vec<Group>) {
-    const RECORDED: &str = "22222222-2222-4222-8222-222222222222";
     const WORKER: &str = "33333333-3333-4333-8333-333333333333";
     let state = tempfile::tempdir().unwrap();
     let root = tempfile::tempdir().unwrap();
@@ -676,20 +675,14 @@ fn listed_from_a_workspace_file() -> (Vec<SessionView>, Vec<Group>) {
     };
     write(
         "-work-atlas-app-v2",
-        NAMED,
+        WORKED,
         json!([
-            {"type": "custom-title", "customTitle": "atlas.qa", "sessionId": NAMED},
-            {"type": "agent-name", "agentName": "atlas.qa", "sessionId": NAMED},
-            {"type": "last-prompt", "lastPrompt": "整理发布说明", "leafUuid": "u1", "sessionId": NAMED},
+            {"type": "custom-title", "customTitle": "atlas.qa", "sessionId": WORKED},
+            {"type": "agent-name", "agentName": "atlas.qa", "sessionId": WORKED},
+            {"type": "last-prompt", "lastPrompt": "整理发布说明", "leafUuid": "u1", "sessionId": WORKED},
         ]),
     );
-    // The conversation the workspace file recorded for qa, which a later one replaced.
-    write(
-        "-elsewhere",
-        RECORDED,
-        json!([{"type": "last-prompt", "lastPrompt": "旧的提示", "leafUuid": "u0", "sessionId": RECORDED}]),
-    );
-    // The conversation the workspace file recorded for review, whose transcript bears no name.
+    // The transcript of review's conversation is in another folder than its own and bears no name.
     write(
         "-elsewhere",
         REVIEWED,
@@ -700,7 +693,7 @@ fn listed_from_a_workspace_file() -> (Vec<SessionView>, Vec<Group>) {
         MEMO,
         json!([{"type": "last-prompt", "lastPrompt": "记要点", "leafUuid": "u4", "sessionId": MEMO}]),
     );
-    // The conversation of the dispatcher's ended worker-01, newest in the folder but named for the worker.
+    // The conversation of the dispatcher's ended worker-01.
     write(
         "-work-atlas-app-v2",
         WORKER,
@@ -726,31 +719,36 @@ fn listed_from_a_workspace_file() -> (Vec<SessionView>, Vec<Group>) {
                 project: "/work/atlas".into(),
                 name: "qa".into(),
                 folder: atlas.into(),
-                session_id: Some(RECORDED.into()),
+                session_id: Some(WORKED.into()),
+                conversation_since: None,
             },
             SavedDispatcher {
                 project: "/work/atlas".into(),
                 name: "dispatcher".into(),
                 folder: atlas.into(),
                 session_id: None,
+                conversation_since: None,
             },
             SavedDispatcher {
                 project: "/work/notes".into(),
                 name: "lead".into(),
                 folder: notes.into(),
                 session_id: None,
+                conversation_since: None,
             },
             SavedDispatcher {
                 project: "/work/notes".into(),
                 name: "scribe".into(),
                 folder: notes.into(),
                 session_id: Some(GONE.into()),
+                conversation_since: None,
             },
             SavedDispatcher {
                 project: "/work/notes".into(),
                 name: "review".into(),
                 folder: notes.into(),
                 session_id: Some(REVIEWED.into()),
+                conversation_since: None,
             },
         ],
         sessions: vec![
@@ -759,30 +757,35 @@ fn listed_from_a_workspace_file() -> (Vec<SessionView>, Vec<Group>) {
                 name: "scratch".into(),
                 folder: atlas.into(),
                 session_id: None,
+                conversation_since: None,
             },
             SavedDispatcher {
                 project: "/work/notes".into(),
                 name: "chat".into(),
                 folder: notes.into(),
                 session_id: None,
+                conversation_since: None,
             },
             SavedDispatcher {
                 project: "/work/notes".into(),
                 name: "memo".into(),
                 folder: notes.into(),
                 session_id: Some(MEMO.into()),
+                conversation_since: None,
             },
             SavedDispatcher {
                 project: "/work/notes".into(),
                 name: "lost".into(),
                 folder: notes.into(),
                 session_id: Some(LOST.into()),
+                conversation_since: None,
             },
             SavedDispatcher {
                 project: "/work/atlas".into(),
                 name: "taken".into(),
                 folder: atlas.into(),
                 session_id: Some(MEMO.into()),
+                conversation_since: None,
             },
         ],
     };
@@ -993,7 +996,7 @@ fn planned_parts() -> Planned {
                 "/work/atlas",
                 "qa",
                 "/work/atlas_app.v2",
-                Some(NAMED),
+                Some(WORKED),
                 Reason::Restorable,
             )),
             workers: vec![worker(
@@ -1190,6 +1193,7 @@ fn hibernated_workspace() -> (tempfile::TempDir, tempfile::TempDir, Vec<SessionV
         name: name.into(),
         folder: atlas.into(),
         session_id: session_id.map(str::to_string),
+        conversation_since: None,
     };
     let saved = Saved {
         projects: vec![SavedProject {
@@ -1293,11 +1297,11 @@ fn hibernated_workspace() -> (tempfile::TempDir, tempfile::TempDir, Vec<SessionV
     (state, root, views)
 }
 
-// session-workspace::US-003/AC-08; "A dispatcher's roster", "A dispatcher's conversation" and "Hibernation mark", whose
-// names come from the folder with its symbolic links resolved
+// session-workspace::US-003/AC-08; "A dispatcher's roster" and "Hibernation mark", whose names come from the folder with
+// its symbolic links resolved
 #[test]
-fn a_dispatcher_started_through_a_link_has_its_workers_mark_conversation_and_board_also_once_its_folder_is_gone()
- {
+fn a_dispatcher_started_through_a_link_has_its_workers_mark_and_board_also_once_its_folder_is_gone()
+{
     let places = tempfile::tempdir().unwrap();
     let root = fs::canonicalize(places.path()).unwrap();
     let (folder, given) = (root.join("volume/atlas"), root.join("code/atlas"));
@@ -1340,7 +1344,8 @@ fn a_dispatcher_started_through_a_link_has_its_workers_mark_conversation_and_boa
             project: given.clone(),
             name: "dispatcher".into(),
             folder: given.clone(),
-            session_id: None,
+            session_id: Some(PROMPTED.into()),
+            conversation_since: None,
         }],
         sessions: Vec::new(),
     };

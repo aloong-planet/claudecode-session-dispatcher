@@ -13,6 +13,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::json;
 use session_workspace::dispatcher::{Dispatcher, Kind};
+use session_workspace::status::Agents;
+use session_workspace::transcript::Transcripts;
 use session_workspace::workspace_file::{Saved, SavedDispatcher, SavedProject, WorkspaceFile};
 
 /// 2026-12-05 08:15:30 UTC.
@@ -52,11 +54,31 @@ fn saved_dispatcher(
         name: name.into(),
         folder: folder.into(),
         session_id: session_id.map(str::to_string),
+        conversation_since: None,
     }
 }
 
-/// A workspace file in its form as the app wrote it before it had standalone sessions, so without `sessions`, written
-/// as compact JSON: two projects, the second of them numbered, and three dispatchers, one without a conversation.
+/// What the app finds when it looks at the sessions `running` now, each of `listed` listed by Claude Code for its process
+/// in the conversation beside it, which has a transcript.
+fn follow(file: &WorkspaceFile, running: &[Dispatcher], listed: &[(&Dispatcher, &str)]) -> Saved {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("-work");
+    fs::create_dir(&folder).unwrap();
+    for (_, conversation) in listed {
+        fs::write(folder.join(format!("{conversation}.jsonl")), "").unwrap();
+    }
+    let entries: Vec<serde_json::Value> = listed
+        .iter()
+        .map(|(session, conversation)| json!({"pid": session.pid, "sessionId": conversation, "status": "idle"}))
+        .collect();
+    let agents = Agents::parse(&json!(entries).to_string()).unwrap();
+    let transcripts = Transcripts::new(root.path().to_path_buf());
+    file.follow(running, &agents, &transcripts, now())
+}
+
+/// A workspace file in its form as the app wrote it before it had standalone sessions, so without `sessions`, and before
+/// its entries had `conversationSince`, written as compact JSON: two projects, the second of them numbered, and three
+/// dispatchers, one without a conversation.
 const IN_FORM: &str = r#"{"version":1,"projects":[{"name":"atlas","key":"/work/atlas"},{"name":"atlas-2","key":"/play/atlas"}],"dispatchers":[{"project":"/play/atlas","name":"dispatcher","folder":"/play/atlas","sessionId":"5848f792-6091-4f71-b52f-898b2cf6064e"},{"project":"/work/atlas","name":"qa","folder":"/wt/atlas-fix"},{"project":"/work/atlas","name":"dispatcher","folder":"/work/atlas","sessionId":"9a1f3c2e-5b7d-4e08-a6c4-1d2e3f405162"}]}"#;
 
 fn write(state: &Path, text: impl AsRef<[u8]>) {
@@ -73,7 +95,7 @@ fn a_file_without_sessions_gives_its_projects_and_dispatchers_in_its_order_and_i
     let state = tempfile::tempdir().unwrap();
     write(state.path(), IN_FORM);
 
-    let saved = WorkspaceFile::new(state.path()).record(&[], |_| None, now());
+    let saved = follow(&WorkspaceFile::new(state.path()), &[], &[]);
 
     assert_eq!(
         saved,
@@ -124,16 +146,18 @@ fn running_standalone_sessions_are_kept_in_sessions_beside_the_dispatchers_and_r
     write(state.path(), IN_FORM);
     let file = WorkspaceFile::new(state.path());
 
-    let recorded = file.record(
-        &[
-            // In a project the file holds, started after the next one.
-            running_standalone("$6", ("atlas", "/work/atlas"), "session", 1_796_458_300),
-            // In a new project, which no dispatcher has.
-            running_standalone("$5", ("notes", "/work/notes"), "session", 1_796_458_200),
-            running("$4", ("atlas", "/work/atlas"), "review", 1_796_458_100),
-        ],
-        |session| (session.id == "$5").then(|| "0c46968e-f033-4a32-bcc4-dcbcfe4040c6".to_string()),
-        now(),
+    let sessions = [
+        // In a project the file holds, started after the next one.
+        running_standalone("$6", ("atlas", "/work/atlas"), "session", 1_796_458_300),
+        // In a new project, which no dispatcher has.
+        running_standalone("$5", ("notes", "/work/notes"), "session", 1_796_458_200),
+        running("$4", ("atlas", "/work/atlas"), "review", 1_796_458_100),
+    ];
+
+    let recorded = follow(
+        &file,
+        &sessions,
+        &[(&sessions[1], "0c46968e-f033-4a32-bcc4-dcbcfe4040c6")],
     );
 
     let file_text: serde_json::Value =
@@ -152,16 +176,18 @@ fn running_standalone_sessions_are_kept_in_sessions_beside_the_dispatchers_and_r
                 {"project": "/play/atlas", "name": "dispatcher", "folder": "/play/atlas", "sessionId": "5848f792-6091-4f71-b52f-898b2cf6064e"},
                 {"project": "/work/atlas", "name": "qa", "folder": "/wt/atlas-fix"},
                 {"project": "/work/atlas", "name": "dispatcher", "folder": "/work/atlas", "sessionId": "9a1f3c2e-5b7d-4e08-a6c4-1d2e3f405162"},
-                {"project": "/work/atlas", "name": "review", "folder": "/work/atlas/review-folder"},
+                {"project": "/work/atlas", "name": "review", "folder": "/work/atlas/review-folder", "conversationSince": 1_796_458_100},
             ],
             "sessions": [
-                {"project": "/work/notes", "name": "session", "folder": "/work/notes/session-folder", "sessionId": "0c46968e-f033-4a32-bcc4-dcbcfe4040c6"},
-                {"project": "/work/atlas", "name": "session", "folder": "/work/atlas/session-folder"},
+                {"project": "/work/notes", "name": "session", "folder": "/work/notes/session-folder", "sessionId": "0c46968e-f033-4a32-bcc4-dcbcfe4040c6", "conversationSince": 1_796_458_530},
+                {"project": "/work/atlas", "name": "session", "folder": "/work/atlas/session-folder", "conversationSince": 1_796_458_300},
             ],
         })
     );
+    // Once the app finds them ended, the file still holds them, without the time.
+    let ended = follow(&WorkspaceFile::new(state.path()), &[], &[]);
     assert_eq!(
-        recorded.sessions,
+        ended.sessions,
         [
             saved_dispatcher(
                 "/work/notes",
@@ -172,9 +198,9 @@ fn running_standalone_sessions_are_kept_in_sessions_beside_the_dispatchers_and_r
             saved_dispatcher("/work/atlas", "session", "/work/atlas/session-folder", None),
         ]
     );
-    // Once they have ended, the file still holds them.
-    let reopened = WorkspaceFile::new(state.path()).record(&[], |_| None, now());
-    assert_eq!(reopened, recorded);
+    assert_eq!(ended.dispatchers.len(), recorded.dispatchers.len());
+    let reopened = WorkspaceFile::new(state.path()).record(&[], now());
+    assert_eq!(reopened, ended);
     assert_eq!(
         reopened.holder(Path::new("/work/atlas"), "session"),
         Some(Kind::Standalone)
@@ -223,14 +249,13 @@ fn a_file_not_in_its_form_is_set_aside_and_a_new_one_started_from_the_dispatcher
                 "dispatcher",
                 1_796_458_000,
             )],
-            |_| Some("0c46968e-f033-4a32-bcc4-dcbcfe4040c6".to_string()),
             now(),
         );
 
         let expected = json!({
             "version": 1,
             "projects": [{"name": "notes", "key": "/work/notes"}],
-            "dispatchers": [{"project": "/work/notes", "name": "dispatcher", "folder": "/work/notes/dispatcher-folder", "sessionId": "0c46968e-f033-4a32-bcc4-dcbcfe4040c6"}],
+            "dispatchers": [{"project": "/work/notes", "name": "dispatcher", "folder": "/work/notes/dispatcher-folder", "conversationSince": 1_796_458_000}],
             "sessions": [],
         });
         let file: serde_json::Value =
@@ -265,7 +290,6 @@ fn a_file_the_app_cannot_read_is_set_aside_and_a_new_one_started_from_the_dispat
             "dispatcher",
             1_796_458_000,
         )],
-        |_| None,
         now(),
     );
 
@@ -277,7 +301,7 @@ fn a_file_the_app_cannot_read_is_set_aside_and_a_new_one_started_from_the_dispat
         json!({
             "version": 1,
             "projects": [{"name": "notes", "key": "/work/notes"}],
-            "dispatchers": [{"project": "/work/notes", "name": "dispatcher", "folder": "/work/notes/dispatcher-folder"}],
+            "dispatchers": [{"project": "/work/notes", "name": "dispatcher", "folder": "/work/notes/dispatcher-folder", "conversationSince": 1_796_458_000}],
             "sessions": [],
         })
     );
@@ -297,32 +321,29 @@ fn running_dispatchers_are_added_in_the_order_they_started_and_keep_the_conversa
     let state = tempfile::tempdir().unwrap();
     write(state.path(), IN_FORM);
     let file = WorkspaceFile::new(state.path());
-    let listed = |dispatcher: &Dispatcher| match dispatcher.name.as_str() {
-        "dispatcher" if dispatcher.project == "atlas" => {
-            Some("7b0f2c1e-0000-4000-8000-000000000001".to_string())
-        }
-        "lead" => Some("7b0f2c1e-0000-4000-8000-000000000002".to_string()),
-        _ => None,
-    };
+    let dispatchers = [
+        // Listed with another conversation than the file holds.
+        running("$1", ("atlas", "/work/atlas"), "dispatcher", 1_796_458_000),
+        // Not listed: it keeps the conversation the file holds.
+        running(
+            "$2",
+            ("atlas-2", "/play/atlas"),
+            "dispatcher",
+            1_796_458_001,
+        ),
+        // New, in a new project, started after the next one.
+        running("$9", ("notes", "/work/notes"), "lead", 1_796_458_200),
+        // New, in a project the file holds, and unlisted.
+        running("$8", ("atlas", "/work/atlas"), "review", 1_796_458_100),
+    ];
 
-    let saved = file.record(
+    let saved = follow(
+        &file,
+        &dispatchers,
         &[
-            // Listed with another conversation than the file holds.
-            running("$1", ("atlas", "/work/atlas"), "dispatcher", 1_796_458_000),
-            // Not listed: it keeps the conversation the file holds.
-            running(
-                "$2",
-                ("atlas-2", "/play/atlas"),
-                "dispatcher",
-                1_796_458_000,
-            ),
-            // New, in a new project, started after the next one.
-            running("$9", ("notes", "/work/notes"), "lead", 1_796_458_200),
-            // New, in a project the file holds, and unlisted.
-            running("$8", ("atlas", "/work/atlas"), "review", 1_796_458_100),
+            (&dispatchers[0], "7b0f2c1e-0000-4000-8000-000000000001"),
+            (&dispatchers[2], "7b0f2c1e-0000-4000-8000-000000000002"),
         ],
-        listed,
-        now(),
     );
 
     let file_text: serde_json::Value =
@@ -338,11 +359,11 @@ fn running_dispatchers_are_added_in_the_order_they_started_and_keep_the_conversa
                 {"name": "notes", "key": "/work/notes"},
             ],
             "dispatchers": [
-                {"project": "/play/atlas", "name": "dispatcher", "folder": "/play/atlas", "sessionId": "5848f792-6091-4f71-b52f-898b2cf6064e"},
+                {"project": "/play/atlas", "name": "dispatcher", "folder": "/play/atlas", "sessionId": "5848f792-6091-4f71-b52f-898b2cf6064e", "conversationSince": 1_796_458_530},
                 {"project": "/work/atlas", "name": "qa", "folder": "/wt/atlas-fix"},
-                {"project": "/work/atlas", "name": "dispatcher", "folder": "/work/atlas", "sessionId": "7b0f2c1e-0000-4000-8000-000000000001"},
-                {"project": "/work/atlas", "name": "review", "folder": "/work/atlas/review-folder"},
-                {"project": "/work/notes", "name": "lead", "folder": "/work/notes/lead-folder", "sessionId": "7b0f2c1e-0000-4000-8000-000000000002"},
+                {"project": "/work/atlas", "name": "dispatcher", "folder": "/work/atlas", "sessionId": "7b0f2c1e-0000-4000-8000-000000000001", "conversationSince": 1_796_458_530},
+                {"project": "/work/atlas", "name": "review", "folder": "/work/atlas/review-folder", "conversationSince": 1_796_458_100},
+                {"project": "/work/notes", "name": "lead", "folder": "/work/notes/lead-folder", "sessionId": "7b0f2c1e-0000-4000-8000-000000000002", "conversationSince": 1_796_458_530},
             ],
             "sessions": [],
         })
@@ -357,14 +378,13 @@ fn a_missing_file_holds_no_projects_and_is_started_once_a_dispatcher_runs() {
     let folder = state.path().join("state");
     let file = WorkspaceFile::new(&folder);
 
-    let empty = file.record(&[], |_| None, now());
+    let empty = file.record(&[], now());
 
     assert_eq!(empty, Saved::default());
     assert!(!folder.join("workspace.json").exists());
 
     let started = file.record(
         &[running("$1", ("notes", "/work/notes"), "dispatcher", 1)],
-        |_| None,
         now(),
     );
 
@@ -379,6 +399,6 @@ fn a_missing_file_holds_no_projects_and_is_started_once_a_dispatcher_runs() {
         serde_json::from_str(&fs::read_to_string(folder.join("workspace.json")).unwrap()).unwrap();
     assert_eq!(
         file_text["dispatchers"],
-        json!([{"project": "/work/notes", "name": "dispatcher", "folder": "/work/notes/dispatcher-folder"}])
+        json!([{"project": "/work/notes", "name": "dispatcher", "folder": "/work/notes/dispatcher-folder", "conversationSince": 1}])
     );
 }

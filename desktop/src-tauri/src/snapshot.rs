@@ -253,11 +253,7 @@ fn offline_view(
     sources: &Sources,
 ) -> (SessionView, String) {
     let session_name = format!("{}.{}", project.name, held.name);
-    // "A dispatcher's conversation"
-    let conversation = sources
-        .transcripts
-        .named_conversation(&held.folder, &session_name)
-        .or_else(|| held.session_id.clone());
+    let conversation = held.session_id.clone();
     let resolved = resolved(&held.folder);
     let hibernated = Hibernated::of(sources.state, &resolved, &session_name);
     let reason = dispatcher_reason(

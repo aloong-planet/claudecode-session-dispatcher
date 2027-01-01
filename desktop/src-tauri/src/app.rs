@@ -342,11 +342,9 @@ fn listing(state: &AppState, tools: &Tools) -> Result<(Vec<SessionView>, Vec<Pat
         running,
         panes,
     } = observe(&tools.tmux, tools.claude.as_deref())?;
-    let saved = state.saved.record(
-        &running,
-        |dispatcher| Some(agents.by_pid(dispatcher.pid?)?.session_id),
-        SystemTime::now(),
-    );
+    let saved = state
+        .saved
+        .follow(&running, &agents, &tools.transcripts, SystemTime::now());
     let sources = Sources {
         panes: &panes,
         agents: &agents,

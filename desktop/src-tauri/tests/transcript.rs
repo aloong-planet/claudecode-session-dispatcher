@@ -138,25 +138,43 @@ fn a_dispatcher_conversation_is_the_newest_in_its_folder_whose_last_title_is_its
 
     assert_eq!(
         transcripts
-            .named_conversation(dispatcher_folder, "atlas.dispatcher")
+            .named_conversation(dispatcher_folder, "atlas.dispatcher", UNIX_EPOCH, |_| false)
             .as_deref(),
         Some(NEWER)
     );
+    // One that is out of the question leaves the next, and one that is not later than the time given is none.
     assert_eq!(
         transcripts
-            .named_conversation(dispatcher_folder, "atlas.renamed")
+            .named_conversation(
+                dispatcher_folder,
+                "atlas.dispatcher",
+                UNIX_EPOCH,
+                |conversation| conversation == NEWER
+            )
+            .as_deref(),
+        Some(OLDER)
+    );
+    let modified = transcripts.modified(NEWER).unwrap();
+    assert_eq!(
+        transcripts.named_conversation(dispatcher_folder, "atlas.dispatcher", modified, |_| false),
+        None
+    );
+    assert_eq!(
+        transcripts
+            .named_conversation(dispatcher_folder, "atlas.renamed", UNIX_EPOCH, |_| false)
             .as_deref(),
         Some(RENAMED)
     );
     assert_eq!(
-        transcripts.named_conversation(dispatcher_folder, "atlas.lead"),
+        transcripts.named_conversation(dispatcher_folder, "atlas.lead", UNIX_EPOCH, |_| false),
         None
     );
 }
 
 // docs/specs/session-workspace.md, "A dispatcher's conversation"
 #[test]
-fn a_dispatcher_conversation_is_found_by_its_folder_with_symbolic_links_resolved() {
+fn a_dispatcher_conversation_is_found_by_its_folder_with_symbolic_links_resolved_also_once_that_is_gone()
+ {
     let root = tempfile::tempdir().unwrap();
     let places = tempfile::tempdir().unwrap();
     let real = places.path().join("atlas");
@@ -175,10 +193,8 @@ fn a_dispatcher_conversation_is_found_by_its_folder_with_symbolic_links_resolved
     );
     let transcripts = Transcripts::new(root.path().to_path_buf());
 
-    assert_eq!(
-        transcripts
-            .named_conversation(&link, "atlas.dispatcher")
-            .as_deref(),
-        Some(SESSION)
-    );
+    let found = || transcripts.named_conversation(&link, "atlas.dispatcher", UNIX_EPOCH, |_| false);
+    assert_eq!(found().as_deref(), Some(SESSION));
+    fs::remove_dir(&real).unwrap();
+    assert_eq!(found().as_deref(), Some(SESSION));
 }

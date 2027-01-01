@@ -1,13 +1,14 @@
 // What a dispatcher's pool and Claude Code write while their sessions run, for the end-to-end cases of more than one
 // feature.
 
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { runWith } from "../../../src/adapters/exec.ts";
 import { TmuxTerminal } from "../../../src/adapters/tmux.ts";
 import { boardPath, TaskBoard } from "../../../src/board.ts";
 import { RosterStore } from "../../../src/roster.ts";
 import type { Run } from "./run.ts";
+import { waitUntil } from "./wait.ts";
 
 /**
  * Opens workers of `dispatcher` as its pool does: their tmux sessions, and its roster with their task names, null for a
@@ -32,18 +33,44 @@ export function temporaryBoard(run: Run, folder: string, dispatcher: string): Ta
   return new TaskBoard(boardPath(join(run.home, ".claude-session-pool"), folder, dispatcher), folder, dispatcher);
 }
 
-/** Writes a transcript of conversation `sessionId` of the session named `name` started in `folder`, as Claude Code 2.1.327
- * writes one, in the folder under `~/.claude/projects/` in which it keeps the transcripts of sessions started there. */
-export function writeTranscript(run: Run, folder: string, sessionId: string, name: string, prompt: string): void {
-  const transcripts = join(run.home, ".claude", "projects", folder.replace(/[^A-Za-z0-9]/g, "-"));
-  mkdirSync(transcripts, { recursive: true });
+/** Where Claude Code keeps the transcript of conversation `sessionId` of a session started in `folder`. */
+export function transcriptPath(run: Run, folder: string, sessionId: string): string {
+  return join(run.home, ".claude", "projects", folder.replace(/[^A-Za-z0-9]/g, "-"), `${sessionId}.jsonl`);
+}
+
+/**
+ * Writes a transcript of conversation `sessionId` of the session named `name` started in `folder`, as Claude Code 2.1.327
+ * writes one; null is the name of a session that was started without one.
+ */
+export function writeTranscript(run: Run, folder: string, sessionId: string, name: string | null, prompt: string): void {
+  const named = name === null ? [] : [{ type: "custom-title", customTitle: name, sessionId }, { type: "agent-name", agentName: name, sessionId }];
   const records = [
-    { type: "custom-title", customTitle: name, sessionId },
-    { type: "agent-name", agentName: name, sessionId },
+    ...named,
     { type: "user", message: { role: "user", content: prompt }, uuid: "u1", sessionId },
     { type: "last-prompt", lastPrompt: prompt, leafUuid: "u1", sessionId },
-    { type: "custom-title", customTitle: name, sessionId },
-    { type: "agent-name", agentName: name, sessionId },
+    ...named,
   ];
-  writeFileSync(join(transcripts, `${sessionId}.jsonl`), records.map((record) => `${JSON.stringify(record)}\n`).join(""));
+  const path = transcriptPath(run, folder, sessionId);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, records.map((record) => `${JSON.stringify(record)}\n`).join(""));
+}
+
+/** The conversation the app's workspace file has for the dispatcher or standalone session named `name`, `<project>.<its name>`. */
+export function recordedConversation(run: Run, name: string): string | undefined {
+  type Entry = { project: string; name: string; sessionId?: string };
+  const file = JSON.parse(readFileSync(join(run.home, ".claude-session-pool", "workspace.json"), "utf8")) as Record<"dispatchers" | "sessions", Entry[]> & { projects: { name: string; key: string }[] };
+  const projects = Object.fromEntries(file.projects.map((project) => [project.key, project.name]));
+  return [...file.dispatchers, ...file.sessions].find((entry) => `${projects[entry.project]}.${entry.name}` === name)?.sessionId;
+}
+
+/**
+ * Has `prompt` said in the dispatcher or standalone session named `name`, which runs in `folder`: its conversation has a
+ * transcript from then on. Returns that conversation once the app has recorded it.
+ */
+export async function converse(run: Run, folder: string, name: string, prompt: string): Promise<string> {
+  if (!(await waitUntil(() => run.conversation(name) !== undefined))) throw new Error(`${name} did not start`);
+  const conversation = run.conversation(name)!;
+  writeTranscript(run, folder, conversation, name, prompt);
+  if (!(await waitUntil(() => recordedConversation(run, name) === conversation))) throw new Error(`the app did not record the conversation of ${name}`);
+  return conversation;
 }

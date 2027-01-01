@@ -319,6 +319,18 @@ export class Run {
       .find((session) => session.name === name)?.sessionId;
   }
 
+  /** From now on the session `name`, started once in this run, is in `conversation`, as after `/resume` in it. */
+  goTo(name: string, conversation: string): void {
+    const registry = join(this.root, "registry");
+    for (const file of readdirSync(registry)) {
+      const session = JSON.parse(readFileSync(join(registry, file), "utf8")) as { name: string };
+      if (session.name !== name) continue;
+      // Replaced at once, as the stand-in may be reading it.
+      writeFileSync(join(this.root, `${file}.new`), JSON.stringify({ ...session, sessionId: conversation }));
+      renameSync(join(this.root, `${file}.new`), join(registry, file));
+    }
+  }
+
   /** Each Claude Code session the stand-in `claude` was started for in this run, ended or not, as `<name> <process id>`. */
   sessionsStarted(): string[] {
     const registry = join(this.root, "registry");

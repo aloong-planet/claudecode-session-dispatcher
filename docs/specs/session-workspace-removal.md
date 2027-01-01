@@ -41,7 +41,7 @@ As the owner, I take a dispatcher or standalone session I no longer need out of 
 | Another dispatcher of the workspace has the same session name, as `c` of the project `a.b` has that of `b.c` of the project `a` | Only the files and the workers of the folder that the dispatcher's own path leads to now count as its own |
 | A live session elsewhere answers to the session's name or holds its conversation, or a tool that restoring it needs is missing | The session can be removed |
 | The roster or the task board of the dispatcher cannot be read | It is put aside as it is, except where the row on a path that leads elsewhere has it stay |
-| A session is started under the name of a removed one in the same folder and ends, also by hibernation, before anything was said in it | The conversation taken for its own is the removed one's ([session-workspace](session-workspace.md), "A dispatcher's conversation"), which a restore or 启动 resumes, also in place of the new conversation of [session-workspace-idle-stop::US-001/AC-06](session-workspace-idle-stop.md) |
+| A session is started under the name of a removed one in the same folder and ends, also by hibernation, before anything was said in it | It has no conversation, and the removed one's is not taken for its own ([session-workspace](session-workspace.md), "A dispatcher's conversation") |
 
 ## Implementation Decisions
 

@@ -127,9 +127,7 @@ impl Workspace {
     /// Where a session started in `folder` would go in the sidebar: among the projects of the workspace file, once
     /// the running sessions are recorded in it.
     pub fn place(&self, folder: &Path) -> Result<Placement, String> {
-        let saved = self
-            .saved
-            .record(&started(&self.tmux)?, |_| None, SystemTime::now());
+        let saved = self.saved.record(&started(&self.tmux)?, SystemTime::now());
         Ok(self.place_among(folder, &saved))
     }
 
@@ -179,11 +177,7 @@ impl Workspace {
         if !folder.is_dir() {
             return Err(format!("文件夹 {} 已不存在。", folder.display()));
         }
-        let conversation =
-            |dispatcher: &Dispatcher| Some(listed.by_pid(dispatcher.pid?)?.session_id);
-        let saved = self
-            .saved
-            .record(&started(&self.tmux)?, conversation, SystemTime::now());
+        let saved = self.saved.record(&started(&self.tmux)?, SystemTime::now());
         let project = self.place_among(folder, &saved).project;
         if let Some(holder) = saved.holder(&project.key, name) {
             return Err(format!(
@@ -329,7 +323,7 @@ impl Workspace {
         )?;
         // The session is recorded at once, so that it is in the sidebar even if it ends before the next refresh.
         if let Ok(running) = started(&self.tmux) {
-            self.saved.record(&running, |_| None, SystemTime::now());
+            self.saved.record(&running, SystemTime::now());
         }
         Ok(id)
     }

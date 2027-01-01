@@ -36,7 +36,7 @@ import { hibernationSettingsPath, readHibernationSettings, writeHibernationMark 
 import { readWorkerSettings, workerSettingsPath } from "../../src/worker-settings.ts";
 import { testIdentifier } from "./support/build.ts";
 import { DESKTOP, KEEPER_IDENTITY, OUTPUT } from "./support/paths.ts";
-import { openWorkers, temporaryBoard, writeTranscript } from "./support/pool.ts";
+import { converse, openWorkers, recordedConversation, temporaryBoard, transcriptPath, writeTranscript } from "./support/pool.ts";
 import { Run, type SessionScript } from "./support/run.ts";
 import { waitUntil } from "./support/wait.ts";
 import { clickDropDown, clickText, ROW_LABELS, startDispatcher, typeInTerminal } from "./support/window.ts";
@@ -1007,6 +1007,7 @@ const REASON = "return document.querySelector('.swdesk-offline')?.innerText ?? n
 // session-workspace::US-003/AC-02 to AC-07, AC-09 to AC-11, session-workspace::US-002/AC-05,
 // session-workspace::REQ-001/AC-03 and session-workspace::CON-002.
 describe("the session workspace after a host restart", () => {
+  /** The conversation atlas's dispatcher goes to while the app is closed. */
   const DISPATCHER = "5848f792-6091-4f71-b52f-898b2cf6064e";
   const WORKER_01 = "0b6f4c1e-3d2a-4f5b-9c8d-7e6f5a4b3c21";
   const WORKER_02 = "2b6f4c1e-3d2a-4f5b-9c8d-7e6f5a4b3c22";
@@ -1047,19 +1048,14 @@ describe("the session workspace after a host restart", () => {
     );
     await run.driver.resize(1200, 780);
     await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => labels.length === 7);
-    const workspaceFile = join(run.home, ".claude-session-pool", "workspace.json");
-    const notesConversation = () =>
-      (JSON.parse(readFileSync(workspaceFile, "utf8")) as { sessions: { sessionId?: string }[] }).sessions[0]?.sessionId;
-    expect(await waitUntil(() => notesConversation() !== undefined)).toBe(true);
-    notes = notesConversation()!;
-    // What the plugin's mods and Claude Code wrote while the sessions ran: atlas's dispatcher has a conversation named for
-    // it, worker-02's had no work, worker-03's transcript is gone, and atlas-2's dispatcher has no conversation the app
-    // can find.
-    writeTranscript(run, atlas, DISPATCHER, "atlas.dispatcher", "启动 3 个 worker");
+    // What the plugin's mods and Claude Code wrote while the sessions ran: worker-02's conversation had no work, and the
+    // transcripts of worker-03 and atlas-2's dispatcher are gone by the time the app opens again.
+    const before = await converse(run, atlas, "atlas.dispatcher", "看一下任务");
+    const lost = await converse(run, other, "atlas-2.dispatcher", "启动 1 个 worker");
+    notes = await converse(run, atlas, "atlas.notes", "记要点");
     writeTranscript(run, atlas, WORKER_01, "atlas.dispatcher.worker-01", "跑搜索回归");
     writeTranscript(run, atlas, WORKER_02, "atlas.dispatcher.worker-02", "看一下");
     writeTranscript(run, other, OTHER_WORKER, "atlas-2.dispatcher.worker-01", "键盘验收");
-    writeTranscript(run, atlas, notes, "atlas.notes", "记要点");
     writeLookRecord(run, atlas, "atlas.dispatcher", [
       ["worker-01", WORKER_01, true],
       ["worker-02", WORKER_02, false],
@@ -1072,8 +1068,15 @@ describe("the session workspace after a host restart", () => {
     writeFileSync(path, `${JSON.stringify({ version: 1, directory: atlas, slots: [{ name: "w1", origin: "opened", pid: 4711 }] })}\n`);
     terminalPool = { path, text: readFileSync(path, "utf8") };
     startedBefore = run.sessionsStarted();
-    // The Mac restarts: the app closes and every session ends with the app's tmux server.
     await run.closeApp();
+    // `/clear` in atlas's dispatcher while the app is closed, later than the two seconds the app allows for: the next
+    // conversation bears its name.
+    const closedAt = Date.now();
+    await waitUntil(() => Date.now() > closedAt + 2_500);
+    writeTranscript(run, atlas, before, "atlas.dispatcher", "看一下任务");
+    writeTranscript(run, atlas, DISPATCHER, "atlas.dispatcher", "启动 3 个 worker");
+    rmSync(transcriptPath(run, other, lost));
+    // The Mac restarts: every session ends with the app's tmux server.
     run.tmuxCommand("kill-server");
     await run.openApp();
     await run.driver.resize(1200, 780);
@@ -1095,7 +1098,7 @@ describe("the session workspace after a host restart", () => {
     ];
     expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(expected))).toEqual(expected);
     expect(await run.driver.execute<string | null>(ONLINE)).toBe("0 在线");
-    // atlas-2 has nothing a restore would bring back: its dispatcher's conversation cannot be found.
+    // atlas-2 has nothing a restore would bring back: its dispatcher's conversation has no transcript any more.
     const restores = await run.driver.waitFor<{ buttons: [string, boolean][]; notice: boolean }>(RESTORES, (shown) => shown.buttons.length > 0);
     expect(restores).toEqual({
       buttons: [
@@ -1189,7 +1192,6 @@ describe("the session workspace after a host restart", () => {
 // marks are written by hand, as the keeper writes them; the rules of each are covered by desktop/tests/ and
 // desktop/src-tauri/tests/.
 describe("the session workspace's hibernated sessions", () => {
-  const DISPATCHER = "6848f792-6091-4f71-b52f-898b2cf6064e";
   const WORKER_01 = "6b6f4c1e-3d2a-4f5b-9c8d-7e6f5a4b3c21";
   const WORKER_02 = "7b6f4c1e-3d2a-4f5b-9c8d-7e6f5a4b3c22";
   const SCREENS: Record<string, SessionScript> = {
@@ -1200,6 +1202,7 @@ describe("the session workspace's hibernated sessions", () => {
   };
   let run: Run;
   let atlas: string;
+  let dispatcher: string;
   let notes: string;
   let marks: string;
   let startedBefore: string[];
@@ -1218,15 +1221,10 @@ describe("the session workspace's hibernated sessions", () => {
     );
     await run.driver.resize(1200, 780);
     await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => labels.length === 4);
-    const workspaceFile = join(run.home, ".claude-session-pool", "workspace.json");
-    const notesConversation = () =>
-      (JSON.parse(readFileSync(workspaceFile, "utf8")) as { sessions: { sessionId?: string }[] }).sessions[0]?.sessionId;
-    expect(await waitUntil(() => notesConversation() !== undefined)).toBe(true);
-    notes = notesConversation()!;
-    writeTranscript(run, atlas, DISPATCHER, "atlas.dispatcher", "启动 2 个 worker");
+    dispatcher = await converse(run, atlas, "atlas.dispatcher", "启动 2 个 worker");
+    notes = await converse(run, atlas, "atlas.notes", "记要点");
     writeTranscript(run, atlas, WORKER_01, "atlas.dispatcher.worker-01", "跑搜索回归");
     writeTranscript(run, atlas, WORKER_02, "atlas.dispatcher.worker-02", "写发布说明");
-    writeTranscript(run, atlas, notes, "atlas.notes", "记要点");
     writeLookRecord(run, atlas, "atlas.dispatcher", [
       ["worker-01", WORKER_01, true],
       ["worker-02", WORKER_02, true],
@@ -1314,7 +1312,7 @@ describe("the session workspace's hibernated sessions", () => {
       "atlas / notes · 记要点 · 空闲",
     ];
     expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(expected), 90_000)).toEqual(expected);
-    expect(run.sessionsResumed()).toEqual([`atlas.dispatcher ${DISPATCHER}`, `atlas.notes ${notes}`]);
+    expect(run.sessionsResumed()).toEqual([`atlas.dispatcher ${dispatcher}`, `atlas.notes ${notes}`]);
     expect(marked()).toEqual(["atlas.dispatcher.worker-01"]);
     await run.driver.screenshot(join(OUTPUT, "hibernation-started.png"));
   });
@@ -1875,10 +1873,7 @@ describe("a project's topology in the session workspace", () => {
   // session-workspace-topology::US-001/AC-01, session-workspace-topology::US-001/AC-04, session-workspace::US-002/AC-17
   it("keeps its button between the project's restore and create buttons, and the drawer within the window, at each width", async () => {
     // A session that a restore would bring back.
-    const file = join(run.home, ".claude-session-pool", "workspace.json");
-    const notes = () => (JSON.parse(readFileSync(file, "utf8")) as { sessions: { sessionId?: string }[] }).sessions[0]?.sessionId;
-    expect(await waitUntil(() => notes() !== undefined)).toBe(true);
-    writeTranscript(run, atlas, notes()!, "atlas.notes", "记要点");
+    await converse(run, atlas, "atlas.notes", "记要点");
     const session = run.tmuxCommand("list-sessions", "-F", "#{session_id} #{@sw-session}").split("\n").find((line) => line.endsWith(" notes"))!;
     run.tmuxCommand("kill-session", "-t", session.split(" ")[0]!);
     expect(await run.driver.waitFor<boolean>("return document.querySelector('button[aria-label=\"恢复项目 · atlas\"]') !== null", Boolean)).toBe(true);
@@ -2115,7 +2110,7 @@ describe("the session workspace's standalone sessions", () => {
   const workspaceFile = () =>
     JSON.parse(readFileSync(join(run.home, ".claude-session-pool", "workspace.json"), "utf8")) as {
       dispatchers: { name: string }[];
-      sessions: { project: string; name: string; folder: string; sessionId?: string }[];
+      sessions: { project: string; name: string; folder: string }[];
     };
   let run: Run;
   let atlas: string;
@@ -2178,10 +2173,10 @@ describe("the session workspace's standalone sessions", () => {
       expect(ofDispatcher).toContain(given);
       expect(ofStandalone).not.toContain(given);
     }
-    expect(await waitUntil(() => workspaceFile().sessions[0]?.sessionId !== undefined)).toBe(true);
     const file = workspaceFile();
     expect(file.dispatchers.map((each) => each.name)).toEqual(["dispatcher"]);
-    expect(file.sessions).toEqual([{ project: atlas, name: "session", folder: atlas, sessionId: file.sessions[0]!.sessionId }]);
+    // Nothing was said in it yet, so there is no conversation to bring back.
+    expect(file.sessions).toEqual([{ project: atlas, name: "session", folder: atlas, conversationSince: expect.any(Number) as unknown }]);
     await run.driver.screenshot(join(OUTPUT, "us-006-sidebar-1200.png"));
     await run.driver.resize(410, 780);
     await run.driver.waitFor<number>("return window.innerWidth", (inner) => inner === 410);
@@ -2189,9 +2184,14 @@ describe("the session workspace's standalone sessions", () => {
     await run.driver.resize(1200, 780);
   });
 
-  it("lists the session offline once it has ended, and its view's restore resumes its conversation as a standalone session", async () => {
-    const conversation = workspaceFile().sessions[0]!.sessionId!;
-    writeTranscript(run, atlas, conversation, "atlas.session", "记要点");
+  it("lists the session offline once it has ended, and its view's restore resumes the conversation it went to, not the one of its name that it left, as a standalone session", async () => {
+    const left = await converse(run, atlas, "atlas.session", "先试一句");
+    // `/resume` in the session goes to a conversation that bears no name, and Claude Code writes into the one it leaves last.
+    const conversation = "0c46968e-f033-4a32-bcc4-dcbcfe4040c6";
+    writeTranscript(run, atlas, conversation, null, "记要点");
+    run.goTo("atlas.session", conversation);
+    writeTranscript(run, atlas, left, "atlas.session", "先试一句");
+    expect(await waitUntil(() => recordedConversation(run, "atlas.session") === conversation)).toBe(true);
     run.tmuxCommand("kill-session", "-t", started().find(([, , standalone]) => standalone === "session")![0]);
 
     const offline = ["atlas / dispatcher · atlas · 空闲", "atlas / session · 记要点 · 已离线"];
@@ -2251,8 +2251,6 @@ describe("the session workspace on a Mac without Node", () => {
       atlas,
       name,
     );
-  const workspaceFile = () =>
-    JSON.parse(readFileSync(join(run.home, ".claude-session-pool", "workspace.json"), "utf8")) as Record<"dispatchers" | "sessions", { name: string; sessionId?: string }[]>;
   const sessionNamed = (name: string) =>
     run
       .tmuxCommand("list-sessions", "-F", "#{session_id}\t#{@sw-dispatcher}#{@sw-session}")
@@ -2268,7 +2266,6 @@ describe("the session workspace on a Mac without Node", () => {
     atlas = run.folder("atlas");
     await startDispatcher(run, atlas, "dispatcher");
     expect(await start("start_standalone", "session")).toHaveProperty("started");
-    expect(await waitUntil(() => workspaceFile().dispatchers[0]?.sessionId !== undefined && workspaceFile().sessions[0]?.sessionId !== undefined)).toBe(true);
   });
 
   afterAll(async () => {
@@ -2276,8 +2273,6 @@ describe("the session workspace on a Mac without Node", () => {
   });
 
   it("starts and restores a standalone session, and neither starts nor restores a dispatcher", async () => {
-    const file = workspaceFile();
-    const [ofDispatcher, ofSession] = [file.dispatchers[0]!.sessionId!, file.sessions[0]!.sessionId!];
     run.hideNode();
     await run.restartApp();
     await run.driver.resize(1200, 780);
@@ -2288,8 +2283,8 @@ describe("the session workspace on a Mac without Node", () => {
     const running = ["atlas / dispatcher · atlas · 空闲", "atlas / session · atlas · 空闲", "atlas / notes · atlas · 空闲"];
     expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(running))).toEqual(running);
 
-    writeTranscript(run, atlas, ofDispatcher, "atlas.dispatcher", "排任务");
-    writeTranscript(run, atlas, ofSession, "atlas.session", "记要点");
+    await converse(run, atlas, "atlas.dispatcher", "排任务");
+    const ofSession = await converse(run, atlas, "atlas.session", "记要点");
     run.tmuxCommand("kill-session", "-t", sessionNamed("dispatcher"));
     run.tmuxCommand("kill-session", "-t", sessionNamed("session"));
     const offline = ["atlas / dispatcher · 排任务 · 已离线", "atlas / session · 记要点 · 已离线", "atlas / notes · atlas · 空闲"];
@@ -2314,7 +2309,6 @@ describe("the session workspace on a Mac without Node", () => {
 
 // session-workspace::US-003/AC-05: a restored dispatcher that Claude Code does not list as idle within 60 seconds.
 describe("the session workspace when a restored dispatcher is not ready in time", () => {
-  const DISPATCHER = "6a1f3c2e-5b7d-4e08-a6c4-1d2e3f405163";
   const WORKER_01 = "7a1f3c2e-5b7d-4e08-a6c4-1d2e3f405164";
   // The dispatcher is listed as busy once it runs, resumed too, as one whose conversation goes on working would be.
   const SCREENS: Record<string, SessionScript> = {
@@ -2322,6 +2316,7 @@ describe("the session workspace when a restored dispatcher is not ready in time"
     "atlas.dispatcher.worker-01": { status: "idle", screen: "worker-01 of dispatcher finished the search regression" },
   };
   let run: Run;
+  let dispatcher: string;
 
   beforeAll(async () => {
     run = await Run.start(SCREENS);
@@ -2330,7 +2325,7 @@ describe("the session workspace when a restored dispatcher is not ready in time"
     await openWorkers(run, atlas, "atlas.dispatcher", [["worker-01", "搜索回归"]]);
     await run.driver.resize(1200, 780);
     await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => labels.length === 2);
-    writeTranscript(run, atlas, DISPATCHER, "atlas.dispatcher", "启动 1 个 worker");
+    dispatcher = await converse(run, atlas, "atlas.dispatcher", "启动 1 个 worker");
     writeTranscript(run, atlas, WORKER_01, "atlas.dispatcher.worker-01", "跑搜索回归");
     writeLookRecord(run, atlas, "atlas.dispatcher", [["worker-01", WORKER_01, true]]);
     // The Mac restarts: the app closes and every session ends with the app's tmux server.
@@ -2363,7 +2358,7 @@ describe("the session workspace when a restored dispatcher is not ready in time"
     const expected = ["atlas / dispatcher · 启动 1 个 worker · 工作中", "atlas / dispatcher / worker-01 · 恢复失败"];
     expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(expected), 90_000)).toEqual(expected);
     expect(run.tmuxCommand("list-sessions", ...NOT_KEEPER, "-F", "#{@sw-project}.#{@sw-dispatcher}").trim().split("\n")).toEqual(["atlas.dispatcher"]);
-    expect(run.sessionsResumed()).toEqual([`atlas.dispatcher ${DISPATCHER}`]);
+    expect(run.sessionsResumed()).toEqual([`atlas.dispatcher ${dispatcher}`]);
     await run.driver.click('button.swdesk-row[aria-label^="atlas / dispatcher / worker-01 · "]');
     expect(await run.driver.waitFor<string | null>(REASON, (shown) => shown !== null)).toBe("恢复失败\n主会话未能恢复，这个 worker 暂不恢复。\n恢复会话池");
   });
