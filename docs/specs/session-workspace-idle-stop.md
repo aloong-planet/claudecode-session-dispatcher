@@ -89,6 +89,7 @@ As the owner, I start a hibernated dispatcher or standalone session when I want 
 | A hibernation mark cannot be read or is not in its form | The session it would name is not hibernated: it is listed as an offline session that ended otherwise |
 | The hibernation settings file cannot be used | session-workspace-idle-stop::US-003/AC-03 |
 | The task board of a worker's pool cannot be used | The worker's idle time is measured as if it were on no task |
+| Claude Code moves a session to the background ([session-workspace](session-workspace.md), "A session moved to the background") | It does not list the session's own process any more, so the session is not due (session-workspace-idle-stop::US-001/AC-01) |
 | A session auto-compacts while idle | It is busy while it compacts (session-workspace-idle-stop::US-001/AC-01), and the compaction is no prompt or response (session-workspace-idle-stop::REQ-001/AC-01) |
 | No keeper runs: after a host restart before the app is opened, after the keeper ended, or while the app finds no Node | No session is hibernated, and no conversation record written, until the app starts one (session-workspace-idle-stop::REQ-004/AC-01) |
 | The app cannot compute the keeper's identity as it starts: the `src` folder or one of the keeper's files cannot be read, or an import leads out of the folder holding the plugin | Until it is started again, the app neither ends nor starts a keeper: a keeper already running keeps running, and with none no session is hibernated |
