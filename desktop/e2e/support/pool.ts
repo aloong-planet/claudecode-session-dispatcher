@@ -56,8 +56,13 @@ export function writeTranscript(run: Run, folder: string, sessionId: string, nam
   writeFileSync(path, records.map((record) => `${JSON.stringify(record)}\n`).join(""));
 }
 
-/** The conversation the app's workspace file has for the dispatcher or standalone session named `name`, `<project>.<its name>`. */
-export function recordedConversation(run: Run, name: string): string | undefined {
+/**
+ * The conversation the app's workspace file has for the dispatcher or standalone session named `name`, `<project>.<its name>`,
+ * once the app has looked at its sessions again. The case asks for that look, which the window otherwise makes on its timer:
+ * in the hidden window the timer stands still while other programs keep the processors busy and no script runs in the page.
+ */
+export async function recordedConversation(run: Run, name: string): Promise<string | undefined> {
+  await run.driver.execute("return window.__TAURI_INTERNALS__.invoke('workspace_snapshot').then(() => null)");
   type Entry = { project: string; name: string; sessionId?: string };
   const file = JSON.parse(readFileSync(join(run.home, ".claude-session-pool", "workspace.json"), "utf8")) as Record<"dispatchers" | "sessions", Entry[]> & { projects: { name: string; key: string }[] };
   const projects = Object.fromEntries(file.projects.map((project) => [project.key, project.name]));
@@ -78,6 +83,6 @@ export async function converse(run: Run, folder: string, name: string, prompt: s
   if (!(await waitUntil(() => run.conversation(name) !== undefined))) throw new Error(`${name} did not start`);
   const conversation = run.conversation(name)!;
   writeTranscript(run, folder, conversation, name, prompt);
-  if (!(await waitUntil(() => recordedConversation(run, name) === conversation))) throw new Error(`the app did not record the conversation of ${name}`);
+  if ((await recordedConversation(run, name)) !== conversation) throw new Error(`the app did not record the conversation of ${name}`);
   return conversation;
 }

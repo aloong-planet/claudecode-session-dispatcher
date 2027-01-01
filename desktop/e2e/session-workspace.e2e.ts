@@ -2194,13 +2194,13 @@ describe("the session workspace's standalone sessions", () => {
     writeTranscript(run, atlas, resumed, null, "找一下记录");
     run.goTo("atlas.session", resumed);
     writeTranscript(run, atlas, left, "atlas.session", "先试一句");
-    expect(await waitUntil(() => recordedConversation(run, "atlas.session") === resumed)).toBe(true);
+    expect(await recordedConversation(run, "atlas.session")).toBe(resumed);
     // ← moves the session to the background, where it goes on in another one (docs/specs/session-workspace.md, "A session
     // moved to the background").
     const conversation = "c6882693-358a-4174-a119-b8340828ac32";
     writeTranscript(run, atlas, conversation, "atlas.session", "记要点");
     run.moveToBackground("atlas.session", conversation);
-    expect(await waitUntil(() => recordedConversation(run, "atlas.session") === conversation)).toBe(true);
+    expect(await recordedConversation(run, "atlas.session")).toBe(conversation);
     run.tmuxCommand("kill-session", "-t", started().find(([, , standalone]) => standalone === "session")![0]);
 
     const offline = ["atlas / dispatcher · atlas · 空闲", "atlas / session · 记要点 · 已离线"];
