@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::folder::resolved;
 use crate::group::group_key;
 
 /// The timeouts in hours a mark may give (docs/specs/session-workspace-idle-stop.md, "Hibernation settings file").
@@ -66,7 +67,7 @@ pub fn parse_mark(text: &str, folder: &str, session_name: &str) -> Option<Mark> 
 /// Removes the mark of the session named `session_name` in `folder`, whose symbolic links are resolved here. Errs when
 /// it is there and cannot be removed.
 pub fn remove_mark(state: &Path, folder: &Path, session_name: &str) -> Result<(), String> {
-    let folder = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+    let folder = resolved(folder);
     let path = mark_path(state, &folder, session_name);
     match std::fs::remove_file(&path) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => {

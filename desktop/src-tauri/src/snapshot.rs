@@ -7,6 +7,7 @@ use serde::Serialize;
 
 use crate::activity::last_turn_ended_at;
 use crate::dispatcher::{Dispatcher, Kind, WorkerPane, started, worker_panes};
+use crate::folder::resolved;
 use crate::group::{Slot, group_key, roster};
 use crate::group_command::SlotJudgement;
 use crate::hibernation::read_mark;
@@ -257,7 +258,7 @@ fn offline_view(
         .transcripts
         .named_conversation(&held.folder, &session_name)
         .or_else(|| held.session_id.clone());
-    let resolved = std::fs::canonicalize(&held.folder).unwrap_or_else(|_| held.folder.clone());
+    let resolved = resolved(&held.folder);
     let hibernated = Hibernated::of(sources.state, &resolved, &session_name);
     let reason = dispatcher_reason(
         &session_name,
@@ -345,7 +346,7 @@ fn listed_dispatcher(
     folder: &Path,
     state: &Path,
 ) -> Listed {
-    let resolved = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+    let resolved = resolved(folder);
     view.group = (resolved.clone(), session_name.clone());
     view.board = Some(group_key(&resolved, &session_name));
     Listed {

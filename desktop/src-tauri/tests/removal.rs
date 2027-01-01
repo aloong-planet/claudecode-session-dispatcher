@@ -1,14 +1,16 @@
 //! Taking a dispatcher or standalone session out of the workspace (docs/specs/session-workspace-removal.md), with the
 //! sessions running in a tmux server of the test's own.
 //!
-//! Gap: that a restore chosen while a session is removed waits until it is gone is not driven; that one which runs keeps
-//! the session is, in the running app (desktop/e2e/session-workspace.e2e.ts).
+//! Gaps: that a restore chosen while a session is removed waits until it is gone is not driven; that one which runs keeps
+//! the session is, in the running app (desktop/e2e/session-workspace.e2e.ts). Once both the folder of a dispatcher and the
+//! link it was reached through are gone, its files are not found and stay.
 
 mod common;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -27,6 +29,21 @@ fn now() -> SystemTime {
 
 fn state(test: &TestWorkspace) -> PathBuf {
     test.dir.path().join("state")
+}
+
+/// Where the files `own` of the pool of the dispatcher that ran in `folder` under `session_name` are once it is removed.
+fn aside(
+    own: BTreeMap<String, String>,
+    folder: &Path,
+    session_name: &str,
+) -> BTreeMap<String, String> {
+    let aside = format!(
+        "removed/{}-20261205T081530Z",
+        group_key(folder, session_name)
+    );
+    own.into_iter()
+        .map(|(name, text)| (format!("{aside}/{name}"), text))
+        .collect()
 }
 
 /// Every file under `folder`, by its path there, with its text.
@@ -125,14 +142,7 @@ fn a_removed_dispatcher_is_held_no_more_and_its_files_are_put_aside_so_that_one_
     remove(&test.saved, &test.tmux, &folder, "dispatcher", now()).unwrap();
 
     assert_eq!(held(&test), json!([["atlas"], ["qa"], []]));
-    let aside = format!(
-        "removed/{}-20261205T081530Z",
-        group_key(&folder, "atlas.dispatcher")
-    );
-    let mut expected: BTreeMap<String, String> = own
-        .into_iter()
-        .map(|(name, text)| (format!("{aside}/{name}"), text))
-        .collect();
+    let mut expected = aside(own, &folder, "atlas.dispatcher");
     expected.extend(others);
     for name in ["atlas.qa", "atlas.qa.worker-01"] {
         let mark = mark_path(Path::new(""), &folder, name);
@@ -149,7 +159,7 @@ fn a_removed_dispatcher_is_held_no_more_and_its_files_are_put_aside_so_that_one_
     assert_eq!(roster(&state, &folder, "atlas.dispatcher"), []);
 }
 
-// session-workspace-removal::US-001/AC-05; the failure-mode row "The session's folder is gone, …"
+// session-workspace-removal::US-001/AC-05; the failure-mode row "The session's folder is gone"
 #[test]
 fn a_removed_standalone_session_takes_its_project_with_it_also_once_its_folder_is_gone() {
     let test = TestWorkspace::new(CLAUDE);
@@ -182,6 +192,39 @@ fn a_removed_standalone_session_takes_its_project_with_it_also_once_its_folder_i
     // One that the file holds no more.
     remove(&test.saved, &test.tmux, &notes, "draft", now()).unwrap();
     assert_eq!(held(&test), json!([["atlas"], [], ["session"]]));
+}
+
+// session-workspace-removal::US-001/AC-06; the failure-mode rows "The session's folder is gone" and "The session or a worker
+// of it runs again, …"
+#[test]
+fn a_dispatcher_started_through_a_link_is_removed_with_its_files_once_its_folder_is_gone_and_none_of_its_workers_runs()
+ {
+    let test = TestWorkspace::new(CLAUDE);
+    let volume = test.folder("volume");
+    let code = volume.with_file_name("code");
+    symlink(&volume, &code).unwrap();
+    let folder = test.folder("volume/atlas");
+    let id = test
+        .workspace
+        .start_dispatcher(&code.join("atlas"), "dispatcher", &no_sessions())
+        .unwrap();
+    test.end(&id);
+    let state = state(&test);
+    let own = pool_files(&state, &folder, "atlas.dispatcher");
+    let worker = open_worker(&test, &folder, "atlas.dispatcher");
+    fs::remove_dir(&folder).unwrap();
+    let removed = || remove(&test.saved, &test.tmux, &folder, "dispatcher", now());
+
+    assert_eq!(
+        removed(),
+        Err("dispatcher 还有 worker 在运行。".to_string())
+    );
+    test.end(&worker);
+    assert_eq!(removed(), Ok(()));
+
+    let mut left = files(&state);
+    left.remove("workspace.json");
+    assert_eq!(left, aside(own, &folder, "atlas.dispatcher"));
 }
 
 // session-workspace-removal::US-001/AC-08; the failure-mode row "The session or a worker of it runs again, …"
@@ -230,8 +273,8 @@ fn a_dispatcher_whose_files_cannot_all_be_moved_or_that_the_file_cannot_lose_kee
     let key = group_key(&folder, "atlas.dispatcher");
     let removed = || remove(&test.saved, &test.tmux, &folder, "dispatcher", now());
 
-    // A file where the folder for the board's files would be made, which is moved after the roster.
-    let in_the_way = state.join(format!("removed/{key}-20261205T081530Z/group-boards"));
+    // A file where the folder for the roster would be made, which is moved after the others.
+    let in_the_way = state.join(format!("removed/{key}-20261205T081530Z/groups"));
     write(&in_the_way, "in the way");
     let before = files(&state);
     let error = removed().unwrap_err();
@@ -248,5 +291,10 @@ fn a_dispatcher_whose_files_cannot_all_be_moved_or_that_the_file_cannot_lose_kee
     assert_eq!(files(&state), before);
     fs::remove_dir(&partial).unwrap();
 
+    // One whose removal was cut short after some of its files had been moved is still listed, and goes now.
+    fs::remove_dir_all(state.join("group-boards")).unwrap();
     assert_eq!(removed(), Ok(()));
+    assert_eq!(held(&test), json!([[], [], []]));
+    let mut left = files(&state).into_keys();
+    assert!(left.all(|name| name == "workspace.json" || name.starts_with("removed/")));
 }

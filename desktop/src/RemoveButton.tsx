@@ -19,6 +19,7 @@ export function RemoveButton({ effect, kept, onRemove }: Removal) {
   const [step, setStep] = useState<"offered" | "asked" | "removing">("offered");
   const [failed, setFailed] = useState<string | null>(null);
   if (kept !== null && step === "asked") setStep("offered");
+  if (kept !== null && failed !== null) setFailed(null);
 
   // It does not go by the button's focus, as WebKit gives a button that is clicked none.
   useEffect(() => {
@@ -37,14 +38,14 @@ export function RemoveButton({ effect, kept, onRemove }: Removal) {
     };
   }, [step]);
 
-  /** `clicks` is how many clicks in a row this one is the last of; 0 from the keyboard. */
+  /** `clicks` is how many clicks in a row this one is the last of, of which only the first counts; 0 from the keyboard. */
   function choose(clicks: number) {
+    if (clicks > 1) return;
     if (step === "offered") {
       setFailed(null);
       setStep("asked");
       return;
     }
-    if (clicks > 1) return;
     setStep("removing");
     onRemove().catch((error: unknown) => {
       setFailed(error instanceof Error ? error.message : String(error));
@@ -62,6 +63,10 @@ export function RemoveButton({ effect, kept, onRemove }: Removal) {
         size="sm"
         disabled={kept !== null || step === "removing"}
         onClick={(event) => choose(event.detail)}
+        onKeyDown={(event) => {
+          // A key held down is one press.
+          if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
+        }}
       >
         {asked ? "确认移除" : "移除"}
       </Button>

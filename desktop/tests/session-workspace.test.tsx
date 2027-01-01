@@ -56,8 +56,8 @@ function toolsWithout(missing: Tool[]) {
  * `settingsFile` and its hibernation settings file `hibernationFile`, and a save of them fails with `saveFailure` while
  * that is given. A test can end a session, list others in place of
  * them, change the known projects, change what the folder resolves to, which a failure makes the resolution fail with, answer the restore that
- * runs, which waits until it does, make removals fail, change the worker settings file as from outside the app, make saves
- * fail or succeed, and hold saves until it answers them. Its model settings are `modelSource`, and its model gateway, which `modelSource` says is
+ * runs, which waits until it does, make removals fail, have the next snapshot wait, change the worker settings file as from
+ * outside the app, make saves fail or succeed, and hold saves until it answers them. Its model settings are `modelSource`, and its model gateway, which `modelSource` says is
  * set or not, answers a request for the models with `gatewayAnswer` at once, or when the test answers it after
  * `holdGateway`. The task board of the dispatcher with the session name `name` is `boards[name]`, a text where it cannot be
  * read for that reason, and without tasks where `boards` has none; a test can change it, as the plugin's server does. A read
@@ -104,6 +104,7 @@ function backend({
   let resolved: Project | Error | undefined = project;
   let answerRestore: ((result: RestoreResult) => void) | undefined;
   let removalFailure: string | undefined;
+  let nextSnapshot: Promise<void> | undefined;
   let savesHeld = false;
   let answerSave: (() => void) | undefined;
   let gatewayHeld = false;
@@ -116,14 +117,19 @@ function backend({
       switch (command) {
         case "check_tools":
           return toolsWithout(missing[Math.min(checks++, missing.length - 1)]!);
-        case "workspace_snapshot":
+        case "workspace_snapshot": {
           // A new list each time, as from the Rust side.
           // Without `projectOrder`, the projects in the order of their first session, as in a workspace whose projects
           // each began with a dispatcher.
-          return Promise.resolve(waitForSnapshot).then(() => ({
+          const snapshot = () => ({
             sessions: [...listed],
             projects: projectOrder ?? [...new Set(listed.filter((each) => each.kind !== "worker").map((each) => each.projectKey))],
-          }));
+          });
+          if (!nextSnapshot) return Promise.resolve(waitForSnapshot).then(snapshot);
+          const [held, taken] = [nextSnapshot, snapshot()];
+          nextSnapshot = undefined;
+          return held.then(() => taken);
+        }
         case "read_task_board":
           return Promise.resolve(waitForBoards).then(() => {
             const board = held[args.dispatcher as string] ?? { tasks: [], slots: [] };
@@ -222,6 +228,12 @@ function backend({
     resolveTo: (outcome: Project | Error) => (resolved = outcome),
     answerRestore: (result: RestoreResult) => answerRestore?.(result),
     failRemovals: (reason: string | undefined) => (removalFailure = reason),
+    /** The next snapshot is of what is listed when it is asked for, and comes once the function this returns is called. */
+    holdNextSnapshot: () => {
+      let answer!: () => void;
+      nextSnapshot = new Promise((resolve) => (answer = resolve));
+      return answer;
+    },
     holdSettings: (held: SettingsFile) => (file = held),
     failSaves: (failed: SaveFailure | undefined) => (failure = failed),
     holdSaves: () => (savesHeld = true),
@@ -2987,6 +2999,9 @@ describe("a workspace with offline sessions", () => {
       [...screen.getByRole("navigation", { name: "会话" }).element().querySelectorAll(".swdesk-projectname, .swdesk-rowname, .swdesk-freeworker, .swdesk-workername")].map(
         (each) => each.textContent,
       );
+    /** `sessions` with the first worker of atlas's dispatcher running. */
+    const withWorkerRunning = (sessions: Session[]) =>
+      sessions.map((each) => (each === atlasEnded[1] ? { ...each, id: "$5", state: "idle" as const, offline: null } : each));
     /** Takes both steps for the session shown. */
     const remove = async (screen: Screen) => {
       await button(screen, "移除").click();
@@ -2994,7 +3009,7 @@ describe("a workspace with offline sessions", () => {
     };
 
     // session-workspace-removal::US-001/AC-02, session-workspace-removal::US-001/AC-03
-    test("移除 only asks, says what 确认移除 does, and is there again on Escape, on Tab, on a press elsewhere and once another session is shown; a double-click takes one step", async () => {
+    test("移除 only asks, says what 确认移除 does, and is there again on Escape, on Tab, on a press elsewhere and once another session is shown; a double-click and a key held down take one step", async () => {
       const rust = backend({ sessions: [...restarted, scratch] });
       const screen = await showApp();
       const ask = async (effect: string) => {
@@ -3018,9 +3033,19 @@ describe("a workspace with offline sessions", () => {
 
       await button(screen, "移除").dblClick();
       await expect.element(button(screen, "确认移除")).toBeEnabled();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(button(screen, "移除")).toBeVisible();
+      (button(screen, "移除").element() as HTMLElement).focus();
+      await userEvent.keyboard("{Enter>3/}");
+      await expect.element(button(screen, "确认移除")).toBeEnabled();
       expect(rust.calls("remove_session")).toEqual([]);
 
       await button(screen, "确认移除").click();
+      await expect.element(row(screen, "atlas / scratch")).toHaveAttribute("aria-pressed", "true");
+      // The second click of a double-click on 确认移除 falls on the button of the session that is shown next.
+      button(screen, "移除").element().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
+      await button(screen, "移除").click();
+      await expect.element(button(screen, "确认移除")).toBeEnabled();
       expect(rust.calls("remove_session")).toEqual([{ key: "/work/atlas", name: "dispatcher" }]);
     });
 
@@ -3029,35 +3054,50 @@ describe("a workspace with offline sessions", () => {
       { width: 1200, height: 780 },
       // The window at its smallest, its title bar taken off.
       { width: 400, height: 392 },
-    ])("at $width x $height px the button stays under the pointer that chose it, beside the other one, and what it says stands in the view", async ({ width, height }) => {
+    ])("at $width x $height px the buttons stay in their places, and what stands below them, a long failure too, can be read in the view", async ({ width, height }) => {
       await page.viewport(width, height);
-      backend({ sessions: restarted });
+      const rust = backend({ sessions: restarted });
       const screen = await showApp();
       await expect.element(button(screen, "移除")).toBeVisible();
-      const other = () => boxOf(view(screen).getByRole("button", { name: "恢复会话池", exact: true }));
-      const before = boxOf(button(screen, "移除"));
-      expect(before.left).toBeGreaterThan(other().right);
+      const places = () =>
+        [/^恢复会话池$/, /移除$/].map((name) => {
+          const { left, right, top, bottom } = boxOf(view(screen).getByRole("button", { name }));
+          // The engine rounds the widths it centres to parts of a pixel.
+          return [left, right, top, bottom].map((edge) => Math.round(edge * 10) / 10);
+        });
+      const before = places();
+      const [other, own] = [/^恢复会话池$/, /移除$/].map((name) => boxOf(view(screen).getByRole("button", { name }))) as [DOMRect, DOMRect];
+      expect([own.top, own.left > other.right]).toEqual([other.top, true]);
+      const canBeRead = () => {
+        const shown = boxOf(view(screen));
+        const text = document.createRange();
+        text.selectNodeContents(said(screen));
+        const lines = [...text.getClientRects()];
+        expect(lines[0]!.top).toBeGreaterThanOrEqual(own.bottom);
+        expect(Math.min(...lines.map((line) => line.left))).toBeGreaterThanOrEqual(shown.left);
+        expect(Math.max(...lines.map((line) => line.right))).toBeLessThanOrEqual(shown.right);
+        const scrolled = said(screen).closest(".swdesk-offline")!;
+        scrolled.scrollTop = scrolled.scrollHeight;
+        expect([...text.getClientRects()].at(-1)!.bottom).toBeLessThanOrEqual(shown.bottom);
+        scrolled.scrollTop = 0;
+      };
 
       await button(screen, "移除").click();
+      await expect.element(button(screen, "确认移除")).toBeVisible();
+      expect(places()).toEqual(before);
+      canBeRead();
 
-      const after = boxOf(button(screen, "确认移除"));
-      expect([after.top, other().top]).toEqual([before.top, before.top]);
-      expect(after.left).toBeLessThanOrEqual(before.left);
-      expect(after.right).toBeGreaterThanOrEqual(before.right);
-      const text = document.createRange();
-      text.selectNodeContents(said(screen));
-      for (const line of text.getClientRects()) {
-        expect(line.top).toBeGreaterThanOrEqual(after.bottom);
-        expect(line.bottom).toBeLessThanOrEqual(boxOf(view(screen)).bottom);
-        expect(line.left).toBeGreaterThanOrEqual(boxOf(view(screen)).left);
-        expect(line.right).toBeLessThanOrEqual(boxOf(view(screen)).right);
-      }
+      rust.failRemovals("无法移动 /Users/owner/.claude-session-pool/group-boards/635dabe03ec53bff.sqlite-wal：Permission denied (os error 13)");
+      await button(screen, "确认移除").click();
+      await expect.poll(() => said(screen).textContent).toMatch(/^移除失败：/);
+      expect(places()).toEqual(before);
+      canBeRead();
     });
 
     // session-workspace-removal::US-001/AC-04
     test("移除 cannot be chosen, and says why, while a worker of the dispatcher runs and while a restore that covers the session runs", async () => {
-      const ended = [...atlasEnded, harborDispatcher, scratch];
-      const workerRuns = ended.map((each) => (each === atlasEnded[1] ? { ...each, id: "$5", state: "idle" as const, offline: null } : each));
+      const ended = [...atlasEnded, harborDispatcher, scratch, notes];
+      const workerRuns = withWorkerRunning(ended);
       const rust = backend({ sessions: workerRuns });
       const screen = await showApp();
       await expect.element(button(screen, "移除")).toBeDisabled();
@@ -3080,8 +3120,33 @@ describe("a workspace with offline sessions", () => {
         await expect.element(button(screen, "移除")).toBeDisabled();
         expect(said(screen).textContent).toBe("正在恢复，结束后才能移除。");
       }
+      // A restore that waits does not keep what it covers.
+      await restoreButton(screen, "恢复会话", "notes / session").click();
+      await row(screen, "notes / session").click();
+      await expect.element(view(screen).getByRole("button", { name: "取消等待", exact: true })).toBeVisible();
+      await expect.element(button(screen, "移除")).toBeEnabled();
+      expect(said(screen).textContent).toBe("");
+      await view(screen).getByRole("button", { name: "取消等待", exact: true }).click();
+
+      await row(screen, "atlas / scratch").click();
       act(() => rust.answerRestore({ left: [] }));
       await expect.element(button(screen, "移除")).toBeEnabled();
+    });
+
+    // session-workspace-removal::US-001/AC-05
+    test("a listing asked for before the removal and answered after it does not bring the session back", async () => {
+      const rust = backend({ sessions: [...restarted, scratch], projectOrder: ["/work/atlas", "/work/harbor"] });
+      const screen = await showApp();
+      await expect.element(button(screen, "移除")).toBeVisible();
+      const answer = rust.holdNextSnapshot();
+      const asked = rust.calls("workspace_snapshot").length;
+      await expect.poll(() => rust.calls("workspace_snapshot").length, { timeout: 5_000 }).toBeGreaterThan(asked);
+
+      await remove(screen);
+      await expect.element(row(screen, "atlas / scratch")).toHaveFocus();
+      // eslint-disable-next-line @typescript-eslint/require-await
+      await act(async () => answer());
+      expect(sidebarRows(screen)).toEqual(["atlas", "scratch", "harbor", "dispatcher", "worker-01"]);
     });
 
     // session-workspace-removal::US-001/AC-05, session-workspace-removal::US-001/AC-07
@@ -3129,8 +3194,9 @@ describe("a workspace with offline sessions", () => {
     });
 
     // session-workspace-removal::US-001/AC-08
-    test("says why a session was not removed, which stays listed, until 移除 is chosen again or another session is shown", async () => {
-      const rust = backend({ sessions: [...restarted, scratch] });
+    test("says why a session was not removed, which stays listed, until 移除 is chosen again, a reason that it cannot be applies or another session is shown", async () => {
+      const ended = [...atlasEnded, scratch];
+      const rust = backend({ sessions: ended });
       const screen = await showApp();
       rust.failRemovals("dispatcher 又在运行了。");
       const fail = async () => {
@@ -3145,6 +3211,13 @@ describe("a workspace with offline sessions", () => {
       await button(screen, "移除").click();
       expect(said(screen).textContent).toBe(ofDispatcher);
       await userEvent.keyboard("{Escape}");
+
+      await fail();
+      rust.list(withWorkerRunning(ended));
+      await expect.element(button(screen, "移除")).toBeDisabled();
+      rust.list(ended);
+      await expect.element(button(screen, "移除")).toBeEnabled();
+      expect(said(screen).textContent).toBe("");
 
       await fail();
       await row(screen, "atlas / scratch").click();

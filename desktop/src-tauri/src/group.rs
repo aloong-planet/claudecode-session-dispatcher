@@ -7,6 +7,8 @@ use std::path::Path;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+use crate::folder::resolved;
+
 /// A slot of a dispatcher's roster, as far as the app uses it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Slot {
@@ -48,7 +50,7 @@ pub fn group_key(folder: &Path, session_name: &str) -> String {
 /// (`~/.claude-session-pool`). A missing roster has no slots, and so does one that cannot be read or is not that
 /// dispatcher's, as the server would refuse to use it.
 pub fn roster(state: &Path, folder: &Path, session_name: &str) -> Vec<Slot> {
-    let folder = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+    let folder = resolved(folder);
     let path = state
         .join("groups")
         .join(format!("{}.json", group_key(&folder, session_name)));
