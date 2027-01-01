@@ -19,6 +19,7 @@ use crate::keeper::KeeperCommand;
 use crate::model_sources::{self, GatewayFailure, GatewayModel, ModelSettings};
 use crate::plugin::PluginCopy;
 use crate::project::Placement;
+use crate::removal;
 use crate::restore::{
     Failure, OfflineDispatcher, Progress, RestoreResult, Scope, Steps, wait_until_ready,
 };
@@ -99,6 +100,8 @@ pub struct AppState {
     judged: Mutex<Option<(u64, Judged)>>,
     /// Held while a restore runs, so that two never run at the same time (session-workspace::US-003/AC-11).
     restoring: Mutex<()>,
+    /// What the running restore covers; held while a session is removed, so that no restore sets out for it meanwhile.
+    covered: Mutex<Option<Scope>>,
     /// The plugin's command while a restore has it restore slots.
     restore_command: Restoring,
 }
@@ -123,6 +126,7 @@ impl AppState {
             keeper: Mutex::new(()),
             judged: Mutex::new(None),
             restoring: Mutex::new(()),
+            covered: Mutex::new(None),
             restore_command: Restoring::default(),
         })
     }
@@ -370,6 +374,7 @@ pub fn restore(
     scope: Scope,
 ) -> Result<RestoreResult, String> {
     let _running = state.restoring.lock().map_err(|error| error.to_string())?;
+    let _covered = Covered::by(&scope, &state.covered)?;
     let tools = state.tools(|tools| Some(Arc::clone(tools)))?;
     // Without Node only the standalone sessions are brought back (session-workspace-creation::US-006/AC-05).
     let (Some(workspace), Some(claude)) = (&tools.workspace, &tools.claude) else {
@@ -391,6 +396,43 @@ pub fn restore(
             let _ = app.emit("restore-progress", progress);
         },
     ))
+}
+
+/// Says in `AppState::covered` what a restore covers, for as long as it runs.
+struct Covered<'a>(&'a Mutex<Option<Scope>>);
+
+impl<'a> Covered<'a> {
+    fn by(scope: &Scope, held: &'a Mutex<Option<Scope>>) -> Result<Covered<'a>, String> {
+        *held.lock().map_err(|error| error.to_string())? = Some(scope.clone());
+        Ok(Covered(held))
+    }
+}
+
+impl Drop for Covered<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut held) = self.0.lock() {
+            *held = None;
+        }
+    }
+}
+
+/// Takes the offline dispatcher or standalone session `name` of the project with the key `key` out of the workspace
+/// (session-workspace-removal::US-001); errs with why it was not, in the window's words.
+#[tauri::command(async)]
+pub fn remove_session(
+    state: State<'_, AppState>,
+    key: PathBuf,
+    name: String,
+) -> Result<(), String> {
+    let tmux = state.tools(|tools| Some(tools.tmux.clone()))?;
+    let covered = state.covered.lock().map_err(|error| error.to_string())?;
+    if covered
+        .as_ref()
+        .is_some_and(|restore| restore.covers(&key, &name))
+    {
+        return Err(format!("正在恢复 {name}。"));
+    }
+    removal::remove(&state.saved, &tmux, &key, &name, SystemTime::now())
 }
 
 /// The steps of a restore on the owner's Mac.

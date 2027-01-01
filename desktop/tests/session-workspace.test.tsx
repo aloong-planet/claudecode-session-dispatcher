@@ -56,8 +56,8 @@ function toolsWithout(missing: Tool[]) {
  * `settingsFile` and its hibernation settings file `hibernationFile`, and a save of them fails with `saveFailure` while
  * that is given. A test can end a session, list others in place of
  * them, change the known projects, change what the folder resolves to, which a failure makes the resolution fail with, answer the restore that
- * runs, which waits until it does, change the worker settings file as from outside the app, make saves fail or succeed, and hold
- * saves until it answers them. Its model settings are `modelSource`, and its model gateway, which `modelSource` says is
+ * runs, which waits until it does, make removals fail, change the worker settings file as from outside the app, make saves
+ * fail or succeed, and hold saves until it answers them. Its model settings are `modelSource`, and its model gateway, which `modelSource` says is
  * set or not, answers a request for the models with `gatewayAnswer` at once, or when the test answers it after
  * `holdGateway`. The task board of the dispatcher with the session name `name` is `boards[name]`, a text where it cannot be
  * read for that reason, and without tasks where `boards` has none; a test can change it, as the plugin's server does. A read
@@ -103,6 +103,7 @@ function backend({
   let checks = 0;
   let resolved: Project | Error | undefined = project;
   let answerRestore: ((result: RestoreResult) => void) | undefined;
+  let removalFailure: string | undefined;
   let savesHeld = false;
   let answerSave: (() => void) | undefined;
   let gatewayHeld = false;
@@ -135,6 +136,15 @@ function backend({
           return [...projects];
         case "restore":
           return new Promise<RestoreResult>((resolve) => (answerRestore = resolve));
+        case "remove_session": {
+          // The Rust side rejects with the reason.
+          // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+          if (removalFailure !== undefined) return Promise.reject(removalFailure);
+          const removed = listed.find((each) => each.kind !== "worker" && each.projectKey === args.key && each.name === args.name);
+          const left = listed.filter((each) => each !== removed && each.dispatcherId !== removed?.id);
+          listed.splice(0, listed.length, ...left);
+          return null;
+        }
         case "worker_settings":
           return file;
         case "hibernation_settings":
@@ -211,6 +221,7 @@ function backend({
     listKnown: (changed: KnownProject[]) => (projects = changed),
     resolveTo: (outcome: Project | Error) => (resolved = outcome),
     answerRestore: (result: RestoreResult) => answerRestore?.(result),
+    failRemovals: (reason: string | undefined) => (removalFailure = reason),
     holdSettings: (held: SettingsFile) => (file = held),
     failSaves: (failed: SaveFailure | undefined) => (failure = failed),
     holdSaves: () => (savesHeld = true),
@@ -2493,7 +2504,7 @@ describe("a workspace with offline sessions", () => {
     await expect.element(screen.getByRole("button", { name: /^atlas \/ dispatcher \/ worker-02 · / })).toBeVisible();
 
     expect(restoreButtons(screen)).toEqual([]);
-    expect(screen.getByRole("region", { name: "离线会话" }).getByRole("button").query()).toBeNull();
+    expect(screen.getByRole("region", { name: "离线会话" }).getByRole("button").elements().map((each) => each.textContent)).toEqual(["移除"]);
   });
 
   // session-workspace-creation::US-001/AC-08, session-workspace::US-003/AC-09, session-workspace::US-003/AC-10
@@ -2507,7 +2518,7 @@ describe("a workspace with offline sessions", () => {
     await expect.element(screen.getByRole("button", { name: /^atlas \/ dispatcher · .* · 已离线$/ })).toBeVisible();
     await expect.element(screen.getByRole("region", { name: "离线会话" }).getByText(reason, { exact: true })).toBeVisible();
     expect(restoreButtons(screen)).toEqual([]);
-    expect(screen.getByRole("region", { name: "离线会话" }).getByRole("button").query()).toBeNull();
+    expect(screen.getByRole("region", { name: "离线会话" }).getByRole("button").elements().map((each) => each.textContent)).toEqual(["移除"]);
   });
 
   // session-workspace::US-003/AC-10
@@ -2876,8 +2887,8 @@ describe("a workspace with offline sessions", () => {
 
     // session-workspace-idle-stop::US-002/AC-01, session-workspace-idle-stop::US-002/AC-02,
     // session-workspace-idle-stop::US-005/AC-01, session-workspace-idle-stop::US-005/AC-02,
-    // session-workspace-idle-stop::REQ-002/AC-01
-    test("lists hibernated sessions as 已休眠 with their reasons, offers 启动 in a dispatcher's or standalone session's view and nothing in a worker's, starts nothing when one is selected, and restores only what ended otherwise", async () => {
+    // session-workspace-idle-stop::REQ-002/AC-01, session-workspace-removal::US-001/AC-01
+    test("lists hibernated sessions as 已休眠 with their reasons, offers 启动 and 移除 in a dispatcher's or standalone session's view and neither in a worker's, starts nothing when one is selected, and restores only what ended otherwise", async () => {
       const rust = backend({ sessions: hibernated });
       const screen = await showApp();
 
@@ -2889,10 +2900,10 @@ describe("a workspace with offline sessions", () => {
       // atlas's pool has worker-02 to bring back; harbor's has nothing.
       expect(restoreButtons(screen)).toEqual(["恢复项目 · atlas", "恢复会话池 · atlas / dispatcher"]);
 
-      expect(await viewOf(screen, "atlas / dispatcher")).toEqual(["已休眠", "空闲超过 2 小时，已自动休眠，对话已保留。", "启动"]);
+      expect(await viewOf(screen, "atlas / dispatcher")).toEqual(["已休眠", "空闲超过 2 小时，已自动休眠，对话已保留。", "启动", "移除"]);
       expect(await viewOf(screen, "atlas / dispatcher / worker-01")).toEqual(["已休眠", "空闲超过 2 小时，已自动休眠。主会话给它派活时会自动接回。"]);
       expect(await viewOf(screen, "harbor / dispatcher / worker-01")).toEqual(["已休眠", "空闲超过 4 小时，已自动休眠。主会话给它派活时会自动接回。"]);
-      expect(await viewOf(screen, "atlas / scratch")).toEqual(["已休眠", "空闲超过 8 小时，已自动休眠，对话已保留。", "启动"]);
+      expect(await viewOf(screen, "atlas / scratch")).toEqual(["已休眠", "空闲超过 8 小时，已自动休眠，对话已保留。", "启动", "移除"]);
       expect(await viewOf(screen, "atlas / dispatcher / worker-02")).toEqual(["已离线", "进程已结束，可恢复上次对话。", "恢复会话池"]);
       expect([rust.calls("restore"), rust.calls("start_dispatcher"), rust.calls("start_standalone")]).toEqual([[], [], []]);
     });
@@ -2903,8 +2914,8 @@ describe("a workspace with offline sessions", () => {
       const screen = await showApp();
 
       // Node is needed for a dispatcher, not for a standalone session.
-      expect(await viewOf(screen, "atlas / dispatcher")).toEqual(["已休眠", "找不到 Node，暂时无法恢复。"]);
-      expect(await viewOf(screen, "atlas / scratch")).toEqual(["已休眠", "空闲超过 8 小时，已自动休眠，对话已保留。", "启动"]);
+      expect(await viewOf(screen, "atlas / dispatcher")).toEqual(["已休眠", "找不到 Node，暂时无法恢复。", "移除"]);
+      expect(await viewOf(screen, "atlas / scratch")).toEqual(["已休眠", "空闲超过 8 小时，已自动休眠，对话已保留。", "启动", "移除"]);
       expect(await viewOf(screen, "atlas / dispatcher / worker-01")).toEqual(["已休眠", "空闲超过 2 小时，已自动休眠。主会话给它派活时会自动接回。"]);
       expect(await viewOf(screen, "atlas / dispatcher / worker-02")).toEqual(["已离线", "找不到 Node，暂时无法恢复。"]);
     });
@@ -2939,7 +2950,7 @@ describe("a workspace with offline sessions", () => {
       );
       await expect.poll(() => rust.calls("restore")).toEqual([{ scope: atlasStart }, { scope: scratchStart }]);
       await expect.element(rowOf(screen, "atlas / dispatcher", "恢复失败")).toBeVisible();
-      expect(await viewOf(screen, "atlas / dispatcher")).toEqual(["恢复失败", "恢复失败：已有会话使用名称 atlas.dispatcher。", "启动"]);
+      expect(await viewOf(screen, "atlas / dispatcher")).toEqual(["恢复失败", "恢复失败：已有会话使用名称 atlas.dispatcher。", "启动", "移除"]);
       rust.list(hibernated.map((each) => (each.id === scratchAsleep.id ? { ...each, id: "$9", state: "idle", offline: null, hibernated: null } : each)));
       act(() => rust.answerRestore({ left: [] }));
       await expect.element(rowOf(screen, "atlas / scratch", "空闲")).toBeVisible();
@@ -2952,7 +2963,208 @@ describe("a workspace with offline sessions", () => {
       await expect.element(rowOf(screen, "atlas / dispatcher / worker-02", "恢复中")).toBeVisible();
       await expect.element(rowOf(screen, "atlas / dispatcher", "已休眠")).toBeVisible();
       await expect.element(rowOf(screen, "atlas / dispatcher / worker-01", "已休眠")).toBeVisible();
-      expect(await viewOf(screen, "atlas / dispatcher")).toEqual(["已休眠", "空闲超过 2 小时，已自动休眠，对话已保留。", "启动"]);
+      expect(await viewOf(screen, "atlas / dispatcher")).toEqual(["已休眠", "空闲超过 2 小时，已自动休眠，对话已保留。", "启动", "移除"]);
+    });
+  });
+
+  describe("removing a session", () => {
+    const standalone = (project: string, name: string) =>
+      offline(
+        { ...atlasDispatcher, kind: "standalone", project, projectKey: `/work/${project}`, name, board: null },
+        `offline\u001f/work/${project}\u001f${name}`,
+        { code: "restorable" },
+      );
+    const scratch = standalone("atlas", "scratch");
+    const notes = standalone("notes", "session");
+    const ofDispatcher = "连同它的 worker 从列表里移除，对话都保留，用 /resume 可以找回；worker 名单和任务板另存，不删除。";
+    const ofStandalone = "从列表里移除，对话保留，用 /resume 可以找回。";
+    const view = (screen: Screen) => screen.getByRole("region", { name: "离线会话" });
+    const button = (screen: Screen, name: "移除" | "确认移除") => view(screen).getByRole("button", { name, exact: true });
+    const row = (screen: Screen, path: string) => screen.getByRole("button", { name: new RegExp(`^${path} · `) });
+    /** What stands below the button. */
+    const said = (screen: Screen) => view(screen).element().querySelector("p")!;
+    const sidebarRows = (screen: Screen) =>
+      [...screen.getByRole("navigation", { name: "会话" }).element().querySelectorAll(".swdesk-projectname, .swdesk-rowname, .swdesk-freeworker, .swdesk-workername")].map(
+        (each) => each.textContent,
+      );
+    /** Takes both steps for the session shown. */
+    const remove = async (screen: Screen) => {
+      await button(screen, "移除").click();
+      await button(screen, "确认移除").click();
+    };
+
+    // session-workspace-removal::US-001/AC-02, session-workspace-removal::US-001/AC-03
+    test("移除 only asks, says what 确认移除 does, and is there again on Escape, on Tab, on a press elsewhere and once another session is shown; a double-click takes one step", async () => {
+      const rust = backend({ sessions: [...restarted, scratch] });
+      const screen = await showApp();
+      const ask = async (effect: string) => {
+        await expect.element(button(screen, "移除")).toBeVisible();
+        expect(said(screen).textContent).toBe("");
+        await button(screen, "移除").click();
+        await expect.element(button(screen, "确认移除")).toBeVisible();
+        expect(said(screen).textContent).toBe(effect);
+      };
+
+      // atlas's dispatcher, the sidebar's first, is shown.
+      for (const leave of [() => userEvent.keyboard("{Escape}"), () => userEvent.keyboard("{Tab}"), () => view(screen).getByText("已离线", { exact: true }).click()]) {
+        await ask(ofDispatcher);
+        await leave();
+      }
+      await ask(ofDispatcher);
+      await row(screen, "atlas / scratch").click();
+      await ask(ofStandalone);
+      await row(screen, "atlas / dispatcher").click();
+      await expect.element(button(screen, "移除")).toBeVisible();
+
+      await button(screen, "移除").dblClick();
+      await expect.element(button(screen, "确认移除")).toBeEnabled();
+      expect(rust.calls("remove_session")).toEqual([]);
+
+      await button(screen, "确认移除").click();
+      expect(rust.calls("remove_session")).toEqual([{ key: "/work/atlas", name: "dispatcher" }]);
+    });
+
+    // session-workspace-removal::US-001/AC-01, session-workspace-removal::US-001/AC-02
+    test.each([
+      { width: 1200, height: 780 },
+      // The window at its smallest, its title bar taken off.
+      { width: 400, height: 392 },
+    ])("at $width x $height px the button stays under the pointer that chose it, beside the other one, and what it says stands in the view", async ({ width, height }) => {
+      await page.viewport(width, height);
+      backend({ sessions: restarted });
+      const screen = await showApp();
+      await expect.element(button(screen, "移除")).toBeVisible();
+      const other = () => boxOf(view(screen).getByRole("button", { name: "恢复会话池", exact: true }));
+      const before = boxOf(button(screen, "移除"));
+      expect(before.left).toBeGreaterThan(other().right);
+
+      await button(screen, "移除").click();
+
+      const after = boxOf(button(screen, "确认移除"));
+      expect([after.top, other().top]).toEqual([before.top, before.top]);
+      expect(after.left).toBeLessThanOrEqual(before.left);
+      expect(after.right).toBeGreaterThanOrEqual(before.right);
+      const text = document.createRange();
+      text.selectNodeContents(said(screen));
+      for (const line of text.getClientRects()) {
+        expect(line.top).toBeGreaterThanOrEqual(after.bottom);
+        expect(line.bottom).toBeLessThanOrEqual(boxOf(view(screen)).bottom);
+        expect(line.left).toBeGreaterThanOrEqual(boxOf(view(screen)).left);
+        expect(line.right).toBeLessThanOrEqual(boxOf(view(screen)).right);
+      }
+    });
+
+    // session-workspace-removal::US-001/AC-04
+    test("移除 cannot be chosen, and says why, while a worker of the dispatcher runs and while a restore that covers the session runs", async () => {
+      const ended = [...atlasEnded, harborDispatcher, scratch];
+      const workerRuns = ended.map((each) => (each === atlasEnded[1] ? { ...each, id: "$5", state: "idle" as const, offline: null } : each));
+      const rust = backend({ sessions: workerRuns });
+      const screen = await showApp();
+      await expect.element(button(screen, "移除")).toBeDisabled();
+      expect(said(screen).textContent).toBe("还有 worker 在运行，都停了才能移除。");
+
+      rust.list(ended);
+      await expect.element(button(screen, "移除")).toBeEnabled();
+      expect(said(screen).textContent).toBe("");
+
+      // A worker that runs again takes the question back.
+      await button(screen, "移除").click();
+      rust.list(workerRuns);
+      await expect.element(button(screen, "移除")).toBeDisabled();
+      rust.list(ended);
+      await expect.element(button(screen, "移除")).toBeEnabled();
+
+      await restoreButton(screen, "恢复项目", "atlas").click();
+      for (const path of ["atlas / dispatcher", "atlas / scratch"]) {
+        await row(screen, path).click();
+        await expect.element(button(screen, "移除")).toBeDisabled();
+        expect(said(screen).textContent).toBe("正在恢复，结束后才能移除。");
+      }
+      act(() => rust.answerRestore({ left: [] }));
+      await expect.element(button(screen, "移除")).toBeEnabled();
+    });
+
+    // session-workspace-removal::US-001/AC-05, session-workspace-removal::US-001/AC-07
+    test("a removed session leaves the sidebar, a dispatcher with its workers, the last of a project with the project, and the next row, or after the last one the one before, is shown and has the focus", async () => {
+      const rust = backend({ sessions: [...restarted, scratch, notes], projectOrder: ["/work/atlas", "/work/harbor", "/work/notes"] });
+      const screen = await showApp();
+      await expect.element(button(screen, "移除")).toBeVisible();
+      expect(sidebarRows(screen)).toEqual(["atlas", "dispatcher", "worker-01", "worker-02", "worker-03", "scratch", "harbor", "dispatcher", "worker-01", "notes", "session"]);
+
+      await remove(screen);
+      await expect.element(row(screen, "atlas / scratch")).toHaveAttribute("aria-pressed", "true");
+      await expect.element(row(screen, "atlas / scratch")).toHaveFocus();
+      expect(sidebarRows(screen)).toEqual(["atlas", "scratch", "harbor", "dispatcher", "worker-01", "notes", "session"]);
+
+      await remove(screen);
+      await expect.element(row(screen, "harbor / dispatcher")).toHaveFocus();
+      await expect.element(screen.getByRole("region", { name: "终端" })).toBeVisible();
+      expect(sidebarRows(screen)).toEqual(["harbor", "dispatcher", "worker-01", "notes", "session"]);
+
+      await row(screen, "notes / session").click();
+      await remove(screen);
+      await expect.element(row(screen, "harbor / dispatcher")).toHaveFocus();
+      expect(sidebarRows(screen)).toEqual(["harbor", "dispatcher", "worker-01"]);
+      expect(rust.calls("remove_session").map((each) => each.name)).toEqual(["dispatcher", "scratch", "session"]);
+    });
+
+    // session-workspace-removal::US-001/AC-07
+    test("passes over the rows of collapsed projects while the sidebar shows another, and leaves an empty workspace after the last session", async () => {
+      backend({ sessions: [atlasOffline, scratch, notes] });
+      const screen = await showApp();
+      await projectStrip(screen, "notes").click();
+      await row(screen, "atlas / scratch").click();
+
+      await remove(screen);
+      await expect.element(row(screen, "atlas / dispatcher")).toHaveFocus();
+      // None but the collapsed project's is left.
+      await remove(screen);
+      await expect.element(screen.getByLabelText("当前会话位置")).toHaveTextContent("notes /");
+      await expect.element(projectStrip(screen, "notes")).toHaveAttribute("aria-expanded", "false");
+
+      await remove(screen);
+      await expect.element(screen.getByText("还没有项目")).toBeVisible();
+      await expect.element(screen.getByRole("button", { name: "启动" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "取消" }).query()).toBeNull();
+    });
+
+    // session-workspace-removal::US-001/AC-08
+    test("says why a session was not removed, which stays listed, until 移除 is chosen again or another session is shown", async () => {
+      const rust = backend({ sessions: [...restarted, scratch] });
+      const screen = await showApp();
+      rust.failRemovals("dispatcher 又在运行了。");
+      const fail = async () => {
+        await remove(screen);
+        await expect.poll(() => said(screen).textContent).toBe("移除失败：dispatcher 又在运行了。");
+        await expect.element(button(screen, "移除")).toBeEnabled();
+      };
+
+      await fail();
+      await expect.element(row(screen, "atlas / dispatcher")).toHaveAttribute("aria-pressed", "true");
+      await expect.element(row(screen, "atlas / dispatcher / worker-01")).toBeVisible();
+      await button(screen, "移除").click();
+      expect(said(screen).textContent).toBe(ofDispatcher);
+      await userEvent.keyboard("{Escape}");
+
+      await fail();
+      await row(screen, "atlas / scratch").click();
+      await row(screen, "atlas / dispatcher").click();
+      await expect.poll(() => said(screen).textContent).toBe("");
+    });
+
+    // session-workspace::US-003/AC-07: the label stays with the session a restore left offline.
+    test("a new session of a removed one's name has not the label a restore gave the removed one", async () => {
+      const rust = backend({ sessions: [harborDispatcher, scratch] });
+      const screen = await showApp();
+      await restoreButton(screen, "恢复会话", "atlas / scratch").click();
+      act(() => rust.answerRestore({ left: [{ id: scratch.id, label: "failed", failure: { code: "notReady" } }] }));
+      await expect.element(rowOf(screen, "atlas / scratch", "恢复失败")).toBeVisible();
+      await row(screen, "atlas / scratch").click();
+      await remove(screen);
+      await expect.element(row(screen, "atlas / scratch")).not.toBeInTheDocument();
+
+      rust.list([harborDispatcher, scratch]);
+      await expect.element(rowOf(screen, "atlas / scratch", "已离线")).toBeVisible();
     });
   });
 });
@@ -3335,7 +3547,7 @@ describe("standalone sessions", () => {
     const shown = screen.getByRole("region", { name: "离线会话" });
 
     await expect.element(shown.getByText("找不到 Node，暂时无法恢复。")).toBeVisible();
-    expect(shown.getByRole("button").query()).toBeNull();
+    expect(shown.getByRole("button", { name: /^恢复/ }).query()).toBeNull();
     expect(
       sidebar
         .getByRole("button", { name: /^恢复/ })

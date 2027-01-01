@@ -53,6 +53,11 @@ impl Scope {
         }
     }
 
+    /// Whether it covers the dispatcher or standalone session `name` of the project `key`.
+    pub fn covers(&self, key: &Path, name: &str) -> bool {
+        self.covers_pool(key, name) || self.covers_standalone(key, name) || self.starts(key, name)
+    }
+
     /// Whether it is 启动 of the dispatcher or standalone session `name` of the project `key`.
     pub fn starts(&self, key: &Path, name: &str) -> bool {
         matches!(self, Scope::Start { key: project, name: session } if project == key && session == name)

@@ -16,6 +16,7 @@ pub mod model_sources;
 pub mod offline;
 pub mod plugin;
 pub mod project;
+pub mod removal;
 pub mod restore;
 pub mod settings;
 pub mod settings_file;
@@ -78,6 +79,7 @@ pub fn run() {
             app::terminal_resize,
             app::open_link,
             app::restore,
+            app::remove_session,
             app::worker_settings,
             app::hibernation_settings,
             app::save_settings,

@@ -1,0 +1,50 @@
+# Removing a session from the workspace
+
+> Related: [session-workspace](session-workspace.md), whose sidebar the session leaves; [ADR-0009 — The desktop app saves its workspace beside the plugin's state and restores each group's workers through the plugin's restore](../adr/0009-the-app-saves-its-workspace-and-restores-groups-through-the-plugin.md).
+
+## Problem Statement
+
+The workspace keeps every dispatcher and standalone session it has listed once. Those the owner is done with stand in the sidebar among the ones they work with, and keep their names, and their project's, from new ones.
+
+## Solution
+
+The owner takes an offline dispatcher or standalone session out of the workspace from its offline view, in two steps. Its conversation stays. A dispatcher's workers go with it, and its roster and task board are put aside, so that a new dispatcher of the same name starts without them.
+
+For the interface text, see [session-workspace::REQ-004](session-workspace.md).
+
+## User Stories
+
+### session-workspace-removal::US-001 Take a session out of the workspace
+
+As the owner, I take a dispatcher or standalone session I no longer need out of the sidebar, so that it lists what I work with.
+
+- session-workspace-removal::US-001/AC-01: What stands in place of the terminal of an offline dispatcher or standalone session ([session-workspace::US-002/AC-04](session-workspace.md)), a hibernated one's too, has the button 移除 below the reason, to the right of the other button where there is one ([session-workspace::US-003/AC-10](session-workspace.md), [session-workspace-idle-stop::US-005/AC-01](session-workspace-idle-stop.md)). An offline worker has none: it goes with its dispatcher.
+- session-workspace-removal::US-001/AC-02: Choosing 移除 removes nothing. The button then reads 确认移除, in the UI kit's colours of a dangerous action, and below it stands, for a standalone session, 从列表里移除，对话保留，用 /resume 可以找回。 and, for a dispatcher, 连同它的 worker 从列表里移除，对话都保留，用 /resume 可以找回；worker 名单和任务板另存，不删除。 Choosing 确认移除 removes the session. The button does not move up or down when what stands below it changes.
+- session-workspace-removal::US-001/AC-03: 确认移除 reads 移除 again, and the text below it goes, on Escape, on Tab, on a press elsewhere in the window and once another session is shown. The second click of a double-click does not count as choosing 确认移除.
+- session-workspace-removal::US-001/AC-04: While the session cannot be removed, 移除 is there but cannot be chosen, and the first of these reasons that applies stands below it: 还有 worker 在运行，都停了才能移除。 while a worker of the dispatcher runs; 正在恢复，结束后才能移除。 while a restore that covers the session runs ([session-workspace::US-003/AC-11](session-workspace.md)), 启动 included.
+- session-workspace-removal::US-001/AC-05: A removed session, and with a dispatcher its workers, is listed no more, and neither is a project whose last session it was. The name of the session, and that of such a project, is free for a new one ([session-workspace-creation::US-001/AC-03](session-workspace-creation.md), [session-workspace::REQ-001/AC-03](session-workspace.md)).
+- session-workspace-removal::US-001/AC-06: Removing a session ends no session and changes no conversation. A dispatcher started under the name of a removed one in the same folder has an empty roster and an empty task board ("A removed dispatcher's files").
+- session-workspace-removal::US-001/AC-07: Once the session is removed, the window selects the next dispatcher or standalone session whose row the sidebar shows or, after the last one, the one before it, and the keyboard focus is on that row. Where the sidebar shows no other such row, the selection is the one **Cancel** gives where none was chosen ([session-workspace-creation::US-001/AC-05](session-workspace-creation.md)); without any other session the workspace is empty.
+- session-workspace-removal::US-001/AC-08: A session that could not be removed is listed as before, a dispatcher with its roster and its task board. The button reads 移除, and below it stands 移除失败：<text>, <text> saying why, until 移除 is chosen again, a reason of session-workspace-removal::US-001/AC-04 applies or another session is shown.
+
+## Failure modes and boundaries
+
+| Situation | Governing condition |
+|---|---|
+| The session or a worker of it runs again, or a restore that covers it starts, after the window last showed otherwise and before 确认移除 is chosen | Nothing is removed: session-workspace-removal::US-001/AC-08 |
+| The workspace file cannot be written, or one of the dispatcher's files cannot be moved | session-workspace-removal::US-001/AC-08 |
+| A restore that covers the session waits | The session can be removed; the restore sets out from the sessions listed when it starts ([session-workspace::US-003/AC-11](session-workspace.md)) |
+| The session's folder is gone, a live session elsewhere answers to its name or holds its conversation, or a tool that restoring it needs is missing | The session can be removed |
+| The roster or the task board of the dispatcher cannot be read | It is put aside as it is |
+| A session is started under the name of a removed one in the same folder and ends before anything was said in it | The conversation taken for its own is the removed one's ([session-workspace](session-workspace.md), "A dispatcher's conversation") |
+
+## Implementation Decisions
+
+- **A removed dispatcher's files.** With the dispatcher, the app moves what bears the dispatcher's key ([session-workspace](session-workspace.md), "A dispatcher's roster"), every entry whose name begins with `<key>.` in `~/.claude-session-pool/groups` and in the folders beside it whose names begin with `group-`, into `~/.claude-session-pool/removed/<key>-<time>/`, each into a folder of the name of the one it was in; `<time>` is the moment as in "The workspace file" ([session-workspace](session-workspace.md)). Nothing reads what is there, and nothing deletes it. The hibernation marks ([session-workspace-idle-stop](session-workspace-idle-stop.md), "Hibernation mark") of a removed session and of its workers are deleted; one that cannot be deleted does not keep the session from being removed.
+
+## Out of Scope
+
+- Removing a session that runs: the owner ends it in its terminal first, so that no choice made in the list ends work.
+- Removing a whole project in one step: it goes with its last session.
+- Bringing a removed session back from the app: `/resume` in a session of the same folder opens its conversation, and the files of a dispatcher can be moved back by hand.
+- Deleting conversations: Claude Code keeps them, and deletes them by its own rules.

@@ -1,5 +1,6 @@
 //! A dispatcher's own roster, which the plugin's server keeps for a dispatcher the app started
-//! (docs/specs/session-workspace.md, "A dispatcher's roster"): the app only reads it, to show the dispatcher's workers.
+//! (docs/specs/session-workspace.md, "A dispatcher's roster"): the app reads it, to show the dispatcher's workers, and
+//! writes none; it puts the file aside, with the dispatcher's others, when the owner removes the dispatcher (removal.rs).
 
 use std::path::Path;
 
