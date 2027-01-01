@@ -2,6 +2,7 @@
 // the dispatcher, worker and standalone sessions that are due, writing each one's hibernation mark before it ends the
 // session's Claude Code process and tmux session.
 import type { Clock, Processes, SessionEntry, SessionLister } from "./ports.ts";
+import { resolvedFolder } from "./folder.ts";
 import { hibernationSettingsPath, readHibernationSettings, removeHibernationMark, writeHibernationMark } from "./hibernation.ts";
 import { messageOf } from "./report.ts";
 
@@ -77,8 +78,6 @@ export type KeeperDeps = {
   dispatchedAt: (folder: string, dispatcher: string, slot: string) => number | undefined;
   processes: Pick<Processes, "terminate" | "isAlive">;
   clock: Clock;
-  /** `path` with its symbolic links resolved; `path` itself when that fails. */
-  canonical: (path: string) => string;
   /** Where the keeper says what it did and what failed. */
   log: (line: string) => void;
 };
@@ -149,7 +148,7 @@ export class Keeper {
         return [{ ...common, kind: "worker", name: `${row.workerOf}.${row.slot}`, folder: row.workerFolder, dispatcherName: row.workerOf, slot: row.slot }];
       }
       if (row.project === "" || row.folder === "") return [];
-      const folder = this.deps.canonical(row.folder);
+      const folder = resolvedFolder(row.folder);
       if (row.dispatcher !== "") return [{ ...common, kind: "dispatcher", name: `${row.project}.${row.dispatcher}`, folder }];
       if (row.standalone !== "") return [{ ...common, kind: "standalone", name: `${row.project}.${row.standalone}`, folder }];
       return [];

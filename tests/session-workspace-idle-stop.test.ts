@@ -15,11 +15,12 @@
  * the fake's Terminal offers; the moments before it, while the session listing and the board are read, are not driven.
  */
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, realpathSync, rmdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { TaskBoard, boardPath } from "../src/board.ts";
+import { resolvedFolder } from "../src/folder.ts";
 import {
   hibernationMarkPath,
   hibernationSettingsPath,
@@ -40,6 +41,7 @@ import { dispatcher } from "./support/dispatcher-mod.ts";
 import { NEW_SESSION } from "./support/new-session.ts";
 import { OTHER_SESSION, modelTurn } from "./support/sessions.ts";
 import { connect } from "./support/mcp-client.ts";
+import folders from "./fixtures/folders.json" with { type: "json" };
 import markForms from "./fixtures/hibernation-marks.json" with { type: "json" };
 import settingsForms from "./fixtures/hibernation-settings.json" with { type: "json" };
 import { FakeMac } from "./support/fake-mac.ts";
@@ -92,6 +94,24 @@ describe("the hibernation settings file", () => {
     expect(settings.hours).toBe(1);
     expect(settings.problem?.reason).toBe("unreadable");
     expect(settings.problem?.reason === "unreadable" && settings.problem.text).toContain("EISDIR");
+  });
+});
+
+// "Hibernation mark", the field `folder`: the cases the app's resolution is tested on in desktop/src-tauri/tests/folder.rs.
+describe("the folder a mark is named after", () => {
+  const root = () => {
+    const root = realpathSync(temporaryDirectory());
+    mkdirSync(join(root, folders.folder), { recursive: true });
+    for (const { at, to } of folders.links) symlinkSync(to.startsWith("/") ? join(root, to) : to, join(root, at));
+    return root;
+  };
+
+  it.each(folders.cases)("is, for $what, the one the app resolves it to, also once the folder is gone", ({ folder, there, gone }) => {
+    const at = root();
+
+    expect(resolvedFolder(join(at, folder))).toBe(join(at, there));
+    rmdirSync(join(at, folders.folder));
+    expect(resolvedFolder(join(at, folder))).toBe(join(at, gone));
   });
 });
 
@@ -226,7 +246,6 @@ class World {
           return Promise.resolve();
         },
       },
-      canonical: (path) => realpathSync(path),
       log: (line) => this.logged.push(line),
     });
   }
@@ -299,12 +318,13 @@ describe("a keeper's look", () => {
   });
 
   // session-workspace-idle-stop::US-001/AC-02
-  it("hibernates a dispatcher started through a symbolic link only once no worker of its pool runs", async () => {
+  it.each(["there", "gone"])("hibernates a dispatcher started through a symbolic link, its folder %s, only once no worker of its pool runs", async (folder) => {
     const world = new World();
     const dispatcher = world.add({ dispatcher: "d1" }, { exchangeAgo: 2 * HOUR });
     const worker = world.add({ worker: "w1", of: "d1" }, { exchangeAgo: 2 * HOUR, status: "busy" });
     // A busy worker of another dispatcher of the same folder does not keep d1 running.
     world.add({ worker: "w1", of: "d2" }, { exchangeAgo: 2 * HOUR, status: "busy" });
+    if (folder === "gone") rmdirSync(world.folder);
 
     await world.keeper.look();
     expect(world.events).toEqual([]);

@@ -32,13 +32,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { boardPath, TaskBoard } from "../../src/board.ts";
 import { groupKey, poolKey } from "../../plugin/hooks/pool-rule.ts";
-import { TmuxTerminal } from "../../src/adapters/tmux.ts";
-import { runWith } from "../../src/adapters/exec.ts";
-import { RosterStore } from "../../src/roster.ts";
 import { hibernationSettingsPath, readHibernationSettings, writeHibernationMark } from "../../src/hibernation.ts";
 import { readWorkerSettings, workerSettingsPath } from "../../src/worker-settings.ts";
 import { testIdentifier } from "./support/build.ts";
 import { DESKTOP, KEEPER_IDENTITY, OUTPUT } from "./support/paths.ts";
+import { openWorkers, temporaryBoard, writeTranscript } from "./support/pool.ts";
 import { Run, type SessionScript } from "./support/run.ts";
 import { waitUntil } from "./support/wait.ts";
 import { clickDropDown, clickText, ROW_LABELS, startDispatcher, typeInTerminal } from "./support/window.ts";
@@ -120,24 +118,6 @@ async function terminalAndPane(run: Run, id: string, line: string, wider: boolea
   }
 }
 
-/**
- * Opens workers of `dispatcher` as its pool does: their tmux sessions, and its roster with their task names, null for a
- * slot without one. Returns the id of each worker's tmux session by its slot.
- */
-async function openWorkers(run: Run, folder: string, dispatcher: string, slots: [string, string | null][]): Promise<Record<string, string>> {
-  const terminal = new TmuxTerminal(runWith({ env: run.env }), { tmux: run.tmux, socket: run.socket, shell: run.shell }, dispatcher);
-  const roster = [];
-  const ids: Record<string, string> = {};
-  for (const [slot, task] of slots) {
-    const { windowId } = await terminal.open({ directory: folder, argv: [run.claude, "-n", `${dispatcher}.${slot}`], slot });
-    ids[slot] = `$${windowId}`;
-    const pid = Number(run.tmuxCommand("display-message", "-p", "-t", `$${windowId}`, "#{pane_pid}").trim());
-    roster.push({ name: slot, origin: "opened" as const, pid, ...(task === null ? {} : { task }) });
-  }
-  new RosterStore(join(run.home, ".claude-session-pool"), folder, dispatcher).write(roster);
-  return ids;
-}
-
 /** The task-board button on the row of the dispatcher at `label`, named with its board's completion, if it has one (session-workspace-task-board::US-005/AC-01). */
 const boardButton = (label: string) => `button.swdesk-boardbtn:is([aria-label="任务板 · ${label}"], [aria-label^="任务板 · ${label} · "])`;
 /** The topology button on the strip of `project` (session-workspace-topology::US-001/AC-01). */
@@ -152,10 +132,6 @@ const LONG_SUMMARY = "已逐项复核任务状态和依赖关系，全部记录�
 /** The starts of the statements that put dispatches and reports of the past on a board. */
 const DISPATCHES = "INSERT INTO dispatches (id, task, slot, dispatched_at, ended_at, ended_by) VALUES";
 const REPORTS = "INSERT INTO reports (dispatch, outcome, summary, reported_at) VALUES";
-
-function temporaryBoard(run: Run, folder: string, dispatcher: string): TaskBoard {
-  return new TaskBoard(boardPath(join(run.home, ".claude-session-pool"), folder, dispatcher), folder, dispatcher);
-}
 
 function populateBoard(board: TaskBoard): void {
   board.create({ title: "已核对的清单" });
@@ -998,22 +974,6 @@ describe("the session workspace when the owner closes the app and opens it again
   });
 });
 
-/** Writes a transcript of conversation `sessionId` of the session named `name` started in `folder`, as Claude Code 2.1.327
- * writes one, in the folder under `~/.claude/projects/` in which it keeps the transcripts of sessions started there. */
-function writeTranscript(run: Run, folder: string, sessionId: string, name: string, prompt: string): void {
-  const transcripts = join(run.home, ".claude", "projects", folder.replace(/[^A-Za-z0-9]/g, "-"));
-  mkdirSync(transcripts, { recursive: true });
-  const records = [
-    { type: "custom-title", customTitle: name, sessionId },
-    { type: "agent-name", agentName: name, sessionId },
-    { type: "user", message: { role: "user", content: prompt }, uuid: "u1", sessionId },
-    { type: "last-prompt", lastPrompt: prompt, leafUuid: "u1", sessionId },
-    { type: "custom-title", customTitle: name, sessionId },
-    { type: "agent-name", agentName: name, sessionId },
-  ];
-  writeFileSync(join(transcripts, `${sessionId}.jsonl`), records.map((record) => `${JSON.stringify(record)}\n`).join(""));
-}
-
 /** Writes the look record of the pool of `dispatcher`, as the plugin's mod in it would have written it. */
 function writeLookRecord(run: Run, folder: string, dispatcher: string, slots: [string, string, boolean][]): void {
   const states = join(run.home, ".claude-session-pool", "group-states");
@@ -1025,7 +985,7 @@ function writeLookRecord(run: Run, folder: string, dispatcher: string, slots: [s
 /** The restore buttons of the sidebar, each with whether it is disabled, and whether anything is shown as a notice. */
 const RESTORES =
   "return { buttons: [...document.querySelectorAll('.swdesk-restorebtn')].map((button) => [button.getAttribute('aria-label'), button.disabled]), notice: document.querySelector('[role=status]') !== null }";
-/** The button of an offline selection's view, with whether it is disabled; null while it has none. */
+/** The first button of an offline selection's view, with whether it is disabled; null while it has none. */
 const VIEW_BUTTON = "const button = document.querySelector('.swdesk-offline button'); return button ? [button.textContent, button.disabled] : null";
 /** The label and reason an offline selection shows in place of its terminal. */
 const REASON = "return document.querySelector('.swdesk-offline')?.innerText ?? null";
@@ -1140,12 +1100,12 @@ describe("the session workspace after a host restart", () => {
       reasons.push(`${row.split(" · ")[0]}: ${await run.driver.execute<string | null>(REASON)}`);
     }
     expect(reasons).toEqual([
-      "atlas / dispatcher: 已离线\n进程已结束，可恢复上次对话。\n恢复会话池",
+      "atlas / dispatcher: 已离线\n进程已结束，可恢复上次对话。\n恢复会话池\n移除",
       "atlas / dispatcher / worker-01: 已离线\n进程已结束，可恢复上次对话。\n恢复会话池",
       "atlas / dispatcher / worker-02: 已离线\n没有需要恢复的对话，工位保留。\n恢复会话池",
       "atlas / dispatcher / worker-03: 已离线\n找不到原对话记录，无法恢复。\n恢复会话池",
-      "atlas / notes: 已离线\n进程已结束，可恢复上次对话。\n恢复会话",
-      "atlas-2 / dispatcher: 已离线\n找不到原对话记录，无法恢复。",
+      "atlas / notes: 已离线\n进程已结束，可恢复上次对话。\n恢复会话\n移除",
+      "atlas-2 / dispatcher: 已离线\n找不到原对话记录，无法恢复。\n移除",
       "atlas-2 / dispatcher / worker-01: 已离线\n主会话未能恢复，这个 worker 暂不恢复。",
     ]);
     await run.driver.click(`button.swdesk-row[aria-label="${expected[0]}"]`);
@@ -1306,10 +1266,10 @@ describe("the session workspace's hibernated sessions", () => {
       if (name === "worker-01") await run.driver.screenshot(join(OUTPUT, "hibernation-worker.png"));
     }
     expect(reasons).toEqual([
-      "atlas / dispatcher: 已休眠\n空闲超过 2 小时，已自动休眠，对话已保留。\n启动",
+      "atlas / dispatcher: 已休眠\n空闲超过 2 小时，已自动休眠，对话已保留。\n启动\n移除",
       "atlas / dispatcher / worker-01: 已休眠\n空闲超过 2 小时，已自动休眠。主会话给它派活时会自动接回。",
       "atlas / dispatcher / worker-02: 已离线\n进程已结束，可恢复上次对话。\n恢复会话池",
-      "atlas / notes: 已休眠\n空闲超过 8 小时，已自动休眠，对话已保留。\n启动",
+      "atlas / notes: 已休眠\n空闲超过 8 小时，已自动休眠，对话已保留。\n启动\n移除",
     ]);
     await run.driver.click(`button.swdesk-row[aria-label="${expected[0]}"]`);
     await run.driver.screenshot(join(OUTPUT, "hibernation-dispatcher.png"));
@@ -2223,7 +2183,7 @@ describe("the session workspace's standalone sessions", () => {
     const offline = ["atlas / dispatcher · atlas · 空闲", "atlas / session · 记要点 · 已离线"];
     expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(offline))).toEqual(offline);
     // The session selected before it ended is still selected, offline.
-    expect(await run.driver.waitFor<string | null>(REASON, (reason) => reason !== null)).toBe("已离线\n进程已结束，可恢复上次对话。\n恢复会话");
+    expect(await run.driver.waitFor<string | null>(REASON, (reason) => reason !== null)).toBe("已离线\n进程已结束，可恢复上次对话。\n恢复会话\n移除");
     await run.driver.screenshot(join(OUTPUT, "us-006-offline.png"));
 
     await run.driver.click(".swdesk-offline button");
@@ -2376,6 +2336,15 @@ describe("the session workspace when a restored dispatcher is not ready in time"
     );
 
     await run.driver.click('button[aria-label="恢复会话池 · atlas / dispatcher"]');
+    // While it runs, the app keeps what it covers, whatever the window lets the owner choose (session-workspace-removal::US-001/AC-08).
+    const roster = join(run.home, ".claude-session-pool", "groups", `${groupKey(run.folder("atlas"), "atlas.dispatcher")}.json`);
+    expect(
+      await run.driver.execute<string>(
+        "return window.__TAURI_INTERNALS__.invoke('remove_session', { key: arguments[0], name: 'dispatcher' }).then(() => 'removed', (reason) => reason)",
+        run.folder("atlas"),
+      ),
+    ).toBe("正在恢复 dispatcher。");
+    expect(existsSync(roster)).toBe(true);
 
     const expected = ["atlas / dispatcher · 启动 1 个 worker · 工作中", "atlas / dispatcher / worker-01 · 恢复失败"];
     expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(expected), 90_000)).toEqual(expected);

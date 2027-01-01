@@ -2,7 +2,6 @@
 // its own server, as `node keeper-command.ts --tmux <program> --socket <name>`. It looks every 60 seconds until it is
 // ended, and writes what it did and what failed to standard error. `--state-directory <path>` puts the hibernation
 // settings file and the marks in another directory than ~/.claude-session-pool, for a check by hand on a scratch server.
-import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -34,13 +33,6 @@ const keeper = new Keeper({
   dispatchedAt: (folder, dispatcher, slot) => new TaskBoard(boardPath(root, folder, dispatcher), folder, dispatcher).dispatchedAt(slot),
   processes: new SystemProcesses(run),
   clock: { now: () => Date.now(), sleep },
-  canonical: (path) => {
-    try {
-      return realpathSync(path);
-    } catch {
-      return path;
-    }
-  },
   log,
 });
 

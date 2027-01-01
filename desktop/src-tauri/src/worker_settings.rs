@@ -10,7 +10,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::settings_file::{Staged, stage};
+use crate::staged_file::{Staged, stage};
 
 const NAME: &str = "worker-settings.json";
 const VERSION: u32 = 1;

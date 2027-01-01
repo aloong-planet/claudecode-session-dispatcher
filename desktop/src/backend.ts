@@ -268,6 +268,14 @@ export function restore(scope: RestoreScope): Promise<RestoreResult> {
   return invoke<RestoreResult>("restore", { scope });
 }
 
+/**
+ * Takes the offline dispatcher or standalone session `name` of the project with the key `key` out of the workspace
+ * (session-workspace-removal::US-001); rejects with why it was not.
+ */
+export function removeSession(key: string, name: string): Promise<void> {
+  return invoke("remove_session", { key, name });
+}
+
 /** Calls `handler` each time the running restore has got further, until the returned function is called. */
 export function onRestoreProgress(handler: (progress: RestoreProgress) => void): Promise<UnlistenFn> {
   return listen<RestoreProgress>("restore-progress", (event) => handler(event.payload));

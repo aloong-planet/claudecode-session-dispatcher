@@ -1,0 +1,20 @@
+{
+  "about": "The folder a session was started in and, for each way to give it, the folder its files are named after: with its symbolic links resolved while it is there, and once `folder` is gone, as far as the way to it is there (docs/specs/session-workspace-idle-stop.md, \"Hibernation mark\"; docs/specs/session-workspace.md, \"A dispatcher's roster\"). Every path is below a folder the test makes, one that begins with / too, which a link leads to from the top. Read by tests/session-workspace-idle-stop.test.ts against the keeper's resolvedFolder and by desktop/src-tauri/tests/folder.rs against the app's resolved, so that both name a session's files after the same folder. The case in other letters needs a disk that takes either case, as macOS's own do.",
+  "folder": "volume/atlas",
+  "links": [
+    { "at": "code", "to": "/volume" },
+    { "at": "project", "to": "code/atlas" },
+    { "at": "volume/fix", "to": "../volume/./atlas/fix" },
+    { "at": "left", "to": "/right" },
+    { "at": "right", "to": "/left" }
+  ],
+  "cases": [
+    { "what": "the folder by its own path", "folder": "volume/atlas", "there": "volume/atlas", "gone": "volume/atlas" },
+    { "what": "through a link", "folder": "code/atlas", "there": "volume/atlas", "gone": "volume/atlas" },
+    { "what": "through a link to a link", "folder": "project", "there": "volume/atlas", "gone": "volume/atlas" },
+    { "what": "a folder in it that is not there", "folder": "project/fix", "there": "volume/atlas/fix", "gone": "volume/atlas/fix" },
+    { "what": "through a link that leads up and to nothing", "folder": "code/fix", "there": "volume/atlas/fix", "gone": "volume/atlas/fix" },
+    { "what": "in other letter case than it has on disk", "folder": "CODE/Atlas", "there": "volume/atlas", "gone": "volume/Atlas" },
+    { "what": "through links that lead to each other", "folder": "left/atlas", "there": "left/atlas", "gone": "left/atlas" }
+  ]
+}

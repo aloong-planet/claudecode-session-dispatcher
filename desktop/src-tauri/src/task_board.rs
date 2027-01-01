@@ -9,6 +9,8 @@ use std::{
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 
+use crate::folder::resolved;
+
 mod held;
 mod records;
 
@@ -63,7 +65,7 @@ fn board_file(state: &Path, key: &str) -> PathBuf {
 }
 
 pub fn read(state: &Path, folder: &Path, dispatcher: &str) -> Result<Board, String> {
-    let folder = fs::canonicalize(folder).unwrap_or_else(|_| folder.to_owned());
+    let folder = resolved(folder);
     let path = board_file(state, &crate::group::group_key(&folder, dispatcher));
     load(&path, &folder, dispatcher).map_err(|err| format!("{}: {err}", path.display()))
 }

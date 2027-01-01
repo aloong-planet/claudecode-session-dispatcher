@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::settings_file::{Staged, stage};
+use crate::staged_file::{Staged, stage};
 
 const NAME: &str = "session-settings.json";
 const VERSION: u32 = 1;

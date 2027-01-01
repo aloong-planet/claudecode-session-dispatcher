@@ -29,7 +29,7 @@ use serde_json::json;
 use session_workspace::group_command::{GroupCommand, Restoring, SlotRestore, stop};
 use session_workspace::offline::Reason;
 use session_workspace::restore::{
-    Failure, GroupPlan, OfflineDispatcher, OfflineWorker, Plan, Progress, Steps, restore,
+    Failure, GroupPlan, OfflineDispatcher, OfflineWorker, Plan, Progress, Scope, Steps, restore,
     wait_until_ready,
 };
 use session_workspace::status::SessionState;
@@ -413,6 +413,31 @@ fn a_slot_the_plugin_refuses_has_the_reason_the_app_words_and_otherwise_the_plug
     ] {
         assert_eq!(slot(outcome, refusal).outcome("atlas.dispatcher"), expected, "{outcome} {refusal:?}");
     }
+}
+
+// session-workspace-removal::US-001/AC-04
+#[test]
+fn a_project_covers_all_its_sessions_and_every_other_scope_the_one_it_names() {
+    let (atlas, harbor) = (PathBuf::from("/work/atlas"), PathBuf::from("/work/harbor"));
+    let (key, name) = (atlas.clone(), "qa".to_string());
+    let scopes = [
+        Scope::Project { key: key.clone() },
+        Scope::Pool {
+            key: key.clone(),
+            name: name.clone(),
+        },
+        Scope::Standalone {
+            key: key.clone(),
+            name: name.clone(),
+        },
+        Scope::Start { key, name },
+    ];
+    let covered = scopes.map(|scope| {
+        [(&atlas, "qa"), (&atlas, "dispatcher"), (&harbor, "qa")]
+            .map(|(key, name)| scope.covers(key, name))
+    });
+    let named = [true, false, false];
+    assert_eq!(covered, [[true, true, false], named, named, named]);
 }
 
 fn hibernated(id: &str, reason: Reason) -> OfflineDispatcher {

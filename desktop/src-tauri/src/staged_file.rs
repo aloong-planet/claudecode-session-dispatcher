@@ -1,28 +1,28 @@
-//! Replacing a settings file the plugin reads, whole, so that it never reads half of one: the new text is first written
-//! beside the file, and only then put in its place. The settings card saves two such files together
-//! (worker-settings::US-004/AC-06), so the two steps are apart: every new text is written beside its file before any file
-//! is replaced.
+//! Replacing a file whole, so that no reader of it ever finds half of one: the new text is first written beside the file,
+//! and only then put in its place. The two steps are apart for those who take others between them: the settings card saves
+//! two files the plugin reads together (worker-settings::US-004/AC-06), every new text being written beside its file
+//! before any file is replaced, and a removal moves a dispatcher's files before the workspace file is replaced.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use crate::workspace_file::utc_stamp;
 
-/// The new text of a settings file, written beside it and not yet in its place. Dropping it removes what was written.
+/// The new text of a file, written beside it and not yet in its place. Dropping it removes what was written.
 pub struct Staged {
     path: PathBuf,
     partial: PathBuf,
 }
 
-/// Writes `text` beside the settings file at `path`. A folder that cannot be written fails here, before the file is
-/// touched; the error is the error's own text.
+/// Writes `text` beside the file at `path`. A folder that cannot be written fails here, before the file is touched; the
+/// error is the error's own text.
 pub fn stage(path: &Path, text: &str) -> Result<Staged, String> {
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
     }
     let name = path
         .file_name()
-        .ok_or("a settings file has no name")?
+        .ok_or("the file has no name")?
         .to_string_lossy();
     let staged = Staged {
         path: path.to_path_buf(),
@@ -33,7 +33,7 @@ pub fn stage(path: &Path, text: &str) -> Result<Staged, String> {
 }
 
 impl Staged {
-    /// Puts the new text in the file's place. A file the plugin cannot use (`unusable`) ends up renamed
+    /// Puts the new text in the file's place. A settings file the plugin cannot use (`unusable`) ends up renamed
     /// `<name>.unreadable-<now>` beside it, and that name is returned. A replace that fails errs with the error's own
     /// text and leaves the file, an unusable one included, with its name and content.
     pub fn commit(self, unusable: bool, now: SystemTime) -> Result<Option<String>, String> {

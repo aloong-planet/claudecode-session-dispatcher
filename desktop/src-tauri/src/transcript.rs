@@ -13,6 +13,8 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use crate::folder::resolved;
+
 /// How much of a transcript's end is read. Transcripts reach hundreds of megabytes, and the latest `last-prompt`
 /// record was at most 150 KB from the end in the 186 named transcripts of the owner's last 14 days, as was the latest
 /// `custom-title` record in the 173 of the following 14 days (2026-12-05).
@@ -66,7 +68,7 @@ impl Transcripts {
     /// transcript in the folder named after `folder`, its symbolic links resolved, whose last `custom-title` record names
     /// `session_name` (docs/specs/session-workspace.md, "A dispatcher's conversation").
     pub fn named_conversation(&self, folder: &Path, session_name: &str) -> Option<String> {
-        let folder = fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+        let folder = resolved(folder);
         let mut candidates: Vec<(SystemTime, PathBuf)> =
             fs::read_dir(self.root.join(folder_key(&folder)))
                 .ok()?

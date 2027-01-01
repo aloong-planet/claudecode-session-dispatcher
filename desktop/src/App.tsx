@@ -21,6 +21,7 @@ import {
   modelSettings,
   knownProjects,
   onRestoreProgress,
+  removeSession,
   resolveFolder,
   restore,
   hibernationSettings,
@@ -73,6 +74,8 @@ import {
   viewScope,
   type Restores,
 } from "./restoring.ts";
+import { keptBy, nextAfter, removalEffects } from "./removing.ts";
+import { RemoveButton, type Removal } from "./RemoveButton.tsx";
 import { ProjectCard, SessionRow, Workers, type BoardButton, type InPool, type InRow, type Restore } from "./ProjectCard.tsx";
 import { ProjectList } from "./ProjectList.tsx";
 import { StateLabel } from "./SessionState.tsx";
@@ -174,13 +177,24 @@ export function App() {
   const statesKnown = tools?.some((tool) => tool.tool === "claude" && tool.found) ?? false;
   const sessions = (listable && snapshot?.sessions) || NONE;
   const { boards, lastReads } = useBoards(sessions);
-  const refresh = useCallback(
-    () =>
-      workspaceSnapshot().then(setSnapshot, (error: unknown) =>
-        console.error("Listing the workspace failed:", error),
-      ),
-    [],
-  );
+  // The listings are numbered as they are asked for: the last one asked for, the one shown, and the last one asked for
+  // before a session was removed, which may have that session still.
+  const asked = useRef(0);
+  const shownListing = useRef(0);
+  const outdated = useRef(0);
+  /** Shows the sessions as they are listed now; done once a listing asked for no earlier than this call is shown. */
+  const refresh = useCallback(() => {
+    const ask = (): Promise<void> => {
+      const number = ++asked.current;
+      return workspaceSnapshot().then((listing) => {
+        if (number < shownListing.current) return;
+        if (number <= outdated.current) return ask();
+        shownListing.current = number;
+        setSnapshot(listing);
+      });
+    };
+    return ask().catch((error: unknown) => console.error("Listing the workspace failed:", error));
+  }, []);
   const recheck = useCallback(() => checkTools().then(setTools), []);
 
   useEffect(() => {
@@ -441,8 +455,29 @@ export function App() {
   // project has been drawn open.
   const chooseInTopology = (session: Session) => {
     flushSync(() => chooseElsewhere(session));
-    document.querySelector<HTMLElement>(`.swdesk-nav [data-session="${CSS.escape(session.id)}"]`)?.focus({ preventScroll: true });
+    focusRow(session);
   };
+  /** Takes `session` out of the workspace, with its workers, and shows the next one (session-workspace-removal::US-001/AC-05, AC-07). */
+  const remove = async (session: Session) => {
+    await removeSession(session.projectKey, session.name);
+    outdated.current = asked.current;
+    const gone = new Set(sessions.filter((each) => each.id === session.id || each.dispatcherId === session.id).map((each) => each.id));
+    const next = nextAfter(session, sidebarProjects(sessions, projectOrder), collapsed);
+    flushSync(() => {
+      setSnapshot((was) => was && { ...was, sessions: was.sessions.filter((each) => !gone.has(each.id)) });
+      // A new session of its name has its id once it is offline, and not the label a restore gave this one.
+      setLeft((was) => new Map([...was].filter(([id]) => !gone.has(id))));
+      if (next) choose(next);
+      else setSelected(null);
+    });
+    if (next) focusRow(next);
+    void refresh();
+  };
+  // What an offline view has to remove its session; a worker goes with its dispatcher (session-workspace-removal::US-001/AC-01).
+  const removalOf = (session: Session): Removal | null =>
+    session.kind === "worker"
+      ? null
+      : { effect: removalEffects[session.kind], kept: keptBy(session, sessions, restores), onRemove: () => remove(session) };
   // A button that opens the drawer with a task board or a topology, or closes it while it shows that one already
   // (session-workspace-task-board::US-005/AC-01, session-workspace-topology::US-001/AC-01).
   const drawerButton = (kind: "board" | "topology", key: string) => {
@@ -573,7 +608,7 @@ export function App() {
           <>
             <SessionHeader {...inRow(active)} />
             {active.offline ? (
-              <OfflineView offline={offlineOf(active)!} {...viewRestoreOf(active)} />
+              <OfflineView key={active.id} offline={offlineOf(active)!} {...viewRestoreOf(active)} removal={removalOf(active)} />
             ) : (
               <TerminalView sessionId={active.id} sizeRef={sizeRef} />
             )}
@@ -720,29 +755,40 @@ function SessionHeader({ session, ancestors, shown, subtitle }: InRow) {
   );
 }
 
+/** Gives the row of `session` in the sidebar the keyboard focus, while the sidebar shows it. */
+function focusRow(session: Session) {
+  document.querySelector<HTMLElement>(`.swdesk-nav [data-session="${CSS.escape(session.id)}"]`)?.focus({ preventScroll: true });
+}
+
 /** How an offline session ended: its label and why it is offline. */
 type Offline = { label: string; reason: string };
 
 /**
  * An offline selection: its label and its reason in place of the terminal; it takes no input (session-workspace::US-002/AC-04).
  * While its row's restore button, or its pool's, is shown, so is a button named `name` below the reason that does what
- * that one does (session-workspace::US-003/AC-10).
+ * that one does (session-workspace::US-003/AC-10). The button that removes it stands beside that one
+ * (session-workspace-removal::US-001/AC-01).
  */
-function OfflineView({ offline, restore, name }: { offline: Offline; restore: Restore | null; name: string }) {
+function OfflineView({ offline, restore, name, removal }: { offline: Offline; restore: Restore | null; name: string; removal: Removal | null }) {
   return (
     <section className="swdesk-terminal" aria-label="离线会话">
       <div className="swdesk-offline">
         <strong>{offline.label}</strong>
         <span>{offline.reason}</span>
-        {restore && (
-          <Button
-            variant={restore.state === "waiting" ? "default" : "primary"}
-            size="sm"
-            disabled={restore.state === "running"}
-            onClick={restore.onChoose}
-          >
-            {restore.state === "running" ? "正在恢复…" : restore.state === "waiting" ? "取消等待" : name}
-          </Button>
+        {(restore || removal) && (
+          <div className="swdesk-offlinebuttons">
+            {restore && (
+              <Button
+                variant={restore.state === "waiting" ? "default" : "primary"}
+                size="sm"
+                disabled={restore.state === "running"}
+                onClick={restore.onChoose}
+              >
+                {restore.state === "running" ? "正在恢复…" : restore.state === "waiting" ? "取消等待" : name}
+              </Button>
+            )}
+            {removal && <RemoveButton {...removal} />}
+          </div>
         )}
       </div>
     </section>

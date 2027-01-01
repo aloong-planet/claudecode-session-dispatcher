@@ -1,10 +1,11 @@
 //! The project a folder belongs to: the main checkout of its Git repository, or the folder itself outside Git.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use serde::Serialize;
+
+use crate::folder::resolved;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -71,7 +72,7 @@ pub fn place(mut project: Project, sidebar: &[(PathBuf, String)]) -> Placement {
 
 /// The project `folder` belongs to, asking `git` about it. Nothing is written to the folder.
 pub fn resolve_project(git: &Path, folder: &Path) -> Project {
-    let folder = fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+    let folder = resolved(folder);
     match main_checkout(git, &folder) {
         Some(checkout) => Project {
             name: folder_name(&checkout),

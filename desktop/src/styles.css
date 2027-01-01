@@ -318,10 +318,35 @@
 /* xterm's fit takes the rows and columns from the height and width of the element it is opened in, padding included,
    so that element has none of its own and the padding is on the one around it. */
 .swdesk-xterm { height: 100%; }
-/* An offline selection: its label and its reason where the terminal would be (session-workspace::US-002/AC-04). */
-.swdesk-offline { flex: 1; display: grid; place-content: center; justify-items: center; gap: 10px; padding: 20px; text-align: center; color: var(--dim); font: 13px/1.6 var(--sans); }
+/* An offline selection: its label and its reason where the terminal would be (session-workspace::US-002/AC-04). The room
+   of its scroll bar, of which nothing is seen while all of it fits, is there always: what stands in the middle would move
+   aside as the bar comes, and WebKit gives a styled bar no gutter. The bar has the colours of the kit's dark mode, as the
+   view is dark in every mode. */
+.swdesk-offline { --scrollbar-thumb: rgba(255, 255, 255, 0.22); --scrollbar-thumb-hover: rgba(255, 255, 255, 0.36); flex: 1; display: grid; place-content: safe center; justify-items: center; gap: 10px; padding: 20px; overflow: hidden scroll; text-align: center; color: var(--dim); font: 13px/1.6 var(--sans); overflow-wrap: anywhere; }
 .swdesk-offline::before { content: ""; width: 34px; height: 34px; border-radius: 50%; border: 1.5px dotted var(--offline-mark); }
 .swdesk-offline strong { color: var(--output); font-size: 14px; font-weight: 600; }
+/* What stands below the buttons takes no height, so that they stay in their place as it changes (session-workspace-removal::US-001/AC-02). */
+.swdesk-offlinebuttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+/* 移除 and 确认移除 as the kit's dark mode has such buttons: the view they stand in is dark in every mode. */
+.swdesk-removebtn {
+  --foreground: var(--output);
+  --control: rgba(255, 255, 255, 0.065);
+  --control-border: rgba(255, 255, 255, 0.1);
+  --control-hover: color-mix(in srgb, var(--tint) 18%, transparent);
+  --control-hover-border: color-mix(in srgb, var(--tint) 55%, transparent);
+  --control-active: color-mix(in srgb, var(--tint) 28%, transparent);
+  --shadow-control: none;
+  --tonal-danger: color-mix(in srgb, var(--destructive) 30%, transparent);
+  --tonal-danger-border: color-mix(in srgb, var(--destructive) 60%, transparent);
+  --tonal-danger-hover: color-mix(in srgb, var(--destructive) 38%, transparent);
+  --tonal-danger-hover-border: color-mix(in srgb, var(--destructive) 72%, transparent);
+  --tonal-danger-foreground: #ffa49d;
+  background-image: none;
+  /* As wide while it reads 移除 as while it reads 确认移除, whose four characters and the button's padding fit in this, so
+     that nothing beside it moves. */
+  min-width: calc(4em + 20px);
+}
+.swdesk-removalnote { flex-basis: 100%; height: 0; }
 
 /* ---------- Creation card ---------- */
 .swdesk-create { flex: 1; min-height: 0; overflow: auto; display: grid; place-items: center; padding: 24px 16px; border: 1px dashed var(--dash); border-radius: 12px; background: var(--side); }
