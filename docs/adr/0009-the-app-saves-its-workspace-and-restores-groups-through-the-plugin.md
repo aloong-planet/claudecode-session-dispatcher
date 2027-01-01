@@ -36,4 +36,4 @@ We adopt option 1, as [session-workspace::US-003](../specs/session-workspace.md)
 ## Sources
 
 - The owner's choices of 2026-12-05 and 2027-01-01, each made among options put with their costs.
-- Claude Code 2.1.354: the conversations of a session started with `claude -n <name>` bear the name, also those that `/clear` starts; `/resume` and `claude --resume` write into the conversation they open, and `claude --resume` leaves it the name while the session runs.
+- Claude Code 2.1.354: conversations of a session started with `claude -n <name>` bear the name, also those that `/clear` starts; `/resume` and `claude --resume` write into the conversation they open, which keeps the name, or gets another while a live session has it.

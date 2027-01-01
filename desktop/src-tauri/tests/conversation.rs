@@ -4,9 +4,9 @@
 //! resume is read as a restore reads it, from the listing of the last look.
 //!
 //! The names are as Claude Code 2.1.354 gives them (measured): a conversation of a session started with a name bears it,
-//! also the next one after `/clear`, and a Terminal window that opens it with `claude --resume` is listed under it too; one
-//! that `/resume` goes to has the name it had before. A session is listed under the name of the conversation it is in, and
-//! under its own where that bears none.
+//! also the next one after `/clear`, and a Terminal window that opens it with `claude --resume` can be listed under it too;
+//! one that `/resume` goes to has the name it had before. A session is listed under the name of the conversation it is in,
+//! and under its own where that bears none.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
