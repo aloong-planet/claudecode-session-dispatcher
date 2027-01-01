@@ -127,9 +127,7 @@ impl Workspace {
     /// Where a session started in `folder` would go in the sidebar: among the projects of the workspace file, once
     /// the running sessions are recorded in it.
     pub fn place(&self, folder: &Path) -> Result<Placement, String> {
-        let saved = self
-            .saved
-            .record(&started(&self.tmux)?, |_| None, SystemTime::now());
+        let saved = self.saved.record(&started(&self.tmux)?, SystemTime::now());
         Ok(self.place_among(folder, &saved))
     }
 
@@ -179,11 +177,7 @@ impl Workspace {
         if !folder.is_dir() {
             return Err(format!("文件夹 {} 已不存在。", folder.display()));
         }
-        let conversation =
-            |dispatcher: &Dispatcher| Some(listed.by_pid(dispatcher.pid?)?.session_id);
-        let saved = self
-            .saved
-            .record(&started(&self.tmux)?, conversation, SystemTime::now());
+        let saved = self.saved.record(&started(&self.tmux)?, SystemTime::now());
         let project = self.place_among(folder, &saved).project;
         if let Some(holder) = saved.holder(&project.key, name) {
             return Err(format!(
@@ -204,8 +198,8 @@ impl Workspace {
     /// Starts the offline dispatcher `name` of the project `project`, whose key is `key`, in its folder `folder`,
     /// resuming its conversation `conversation`, or with a new one without it, as a dispatcher is started (docs/specs/session-workspace.md, "Judging
     /// and restoring workers"), and returns its id. As at a start, a session name that a session of `listed` answers to
-    /// is refused before anything starts (session-workspace::REQ-002/AC-05): the restore judged the dispatcher when it
-    /// began, and the groups before it may have taken minutes since.
+    /// is refused before anything starts (session-workspace::REQ-002/AC-05), and so is a conversation that one of them
+    /// holds: the restore judged the dispatcher when it began, and the groups before it may have taken minutes since.
     pub fn restore_dispatcher(
         &self,
         (project, key): (&str, &Path),
@@ -257,6 +251,11 @@ impl Workspace {
         if listed.live_named(&session_name).is_some() {
             return Err(Failure::Refused {
                 reason: Reason::NameTaken { session_name },
+            });
+        }
+        if conversation.is_some_and(|conversation| listed.holds(conversation)) {
+            return Err(Failure::Refused {
+                reason: Reason::ConversationHeld,
             });
         }
         self.launch(kind, folder, project, key, name, conversation)
@@ -329,7 +328,7 @@ impl Workspace {
         )?;
         // The session is recorded at once, so that it is in the sidebar even if it ends before the next refresh.
         if let Ok(running) = started(&self.tmux) {
-            self.saved.record(&running, |_| None, SystemTime::now());
+            self.saved.record(&running, SystemTime::now());
         }
         Ok(id)
     }

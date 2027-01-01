@@ -5,12 +5,16 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::conversation::{Look, Sightings};
 use crate::dispatcher::{Dispatcher, Kind};
 use crate::staged_file::{Staged, stage};
+use crate::status::{Agents, Registry};
+use crate::transcript::Transcripts;
+use crate::utc::{utc_stamp, utc_time};
 
 const VERSION: u32 = 1;
 
@@ -40,9 +44,31 @@ pub struct SavedDispatcher {
     pub name: String,
     /// The folder it was started in.
     pub folder: PathBuf,
-    /// The conversation the app last saw Claude Code list for its process.
+    /// Its conversation ("A dispatcher's conversation"): of those that had a transcript, the one in which the app or the
+    /// keeper, whichever looked later, last saw Claude Code list it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
+    /// From when on a look of the keeper's that found it in another conversation is the later one, as `utc_time` gives a
+    /// time: when it was found in `session_id`, by a look of the app's or the record that told of it, and before that, when
+    /// it started. None in an entry of an earlier version until the app finds the session running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_since: Option<String>,
+    /// The background session that Claude Code moved it to, by the ID under which it lists that one ("A session moved to the
+    /// background"). None while it runs in its own process.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
+}
+
+impl SavedDispatcher {
+    /// Whether this is the entry of the running session `session`.
+    pub fn is_of(&self, session: &Dispatcher) -> bool {
+        self.project == session.project_key && self.name == session.name
+    }
+
+    /// The key of its project and its name, which no other entry has.
+    pub fn key(&self) -> (PathBuf, String) {
+        (self.project.clone(), self.name.clone())
+    }
 }
 
 impl Saved {
@@ -59,6 +85,14 @@ impl Saved {
         dispatchers
             .chain(standalone)
             .find(|(_, held)| held.project == key && held.name == name)
+    }
+
+    /// The sessions of the kind `kind`.
+    fn of_kind(&mut self, kind: Kind) -> &mut Vec<SavedDispatcher> {
+        match kind {
+            Kind::Dispatcher => &mut self.dispatchers,
+            Kind::Standalone => &mut self.sessions,
+        }
     }
 
     /// The kind of the session that has the name `name` in the project with the key `key`.
@@ -91,16 +125,44 @@ struct Form {
     sessions: Vec<SavedDispatcher>,
 }
 
+/// When a look at the sessions began, before any of them was read.
+#[derive(Debug, Clone, Copy)]
+pub struct Began {
+    /// By the clock, by which the keeper times its looks as well.
+    pub time: SystemTime,
+    /// In the order of the app's looks, which stays when the clock is set back.
+    pub order: Instant,
+}
+
+impl Began {
+    pub fn now() -> Began {
+        Began {
+            time: SystemTime::now(),
+            order: Instant::now(),
+        }
+    }
+}
+
 pub struct WorkspaceFile {
     path: PathBuf,
     /// Held while the file is read and written, as the window's refresh and a start may record at once.
-    lock: Mutex<()>,
+    looks: Mutex<Looks>,
 }
+
+/// What the app keeps of its looks beside the file.
+#[derive(Default)]
+struct Looks {
+    /// When the latest look that the file follows began.
+    latest: Option<Instant>,
+    seen: Sightings,
+}
+
+type Held<'a> = MutexGuard<'a, Looks>;
 
 /// The workspace file opened for a change: nothing else of the app reads or writes it until this is dropped.
 pub struct Opened<'a> {
     file: &'a WorkspaceFile,
-    _held: MutexGuard<'a, ()>,
+    _held: Held<'a>,
     /// What the file held as it was opened.
     pub saved: Saved,
 }
@@ -131,31 +193,75 @@ impl WorkspaceFile {
     pub fn new(state: &Path) -> WorkspaceFile {
         WorkspaceFile {
             path: state.join("workspace.json"),
-            lock: Mutex::new(()),
+            looks: Mutex::default(),
         }
     }
 
-    /// The state folder the file is in, which also holds the hibernation marks.
+    /// The state folder the file is in, which also holds the hibernation marks and the conversation records.
     pub fn state(&self) -> &Path {
         self.path.parent().unwrap_or(Path::new(""))
     }
 
     /// What the file holds once the dispatchers and standalone sessions of `running` are recorded in it: each one it does
-    /// not hold yet, with its project when it does not hold that either, in the order they started, and for each one the conversation
-    /// `listed_conversation` gives, the one Claude Code lists for its process now, if it gives one. The file is
-    /// written only when that changes it. A file that cannot be read or used is renamed
-    /// `workspace.json.unreadable-<now>` and a new one started; one that cannot be renamed is left as it is and not
-    /// written.
-    pub fn record(
+    /// not hold yet, with its project when it does not hold that either, in the order they started.
+    pub fn record(&self, running: &[Dispatcher], now: SystemTime) -> Saved {
+        self.change(&self.hold(), now, |saved| add(saved, running, now))
+    }
+
+    /// What the file holds once it follows the sessions from one conversation to the next as well ("A dispatcher's
+    /// conversation"), from a look at them that began at `began`: what `record` gives, and each session in the conversation
+    /// that it is in or, once it has ended, was in last. A look that began before the latest one the file follows, as when
+    /// two refreshes of the window cross, changes nothing.
+    pub fn follow(
         &self,
         running: &[Dispatcher],
-        listed_conversation: impl Fn(&Dispatcher) -> Option<String>,
-        now: SystemTime,
+        agents: &Agents,
+        registry: &Registry,
+        transcripts: &Transcripts,
+        began: Began,
     ) -> Saved {
-        let _held = self
-            .lock
+        let mut looks = self.hold();
+        if looks.latest.is_some_and(|latest| latest > began.order) {
+            return self.change(&looks, began.time, |_| {});
+        }
+        looks.latest = Some(began.order);
+        let mut look = Look {
+            running,
+            agents,
+            registry,
+            transcripts,
+            state: self.state(),
+            began: utc_time(began.time),
+            seen: std::mem::take(&mut looks.seen),
+        };
+        let saved = self.change(&looks, began.time, |saved| {
+            add(saved, running, began.time);
+            let dispatchers = saved.dispatchers.iter_mut();
+            let standalone = saved.sessions.iter_mut();
+            let held = dispatchers
+                .map(|held| (Kind::Dispatcher, held))
+                .chain(standalone.map(|held| (Kind::Standalone, held)));
+            for (kind, held) in held {
+                let project = saved.projects.iter().find(|each| each.key == held.project);
+                if let Some(project) = project {
+                    look.follow(held, kind, project);
+                }
+            }
+        });
+        looks.seen = look.seen;
+        saved
+    }
+
+    fn hold(&self) -> Held<'_> {
+        self.looks
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// What the file, which `_held` holds, holds once `change` is made to it. The file is written only when that changes
+    /// it. A file that cannot be read or used is renamed `workspace.json.unreadable-<now>` and a new one started; one that
+    /// cannot be renamed is left as it is and not written.
+    fn change(&self, _held: &Held, now: SystemTime, change: impl FnOnce(&mut Saved)) -> Saved {
         let (mut saved, writable) = match std::fs::read(&self.path) {
             Err(error) if error.kind() == ErrorKind::NotFound => (Saved::default(), true),
             read => match read
@@ -174,36 +280,7 @@ impl WorkspaceFile {
             },
         };
         let before = (writable && self.path.exists()).then(|| saved.clone());
-        let mut in_order: Vec<&Dispatcher> = running.iter().collect();
-        in_order.sort_by_key(|dispatcher| (dispatcher.created, tmux_number(&dispatcher.id)));
-        for dispatcher in in_order {
-            if saved.project(&dispatcher.project_key).is_none() {
-                saved.projects.push(SavedProject {
-                    name: dispatcher.project.clone(),
-                    key: dispatcher.project_key.clone(),
-                });
-            }
-            let listed = listed_conversation(dispatcher);
-            let of_its_kind = match dispatcher.kind {
-                Kind::Dispatcher => &mut saved.dispatchers,
-                Kind::Standalone => &mut saved.sessions,
-            };
-            match of_its_kind.iter_mut().find(|saved| {
-                saved.project == dispatcher.project_key && saved.name == dispatcher.name
-            }) {
-                Some(held) => {
-                    if listed.is_some() {
-                        held.session_id = listed;
-                    }
-                }
-                None => of_its_kind.push(SavedDispatcher {
-                    project: dispatcher.project_key.clone(),
-                    name: dispatcher.name.clone(),
-                    folder: dispatcher.folder.clone(),
-                    session_id: listed,
-                }),
-            }
-        }
+        change(&mut saved);
         let changed = match &before {
             Some(before) => *before != saved,
             None => !saved.projects.is_empty(),
@@ -219,10 +296,7 @@ impl WorkspaceFile {
 
     /// Opens the file for a change; errs while there is none in its form.
     pub fn open(&self) -> Result<Opened<'_>, String> {
-        let held = self
-            .lock
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let held = self.hold();
         let saved = std::fs::read_to_string(&self.path)
             .map_err(|error| error.to_string())
             .and_then(|text| parse(&text).ok_or_else(|| "格式不对".to_string()))
@@ -244,6 +318,40 @@ impl WorkspaceFile {
         };
         let text = serde_json::to_string_pretty(&form).map_err(|error| error.to_string())? + "\n";
         stage(&self.path, &text)
+    }
+}
+
+/// Adds to `saved` each session of `running` that it does not hold, with its project when it does not hold that either, in
+/// the order they started. Of those it holds, one that was started since runs in its own process, whatever background
+/// session it was moved to before, and an entry of an earlier version gets its `conversation_since`.
+fn add(saved: &mut Saved, running: &[Dispatcher], now: SystemTime) {
+    let mut in_order: Vec<&Dispatcher> = running.iter().collect();
+    in_order.sort_by_key(|session| (session.created, tmux_number(&session.id)));
+    for session in in_order {
+        if saved.project(&session.project_key).is_none() {
+            saved.projects.push(SavedProject {
+                name: session.project.clone(),
+                key: session.project_key.clone(),
+            });
+        }
+        let started = utc_time(UNIX_EPOCH + Duration::from_secs(session.created));
+        let of_its_kind = saved.of_kind(session.kind);
+        match of_its_kind.iter_mut().find(|held| held.is_of(session)) {
+            Some(held) => {
+                if held.conversation_since.as_ref() < Some(&started) {
+                    held.background = None;
+                }
+                held.conversation_since.get_or_insert_with(|| utc_time(now));
+            }
+            None => of_its_kind.push(SavedDispatcher {
+                project: session.project_key.clone(),
+                name: session.name.clone(),
+                folder: session.folder.clone(),
+                session_id: None,
+                conversation_since: Some(started),
+                background: None,
+            }),
+        }
     }
 }
 
@@ -270,39 +378,4 @@ fn parse(text: &str) -> Option<Saved> {
 /// The number in a tmux session's id (`$<n>`), which tmux gives in the order the sessions were created.
 fn tmux_number(id: &str) -> u64 {
     id.trim_start_matches('$').parse().unwrap_or(u64::MAX)
-}
-
-/// `now` in UTC as `YYYYMMDDTHHMMSSZ`.
-pub fn utc_stamp(now: SystemTime) -> String {
-    let seconds = now
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs());
-    let (days, of_day) = (seconds / 86_400, seconds % 86_400);
-    let (year, month, day) = civil_date(days as i64);
-    format!(
-        "{year:04}{month:02}{day:02}T{:02}{:02}{:02}Z",
-        of_day / 3_600,
-        of_day % 3_600 / 60,
-        of_day % 60
-    )
-}
-
-/// The year, month and day `days` after 1970-01-01.
-pub(crate) fn civil_date(days: i64) -> (i64, i64, i64) {
-    // Days since 1970-01-01 to a civil date (Howard Hinnant's days_from_civil, inverted).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let day_of_era = z.rem_euclid(146_097);
-    let year_of_era =
-        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_index = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
-    let month = if month_index < 10 {
-        month_index + 3
-    } else {
-        month_index - 9
-    };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    (year, month, day)
 }

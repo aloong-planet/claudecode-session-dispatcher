@@ -3,7 +3,7 @@
 //! standalone sessions it covers (session-workspace::US-006/AC-07), and a label for each session that was offline when
 //! it started and still is.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -236,6 +236,8 @@ pub fn restore(
         pending: pending.iter().map(|id| id.to_string()).collect(),
     });
     let mut outcomes: HashMap<&str, Result<(), Failure>> = HashMap::new();
+    // The conversations it has started sessions in.
+    let mut begun: HashSet<&str> = HashSet::new();
     for group in groups {
         let restorable: Vec<&OfflineWorker> = group
             .workers
@@ -245,7 +247,9 @@ pub fn restore(
         let dispatcher_runs = match &group.dispatcher {
             None => true,
             Some(dispatcher) if dispatcher.set_out() => {
-                let outcome = steps.restore_dispatcher(dispatcher);
+                let outcome = start(dispatcher, &mut begun, |dispatcher| {
+                    steps.restore_dispatcher(dispatcher)
+                });
                 let runs = outcome.is_ok();
                 outcomes.insert(&dispatcher.id, outcome);
                 finish(&mut pending, &dispatcher.id, progress);
@@ -288,10 +292,35 @@ pub fn restore(
         }
     }
     for session in restorable_standalone() {
-        outcomes.insert(&session.id, steps.restore_standalone(session));
+        let outcome = start(session, &mut begun, |session| {
+            steps.restore_standalone(session)
+        });
+        outcomes.insert(&session.id, outcome);
         finish(&mut pending, &session.id, progress);
     }
     left(plan, &outcomes)
+}
+
+/// What `step` comes to for `session`, or its refusal when this restore has started another session in its conversation,
+/// into which both would write. Claude Code's listing does not say so of one that is not ready yet. Adds the conversation
+/// in which it starts to `begun`.
+fn start<'a>(
+    session: &'a OfflineDispatcher,
+    begun: &mut HashSet<&'a str>,
+    step: impl FnOnce(&OfflineDispatcher) -> Result<(), Failure>,
+) -> Result<(), Failure> {
+    let conversation = session.start_with().ok().flatten();
+    if conversation.is_some_and(|conversation| begun.contains(conversation)) {
+        return Err(Failure::Refused {
+            reason: Reason::ConversationHeld,
+        });
+    }
+    let outcome = step(session);
+    // One that is not ready in time is left running (session-workspace::US-003/AC-05).
+    if matches!(outcome, Ok(()) | Err(Failure::NotReady)) {
+        begun.extend(conversation);
+    }
+    outcome
 }
 
 /// Takes `id` off `pending`, the sessions the restore has not finished with, and tells `progress`.

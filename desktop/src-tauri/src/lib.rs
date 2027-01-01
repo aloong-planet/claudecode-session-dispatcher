@@ -1,6 +1,8 @@
 pub mod activity;
 mod app;
 pub mod board_socket;
+pub mod conversation;
+pub mod conversation_record;
 pub mod dispatcher;
 #[cfg(any(test, feature = "e2e"))]
 mod e2e;
@@ -28,6 +30,7 @@ pub mod terminal;
 pub mod tmux;
 pub mod tools;
 pub mod transcript;
+pub mod utc;
 pub mod worker_settings;
 pub mod workspace_file;
 

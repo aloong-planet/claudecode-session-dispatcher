@@ -1,12 +1,16 @@
-// The keeper (ADR-0015; docs/specs/session-workspace-idle-stop.md): at each look over the app's tmux server it hibernates
-// the dispatcher, worker and standalone sessions that are due, writing each one's hibernation mark before it ends the
-// session's Claude Code process and tmux session.
+// The keeper (ADR-0015; docs/specs/session-workspace-idle-stop.md): at each look over the app's tmux server it notes which
+// conversation each dispatcher and standalone session is in, and hibernates the dispatcher, worker and standalone sessions
+// that are due, writing each one's hibernation mark before it ends the session's Claude Code process and tmux session.
 import type { Clock, Processes, SessionEntry, SessionLister } from "./ports.ts";
+import { writeConversationRecord } from "./conversations.ts";
 import { resolvedFolder } from "./folder.ts";
 import { hibernationSettingsPath, readHibernationSettings, removeHibernationMark, writeHibernationMark } from "./hibernation.ts";
 import { messageOf } from "./report.ts";
 
-/** How often the keeper looks (session-workspace-idle-stop::US-001/AC-03). */
+/**
+ * How often the keeper looks (session-workspace-idle-stop::US-001/AC-03). The app reckons with it (`SEEN_AGAIN_WITHIN` in
+ * desktop/src-tauri/src/conversation.rs).
+ */
 export const LOOK_INTERVAL_MS = 60_000;
 
 /** How long the keeper waits for a session's Claude Code process to exit before it ends the tmux session all the same. */
@@ -56,7 +60,9 @@ export interface AppServer {
   kill(id: string, started: number): Promise<void>;
 }
 
-export interface ConversationTimes {
+export interface ConversationTranscripts {
+  /** Whether the conversation `sessionId` has a transcript; throws when it cannot be looked for. */
+  exists(sessionId: string): boolean;
   /**
    * The time of the last prompt or response in the transcript of the conversation `sessionId`, compaction records not
    * counted; undefined when it has no transcript or none. The transcript's modification time when its content cannot be
@@ -66,11 +72,16 @@ export interface ConversationTimes {
 }
 
 export type KeeperDeps = {
-  /** The state directory, which holds the hibernation settings file and the marks. */
+  /** The state directory, which holds the hibernation settings file, the marks and the conversation records. */
   root: string;
   server: AppServer;
   sessions: SessionLister;
-  transcripts: ConversationTimes;
+  transcripts: ConversationTranscripts;
+  /**
+   * The background session that Claude Code moved the session of the process `pid` to, by the ID under which it lists that
+   * one; undefined while the session runs in the process itself, and when it cannot be told.
+   */
+  movedTo: (pid: number) => string | undefined;
   /**
    * When the task that a worker is on was dispatched to its slot, in milliseconds since the epoch; undefined while it is
    * on none. Throws when the task board of its pool, that of the dispatcher session `dispatcher` in `folder`, cannot be used.
@@ -110,22 +121,24 @@ export class Keeper {
     this.deps = deps;
   }
 
-  /** One look: hibernates each session of the workspace that is due, the workers before the dispatchers. */
+  /** One look: notes the sessions' conversations, and hibernates each session of the workspace that is due, the workers before the dispatchers. */
   async look(): Promise<void> {
     const { hours } = readHibernationSettings(hibernationSettingsPath(this.deps.root));
     const running = await this.appSessions();
     await this.countKeystrokes();
     // session-workspace-idle-stop::US-001/AC-05
     for (const session of running) this.attempt(`remove the mark of ${session.name}`, () => removeHibernationMark(this.deps.root, session.folder, session.name));
-    if (hours === null) return;
-    const timeoutMs = hours * 3_600_000;
+    const seenAt = this.deps.clock.now();
     let listed: SessionEntry[];
     try {
       listed = await this.deps.sessions.list();
     } catch (error) {
-      this.deps.log(`The sessions could not be listed, so none was judged: ${messageOf(error)}`);
+      this.deps.log(`The sessions could not be listed, so none was judged and no conversation noted: ${messageOf(error)}`);
       return;
     }
+    for (const session of running) this.noteConversation(session, listed, seenAt);
+    if (hours === null) return;
+    const timeoutMs = hours * 3_600_000;
     // session-workspace-idle-stop::US-001/AC-03: the due workers go first, so that their dispatchers are judged after them.
     for (const worker of running.filter((session) => session.kind === "worker")) {
       if (this.isDue(worker, listed, timeoutMs)) await this.hibernate(worker, hours);
@@ -164,6 +177,29 @@ export class Keeper {
     }
   }
 
+  /**
+   * Notes the conversation in which `listed`, which was read after `seenAt`, has the dispatcher or standalone session, once
+   * that has a transcript (docs/specs/session-workspace-idle-stop.md, "Conversation record"). It is noted anew while it
+   * stays, as the app goes by who saw the session later.
+   */
+  private noteConversation(session: AppSession, listed: readonly SessionEntry[], seenAt: number): void {
+    const sessionId = session.kind === "worker" ? undefined : (listedFor(session, listed) ?? this.inBackground(session, listed))?.sessionId;
+    if (sessionId === undefined) return;
+    const { name, folder } = session;
+    this.attempt(`note the conversation of ${name}`, () => {
+      if (this.deps.transcripts.exists(sessionId)) writeConversationRecord(this.deps.root, { name, folder, sessionId, seenAt: new Date(seenAt).toISOString() });
+    });
+  }
+
+  /**
+   * The entry of the background session that the session was moved to (docs/specs/session-workspace.md, "A session moved to the
+   * background"). One without a process has ended, and names the conversation it began with.
+   */
+  private inBackground({ panePid }: AppSession, listed: readonly SessionEntry[]): SessionEntry | undefined {
+    const background = panePid === undefined ? undefined : this.deps.movedTo(panePid);
+    return background === undefined ? undefined : listed.find(({ id, pid }) => id === background && pid !== undefined);
+  }
+
   /** session-workspace-idle-stop::US-001/AC-01, session-workspace-idle-stop::REQ-001/AC-01 */
   private isDue(session: AppSession, listed: readonly SessionEntry[], timeoutMs: number): boolean {
     const entry = listedFor(session, listed);
@@ -195,6 +231,7 @@ export class Keeper {
     const { root } = this.deps;
     const mark = { name: session.name, folder: session.folder, hibernatedAt: new Date(this.deps.clock.now()).toISOString(), afterHours: hours };
     if (!this.attempt(`write the mark of ${session.name}, so it was not ended`, () => writeHibernationMark(root, mark))) return;
+    const seenAt = this.deps.clock.now();
     let listed: SessionEntry[] = [];
     try {
       listed = await this.deps.sessions.list();
@@ -206,6 +243,7 @@ export class Keeper {
       this.attempt(`remove the mark of ${session.name}, which is no longer due`, () => removeHibernationMark(root, session.folder, session.name));
       return;
     }
+    this.noteConversation(session, listed, seenAt);
     if (!this.attempt(`end the process ${pid} of ${session.name}`, () => this.deps.processes.terminate(pid))) {
       this.attempt(`remove the mark of ${session.name}, which was not ended`, () => removeHibernationMark(root, session.folder, session.name));
       return;

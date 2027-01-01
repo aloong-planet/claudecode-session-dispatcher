@@ -87,10 +87,12 @@ As the owner, I start a hibernated dispatcher or standalone session when I want 
 | The owner types into a session in the moment between the keeper's last check and the end of the session | The input not yet submitted is lost; the conversation is kept (session-workspace-idle-stop::US-001/AC-04) |
 | The keeper cannot write a session's hibernation mark | The session is not ended at that look |
 | A hibernation mark cannot be read or is not in its form | The session it would name is not hibernated: it is listed as an offline session that ended otherwise |
+| The keeper cannot tell whether a conversation has a transcript, or cannot write a conversation record; or a record cannot be read or is not in its form | The look goes on without it, and nothing new is taken from the record |
 | The hibernation settings file cannot be used | session-workspace-idle-stop::US-003/AC-03 |
 | The task board of a worker's pool cannot be used | The worker's idle time is measured as if it were on no task |
+| Claude Code moves a session to the background ([session-workspace](session-workspace.md), "A session moved to the background") | It does not list the session's own process any more, so the session is not due (session-workspace-idle-stop::US-001/AC-01) |
 | A session auto-compacts while idle | It is busy while it compacts (session-workspace-idle-stop::US-001/AC-01), and the compaction is no prompt or response (session-workspace-idle-stop::REQ-001/AC-01) |
-| No keeper runs: after a host restart before the app is opened, after the keeper ended, or while the app finds no Node | No session is hibernated until the app starts one (session-workspace-idle-stop::REQ-004/AC-01) |
+| No keeper runs: after a host restart before the app is opened, after the keeper ended, or while the app finds no Node | No session is hibernated, and no conversation record written, until the app starts one (session-workspace-idle-stop::REQ-004/AC-01) |
 | The app cannot compute the keeper's identity as it starts: the `src` folder or one of the keeper's files cannot be read, or an import leads out of the folder holding the plugin | Until it is started again, the app neither ends nor starts a keeper: a keeper already running keeps running, and with none no session is hibernated |
 | A worker under a hibernated dispatcher ended otherwise, and the owner restores its project or pool | session-workspace-idle-stop::REQ-002/AC-02 |
 | A session is started under the name and folder of a hibernated one | session-workspace-idle-stop::US-001/AC-05 |
@@ -119,6 +121,17 @@ As the owner, I start a hibernated dispatcher or standalone session when I want 
   | `afterHours` | `1`, `2`, `4` or `8` | The hibernation timeout in hours in force then. |
 
   A mark whose `name` or `folder` differs from what its key names, or whose `afterHours` or `hibernatedAt` is not as the table gives it, is one that is not in its form. The keeper removes a mark when it finds the session running; the app before it starts the session, and the plugin's server before it brings the slot back, remove it too, as does the removal of its session from the workspace ([session-workspace-removal](session-workspace-removal.md), "A removed dispatcher's files").
+- **Conversation record.** `~/.claude-session-pool/conversations/<key>.json`, `<key>` formed from the session's folder and session name as a dispatcher's roster key is ([session-workspace](session-workspace.md), "A dispatcher's roster"). The app goes by it for the conversation that a session resumes ([session-workspace](session-workspace.md), "A dispatcher's conversation"). The keeper writes it for a dispatcher or standalone session at each look, also with 不自动停止, at which Claude Code lists the session in a conversation that has a transcript, also from the listing by which it finds, before ending it, that it is still due:
+
+  | Field | Type | Meaning |
+  |---|---|---|
+  | `version` | number | `1`. |
+  | `name` | text | The session name ([session-workspace::REQ-002/AC-03](session-workspace.md)). |
+  | `folder` | text | The folder, its symbolic links resolved as for `<key>`. |
+  | `sessionId` | text | The conversation. |
+  | `seenAt` | text | When the keeper set out to read Claude Code's listing, in UTC as `YYYY-MM-DDTHH:MM:SS.sssZ`. |
+
+  A record with another `version`, a `name` or `folder` other than its key names, or a `seenAt` in another form is not in its form.
 - **Prompts and responses.** The records of a conversation's transcript ([claude-session-pool](claude-session-pool.md), "Facts about Claude Code and Terminal the behaviour rests on", item "Transcript") whose `type` is `user` or `assistant` and that do not have `isCompactSummary` true; the time is the record's `timestamp`. Claude Code writes, at a compaction, a record of `type` `system` and `subtype` `compact_boundary`, records of `type` `attachment`, and a `user` record with `isCompactSummary` true (observed in local transcripts, Claude Code 2.1.327, not documented).
 - **Keystrokes.** The time of a client's last keystroke is tmux's `client_activity` of that client, and the session it shows the `session_id` tmux gives for that client. `client_activity` advances when a person types into the client, and not on output to the pane or on keys sent with `send-keys` (measured on tmux 3.8, not documented). It starts at the time the client attached, which so counts as a keystroke for the session shown when the app opens and whenever the window draws its terminal anew ([session-workspace](session-workspace.md), "The terminal's client").
 - **The keeper.** A Node process running the keeper of the plugin the app ships, in a tmux session of the app's server that has the tmux user option `@sw-keeper` holding the keeper's identity and none of the options by which the sidebar lists a session.

@@ -319,6 +319,38 @@ export class Run {
       .find((session) => session.name === name)?.sessionId;
   }
 
+  /** From now on the session `name`, started once in this run, is in `conversation`, as after `/resume` in it. */
+  goTo(name: string, conversation: string): void {
+    this.relist(name, { sessionId: conversation });
+  }
+
+  /**
+   * From now on the session `name`, started once in this run, is in `conversation` in the background, where Claude Code moved
+   * it, as ← does: its own process goes on and is listed no more. The harness's process stands for the one in the background.
+   */
+  moveToBackground(name: string, conversation: string): void {
+    const id = conversation.slice(0, 8);
+    const noted = join(this.home, ".claude", "sessions");
+    mkdirSync(noted, { recursive: true });
+    for (const started of this.sessionsStarted()) {
+      const [of, pid] = started.split(" ");
+      if (of === name) writeFileSync(join(noted, `${pid}.json`), JSON.stringify({ pid: Number(pid), kind: "interactive", name, parkedJobId: id }));
+    }
+    this.relist(name, { sessionId: conversation, background: { id, pid: process.pid } });
+  }
+
+  /** Changes what the stand-in `claude` lists the session `name` with, started once in this run. */
+  private relist(name: string, change: object): void {
+    const registry = join(this.root, "registry");
+    for (const file of readdirSync(registry)) {
+      const session = JSON.parse(readFileSync(join(registry, file), "utf8")) as { name: string };
+      if (session.name !== name) continue;
+      // Replaced at once, as the stand-in may be reading it.
+      writeFileSync(join(this.root, `${file}.new`), JSON.stringify({ ...session, ...change }));
+      renameSync(join(this.root, `${file}.new`), join(registry, file));
+    }
+  }
+
   /** Each Claude Code session the stand-in `claude` was started for in this run, ended or not, as `<name> <process id>`. */
   sessionsStarted(): string[] {
     const registry = join(this.root, "registry");

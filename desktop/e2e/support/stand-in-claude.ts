@@ -27,7 +27,16 @@ export type Scenario = {
   listingFails?: string | undefined;
 };
 
-type Recorded = { pid: number; name: string; cwd: string; startedAt: number; sessionId: string; resumed: boolean };
+type Recorded = {
+  pid: number;
+  name: string;
+  cwd: string;
+  startedAt: number;
+  sessionId: string;
+  resumed: boolean;
+  /** The background session that it was moved to, as `Run.moveToBackground` has it. */
+  background?: { id: string; pid: number };
+};
 
 function main(): void {
   const [scenarioPath, ...args] = process.argv.slice(2);
@@ -72,9 +81,10 @@ function listed(scenario: Scenario): object[] {
   return files
     .map((file) => JSON.parse(readFileSync(join(scenario.registry, file), "utf8")) as Recorded)
     .filter((session) => running(session.pid))
-    .map(({ pid, name, cwd, startedAt, sessionId }) => {
+    .map(({ pid, name, cwd, startedAt, sessionId, background }) => {
       const { status = "idle", waitingFor = "permission prompt" } = scenario.sessions[name] ?? {};
-      return { pid, cwd, kind: "interactive", startedAt, sessionId, name, status, ...(status === "waiting" ? { waitingFor } : {}) };
+      const process = background === undefined ? { pid, kind: "interactive" } : { ...background, kind: "background" };
+      return { ...process, cwd, startedAt, sessionId, name, status, ...(status === "waiting" ? { waitingFor } : {}) };
     });
 }
 

@@ -1,7 +1,8 @@
 /**
  * Session hibernation (docs/specs/session-workspace-idle-stop.md): the hibernation settings file and marks, and the
- * keeper's looks. The keeper is given a stand-in for the app's tmux server, Claude Code's session listing, transcripts,
- * processes and the clock; the settings file, the marks, rosters and boards are real files in a temporary directory.
+ * keeper's looks, with the conversations they note. The keeper is given a stand-in for the app's tmux server, Claude
+ * Code's session listing, transcripts, processes and the clock; the settings file, the marks, the conversation records,
+ * rosters and boards are real files in a temporary directory.
  *
  * The pool of a dispatcher session the desktop app started is driven through its public methods with `FakeMac` in place
  * of Claude Code's listing and the app's tmux server, its rosters, look records, boards and transcripts being real files;
@@ -15,11 +16,12 @@
  * the fake's Terminal offers; the moments before it, while the session listing and the board are read, are not driven.
  */
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, realpathSync, rmdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { TaskBoard, boardPath } from "../src/board.ts";
+import { type ConversationRecord, writeConversationRecord } from "../src/conversations.ts";
 import { resolvedFolder } from "../src/folder.ts";
 import {
   hibernationMarkPath,
@@ -41,6 +43,7 @@ import { dispatcher } from "./support/dispatcher-mod.ts";
 import { NEW_SESSION } from "./support/new-session.ts";
 import { OTHER_SESSION, modelTurn } from "./support/sessions.ts";
 import { connect } from "./support/mcp-client.ts";
+import conversationRecord from "./fixtures/conversation-record.json" with { type: "json" };
 import folders from "./fixtures/folders.json" with { type: "json" };
 import markForms from "./fixtures/hibernation-marks.json" with { type: "json" };
 import settingsForms from "./fixtures/hibernation-settings.json" with { type: "json" };
@@ -175,6 +178,8 @@ class World {
   tmux: TmuxSessionRow[] = [];
   clients: TmuxClientRow[] = [];
   listing: SessionEntry[] = [];
+  /** The background session that Claude Code moved the session of a process to, by process ID. */
+  moved = new Map<number, string>();
   /** The time of the last prompt or response by session ID; an Error is a transcript whose content and modification time cannot be read. */
   exchanges = new Map<string, number | Error>();
   /** Runs after each listing, as a session changing state between two listings would. */
@@ -214,12 +219,10 @@ class World {
         },
       },
       transcripts: {
-        lastExchangeAt: (sessionId) => {
-          const found = this.exchanges.get(sessionId);
-          if (found instanceof Error) throw found;
-          return found;
-        },
+        exists: (sessionId) => this.exchange(sessionId) !== undefined,
+        lastExchangeAt: (sessionId) => this.exchange(sessionId),
       },
+      movedTo: (pid) => this.moved.get(pid),
       dispatchedAt: (folder, dispatcher, slot) => {
         const at = new TaskBoard(boardPath(this.root, folder, dispatcher), folder, dispatcher).dispatchedAt(slot);
         // The board writes the real time; here it is as long before the world's.
@@ -274,6 +277,12 @@ class World {
     return { id, pid, sessionId };
   }
 
+  private exchange(sessionId: string): number | undefined {
+    const found = this.exchanges.get(sessionId);
+    if (found instanceof Error) throw found;
+    return found;
+  }
+
   /** Ends the processes asked to end whose time has come: their listing entries go with them. */
   private age(): void {
     for (const [pid, left] of this.ending) {
@@ -286,6 +295,14 @@ class World {
 
   setTimeout(hours: number | null): void {
     writeHibernationSettings(hibernationSettingsPath(this.root), hours);
+  }
+
+  /** What the conversation records say, by session name. */
+  conversations(): Record<string, Omit<ConversationRecord, "name">> {
+    const folder = join(this.root, "conversations");
+    const files = existsSync(folder) ? readdirSync(folder) : [];
+    const records = files.map((file) => JSON.parse(readFileSync(join(folder, file), "utf8")) as ConversationRecord);
+    return Object.fromEntries(records.map(({ name, folder, sessionId, seenAt }) => [name, { folder, sessionId, seenAt }]));
   }
 
   /** The ids of the tmux sessions still running. */
@@ -589,6 +606,123 @@ describe("a keeper's look", () => {
     await world.keeper.look();
 
     expect(world.running()).toEqual([session.id]);
+  });
+});
+
+// docs/specs/session-workspace-idle-stop.md, "Conversation record"
+describe("the conversations a keeper's look notes", () => {
+  it("writes a conversation record as the app reads it", () => {
+    const root = temporaryDirectory();
+    const { name, folder, sessionId, seenAt, file, text } = conversationRecord;
+
+    writeConversationRecord(root, { name, folder, sessionId, seenAt });
+
+    expect(readFileSync(join(root, file), "utf8")).toBe(text);
+  });
+
+  it.each([1, null])("notes each dispatcher's and standalone session's conversation that has a transcript, and no worker's, with the timeout %s", async (hours) => {
+    const world = new World();
+    world.setTimeout(hours);
+    const dispatcher = world.add({ dispatcher: "d1" }, { exchangeAgo: MINUTE, status: "busy" });
+    const session = world.add({ standalone: "s1" }, { exchangeAgo: MINUTE });
+    world.add({ worker: "w1", of: "d1" }, { exchangeAgo: MINUTE });
+    world.add({ standalone: "nothing-said" });
+    world.add({ standalone: "unlisted" }, { exchangeAgo: MINUTE, status: "unlisted" });
+
+    await world.keeper.look();
+
+    const seen = { folder: world.folder, seenAt: "2026-12-13T12:00:00.000Z" };
+    expect(world.conversations()).toEqual({
+      "atlas.d1": { ...seen, sessionId: dispatcher.sessionId },
+      "atlas.s1": { ...seen, sessionId: session.sessionId },
+    });
+  });
+
+  // The app takes the later of what it saw itself and what the keeper saw, so a conversation is noted anew while it stays.
+  it("notes at each look the conversation a session is in then, with the time before the sessions were listed, and keeps the last one while it is in one without a transcript", async () => {
+    const world = new World();
+    world.setTimeout(null);
+    const { sessionId: first } = world.add({ standalone: "s1" }, { exchangeAgo: MINUTE });
+    const [next, fresh] = ["00000000-0000-4000-8000-00000000000a", "00000000-0000-4000-8000-00000000000b"];
+    world.exchanges.set(next, NOW);
+    world.afterListing = () => (world.now += 400);
+
+    const noted: string[] = [];
+    for (const [minute, sessionId] of [first, next, first, first, fresh].entries()) {
+      world.now = NOW + minute * MINUTE;
+      world.listing = world.listing.map((entry) => ({ ...entry, sessionId }));
+      await world.keeper.look();
+      const { sessionId: conversation, seenAt } = world.conversations()["atlas.s1"]!;
+      noted.push(`${conversation} ${seenAt}`);
+    }
+
+    expect(noted).toEqual([
+      `${first} 2026-12-13T12:00:00.000Z`,
+      `${next} 2026-12-13T12:01:00.000Z`,
+      `${first} 2026-12-13T12:02:00.000Z`,
+      `${first} 2026-12-13T12:03:00.000Z`,
+      `${first} 2026-12-13T12:03:00.000Z`,
+    ]);
+  });
+
+  it("notes of a session it hibernates the conversation in which it ends it", async () => {
+    const world = new World();
+    world.add({ standalone: "s1" }, { exchangeAgo: 2 * HOUR });
+    const next = "00000000-0000-4000-8000-00000000000a";
+    world.exchanges.set(next, NOW - 2 * HOUR);
+    world.afterListing = () => {
+      world.now += 400;
+      world.listing = world.listing.map((entry) => ({ ...entry, sessionId: next }));
+    };
+
+    await world.keeper.look();
+
+    expect(world.running()).toEqual([]);
+    expect(world.conversations()).toEqual({ "atlas.s1": { folder: world.folder, sessionId: next, seenAt: "2026-12-13T12:00:00.400Z" } });
+  });
+
+  // docs/specs/session-workspace.md, "A session moved to the background"
+  it("notes the conversation that a session moved to the background is in there, once it has a transcript, and does not hibernate the session", async () => {
+    const world = new World();
+    const session = world.add({ standalone: "s1" }, { exchangeAgo: 2 * HOUR, status: "unlisted" });
+    world.moved.set(session.pid, "00000000");
+    const [other, first, next] = ["99999999-0000-4000-8000-00000000000a", "00000000-0000-4000-8000-00000000000b", "00000000-0000-4000-8000-00000000000c"];
+    for (const conversation of [other, next]) world.exchanges.set(conversation, NOW - 2 * HOUR);
+    const noted: (string | undefined)[] = [];
+    // As it is moved, after `/clear` there, and once the process in the background has ended, when Claude Code can still
+    // list it with the conversation it began with.
+    for (const entry of [{ sessionId: first, pid: 5001 }, { sessionId: next, pid: 5001 }, { sessionId: other }]) {
+      const background = { kind: "background", cwd: world.folder, name: "atlas.s1", status: "idle" };
+      world.listing = [
+        { ...background, id: "99999999", sessionId: other, pid: 5000 },
+        { ...background, id: "00000000", ...entry },
+      ];
+      await world.keeper.look();
+      noted.push(world.conversations()["atlas.s1"]?.sessionId);
+      world.now += MINUTE;
+    }
+
+    expect(noted).toEqual([undefined, next, next]);
+    expect(world.running()).toEqual([session.id]);
+    expect(world.events).toEqual([]);
+  });
+
+  // The failure row "The keeper cannot tell whether a conversation has a transcript, or cannot write a conversation record"
+  // of docs/specs/session-workspace-idle-stop.md.
+  it.each([
+    { what: "its transcript cannot be looked for", fail: (world: World, sessionId: string) => void world.exchanges.set(sessionId, new Error("EACCES: permission denied")) },
+    { what: "its record cannot be written", fail: (world: World) => writeFileSync(join(world.root, "conversations"), "") },
+  ])("goes on with the look, and says so, when $what", async ({ fail }) => {
+    const world = new World();
+    const session = world.add({ standalone: "s1" }, { exchangeAgo: MINUTE });
+    const due = world.add({ standalone: "s2" }, { exchangeAgo: 2 * HOUR });
+    fail(world, session.sessionId);
+
+    await world.keeper.look();
+
+    expect(world.logged.join("\n")).toContain("Could not note the conversation of atlas.s1");
+    expect(world.running()).toEqual([session.id]);
+    expect(world.events[0]).toBe(`terminate ${due.pid} (marked: true)`);
   });
 });
 

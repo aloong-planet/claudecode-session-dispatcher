@@ -16,6 +16,7 @@ import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { ClaudeCli } from "../src/adapters/claude-cli.ts";
 import { type Run, runWith } from "../src/adapters/exec.ts";
 import { SystemProcesses } from "../src/adapters/processes.ts";
+import { SessionRegistry } from "../src/adapters/session-registry.ts";
 import { TerminalApp, windowCommand } from "../src/adapters/terminal-app.ts";
 import { TmuxAppServer, TmuxTerminal } from "../src/adapters/tmux.ts";
 import { EXCHANGE_PIECE_BYTES, FileTranscripts } from "../src/adapters/transcripts.ts";
@@ -88,6 +89,7 @@ describe("the session listing", () => {
       {
         kind: "background",
         cwd: "/Users/someone/tmp/debug",
+        id: "a3bbcb84",
         pid: undefined,
         name: "限额磁盘镜像复现",
         sessionId: "a3bbcb84-eb88-4385-b5d7-bff695f6913b",
@@ -100,6 +102,26 @@ describe("the session listing", () => {
   it("fails with a reason when the command prints something that is not a session list", async () => {
     await expect(new ClaudeCli(printing("error: unknown option '--json'")).list()).rejects.toThrow("did not print JSON");
     await expect(new ClaudeCli(printing('{"sessions": []}')).list()).rejects.toThrow("did not print a list");
+  });
+});
+
+// docs/specs/session-workspace.md, "A session moved to the background"
+describe("what Claude Code notes of a session's process", () => {
+  it("names the background session that the session was moved to, and nothing while there is none or the file cannot be used", () => {
+    const root = temporaryDirectory();
+    // As Claude Code 2.1.354 writes it, but for the path of its socket.
+    const noted = { pid: 52134, sessionId: "79c7f6b8-91fd-42e4-a616-0597a39b7878", cwd: "/Users/someone/project", kind: "interactive", name: "atlas.session", status: "idle" };
+    const files = {
+      1: JSON.stringify({ ...noted, parkedJobId: "c56abdd8" }),
+      2: JSON.stringify(noted),
+      3: JSON.stringify({ ...noted, parkedJobId: 7 }),
+      4: "{",
+      5: "null",
+    };
+    for (const [pid, text] of Object.entries(files)) writeFileSync(join(root, `${pid}.json`), text);
+    const registry = new SessionRegistry(root);
+
+    expect([1, 2, 3, 4, 5, 6].map((pid) => registry.movedTo(pid))).toEqual(["c56abdd8", undefined, undefined, undefined, undefined, undefined]);
   });
 });
 
@@ -1017,6 +1039,15 @@ describe("transcripts", () => {
     expect(new FileTranscripts(join(tmpdir(), "no-such-root-for-claude-session-pool")).lastExchangeAt(sessionId)).toBeUndefined();
   });
 
+  it("tells whether a conversation has a transcript", () => {
+    const { transcripts } = transcript();
+
+    expect(transcripts.exists(sessionId)).toBe(true);
+    expect(transcripts.exists("00000000-0000-4000-8000-000000000000")).toBe(false);
+    expect(transcripts.exists("../escape")).toBe(false);
+    expect(new FileTranscripts(join(tmpdir(), "no-such-root-for-claude-session-pool")).exists(sessionId)).toBe(false);
+  });
+
   // session-workspace-idle-stop::REQ-001/AC-03. Permissions do not bind the superuser, so these cases cannot run as root.
   it.skipIf(process.getuid?.() === 0)("takes a transcript's modification time when its content cannot be read", () => {
     const { path, transcripts } = transcript();
@@ -1046,6 +1077,7 @@ describe("transcripts", () => {
     chmodSync(dirname(path), 0o600);
     try {
       expect(() => transcripts.lastExchangeAt(sessionId)).toThrow(/EACCES/);
+      expect(() => transcripts.exists(sessionId)).toThrow(/EACCES/);
     } finally {
       chmodSync(dirname(path), 0o755);
     }

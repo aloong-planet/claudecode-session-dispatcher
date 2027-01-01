@@ -1,0 +1,9 @@
+{
+  "about": "The conversation record of the session `name` in `folder` (docs/specs/session-workspace-idle-stop.md, \"Conversation record\") once the keeper has seen it in the conversation `sessionId` at the time `seenAt`: `text`, in `file` of the state folder. tests/session-workspace-idle-stop.test.ts holds the keeper's writer against it and desktop/src-tauri/tests/conversation_record.rs the app's reader, so that the app reads what the keeper writes.",
+  "name": "atlas.d1",
+  "folder": "/Users/someone/atlas",
+  "sessionId": "5f0c1f6e-3a5b-4c8e-9d27-0b8a6f1e2c43",
+  "seenAt": "2027-01-01T02:00:12.345Z",
+  "file": "conversations/6160f06d169194d9.json",
+  "text": "{\n  \"version\": 1,\n  \"name\": \"atlas.d1\",\n  \"folder\": \"/Users/someone/atlas\",\n  \"sessionId\": \"5f0c1f6e-3a5b-4c8e-9d27-0b8a6f1e2c43\",\n  \"seenAt\": \"2027-01-01T02:00:12.345Z\"\n}\n"
+}

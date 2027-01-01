@@ -1,7 +1,7 @@
 //! The folder a session was started in, by which Claude Code, the plugin and the app name its files: with its symbolic
-//! links resolved (docs/specs/session-workspace.md, "A dispatcher's roster" and "A dispatcher's conversation"). The
-//! keeper, which marks the sessions it hibernates, resolves it in the same way (src/folder.ts), and both are tested on the
-//! cases of tests/fixtures/folders.json.
+//! links resolved (docs/specs/session-workspace.md, "A dispatcher's roster"; docs/specs/session-workspace-idle-stop.md,
+//! "Conversation record"). The keeper, which marks the sessions it hibernates, resolves it in the same way
+//! (src/folder.ts), and both are tested on the cases of tests/fixtures/folders.json.
 
 use std::ffi::OsString;
 use std::fs;

@@ -299,6 +299,36 @@ fn a_dispatcher_is_not_restored_under_a_session_name_a_live_session_answers_to_a
     assert_eq!(dispatchers(&test.tmux).unwrap(), []);
 }
 
+// session-workspace::US-003/AC-09
+#[test]
+fn neither_kind_is_restored_in_a_conversation_a_live_session_holds_and_nothing_starts() {
+    let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
+    let folder = test.folder("atlas");
+    // Shaped like the output of `claude agents --json`: a window that opened the conversation after the restore began.
+    let listed = Agents::parse(
+        r#"[
+          {"pid":37993,"cwd":"/Users/owner/elsewhere","kind":"interactive","startedAt":1796263449647,"sessionId":"5848f792-6091-4f71-b52f-898b2cf6064e","name":"elsewhere","status":"idle"}
+        ]"#,
+    )
+    .unwrap();
+
+    let project = ("atlas", folder.as_path());
+    let held = Some("5848f792-6091-4f71-b52f-898b2cf6064e");
+    let workspace = &test.workspace;
+    for restored in [
+        workspace.restore_dispatcher(project, "dispatcher", &folder, held, &listed),
+        workspace.restore_standalone(project, "session", &folder, held, &listed),
+    ] {
+        assert_eq!(
+            restored,
+            Err(Failure::Refused {
+                reason: Reason::ConversationHeld
+            })
+        );
+    }
+    assert_eq!(started(&test.tmux).unwrap(), []);
+}
+
 // session-workspace-idle-stop::US-001/AC-05 and AC-06: the app removes a hibernated session's mark before it starts it,
 // and starts one without a conversation under its names with a new one.
 #[test]
@@ -795,6 +825,22 @@ fn a_worker_whose_session_has_just_left_the_listing_has_the_start_its_pool_gave_
     assert_eq!(workers, [(id.as_str(), replaced, None)]);
 }
 
+// docs/specs/session-workspace.md, "The workspace file": a conversation that the keeper sees while the app reads the listing is
+// the later one.
+#[test]
+fn a_look_has_the_time_before_it_read_the_listing() {
+    let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
+    let claude = test.dir.path().join("lists-no-session");
+    let listed = test.dir.path().join("listed");
+    let script = format!("#!/bin/sh\ntouch '{}' && echo '[]'\n", listed.display());
+    write_executable(&claude, &script);
+
+    let observed = observe(&test.tmux, Some(&claude)).unwrap();
+
+    let read = fs::metadata(&listed).unwrap().modified().unwrap();
+    assert!(observed.began.time <= read);
+}
+
 /// A stand-in for Claude Code that records in `.launch` of its folder each variable a dispatcher session is given, as
 /// `unset` when it has none, and then its arguments, one per line.
 const RECORDS_ITS_VARIABLES_AND_ARGUMENTS: &str = "#!/bin/sh\n{ echo \"${CLAUDE_SESSION_POOL_DISPATCHER_PID-unset}\"; echo \"${CLAUDE_SESSION_POOL_DISPATCHER_NAME-unset}\"; echo \"${CLAUDE_SESSION_POOL_TMUX-unset}\"; echo \"${CLAUDE_SESSION_POOL_TMUX_SOCKET-unset}\"; echo \"${CLAUDE_SESSION_POOL_BOARD_SOCKET-unset}\"; for arg; do echo \"$arg\"; done; } > .launch.tmp && mv .launch.tmp .launch\nexec cat\n";
@@ -855,7 +901,7 @@ fn a_started_standalone_session_runs_claude_under_its_session_name_without_the_m
     assert_eq!(dispatchers(&test.tmux).unwrap(), []);
     assert_eq!(
         test.saved
-            .record(&[], |_| None, std::time::SystemTime::now())
+            .record(&[], std::time::SystemTime::now())
             .holder(&folder, "session"),
         Some(Kind::Standalone)
     );

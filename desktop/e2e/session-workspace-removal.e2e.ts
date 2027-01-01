@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { groupKey } from "../../plugin/hooks/pool-rule.ts";
 import { TaskBoard } from "../../src/board.ts";
 import { OUTPUT } from "./support/paths.ts";
-import { openWorkers, temporaryBoard, writeTranscript } from "./support/pool.ts";
+import { converse, openWorkers, temporaryBoard, transcriptPath } from "./support/pool.ts";
 import { Run } from "./support/run.ts";
 import { clickText, ROW_LABELS, startDispatcher } from "./support/window.ts";
 
@@ -22,12 +22,12 @@ const SELECTED =
   "return [document.querySelector('button.swdesk-row[aria-pressed=\"true\"]'), document.activeElement].map((row) => row?.getAttribute('aria-label') ?? null)";
 
 describe("a dispatcher taken out of the session workspace", () => {
-  const CONVERSATION = "8848f792-6091-4f71-b52f-898b2cf6064e";
   let run: Run;
   let atlas: string;
   let state: string;
   let key: string;
   let worker: string;
+  let conversation: string;
 
   beforeAll(async () => {
     run = await Run.start({});
@@ -44,7 +44,7 @@ describe("a dispatcher taken out of the session workspace", () => {
     mkdirSync(join(state, "group-states"), { recursive: true });
     writeFileSync(join(state, "group-states", `${key}.json`), JSON.stringify({ version: 1, directory: atlas, dispatcher: "atlas.dispatcher", slots: [] }));
     await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => labels.length === 3);
-    writeTranscript(run, atlas, CONVERSATION, "atlas.dispatcher", "派两个任务");
+    conversation = await converse(run, atlas, "atlas.dispatcher", "派两个任务");
     // The dispatcher ends, its worker does not.
     const [dispatcher] = run.tmuxCommand("list-sessions", "-f", "#{==:#{@sw-dispatcher},dispatcher}", "-F", "#{session_id}").trim().split("\n");
     run.tmuxCommand("kill-session", "-t", dispatcher!);
@@ -101,7 +101,7 @@ describe("a dispatcher taken out of the session workspace", () => {
     expect(readFileSync(join(state, "removed", aside!, "groups", `${key}.json`), "utf8")).toBe(roster);
     const board = new TaskBoard(join(state, "removed", aside!, "group-boards", `${key}.sqlite`), atlas, "atlas.dispatcher");
     for (const title of ["运行搜索回归", "整理验收步骤"]) expect(board.list()).toContain(title);
-    expect(existsSync(join(run.home, ".claude", "projects", atlas.replace(/[^A-Za-z0-9]/g, "-"), `${CONVERSATION}.jsonl`))).toBe(true);
+    expect(existsSync(transcriptPath(run, atlas, conversation))).toBe(true);
   });
 
   // session-workspace-removal::US-001/AC-05, session-workspace-removal::US-001/AC-06

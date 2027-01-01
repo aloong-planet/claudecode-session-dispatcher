@@ -1,6 +1,6 @@
 //! What the window is told about the workspace's sessions.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -17,7 +17,7 @@ use crate::restore::{GroupPlan, OfflineDispatcher, OfflineWorker, Plan, Scope};
 use crate::status::{Agents, SessionState};
 use crate::tmux::Tmux;
 use crate::transcript::Transcripts;
-use crate::workspace_file::{Saved, SavedDispatcher, SavedProject};
+use crate::workspace_file::{Began, Saved, SavedDispatcher, SavedProject};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -93,6 +93,7 @@ impl Hibernated {
 
 /// The running sessions as one refresh of the window finds them.
 pub struct Observed {
+    pub began: Began,
     pub agents: Agents,
     /// The dispatchers and standalone sessions of the app's server.
     pub running: Vec<Dispatcher>,
@@ -106,11 +107,13 @@ pub struct Observed {
 /// the listing lacks for that reason is read with that start, and is starting (session-workspace::US-002/AC-02). Read
 /// the other way round, it could have the start of the session that has ended, and would show as waiting for the owner.
 pub fn observe(tmux: &Tmux, claude: Option<&Path>) -> Result<Observed, String> {
+    let began = Began::now();
     let agents = match claude {
         Some(claude) => Agents::read(claude)?,
         None => Agents::default(),
     };
     Ok(Observed {
+        began,
         agents,
         running: started(tmux)?,
         panes: worker_panes(tmux)?,
@@ -155,6 +158,7 @@ pub fn session_views(
     sources: &Sources,
     judge: impl FnOnce(&[Group]) -> Judged,
 ) -> Vec<SessionView> {
+    let unlisted = unlisted_conversations(&running, saved, sources.agents);
     let (dispatchers, standalone): (Vec<Dispatcher>, Vec<Dispatcher>) = running
         .into_iter()
         .partition(|session| session.kind == Kind::Dispatcher);
@@ -169,7 +173,7 @@ pub fn session_views(
             }
             Found::Offline(held, project) => {
                 let (view, session_name) =
-                    offline_view(held, project, SessionKind::Dispatcher, sources);
+                    offline_view(held, project, SessionKind::Dispatcher, sources, &unlisted);
                 listed_dispatcher(view, session_name, &held.folder, sources.state)
             }
         })
@@ -208,7 +212,7 @@ pub fn session_views(
                     running_view(session, SessionKind::Standalone, sources).0
                 }
                 Found::Offline(held, project) => {
-                    offline_view(held, project, SessionKind::Standalone, sources).0
+                    offline_view(held, project, SessionKind::Standalone, sources, &unlisted).0
                 }
             }),
     );
@@ -244,20 +248,34 @@ fn in_order<'a>(
     found
 }
 
+/// The conversations of those of `running` that Claude Code does not list, as one that waits at a start-up question: the
+/// ones `saved` has of them, which `Agents::holds` cannot tell.
+fn unlisted_conversations<'a>(
+    running: &[Dispatcher],
+    saved: &'a Saved,
+    agents: &Agents,
+) -> HashSet<&'a str> {
+    let conversation = |session: &Dispatcher| {
+        let (_, held) = saved.session(&session.project_key, &session.name)?;
+        let own = session.pid.and_then(|pid| agents.conversation(pid));
+        let in_background = || agents.in_background(held.background.as_deref()?);
+        let is_listed = own.or_else(in_background).is_some();
+        held.session_id.as_deref().filter(|_| !is_listed)
+    };
+    running.iter().filter_map(conversation).collect()
+}
+
 /// The view and the session name of the dispatcher or standalone session `held` of `project`, which no tmux session
-/// of the app's server runs.
+/// of the app's server runs. `unlisted` are the conversations of sessions that run without being listed.
 fn offline_view(
     held: &SavedDispatcher,
     project: &SavedProject,
     kind: SessionKind,
     sources: &Sources,
+    unlisted: &HashSet<&str>,
 ) -> (SessionView, String) {
     let session_name = format!("{}.{}", project.name, held.name);
-    // "A dispatcher's conversation"
-    let conversation = sources
-        .transcripts
-        .named_conversation(&held.folder, &session_name)
-        .or_else(|| held.session_id.clone());
+    let conversation = held.session_id.clone();
     let resolved = resolved(&held.folder);
     let hibernated = Hibernated::of(sources.state, &resolved, &session_name);
     let reason = dispatcher_reason(
@@ -267,6 +285,13 @@ fn offline_view(
         sources.agents,
         hibernated.is_some(),
     );
+    let is_held = conversation
+        .as_deref()
+        .is_some_and(|own| unlisted.contains(own));
+    let reason = match reason {
+        Reason::Restorable if is_held => Reason::ConversationHeld,
+        reason => reason,
+    };
     let title = conversation
         .as_deref()
         .and_then(|conversation| sources.transcripts.latest_prompt(conversation))

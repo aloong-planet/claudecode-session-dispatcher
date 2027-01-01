@@ -7,7 +7,7 @@ A Claude Code plugin whose MCP server lets one Claude Code session open, reset, 
 - Sessions and pools: Dispatcher session, Attached session, Worker session, Slot, Pool, Roster, Typed command, Clear order, Start order, Wake request, Hook record, Activity record, Mod, Look, Look record
 - Tasks: Task name, Task, Task board, Dispatch, Held task, Task's conversation, Task report, Decision gate
 - Settings: Worker settings, Model gateway
-- Desktop app: Workspace, Sidebar, Project, Known project, Standalone session, Keeper, Hibernated session
+- Desktop app: Workspace, Sidebar, Project, Known project, Standalone session, Keeper, Conversation record, Hibernated session
 
 ## Language
 
@@ -104,7 +104,7 @@ The plugin's hooks module: code of the plugin that Claude Code loads into a sess
 _Avoid_: hook module, extension, in-process hook
 
 **Look**:
-One pass of the plugin's mod over what it watches in its session, or of the keeper over the app's tmux server, made on a timer and not by the model. It is not a call to `status`, which a dispatcher session makes in a turn of its own.
+One pass of the plugin's mod over what it watches in its session, of the keeper over the app's tmux server, or of the desktop app over the sessions as it refreshes its sidebar, made on a timer and not by the model. It is not a call to `status`, which a dispatcher session makes in a turn of its own.
 _Avoid_: poll, check, scan
 
 **Look record**:
@@ -132,8 +132,12 @@ An interactive Claude Code session that the desktop app started in a project wit
 _Avoid_: ordinary session, plain session, normal session
 
 **Keeper**:
-The one process of the plugin that the desktop app ships which runs in the app's tmux server outside every session and ends the app's sessions that stayed idle too long. It is neither the plugin's mod, which runs inside a session, nor the plugin's server, which serves one session's tools.
+The one process of the plugin that the desktop app ships which runs in the app's tmux server outside every session, ends the app's sessions that stayed idle too long and keeps the conversation records. It is neither the plugin's mod, which runs inside a session, nor the plugin's server, which serves one session's tools.
 _Avoid_: daemon, watchdog, reaper
+
+**Conversation record**:
+The file in which the keeper states in which conversation it last saw a dispatcher session or standalone session of the workspace. It is not the conversation's transcript, which Claude Code writes, and not an activity record, which says what a session does in its conversation.
+_Avoid_: conversation file (too close to the transcript)
 
 **Hibernated session**:
 A dispatcher session, worker session or standalone session of the workspace that the keeper ended for staying idle, until it runs again. It is not an offline session that ended any other way, which a restore of its project or pool brings back.

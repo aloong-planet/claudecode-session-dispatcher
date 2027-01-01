@@ -24,7 +24,7 @@ We adopt option 1, as [session-workspace-idle-stop](../specs/session-workspace-i
 - Negative: an owner who types into a session in the moment between the keeper's last check and the end of the session loses that input; the session's conversation is kept.
 - Negative: relies on Claude Code writing no prompt or response into an idle session's transcript, compactions aside (observed on Claude Code 2.1.327, not documented); were it to write one, a session would never be due, so it would only stay running.
 - Negative: relies on tmux's client activity advancing on a person's keystroke and not on output to the pane (measured on tmux 3.8, not documented); were it to stop advancing, a session the owner types into without submitting could be ended.
-- Neutral: the keeper reads the plugin's state files and Claude Code's session listing and transcripts, and writes only the hibernation marks.
+- Neutral: the keeper reads the plugin's state files and Claude Code's session listing, transcripts and files on the sessions' processes, and writes only the hibernation marks and, for [ADR-0009](0009-the-app-saves-its-workspace-and-restores-groups-through-the-plugin.md), which conversation each dispatcher and standalone session is in.
 
 ## Sources
 

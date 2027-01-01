@@ -27,7 +27,7 @@ use crate::settings::{SaveFailure, Saved};
 use crate::snapshot::{
     Group, Judged, Observed, SessionView, Sources, observe, plan, session_views,
 };
-use crate::status::Agents;
+use crate::status::{Agents, Registry};
 use crate::terminal::Terminal;
 use crate::tmux::Tmux;
 use crate::tools::{Found, GIT_STAND_IN, LoginEnvironment, SearchPath, Tool, developer_dir};
@@ -47,6 +47,7 @@ struct Tools {
     /// as well, which `group_command` stands for (session-workspace-creation::US-001/AC-08); a standalone session does not
     /// (session-workspace-creation::US-006/AC-05).
     workspace: Option<Arc<Workspace>>,
+    registry: Registry,
     transcripts: Transcripts,
     /// `~/.claude-session-pool`, where the plugin's server keeps the dispatchers' rosters.
     pool_state: PathBuf,
@@ -250,6 +251,7 @@ fn find_tools(
         tmux,
         claude,
         workspace,
+        registry: Registry::new(home.join(".claude").join("sessions")),
         transcripts: Transcripts::new(home.join(".claude").join("projects")),
         pool_state: home.join(".claude-session-pool"),
         group_command,
@@ -338,14 +340,17 @@ impl AppState {
 /// and standalone sessions are recorded in the workspace file.
 fn listing(state: &AppState, tools: &Tools) -> Result<(Vec<SessionView>, Vec<PathBuf>), String> {
     let Observed {
+        began,
         agents,
         running,
         panes,
     } = observe(&tools.tmux, tools.claude.as_deref())?;
-    let saved = state.saved.record(
+    let saved = state.saved.follow(
         &running,
-        |dispatcher| Some(agents.by_pid(dispatcher.pid?)?.session_id),
-        SystemTime::now(),
+        &agents,
+        &tools.registry,
+        &tools.transcripts,
+        began,
     );
     let sources = Sources {
         panes: &panes,
