@@ -41,7 +41,7 @@ fn offline_dispatcher(id: &str, reason: Reason) -> OfflineDispatcher {
         key: "/work/atlas".into(),
         name: id.into(),
         folder: "/work/atlas".into(),
-        conversation: Some("5848f792-6091-4f71-b52f-898b2cf6064e".into()),
+        conversation: Some(format!("conversation of {id}")),
         reason,
         hibernated: false,
     }
@@ -502,12 +502,81 @@ fn a_restore_brings_back_the_hibernated_sessions_its_plan_holds_and_labels_one_i
     );
 }
 
+// session-workspace::US-003/AC-09: two sessions have one conversation once one of them has gone on with the other's.
+#[test]
+fn a_restore_starts_one_session_only_in_a_conversation_that_several_have() {
+    let sharing = |id: &str, conversation: &str| OfflineDispatcher {
+        conversation: Some(conversation.into()),
+        ..offline_dispatcher(id, Reason::Restorable)
+    };
+    let plan = Plan {
+        groups: vec![
+            // Left running, so that it is in the conversation once it is ready.
+            group("atlas.slow", Some(sharing("slow", "a")), vec![]),
+            group(
+                "atlas.second",
+                Some(sharing("second", "a")),
+                vec![worker("second/w1", Reason::Restorable)],
+            ),
+        ],
+        standalone: vec![
+            sharing("third", "a"),
+            // It does not start, which leaves the conversation to the next one.
+            sharing("broken", "b"),
+            sharing("next", "b"),
+            sharing("last", "b"),
+            // Without a prompt or response in the conversation, it is started with a new one.
+            OfflineDispatcher {
+                conversation: Some("b".into()),
+                ..hibernated("anew", Reason::NoConversation)
+            },
+        ],
+    };
+    let text = "tmux could not run".to_string();
+    let mut steps = StoodIn {
+        asked: Vec::new(),
+        dispatchers: vec![
+            ("slow", Failure::NotReady),
+            ("broken", Failure::Error { text }),
+        ],
+        workers: vec![],
+        broken: None,
+        node: true,
+    };
+
+    let result = restore(&plan, &mut steps, &mut |_| {});
+
+    assert_eq!(
+        steps.asked,
+        [
+            "dispatcher slow",
+            "standalone broken",
+            "standalone next",
+            "standalone anew"
+        ]
+    );
+    let refused = json!({"code": "refused", "reason": {"code": "conversationHeld"}});
+    assert_eq!(
+        serde_json::to_value(&result).unwrap(),
+        json!({
+            "left": [
+                {"id": "slow", "label": "failed", "failure": {"code": "notReady"}},
+                {"id": "second", "label": "failed", "failure": refused},
+                {"id": "second/w1", "label": "failed", "failure": {"code": "deferred"}},
+                {"id": "third", "label": "failed", "failure": refused},
+                {"id": "broken", "label": "failed", "failure": {"code": "error", "text": "tmux could not run"}},
+                {"id": "last", "label": "failed", "failure": refused},
+            ],
+        })
+    );
+}
+
 // session-workspace-idle-stop::US-001/AC-06: a dispatcher or standalone session is started resuming its own
 // conversation, a hibernated one without a conversation with a new one, and any other is refused for its reason.
 #[test]
 fn a_session_is_started_in_its_conversation_or_hibernated_without_one_in_a_new_one_and_otherwise_refused()
  {
-    const CONVERSATION: &str = "5848f792-6091-4f71-b52f-898b2cf6064e";
+    const CONVERSATION: &str = "conversation of one";
     let held = Reason::ConversationHeld;
     let taken = Reason::NameTaken {
         session_name: "atlas.one".into(),

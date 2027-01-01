@@ -1,8 +1,9 @@
 // What a dispatcher's pool and Claude Code write while their sessions run, for the end-to-end cases of more than one
 // feature.
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { groupKey } from "../../../plugin/hooks/pool-rule.ts";
 import { runWith } from "../../../src/adapters/exec.ts";
 import { TmuxTerminal } from "../../../src/adapters/tmux.ts";
 import { boardPath, TaskBoard } from "../../../src/board.ts";
@@ -61,6 +62,12 @@ export function recordedConversation(run: Run, name: string): string | undefined
   const file = JSON.parse(readFileSync(join(run.home, ".claude-session-pool", "workspace.json"), "utf8")) as Record<"dispatchers" | "sessions", Entry[]> & { projects: { name: string; key: string }[] };
   const projects = Object.fromEntries(file.projects.map((project) => [project.key, project.name]));
   return [...file.dispatchers, ...file.sessions].find((entry) => `${projects[entry.project]}.${entry.name}` === name)?.sessionId;
+}
+
+/** The conversation in which the keeper saw the session named `name`, which runs in `folder`, at its last look that found one. */
+export function notedConversation(run: Run, folder: string, name: string): string | undefined {
+  const path = join(run.home, ".claude-session-pool", "conversations", `${groupKey(folder, name)}.json`);
+  return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as { sessionId: string }).sessionId : undefined;
 }
 
 /**

@@ -8,6 +8,7 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use crate::conversation_record::record_path;
 use crate::dispatcher::{Kind, started, worker_panes};
 use crate::folder::resolved;
 use crate::group::{NAMING, group_key, pool_folders, roster};
@@ -42,7 +43,7 @@ pub fn remove(
     }
     let state = file.state();
     let folder = resolved(&session.folder);
-    // The folders its files and marks are named after.
+    // The folders its files, marks and conversation records are named after.
     let mut folders = BTreeSet::from([folder.clone()]);
     let mut files = Vec::new();
     if kind == Kind::Dispatcher {
@@ -66,7 +67,7 @@ pub fn remove(
         folders.extend(named.into_iter().filter(|pool| is_own(pool)));
         files = files_of(state, &folders, &session_name)?;
     }
-    let marks = marks_of(state, &folders, &session_name);
+    let notes = notes_of(state, &folders, &session_name);
 
     // Before anything is moved, as it is what needs the most room on the disk.
     let staged = opened.stage(&saved.without(key, name))?;
@@ -87,25 +88,27 @@ pub fn remove(
             format!("{error}；有文件没能放回原处，它们在 {}", aside.display())
         });
     }
-    for mark in marks {
-        // One that stays says nothing while no session has its name, and goes before one is started under it.
-        let _ = fs::remove_file(mark);
+    for note in notes {
+        // One that stays says nothing while no session has its name. A mark goes before one is started under it, and a
+        // conversation record is older than that one's start.
+        let _ = fs::remove_file(note);
     }
     Ok(())
 }
 
-/// Where the hibernation marks of the session `session_name` and of the workers that its roster names are, for each of
-/// `folders`.
-fn marks_of(state: &Path, folders: &BTreeSet<PathBuf>, session_name: &str) -> Vec<PathBuf> {
-    let mut marks = Vec::new();
+/// Where the keeper's notes are of the session `session_name` and of the workers that its roster names, for each of
+/// `folders`: their hibernation marks and its conversation record.
+fn notes_of(state: &Path, folders: &BTreeSet<PathBuf>, session_name: &str) -> Vec<PathBuf> {
+    let mut notes = Vec::new();
     for folder in folders {
-        marks.push(mark_path(state, folder, session_name));
+        notes.push(mark_path(state, folder, session_name));
+        notes.push(record_path(state, folder, session_name));
         for slot in roster(state, folder, session_name) {
             let worker = format!("{session_name}.{}", slot.name);
-            marks.push(mark_path(state, folder, &worker));
+            notes.push(mark_path(state, folder, &worker));
         }
     }
-    marks
+    notes
 }
 
 /// A file's place before it was moved, and its place since.

@@ -7,7 +7,8 @@
 use std::fs;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use session_workspace::frontend_log::{FrontendError, FrontendLog, LIMIT, entry, utc_time};
+use session_workspace::frontend_log::{FrontendError, FrontendLog, LIMIT, entry};
+use session_workspace::workspace_file::utc_time;
 
 fn at(millis: u64) -> SystemTime {
     UNIX_EPOCH + Duration::from_millis(millis)

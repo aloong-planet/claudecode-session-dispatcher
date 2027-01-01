@@ -1,6 +1,7 @@
 pub mod activity;
 mod app;
 pub mod board_socket;
+pub mod conversation_record;
 pub mod dispatcher;
 #[cfg(any(test, feature = "e2e"))]
 mod e2e;

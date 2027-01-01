@@ -5,11 +5,11 @@
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use serde::Deserialize;
 
-use crate::workspace_file::civil_date;
+use crate::workspace_file::utc_time;
 
 /// The size the log does not pass, in bytes.
 pub const LIMIT: u64 = 1_048_576;
@@ -28,22 +28,6 @@ pub struct FrontendError {
     pub stack: String,
     /// The components it was thrown in, for an error a part or the window's box caught.
     pub components: Option<String>,
-}
-
-/// `time` in UTC as `YYYY-MM-DDTHH:MM:SS.sssZ`.
-pub fn utc_time(time: SystemTime) -> String {
-    let millis = time
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_millis());
-    let (days, of_day) = ((millis / 86_400_000) as i64, millis % 86_400_000);
-    let (year, month, day) = civil_date(days);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
-        of_day / 3_600_000,
-        of_day % 3_600_000 / 60_000,
-        of_day % 60_000 / 1_000,
-        of_day % 1_000
-    )
 }
 
 /// The entry for `error` thrown at `time`: a line with the time and the place, a line with the error's name and

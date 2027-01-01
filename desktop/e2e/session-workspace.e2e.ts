@@ -33,10 +33,11 @@ import { DatabaseSync } from "node:sqlite";
 import { boardPath, TaskBoard } from "../../src/board.ts";
 import { groupKey, poolKey } from "../../plugin/hooks/pool-rule.ts";
 import { hibernationSettingsPath, readHibernationSettings, writeHibernationMark } from "../../src/hibernation.ts";
+import { LOOK_INTERVAL_MS } from "../../src/keeper.ts";
 import { readWorkerSettings, workerSettingsPath } from "../../src/worker-settings.ts";
 import { testIdentifier } from "./support/build.ts";
 import { DESKTOP, KEEPER_IDENTITY, OUTPUT } from "./support/paths.ts";
-import { converse, openWorkers, recordedConversation, temporaryBoard, transcriptPath, writeTranscript } from "./support/pool.ts";
+import { converse, notedConversation, openWorkers, recordedConversation, temporaryBoard, transcriptPath, writeTranscript } from "./support/pool.ts";
 import { Run, type SessionScript } from "./support/run.ts";
 import { waitUntil } from "./support/wait.ts";
 import { clickDropDown, clickText, ROW_LABELS, startDispatcher, typeInTerminal } from "./support/window.ts";
@@ -1050,7 +1051,7 @@ describe("the session workspace after a host restart", () => {
     await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => labels.length === 7);
     // What the plugin's mods and Claude Code wrote while the sessions ran: worker-02's conversation had no work, and the
     // transcripts of worker-03 and atlas-2's dispatcher are gone by the time the app opens again.
-    const before = await converse(run, atlas, "atlas.dispatcher", "看一下任务");
+    await converse(run, atlas, "atlas.dispatcher", "看一下任务");
     const lost = await converse(run, other, "atlas-2.dispatcher", "启动 1 个 worker");
     notes = await converse(run, atlas, "atlas.notes", "记要点");
     writeTranscript(run, atlas, WORKER_01, "atlas.dispatcher.worker-01", "跑搜索回归");
@@ -1069,12 +1070,10 @@ describe("the session workspace after a host restart", () => {
     terminalPool = { path, text: readFileSync(path, "utf8") };
     startedBefore = run.sessionsStarted();
     await run.closeApp();
-    // `/clear` in atlas's dispatcher while the app is closed, later than the two seconds the app allows for: the next
-    // conversation bears its name.
-    const closedAt = Date.now();
-    await waitUntil(() => Date.now() > closedAt + 2_500);
-    writeTranscript(run, atlas, before, "atlas.dispatcher", "看一下任务");
-    writeTranscript(run, atlas, DISPATCHER, "atlas.dispatcher", "启动 3 个 worker");
+    // `/resume` in atlas's dispatcher while the app is closed, which its keeper sees at its next look.
+    writeTranscript(run, atlas, DISPATCHER, null, "启动 3 个 worker");
+    run.goTo("atlas.dispatcher", DISPATCHER);
+    expect(await waitUntil(() => notedConversation(run, atlas, "atlas.dispatcher") === DISPATCHER, LOOK_INTERVAL_MS + 15_000)).toBe(true);
     rmSync(transcriptPath(run, other, lost));
     // The Mac restarts: every session ends with the app's tmux server.
     run.tmuxCommand("kill-server");
@@ -2176,7 +2175,7 @@ describe("the session workspace's standalone sessions", () => {
     const file = workspaceFile();
     expect(file.dispatchers.map((each) => each.name)).toEqual(["dispatcher"]);
     // Nothing was said in it yet, so there is no conversation to bring back.
-    expect(file.sessions).toEqual([{ project: atlas, name: "session", folder: atlas, conversationSince: expect.any(Number) as unknown }]);
+    expect(file.sessions).toEqual([{ project: atlas, name: "session", folder: atlas, conversationSince: expect.stringMatching(/Z$/) as unknown }]);
     await run.driver.screenshot(join(OUTPUT, "us-006-sidebar-1200.png"));
     await run.driver.resize(410, 780);
     await run.driver.waitFor<number>("return window.innerWidth", (inner) => inner === 410);

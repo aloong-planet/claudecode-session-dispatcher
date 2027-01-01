@@ -2,25 +2,22 @@
 //! standalone sessions it started or found, so that it can list and restore them once its tmux server has gone
 //! (docs/specs/session-workspace.md, "The workspace file").
 
-use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::conversation_record::seen;
 use crate::dispatcher::{Dispatcher, Kind};
+use crate::folder::resolved;
+use crate::hibernation::is_moment;
 use crate::staged_file::{Staged, stage};
 use crate::status::Agents;
 use crate::transcript::Transcripts;
 
 const VERSION: u32 = 1;
-
-/// How much later than the app recorded a session's conversation another one has to be modified to be one that the session
-/// went to since: Claude Code writes into the conversation a session leaves until 0.1 s after it lists the next one
-/// (docs/specs/session-workspace.md, "A dispatcher's conversation").
-const ROOM: Duration = Duration::from_secs(2);
 
 /// What the workspace file holds: projects, dispatchers and standalone sessions, each in the order the app first
 /// started or found them.
@@ -48,14 +45,15 @@ pub struct SavedDispatcher {
     pub name: String,
     /// The folder it was started in.
     pub folder: PathBuf,
-    /// Its conversation: while it runs, the one the app last saw Claude Code list for its process, of those that have a
-    /// transcript; once the app has found it ended, the one it was in then.
+    /// Its conversation ("A dispatcher's conversation"): of those that had a transcript, the one in which the app or the
+    /// keeper, whichever looked later, last saw Claude Code list its process.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
-    /// Since when the app has known `session_id` to be its conversation or, while there is none, since when it has run,
-    /// in seconds since the epoch; none once the app has found it ended.
+    /// From when on a look of the keeper's that found it in another conversation is the later one, as `utc_time` gives a
+    /// time: when the look began that found it in `session_id`, and until one has, when it started. None in an entry of an
+    /// earlier version until the app finds the session running.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub conversation_since: Option<u64>,
+    pub conversation_since: Option<String>,
 }
 
 impl SavedDispatcher {
@@ -119,16 +117,37 @@ struct Form {
     sessions: Vec<SavedDispatcher>,
 }
 
+/// When a look at the sessions began, before any of them was read.
+#[derive(Debug, Clone, Copy)]
+pub struct Began {
+    /// By the clock, by which the keeper times its looks as well.
+    pub time: SystemTime,
+    /// In the order of the app's looks, which stays when the clock is set back.
+    pub order: Instant,
+}
+
+impl Began {
+    pub fn now() -> Began {
+        Began {
+            time: SystemTime::now(),
+            order: Instant::now(),
+        }
+    }
+}
+
 pub struct WorkspaceFile {
     path: PathBuf,
-    /// Held while the file is read and written, as the window's refresh and a start may record at once.
-    lock: Mutex<()>,
+    /// When the latest look that the file follows began. Held while the file is read and written, as the window's refresh
+    /// and a start may record at once.
+    latest: Mutex<Option<Instant>>,
 }
+
+type Held<'a> = MutexGuard<'a, Option<Instant>>;
 
 /// The workspace file opened for a change: nothing else of the app reads or writes it until this is dropped.
 pub struct Opened<'a> {
     file: &'a WorkspaceFile,
-    _held: MutexGuard<'a, ()>,
+    _held: Held<'a>,
     /// What the file held as it was opened.
     pub saved: Saved,
 }
@@ -159,11 +178,11 @@ impl WorkspaceFile {
     pub fn new(state: &Path) -> WorkspaceFile {
         WorkspaceFile {
             path: state.join("workspace.json"),
-            lock: Mutex::new(()),
+            latest: Mutex::new(None),
         }
     }
 
-    /// The state folder the file is in, which also holds the hibernation marks.
+    /// The state folder the file is in, which also holds the hibernation marks and the conversation records.
     pub fn state(&self) -> &Path {
         self.path.parent().unwrap_or(Path::new(""))
     }
@@ -171,46 +190,57 @@ impl WorkspaceFile {
     /// What the file holds once the dispatchers and standalone sessions of `running` are recorded in it: each one it does
     /// not hold yet, with its project when it does not hold that either, in the order they started.
     pub fn record(&self, running: &[Dispatcher], now: SystemTime) -> Saved {
-        self.change(now, |saved| add(saved, running, now))
+        self.change(&self.hold(), now, |saved| add(saved, running, now))
     }
 
     /// What the file holds once it follows the sessions from one conversation to the next as well ("A dispatcher's
-    /// conversation"): what `record` gives, and for each session of `running` the conversation that `agents`, read a
-    /// moment before, lists for its process, if that has one of `transcripts`; for each session that the app finds ended,
-    /// the one it was in then.
+    /// conversation"), from a look at them that began at `began`: what `record` gives, and for each session the
+    /// conversation that the keeper saw it in later than the app did, and for each one of `running` then the one that
+    /// `agents` lists for its process, if that has one of `transcripts`. A look that began before the latest one the file
+    /// follows, as when two refreshes of the window cross, changes nothing.
     pub fn follow(
         &self,
         running: &[Dispatcher],
         agents: &Agents,
         transcripts: &Transcripts,
-        now: SystemTime,
+        began: Began,
     ) -> Saved {
-        self.change(now, |saved| {
-            add(saved, running, now);
+        let mut latest = self.hold();
+        let is_overtaken = latest.is_some_and(|latest| latest > began.order);
+        if !is_overtaken {
+            *latest = Some(began.order);
+        }
+        self.change(&latest, began.time, |saved| {
+            if is_overtaken {
+                return;
+            }
+            add(saved, running, began.time);
+            take_over(saved, self.state());
             for session in running {
-                let listed = session.pid.and_then(|pid| agents.by_pid(pid));
+                let listed = session.pid.and_then(|pid| agents.conversation(pid));
                 let held = saved.of_kind(session.kind);
-                if let Some(conversation) = listed.map(|listed| listed.session_id)
+                if let Some(conversation) = listed
                     && let Some(held) = held.iter_mut().find(|held| held.is_of(session))
-                    && held.session_id.as_ref() != Some(&conversation)
-                    && transcripts.exists(&conversation)
+                    && held.session_id.as_deref() != Some(conversation)
+                    && transcripts.exists(conversation)
                 {
-                    held.session_id = Some(conversation);
-                    held.conversation_since = Some(seconds(now));
+                    held.session_id = Some(conversation.to_string());
+                    held.conversation_since = Some(utc_time(began.time));
                 }
             }
-            settle(saved, running, agents, transcripts);
         })
     }
 
-    /// What the file holds once `change` is made to it. The file is written only when that changes it. A file that cannot
-    /// be read or used is renamed `workspace.json.unreadable-<now>` and a new one started; one that cannot be renamed is
-    /// left as it is and not written.
-    fn change(&self, now: SystemTime, change: impl FnOnce(&mut Saved)) -> Saved {
-        let _held = self
-            .lock
+    fn hold(&self) -> Held<'_> {
+        self.latest
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// What the file, which `_held` holds, holds once `change` is made to it. The file is written only when that changes
+    /// it. A file that cannot be read or used is renamed `workspace.json.unreadable-<now>` and a new one started; one that
+    /// cannot be renamed is left as it is and not written.
+    fn change(&self, _held: &Held, now: SystemTime, change: impl FnOnce(&mut Saved)) -> Saved {
         let (mut saved, writable) = match std::fs::read(&self.path) {
             Err(error) if error.kind() == ErrorKind::NotFound => (Saved::default(), true),
             read => match read
@@ -245,10 +275,7 @@ impl WorkspaceFile {
 
     /// Opens the file for a change; errs while there is none in its form.
     pub fn open(&self) -> Result<Opened<'_>, String> {
-        let held = self
-            .lock
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let held = self.hold();
         let saved = std::fs::read_to_string(&self.path)
             .map_err(|error| error.to_string())
             .and_then(|text| parse(&text).ok_or_else(|| "格式不对".to_string()))
@@ -274,7 +301,7 @@ impl WorkspaceFile {
 }
 
 /// Adds to `saved` each session of `running` that it does not hold, with its project when it does not hold that either, in
-/// the order they started, and notes of each one that runs again that it may go to other conversations from now on.
+/// the order they started, and gives an entry of an earlier version its `conversation_since`.
 fn add(saved: &mut Saved, running: &[Dispatcher], now: SystemTime) {
     let mut in_order: Vec<&Dispatcher> = running.iter().collect();
     in_order.sort_by_key(|session| (session.created, tmux_number(&session.id)));
@@ -288,59 +315,43 @@ fn add(saved: &mut Saved, running: &[Dispatcher], now: SystemTime) {
         let of_its_kind = saved.of_kind(session.kind);
         match of_its_kind.iter_mut().find(|held| held.is_of(session)) {
             Some(held) => {
-                held.conversation_since.get_or_insert(seconds(now));
+                held.conversation_since.get_or_insert_with(|| utc_time(now));
             }
             None => of_its_kind.push(SavedDispatcher {
                 project: session.project_key.clone(),
                 name: session.name.clone(),
                 folder: session.folder.clone(),
                 session_id: None,
-                conversation_since: Some(session.created),
+                conversation_since: Some(utc_time(
+                    UNIX_EPOCH + Duration::from_secs(session.created),
+                )),
             }),
         }
     }
 }
 
-/// Notes for each session of `saved` that the app finds ended, as it is not among `running`, the conversation it was in
-/// then ("A dispatcher's conversation"), which stays its conversation until it runs again.
-fn settle(saved: &mut Saved, running: &[Dispatcher], agents: &Agents, transcripts: &Transcripts) {
+/// Takes for each session of `saved` the conversation of its conversation record under the state folder `state`, where that
+/// is another one and the keeper saw it there later: while the app was closed, or between two of its looks. A record that a
+/// removed session of the same name left is older than the start of this one.
+fn take_over(saved: &mut Saved, state: &Path) {
     let Saved {
         projects,
         dispatchers,
         sessions,
     } = saved;
-    let recorded: HashSet<String> = dispatchers
-        .iter()
-        .chain(sessions.iter())
-        .filter_map(|held| held.session_id.clone())
-        .collect();
     for held in dispatchers.iter_mut().chain(sessions) {
-        let (Some(since), Some(project)) = (
-            held.conversation_since,
-            projects.iter().find(|project| project.key == held.project),
-        ) else {
+        let project = projects.iter().find(|project| project.key == held.project);
+        let (Some(project), Some(since)) = (project, &held.conversation_since) else {
             continue;
         };
-        if running.iter().any(|session| held.is_of(session)) {
-            continue;
+        let session_name = format!("{}.{}", project.name, held.name);
+        if let Some(seen) = seen(state, &resolved(&held.folder), &session_name)
+            && seen.seen_at > *since
+            && held.session_id.as_ref() != Some(&seen.session_id)
+        {
+            held.session_id = Some(seen.session_id);
+            held.conversation_since = Some(seen.seen_at);
         }
-        // It may have gone to another conversation since that one was recorded, which shows where the other bears its name.
-        // So does an earlier one of its own that another session has gone on with.
-        let room = UNIX_EPOCH + Duration::from_secs(since) + ROOM;
-        let modified = held
-            .session_id
-            .as_deref()
-            .and_then(|conversation| transcripts.modified(conversation));
-        let went_to = transcripts.named_conversation(
-            &held.folder,
-            &format!("{}.{}", project.name, held.name),
-            modified.map_or(room, |modified| modified.max(room)),
-            |conversation| recorded.contains(conversation) || agents.holds(conversation),
-        );
-        if went_to.is_some() {
-            held.session_id = went_to;
-        }
-        held.conversation_since = None;
     }
 }
 
@@ -369,15 +380,11 @@ fn tmux_number(id: &str) -> u64 {
     id.trim_start_matches('$').parse().unwrap_or(u64::MAX)
 }
 
-/// `time` in whole seconds since the epoch.
-fn seconds(time: SystemTime) -> u64 {
-    time.duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs())
-}
-
 /// `now` in UTC as `YYYYMMDDTHHMMSSZ`.
 pub fn utc_stamp(now: SystemTime) -> String {
-    let seconds = seconds(now);
+    let seconds = now
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
     let (days, of_day) = (seconds / 86_400, seconds % 86_400);
     let (year, month, day) = civil_date(days as i64);
     format!(
@@ -388,8 +395,29 @@ pub fn utc_stamp(now: SystemTime) -> String {
     )
 }
 
+/// `time` in UTC as `YYYY-MM-DDTHH:MM:SS.sssZ`, as the plugin writes times; such texts sort in the order of their times.
+pub fn utc_time(time: SystemTime) -> String {
+    let millis = time
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis());
+    let (days, of_day) = ((millis / 86_400_000) as i64, millis % 86_400_000);
+    let (year, month, day) = civil_date(days);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
+        of_day / 3_600_000,
+        of_day % 3_600_000 / 60_000,
+        of_day % 60_000 / 1_000,
+        of_day % 1_000
+    )
+}
+
+/// Whether `text` is a time as `utc_time` gives it.
+pub(crate) fn is_utc_time(text: &str) -> bool {
+    is_moment(text) && text.len() == "YYYY-MM-DDTHH:MM:SS.sssZ".len()
+}
+
 /// The year, month and day `days` after 1970-01-01.
-pub(crate) fn civil_date(days: i64) -> (i64, i64, i64) {
+fn civil_date(days: i64) -> (i64, i64, i64) {
     // Days since 1970-01-01 to a civil date (Howard Hinnant's days_from_civil, inverted).
     let z = days + 719_468;
     let era = z.div_euclid(146_097);

@@ -198,8 +198,8 @@ impl Workspace {
     /// Starts the offline dispatcher `name` of the project `project`, whose key is `key`, in its folder `folder`,
     /// resuming its conversation `conversation`, or with a new one without it, as a dispatcher is started (docs/specs/session-workspace.md, "Judging
     /// and restoring workers"), and returns its id. As at a start, a session name that a session of `listed` answers to
-    /// is refused before anything starts (session-workspace::REQ-002/AC-05): the restore judged the dispatcher when it
-    /// began, and the groups before it may have taken minutes since.
+    /// is refused before anything starts (session-workspace::REQ-002/AC-05), and so is a conversation that one of them
+    /// holds: the restore judged the dispatcher when it began, and the groups before it may have taken minutes since.
     pub fn restore_dispatcher(
         &self,
         (project, key): (&str, &Path),
@@ -251,6 +251,11 @@ impl Workspace {
         if listed.live_named(&session_name).is_some() {
             return Err(Failure::Refused {
                 reason: Reason::NameTaken { session_name },
+            });
+        }
+        if conversation.is_some_and(|conversation| listed.holds(conversation)) {
+            return Err(Failure::Refused {
+                reason: Reason::ConversationHeld,
             });
         }
         self.launch(kind, folder, project, key, name, conversation)

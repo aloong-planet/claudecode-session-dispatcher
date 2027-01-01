@@ -299,6 +299,36 @@ fn a_dispatcher_is_not_restored_under_a_session_name_a_live_session_answers_to_a
     assert_eq!(dispatchers(&test.tmux).unwrap(), []);
 }
 
+// session-workspace::US-003/AC-09
+#[test]
+fn neither_kind_is_restored_in_a_conversation_a_live_session_holds_and_nothing_starts() {
+    let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
+    let folder = test.folder("atlas");
+    // Shaped like the output of `claude agents --json`: a window that opened the conversation after the restore began.
+    let listed = Agents::parse(
+        r#"[
+          {"pid":37993,"cwd":"/Users/owner/elsewhere","kind":"interactive","startedAt":1796263449647,"sessionId":"5848f792-6091-4f71-b52f-898b2cf6064e","name":"elsewhere","status":"idle"}
+        ]"#,
+    )
+    .unwrap();
+
+    let project = ("atlas", folder.as_path());
+    let held = Some("5848f792-6091-4f71-b52f-898b2cf6064e");
+    let workspace = &test.workspace;
+    for restored in [
+        workspace.restore_dispatcher(project, "dispatcher", &folder, held, &listed),
+        workspace.restore_standalone(project, "session", &folder, held, &listed),
+    ] {
+        assert_eq!(
+            restored,
+            Err(Failure::Refused {
+                reason: Reason::ConversationHeld
+            })
+        );
+    }
+    assert_eq!(started(&test.tmux).unwrap(), []);
+}
+
 // session-workspace-idle-stop::US-001/AC-05 and AC-06: the app removes a hibernated session's mark before it starts it,
 // and starts one without a conversation under its names with a new one.
 #[test]

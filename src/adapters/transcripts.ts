@@ -7,8 +7,9 @@ export type NameState = "named" | "unnamed" | "unknown";
 
 /**
  * Reads session transcripts: `<root>/<project>/<sessionId>.jsonl`, one JSON object per line. Claude Code does not
- * document this file as a stable interface, so every reader but `lastExchangeAt` reports a failure to find or read it
- * as "not found"; `lastExchangeAt` throws when the keeper must not judge the session.
+ * document this file as a stable interface, so every reader but `lastExchangeAt` and `exists` reports a failure to find
+ * or read it as "not found"; `lastExchangeAt` throws when the keeper must not judge the session, and `exists` when the
+ * keeper cannot tell whether the conversation has one.
  */
 export class FileTranscripts implements Transcripts {
   private readonly root: string;
@@ -107,19 +108,28 @@ export class FileTranscripts implements Transcripts {
    * back as that record.
    */
   lastExchangeAt(sessionId: string): number | undefined {
-    let path: string | undefined;
-    try {
-      path = this.find(sessionId);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-      throw error;
-    }
+    const path = this.findIfAny(sessionId);
     if (path === undefined) return undefined;
     try {
       return lastExchangeIn(path);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
       return statSync(path).mtimeMs;
+    }
+  }
+
+  /** Whether the conversation `sessionId` has a transcript. Throws when it cannot be looked for. */
+  exists(sessionId: string): boolean {
+    return this.findIfAny(sessionId) !== undefined;
+  }
+
+  /** What `find` gives, and undefined while there is no root, as before Claude Code has written any transcript. */
+  private findIfAny(sessionId: string): string | undefined {
+    try {
+      return this.find(sessionId);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
     }
   }
 

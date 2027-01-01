@@ -17,7 +17,7 @@ use crate::restore::{GroupPlan, OfflineDispatcher, OfflineWorker, Plan, Scope};
 use crate::status::{Agents, SessionState};
 use crate::tmux::Tmux;
 use crate::transcript::Transcripts;
-use crate::workspace_file::{Saved, SavedDispatcher, SavedProject};
+use crate::workspace_file::{Began, Saved, SavedDispatcher, SavedProject};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -93,6 +93,7 @@ impl Hibernated {
 
 /// The running sessions as one refresh of the window finds them.
 pub struct Observed {
+    pub began: Began,
     pub agents: Agents,
     /// The dispatchers and standalone sessions of the app's server.
     pub running: Vec<Dispatcher>,
@@ -106,11 +107,13 @@ pub struct Observed {
 /// the listing lacks for that reason is read with that start, and is starting (session-workspace::US-002/AC-02). Read
 /// the other way round, it could have the start of the session that has ended, and would show as waiting for the owner.
 pub fn observe(tmux: &Tmux, claude: Option<&Path>) -> Result<Observed, String> {
+    let began = Began::now();
     let agents = match claude {
         Some(claude) => Agents::read(claude)?,
         None => Agents::default(),
     };
     Ok(Observed {
+        began,
         agents,
         running: started(tmux)?,
         panes: worker_panes(tmux)?,

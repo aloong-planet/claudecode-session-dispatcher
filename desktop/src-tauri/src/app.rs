@@ -338,13 +338,14 @@ impl AppState {
 /// and standalone sessions are recorded in the workspace file.
 fn listing(state: &AppState, tools: &Tools) -> Result<(Vec<SessionView>, Vec<PathBuf>), String> {
     let Observed {
+        began,
         agents,
         running,
         panes,
     } = observe(&tools.tmux, tools.claude.as_deref())?;
     let saved = state
         .saved
-        .follow(&running, &agents, &tools.transcripts, SystemTime::now());
+        .follow(&running, &agents, &tools.transcripts, began);
     let sources = Sources {
         panes: &panes,
         agents: &agents,

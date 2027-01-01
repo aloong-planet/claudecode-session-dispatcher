@@ -1017,6 +1017,15 @@ describe("transcripts", () => {
     expect(new FileTranscripts(join(tmpdir(), "no-such-root-for-claude-session-pool")).lastExchangeAt(sessionId)).toBeUndefined();
   });
 
+  it("tells whether a conversation has a transcript", () => {
+    const { transcripts } = transcript();
+
+    expect(transcripts.exists(sessionId)).toBe(true);
+    expect(transcripts.exists("00000000-0000-4000-8000-000000000000")).toBe(false);
+    expect(transcripts.exists("../escape")).toBe(false);
+    expect(new FileTranscripts(join(tmpdir(), "no-such-root-for-claude-session-pool")).exists(sessionId)).toBe(false);
+  });
+
   // session-workspace-idle-stop::REQ-001/AC-03. Permissions do not bind the superuser, so these cases cannot run as root.
   it.skipIf(process.getuid?.() === 0)("takes a transcript's modification time when its content cannot be read", () => {
     const { path, transcripts } = transcript();
@@ -1046,6 +1055,7 @@ describe("transcripts", () => {
     chmodSync(dirname(path), 0o600);
     try {
       expect(() => transcripts.lastExchangeAt(sessionId)).toThrow(/EACCES/);
+      expect(() => transcripts.exists(sessionId)).toThrow(/EACCES/);
     } finally {
       chmodSync(dirname(path), 0o755);
     }

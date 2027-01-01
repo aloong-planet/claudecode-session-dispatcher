@@ -95,6 +95,12 @@ impl Agents {
             })
     }
 
+    /// The conversation of the session whose process is `pid`, whatever its state.
+    pub fn conversation(&self, pid: u32) -> Option<&str> {
+        let entry = self.entries.iter().find(|entry| entry.pid == Some(pid))?;
+        entry.session_id.as_deref()
+    }
+
     /// The interactive session whose process is `pid`, unless its state is one this app does not know.
     pub fn by_pid(&self, pid: u32) -> Option<ListedSession> {
         let entry = self.entries.iter().find(|entry| entry.pid == Some(pid))?;

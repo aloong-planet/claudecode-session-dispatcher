@@ -1,7 +1,8 @@
 // The keeper's process (ADR-0015): the app runs it with Node from the copy of the plugin it ships, in a tmux session of
 // its own server, as `node keeper-command.ts --tmux <program> --socket <name>`. It looks every 60 seconds until it is
 // ended, and writes what it did and what failed to standard error. `--state-directory <path>` puts the hibernation
-// settings file and the marks in another directory than ~/.claude-session-pool, for a check by hand on a scratch server.
+// settings file, the marks and the conversation records in another directory than ~/.claude-session-pool, for a check by
+// hand on a scratch server.
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
