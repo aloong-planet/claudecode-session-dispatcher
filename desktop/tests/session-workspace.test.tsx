@@ -364,6 +364,8 @@ const workspaceWithWorkers = [atlasDispatcher, ...atlasWorkers.slice(0, 2), atla
 beforeEach(async () => {
   // The window's size when it opens; a test of narrow windows sets its own.
   await page.viewport(1200, 780);
+  // The app keeps the sidebar's width here.
+  localStorage.clear();
 });
 
 afterEach(async () => {
@@ -1565,6 +1567,98 @@ describe("the sidebar", () => {
 
     await projectStrip(screen, "atlas").click();
     expect(seen(".swdesk-projectcounts")).toEqual([wide]);
+  });
+
+  describe("its right edge", () => {
+    type Screen = Awaited<ReturnType<typeof showApp>>;
+    const edge = (screen: Screen) => screen.getByRole("separator", { name: "侧边栏宽度" });
+    const widthOf = (screen: Screen) => boxOf(screen.getByRole("navigation")).width;
+    /** Drags the edge, held at its middle, so far that the sidebar would be `width` px wide. */
+    const dragTo = (screen: Screen, width: number) =>
+      edge(screen).dropTo(page.elementLocator(document.body), { sourcePosition: { x: 4, y: 400 }, targetPosition: { x: width + 4, y: 420 }, force: true });
+    const board: Board = { tasks: [task(1, "修复登录", { status: "completed" }), task(2, "下载依赖")], slots: [] };
+    const shown = () => backend({ sessions: workspaceWithWorkers, boards: { "atlas.dispatcher": board } });
+
+    // session-workspace::US-002/AC-19, session-workspace::US-002/AC-17
+    test("is dragged to make the sidebar narrower or wider within its limits, which the app keeps, and double-clicked for the sidebar's own width", async () => {
+      shown();
+      const screen = await showApp();
+      const completion = boardButton(screen, "atlas / dispatcher").getByText("1/2", { exact: true });
+      await expect.element(completion).toBeVisible();
+      await projectStrip(screen, "atlas").click();
+      await projectStrip(screen, "atlas").click();
+
+      await dragTo(screen, 250);
+      expect(widthOf(screen)).toBe(250);
+      expect(boxOf(screen.getByRole("main")).left).toBe(250);
+      await expectShown(completion, false);
+      // The focus is where it was, not on the edge.
+      await expect.element(projectStrip(screen, "atlas")).toHaveFocus();
+
+      await dragTo(screen, 90);
+      expect(widthOf(screen)).toBe(220);
+      for (const name of screen.container.querySelectorAll(".swdesk-projectname, .swdesk-rowname, .swdesk-workertitle, .swdesk-workerwho")) expect(name.clientWidth).toBeGreaterThan(20);
+      await dragTo(screen, 700);
+      expect(widthOf(screen)).toBe(480);
+      await expectShown(completion, true);
+      await dragTo(screen, 400);
+
+      await cleanup();
+      const again = await showApp();
+      await expect.element(edge(again)).toHaveAttribute("aria-valuenow", "400");
+      expect(widthOf(again)).toBe(400);
+
+      await edge(again).dblClick();
+      expect(widthOf(again)).toBe(324);
+    });
+
+    // session-workspace::US-002/AC-19
+    test("is moved by the arrow keys and dragged over an open drawer", async () => {
+      shown();
+      const screen = await showApp();
+      await boardButton(screen, "atlas / dispatcher").click();
+      await dragTo(screen, 300);
+      expect(widthOf(screen)).toBe(300);
+
+      (edge(screen).element() as HTMLElement).focus();
+      await userEvent.keyboard("{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowRight}");
+      expect(widthOf(screen)).toBe(280);
+    });
+
+    // session-workspace::US-002/AC-17, session-workspace::US-002/AC-19
+    test("gives a narrow window no wider a sidebar than it has room for, and is not there in the narrowest", async () => {
+      shown();
+      const screen = await showApp();
+      await dragTo(screen, 480);
+      for (const [width, sidebar] of [[900, 450], [760, 260], [480, 166], [1200, 480]] as const) {
+        await page.viewport(width, 780);
+        expect(widthOf(screen), `${width}`).toBe(sidebar);
+        expect((edge(screen).query() as HTMLElement | null) !== null, `${width}`).toBe(width > 480);
+      }
+
+      // What a drag gives there is what it shows.
+      await page.viewport(760, 780);
+      await dragTo(screen, 240);
+      expect(widthOf(screen)).toBe(240);
+      await dragTo(screen, 400);
+      expect(widthOf(screen)).toBe(260);
+      await page.viewport(1200, 780);
+      expect(widthOf(screen)).toBe(260);
+
+      // Its own width is not cut to what the narrow window shows of it.
+      await page.viewport(760, 780);
+      await edge(screen).dblClick();
+      await page.viewport(1200, 780);
+      expect(widthOf(screen)).toBe(324);
+    });
+
+    // session-workspace::US-002/AC-19
+    test.each(["", "wide", "90", "9000"])("leaves the sidebar its own width when the one kept is %j", async (kept) => {
+      localStorage.setItem("sidebar-width", kept);
+      shown();
+      const screen = await showApp();
+      expect(widthOf(screen)).toBe(324);
+    });
   });
 
   // session-workspace-creation::US-001/AC-08

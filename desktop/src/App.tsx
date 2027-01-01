@@ -51,6 +51,7 @@ import {
 import { AskBlock } from "./AskBlock.tsx";
 import { asksOf, nextAsk, type Ask } from "./asks.ts";
 import { completionOf, useBoards } from "./boards.ts";
+import { Columns } from "./Columns.tsx";
 import { useCopy } from "./copying.ts";
 import { checkName, prefilledName, type StartKind, type TakenName } from "./dispatcherName.ts";
 import { Part, shared, testThrow, useTestThrow } from "./fault.tsx";
@@ -719,22 +720,26 @@ function Shell({
   drawer?: ReactNode;
 }) {
   return (
-    <div className="swdesk-app">
-      <nav className="swdesk-nav" aria-label="会话">
-        <Part name="sidebar">{sidebar}</Part>
-        <footer className="swdesk-foot">
-          <Part name="sidebar foot">{foot}</Part>
-        </footer>
-      </nav>
-      <main className="swdesk-content">
-        {/* What the terminal area shows keeps its state under the drawer and takes no input while the drawer is open
-            (session-workspace-task-board::US-005/AC-01). */}
-        <div className="swdesk-under" inert={drawer !== null}>
-          {detail}
-        </div>
-        {drawer}
-      </main>
-    </div>
+    <Columns
+      sidebar={
+        <nav className="swdesk-nav" aria-label="会话">
+          <Part name="sidebar">{sidebar}</Part>
+          <footer className="swdesk-foot">
+            <Part name="sidebar foot">{foot}</Part>
+          </footer>
+        </nav>
+      }
+      area={
+        <main className="swdesk-content">
+          {/* What the terminal area shows keeps its state under the drawer and takes no input while the drawer is open
+              (session-workspace-task-board::US-005/AC-01). */}
+          <div className="swdesk-under" inert={drawer !== null}>
+            {detail}
+          </div>
+          {drawer}
+        </main>
+      }
+    />
   );
 }
 

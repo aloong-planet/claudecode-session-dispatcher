@@ -118,6 +118,13 @@ async function terminalAndPane(run: Run, id: string, line: string, wider: boolea
   }
 }
 
+/**
+ * Gives the sidebar its own width again, as a double click on its edge does, and then moves the edge by `keys`; returns
+ * the sidebar's width. The width outlives a run, as the web view keeps it outside the run's folder.
+ */
+const SET_SIDEBAR =
+  "const edge = document.querySelector('.swdesk-edge'); const [keys] = arguments; return (async () => { for (const event of [new MouseEvent('dblclick', { bubbles: true }), ...keys.map((key) => new KeyboardEvent('keydown', { key, bubbles: true }))]) { edge.dispatchEvent(event); await new Promise((drawn) => setTimeout(drawn)); } return document.querySelector('.swdesk-nav').getBoundingClientRect().width; })()";
+
 /** The task-board button on the row of the dispatcher at `label`, named with its board's completion, if it has one (session-workspace-task-board::US-005/AC-01). */
 const boardButton = (label: string) => `button.swdesk-boardbtn:is([aria-label="任务板 · ${label}"], [aria-label^="任务板 · ${label} · "])`;
 /** The topology button on the strip of `project` (session-workspace-topology::US-001/AC-01). */
@@ -774,6 +781,7 @@ describe("the session workspace", () => {
     // session-workspace::US-002/AC-17
     const layout =
       "const box = (of) => document.querySelector(of).getBoundingClientRect(); return { sidebar: box('.swdesk-nav').width, area: box('main').left, meets: [...document.querySelectorAll('.swdesk-top button, .swdesk-strip button, .swdesk-boardbtn, .swdesk-foot button')].filter((button) => { const { left, top, width, height } = button.getBoundingClientRect(); return !button.contains(document.elementFromPoint(left + width / 2, top + height / 2)); }).map((button) => button.getAttribute('aria-label') ?? button.textContent) }";
+    expect(await run.driver.execute(SET_SIDEBAR, [])).toBe(324);
     expect(await run.driver.execute(layout)).toEqual({ sidebar: 324, area: 324, meets: [] });
     for (const [width, sidebar] of [[760, 260], [400, 166]] as const) {
       await showAt(width);
@@ -891,6 +899,8 @@ describe("the session workspace when the owner closes the app and opens it again
     const started = run.sessionsStarted();
     expect(before).toHaveLength(4);
     expect(started).toHaveLength(4);
+    // session-workspace::US-002/AC-19
+    expect(await run.driver.execute(SET_SIDEBAR, ["ArrowLeft", "ArrowLeft"])).toBe(304);
 
     await run.closeApp();
     const closed = panes();
@@ -903,6 +913,10 @@ describe("the session workspace when the owner closes the app and opens it again
 
     await run.openApp();
     await run.driver.resize(1200, 780);
+    // session-workspace::US-002/AC-19
+    const sidebar = "return document.querySelector('.swdesk-nav')?.getBoundingClientRect().width ?? null";
+    expect(await run.driver.waitFor<number | null>(sidebar, (width) => width === 304)).toBe(304);
+    expect(await run.driver.execute(SET_SIDEBAR, [])).toBe(324);
     // worker-02's slot is listed offline (session-workspace::US-003/AC-08).
     const expected = [
       "atlas / dispatcher · atlas · 空闲",
