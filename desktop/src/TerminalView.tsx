@@ -12,6 +12,9 @@ import {
   type TerminalSize,
 } from "./backend.ts";
 
+/** What the terminal sends for Ctrl+Z. */
+const CTRL_Z = "\x1a";
+
 function reportFailure(what: string) {
   return (error: unknown) => console.error(`${what} failed:`, error);
 }
@@ -79,6 +82,8 @@ export function TerminalView({ sessionId, sizeRef }: { sessionId: string; sizeRe
     terminal.current = { number, xterm, fit };
 
     const typed = xterm.onData((data) => {
+      // Claude Code would suspend itself, with no shell beneath it to bring it back (session-workspace::REQ-003/AC-05).
+      if (data === CTRL_Z) return;
       terminalInput(number, data).catch(reportFailure("Typing into the terminal"));
     });
     let stopListening: (() => void) | null = null;

@@ -1,8 +1,9 @@
-//! The option values a session loading the app's copy of the plugin is given (session-workspace::CON-004). No user
-//! settings on this Mac hold option values of the plugin (2026-12-04), so the fixtures take the form the README
-//! documents: `options` of the entry `cc-session-pool@cc-session-pool` in `pluginConfigs`.
+//! The settings that the app gives a session: without the agent view (session-workspace-creation::US-001/AC-13) and, for
+//! one loading the app's copy of the plugin, with the option values (session-workspace::CON-004). No user settings on
+//! this Mac hold option values of the plugin (2026-12-04), so the fixtures take the form the README documents:
+//! `options` of the entry `cc-session-pool@cc-session-pool` in `pluginConfigs`.
 
-use session_workspace::plugin::inline_option_settings;
+use session_workspace::plugin::session_settings;
 
 fn installed(entry: &str) -> String {
     format!(
@@ -13,13 +14,10 @@ fn installed(entry: &str) -> String {
 #[test]
 fn the_values_stored_for_the_installed_plugin_are_given_under_the_inline_entry() {
     assert_eq!(
-        inline_option_settings(Some(&installed(
+        session_settings(Some(&installed(
             r#"{"options":{"compact_self_min_input_tokens":400000}}"#
-        )))
-        .as_deref(),
-        Some(
-            r#"{"pluginConfigs":{"cc-session-pool@inline":{"options":{"compact_self_min_input_tokens":400000}}}}"#
-        )
+        ))),
+        r#"{"disableAgentView":true,"pluginConfigs":{"cc-session-pool@inline":{"options":{"compact_self_min_input_tokens":400000}}}}"#
     );
 }
 
@@ -41,6 +39,10 @@ fn no_values_are_given_where_the_user_settings_hold_none() {
             Some(installed(r#"{"options":{}}"#)),
         ),
     ] {
-        assert_eq!(inline_option_settings(settings.as_deref()), None, "{what}");
+        assert_eq!(
+            session_settings(settings.as_deref()),
+            r#"{"disableAgentView":true}"#,
+            "{what}"
+        );
     }
 }

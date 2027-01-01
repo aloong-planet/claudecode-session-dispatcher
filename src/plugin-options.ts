@@ -6,12 +6,18 @@ const INSTALLED = "cc-session-pool@cc-session-pool";
 const INLINE = "cc-session-pool@inline";
 
 /**
- * The value of `--settings` that gives a session loading the app's copy of the plugin the option values stored for the
- * installed plugin in the owner's user settings `userSettings` (the text of `~/.claude/settings.json`), or undefined
- * when that entry holds none, or the text is missing or no JSON object (session-workspace::CON-004;
- * docs/specs/session-workspace.md, "Plugin options").
+ * The value of `--settings` for a worker that a dispatcher of the desktop app opens. It turns off Claude Code's agent
+ * view (session-workspace-creation::US-001/AC-13), and gives the app's copy of the plugin the option values stored for
+ * the installed plugin in the owner's user settings `userSettings` (the text of `~/.claude/settings.json`), unless that
+ * entry holds none, or the text is missing or no JSON object (session-workspace::CON-004; docs/specs/session-workspace.md,
+ * "Plugin options"). The app does the same for the dispatchers it starts.
  */
-export function inlineOptionSettings(userSettings: string | undefined): string | undefined {
+export function sessionSettings(userSettings: string | undefined): string {
+  const options = storedOptions(userSettings);
+  return JSON.stringify({ disableAgentView: true, ...(options === undefined ? {} : { pluginConfigs: { [INLINE]: { options } } }) });
+}
+
+function storedOptions(userSettings: string | undefined): object | undefined {
   if (userSettings === undefined) return undefined;
   let data: unknown;
   try {
@@ -21,7 +27,7 @@ export function inlineOptionSettings(userSettings: string | undefined): string |
   }
   const options = field(field(field(data, "pluginConfigs"), INSTALLED), "options");
   if (typeof options !== "object" || options === null || Array.isArray(options) || Object.keys(options).length === 0) return undefined;
-  return JSON.stringify({ pluginConfigs: { [INLINE]: { options } } });
+  return options;
 }
 
 /** Read the owner's explicit choice for this launch, never a project or inline override. */

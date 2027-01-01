@@ -2547,6 +2547,19 @@ describe("the terminal", () => {
     await expect.poll(() => rust.calls("terminal_input").map((call) => call.data).join("")).toBe("ls");
   });
 
+  // session-workspace::REQ-003/AC-05
+  test("keeps Ctrl+Z from the session and sends the other control keys", async () => {
+    const rust = backend({ sessions: [atlasDispatcher] });
+    const screen = await showApp();
+    await expect.poll(() => rust.calls("select_session").length).toBeGreaterThan(0);
+
+    await screen.getByRole("region", { name: "终端" }).click();
+    await userEvent.keyboard("a{Control>}z{/Control}{Control>}b{/Control}c");
+
+    await expect.poll(() => rust.calls("terminal_input").map((call) => call.data).slice(-1)).toEqual(["c"]);
+    expect(rust.calls("terminal_input").map((call) => call.data)).toEqual(["a", "\x02", "c"]);
+  });
+
   // session-workspace::REQ-003/AC-04: what the app's WebKit dispatches for one key event whose text is a word, as
   // remote-control programs send it: a `keypress` with the code of the first character, or none where that is an emoji,
   // and then the text. Chromium, which runs this, dispatches other events for such a key, so these are dispatched here.

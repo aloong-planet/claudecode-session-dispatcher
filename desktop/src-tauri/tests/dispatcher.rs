@@ -35,6 +35,9 @@ fn read(path: &Path) -> Option<String> {
     fs::read_to_string(path).ok()
 }
 
+/// The `--settings` of a session of the app while no option value is stored for the plugin.
+const WITHOUT_AGENT_VIEW: &str = r#"{"disableAgentView":true}"#;
+
 /// The dispatchers among the sessions the app's server runs.
 fn dispatchers(tmux: &Tmux) -> Result<Vec<Dispatcher>, String> {
     let mut all = started(tmux)?;
@@ -104,8 +107,8 @@ fn a_started_dispatcher_runs_claude_in_its_folder_and_is_listed_under_its_projec
     assert!(!folder.join(".git").exists());
 }
 
-// claude-session-pool::REQ-010, session-workspace::CON-003, session-workspace::CON-004; docs/specs/task-board.md,
-// "Board messages"
+// claude-session-pool::REQ-010, session-workspace::CON-003, session-workspace::CON-004,
+// session-workspace-creation::US-001/AC-13; docs/specs/task-board.md, "Board messages"
 #[test]
 fn a_started_dispatcher_is_marked_for_a_pool_of_its_own_in_the_app_server_and_loads_the_app_plugin()
 {
@@ -141,12 +144,15 @@ fn a_started_dispatcher_is_marked_for_a_pool_of_its_own_in_the_app_server_and_lo
             "-n",
             "atlas.dispatcher",
             "--plugin-dir",
-            test.plugin.dir.to_str().unwrap()
+            test.plugin.dir.to_str().unwrap(),
+            "--settings",
+            WITHOUT_AGENT_VIEW
         ]
     );
 }
 
-// session-workspace::US-003/AC-03, session-workspace-creation::US-001/AC-04, claude-session-pool::REQ-010
+// session-workspace::US-003/AC-03, session-workspace-creation::US-001/AC-04, session-workspace-creation::US-001/AC-13,
+// claude-session-pool::REQ-010
 #[test]
 fn a_restored_dispatcher_resumes_its_conversation_under_its_names_with_its_role_and_the_app_plugin()
 {
@@ -186,7 +192,9 @@ fn a_restored_dispatcher_resumes_its_conversation_under_its_names_with_its_role_
             "--resume",
             "5848f792-6091-4f71-b52f-898b2cf6064e",
             "--plugin-dir",
-            test.plugin.dir.to_str().unwrap()
+            test.plugin.dir.to_str().unwrap(),
+            "--settings",
+            WITHOUT_AGENT_VIEW
         ]
     );
     assert_eq!(
@@ -225,7 +233,7 @@ fn a_started_dispatcher_gets_the_option_values_the_owner_stored_for_the_installe
             "--plugin-dir",
             test.plugin.dir.to_str().unwrap(),
             "--settings",
-            r#"{"pluginConfigs":{"cc-session-pool@inline":{"options":{"compact_self_min_input_tokens":400000}}}}"#
+            r#"{"disableAgentView":true,"pluginConfigs":{"cc-session-pool@inline":{"options":{"compact_self_min_input_tokens":400000}}}}"#
         ]
     );
 }
@@ -369,7 +377,9 @@ fn a_hibernated_dispatcher_without_a_conversation_loses_its_mark_before_it_start
             "-n",
             "atlas-2.dispatcher",
             "--plugin-dir",
-            test.plugin.dir.to_str().unwrap()
+            test.plugin.dir.to_str().unwrap(),
+            "--settings",
+            WITHOUT_AGENT_VIEW
         ]
     );
     assert!(!mark.exists());
@@ -845,7 +855,7 @@ fn a_look_has_the_time_before_it_read_the_listing() {
 /// `unset` when it has none, and then its arguments, one per line.
 const RECORDS_ITS_VARIABLES_AND_ARGUMENTS: &str = "#!/bin/sh\n{ echo \"${CLAUDE_SESSION_POOL_DISPATCHER_PID-unset}\"; echo \"${CLAUDE_SESSION_POOL_DISPATCHER_NAME-unset}\"; echo \"${CLAUDE_SESSION_POOL_TMUX-unset}\"; echo \"${CLAUDE_SESSION_POOL_TMUX_SOCKET-unset}\"; echo \"${CLAUDE_SESSION_POOL_BOARD_SOCKET-unset}\"; for arg; do echo \"$arg\"; done; } > .launch.tmp && mv .launch.tmp .launch\nexec cat\n";
 
-// session-workspace-creation::US-006/AC-01, session-workspace::REQ-002/AC-03
+// session-workspace-creation::US-001/AC-13, session-workspace-creation::US-006/AC-01, session-workspace::REQ-002/AC-03
 #[test]
 fn a_started_standalone_session_runs_claude_under_its_session_name_without_the_mark_the_plugin_or_the_board_socket()
  {
@@ -875,7 +885,9 @@ fn a_started_standalone_session_runs_claude_under_its_session_name_without_the_m
             "unset",
             "unset",
             "-n",
-            "atlas.session"
+            "atlas.session",
+            "--settings",
+            WITHOUT_AGENT_VIEW
         ]
     );
     let running = started(&test.tmux).unwrap();
@@ -907,7 +919,7 @@ fn a_started_standalone_session_runs_claude_under_its_session_name_without_the_m
     );
 }
 
-// session-workspace::US-006/AC-07, session-workspace-creation::US-006/AC-01
+// session-workspace::US-006/AC-07, session-workspace-creation::US-001/AC-13, session-workspace-creation::US-006/AC-01
 #[test]
 fn a_restored_standalone_session_resumes_its_conversation_under_its_names_and_is_no_dispatcher_session()
  {
@@ -940,7 +952,9 @@ fn a_restored_standalone_session_resumes_its_conversation_under_its_names_and_is
             "-n",
             "atlas-2.session",
             "--resume",
-            "5848f792-6091-4f71-b52f-898b2cf6064e"
+            "5848f792-6091-4f71-b52f-898b2cf6064e",
+            "--settings",
+            WITHOUT_AGENT_VIEW
         ]
     );
     let running = started(&test.tmux).unwrap();

@@ -1,11 +1,11 @@
-//! The copy of the cc-session-pool plugin that the app ships, which every session it starts loads
+//! The copy of the cc-session-pool plugin that the app ships, which every dispatcher it starts loads
 //! (session-workspace::CON-003), with the option values the owner stored for the installed plugin
-//! (session-workspace::CON-004).
+//! (session-workspace::CON-004), and the settings every session it starts is given.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 /// The entry under which Claude Code keeps the option values of the installed plugin.
 const INSTALLED: &str = "cc-session-pool@cc-session-pool";
@@ -21,31 +21,38 @@ pub struct PluginCopy {
 }
 
 impl PluginCopy {
-    /// The arguments that make a Claude Code session load this copy with the stored option values, read now.
+    /// The arguments that make a dispatcher load this copy, with the settings of [`session_settings`]: the stored option
+    /// values are read now.
     pub fn arguments(&self) -> Vec<OsString> {
-        let mut arguments: Vec<OsString> = vec!["--plugin-dir".into(), self.dir.clone().into()];
         let stored = std::fs::read_to_string(&self.user_settings).ok();
-        if let Some(settings) = inline_option_settings(stored.as_deref()) {
-            arguments.push("--settings".into());
-            arguments.push(settings.into());
-        }
-        arguments
+        vec![
+            "--plugin-dir".into(),
+            self.dir.clone().into(),
+            "--settings".into(),
+            session_settings(stored.as_deref()).into(),
+        ]
     }
 }
 
-/// The value of `--settings` that gives a session loading the app's copy the option values stored for the installed
-/// plugin in the owner's user settings `user_settings`, or none when that entry holds none, or the text is missing or
-/// no JSON object (docs/specs/session-workspace.md, "Plugin options"). The plugin's server does the same for the worker
-/// sessions it opens.
-pub fn inline_option_settings(user_settings: Option<&str>) -> Option<String> {
-    let data: Value = serde_json::from_str(user_settings?).ok()?;
+/// The value of `--settings` for a session the app starts. It turns off Claude Code's agent view
+/// (session-workspace-creation::US-001/AC-13), and gives the app's copy of the plugin the option values stored for the
+/// installed plugin in the owner's user settings `user_settings`, unless that entry holds none, or the text is missing
+/// or no JSON object (docs/specs/session-workspace.md, "Plugin options"). The plugin's server does the same for the
+/// worker sessions it opens.
+pub fn session_settings(user_settings: Option<&str>) -> String {
+    let mut settings = json!({ "disableAgentView": true });
+    if let Some(options) = user_settings.and_then(stored_options) {
+        settings["pluginConfigs"] = json!({ INLINE: { "options": options } });
+    }
+    settings.to_string()
+}
+
+fn stored_options(user_settings: &str) -> Option<Map<String, Value>> {
+    let data: Value = serde_json::from_str(user_settings).ok()?;
     let options = data
         .get("pluginConfigs")?
         .get(INSTALLED)?
         .get("options")?
         .as_object()?;
-    if options.is_empty() {
-        return None;
-    }
-    Some(json!({ "pluginConfigs": { INLINE: { "options": options } } }).to_string())
+    (!options.is_empty()).then(|| options.clone())
 }
