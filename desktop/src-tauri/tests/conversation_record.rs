@@ -1,4 +1,4 @@
-//! Reading the keeper's conversation records (docs/specs/session-workspace.md, "Conversation record").
+//! Reading the keeper's conversation records (docs/specs/session-workspace-idle-stop.md, "Conversation record").
 
 use std::fs;
 use std::path::Path;

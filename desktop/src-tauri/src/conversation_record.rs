@@ -1,4 +1,4 @@
-//! The conversation records the keeper writes (docs/specs/session-workspace.md, "Conversation record"): in which
+//! The conversation records the keeper writes (docs/specs/session-workspace-idle-stop.md, "Conversation record"): in which
 //! conversation it saw each dispatcher and standalone session last, also while the app was closed. The app goes by a
 //! record where the keeper saw the session later than it did itself (docs/specs/session-workspace.md, "A dispatcher's
 //! conversation"). The keeper writes them in src/conversations.ts; tests/fixtures/conversation-record.json holds what both

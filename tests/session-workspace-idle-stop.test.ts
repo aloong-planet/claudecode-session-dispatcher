@@ -609,7 +609,7 @@ describe("a keeper's look", () => {
   });
 });
 
-// docs/specs/session-workspace.md, "Conversation record"
+// docs/specs/session-workspace-idle-stop.md, "Conversation record"
 describe("the conversations a keeper's look notes", () => {
   it("writes a conversation record as the app reads it", () => {
     const root = temporaryDirectory();
@@ -708,7 +708,7 @@ describe("the conversations a keeper's look notes", () => {
   });
 
   // The failure row "The keeper cannot tell whether a conversation has a transcript, or cannot write a conversation record"
-  // of docs/specs/session-workspace.md.
+  // of docs/specs/session-workspace-idle-stop.md.
   it.each([
     { what: "its transcript cannot be looked for", fail: (world: World, sessionId: string) => void world.exchanges.set(sessionId, new Error("EACCES: permission denied")) },
     { what: "its record cannot be written", fail: (world: World) => writeFileSync(join(world.root, "conversations"), "") },
