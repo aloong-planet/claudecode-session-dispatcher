@@ -37,7 +37,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { FileTranscripts } from "../src/adapters/transcripts.ts";
 import { dispatcherKind } from "../src/dispatcher-kind.ts";
 import { runHook } from "../src/hooks.ts";
-import { inlineOptionSettings } from "../src/plugin-options.ts";
+import { sessionSettings } from "../src/plugin-options.ts";
 import { type LookEntry, type RosterSlot, type SessionEntry, judgeRestore } from "../plugin/hooks/pool-rule.ts";
 import { TaskBoard, boardPath } from "../src/board.ts";
 import { Pool, type PoolDeps } from "../src/pool.ts";
@@ -3452,14 +3452,14 @@ describe("the pool of a dispatcher session the desktop app started", () => {
 });
 
 describe("the plugin's server, as a process, for a dispatcher session the desktop app started", { timeout: 20_000 }, () => {
-  // claude-session-pool::REQ-010/AC-01, claude-session-pool::REQ-010/AC-02, claude-session-pool::REQ-010/AC-03, session-workspace::CON-003, session-workspace::CON-004; docs/specs/session-workspace.md, "A worker's tmux session"
+  // claude-session-pool::REQ-010/AC-01, claude-session-pool::REQ-010/AC-02, claude-session-pool::REQ-010/AC-03, session-workspace::CON-003, session-workspace::CON-004, session-workspace-creation::US-001/AC-13; docs/specs/session-workspace.md, "A worker's tmux session"
   it.each([
     {
       stored: "with the stored option values",
       settings: { pluginConfigs: { "cc-session-pool@cc-session-pool": { options: { compact_self_min_input_tokens: 400000 } } } },
-      passed: ["--settings", '{"pluginConfigs":{"cc-session-pool@inline":{"options":{"compact_self_min_input_tokens":400000}}}}'],
+      passed: ["--settings", '{"disableAgentView":true,"pluginConfigs":{"cc-session-pool@inline":{"options":{"compact_self_min_input_tokens":400000}}}}'],
     },
-    { stored: "without option values when none are stored", settings: undefined, passed: [] },
+    { stored: "without option values when none are stored", settings: undefined, passed: ["--settings", '{"disableAgentView":true}'] },
   ])("opens a worker of a dispatcher the desktop app started in the app's tmux server, under its session name, marked as that dispatcher's, with the app's plugin, $stored", async ({ settings, passed }) => {
     const home = temporaryDirectory();
     const project = join(home, "project");
@@ -3675,7 +3675,7 @@ describe("the command with which the desktop app judges and restores a dispatche
     expect(args.slice(0, 5)).toEqual(["-u", "-L", "pool-test", "-f", "/dev/null"]);
     expect(args.slice(args.indexOf("--") + 6)).toEqual([
       project,
-      ...["claude", "-n", "atlas.d1.w1", "--resume", SESSION, "--plugin-dir", pluginDirectory],
+      ...["claude", "-n", "atlas.d1.w1", "--resume", SESSION, "--plugin-dir", pluginDirectory, "--settings", '{"disableAgentView":true}'],
       ...[";", "set-option", "@sw-worker-of", "atlas.d1"],
       ...[";", "set-option", "@sw-worker-folder", project],
       ...[";", "set-option", "@sw-slot", "w1"],
@@ -3709,24 +3709,26 @@ describe("which kind of dispatcher session the attached session is", () => {
   });
 });
 
-// session-workspace::CON-004. No user settings on this Mac hold option values of the plugin (2026-12-04), so the
-// fixtures take the form the README documents: `options` of the entry `cc-session-pool@cc-session-pool` in `pluginConfigs`.
-describe("the option values that a session loading the app's copy of the plugin is given", () => {
+// session-workspace::CON-004, session-workspace-creation::US-001/AC-13. No user settings on this Mac hold option values
+// of the plugin (2026-12-04), so the fixtures take the form the README documents: `options` of the entry
+// `cc-session-pool@cc-session-pool` in `pluginConfigs`.
+describe("the settings that a session loading the app's copy of the plugin is given", () => {
   const installed = (entry: unknown) => JSON.stringify({ model: "opus", pluginConfigs: { "cc-session-pool@cc-session-pool": entry, "other@market": { options: { x: 1 } } } });
+  const AGENT_VIEW_OFF = '{"disableAgentView":true}';
 
   it.each([
     [
-      "those stored for the installed plugin, under the entry of a plugin loaded from a directory",
+      "turn off the agent view and hold the option values stored for the installed plugin, under the entry of a plugin loaded from a directory",
       installed({ options: { compact_self_min_input_tokens: 400000 } }),
-      '{"pluginConfigs":{"cc-session-pool@inline":{"options":{"compact_self_min_input_tokens":400000}}}}',
+      '{"disableAgentView":true,"pluginConfigs":{"cc-session-pool@inline":{"options":{"compact_self_min_input_tokens":400000}}}}',
     ],
-    ["none, without user settings", undefined, undefined],
-    ["none, for user settings that are not JSON", "{ not json", undefined],
-    ["none, for user settings without the plugin's entry", JSON.stringify({ pluginConfigs: { "other@market": { options: { x: 1 } } } }), undefined],
-    ["none, for an entry without options", installed({}), undefined],
-    ["none, for an entry that holds no option value", installed({ options: {} }), undefined],
-  ])("are %s", (_, userSettings, expected) => {
-    expect(inlineOptionSettings(userSettings)).toBe(expected);
+    ["only turn off the agent view without user settings", undefined, AGENT_VIEW_OFF],
+    ["only turn off the agent view for user settings that are not JSON", "{ not json", AGENT_VIEW_OFF],
+    ["only turn off the agent view for user settings without the plugin's entry", JSON.stringify({ pluginConfigs: { "other@market": { options: { x: 1 } } } }), AGENT_VIEW_OFF],
+    ["only turn off the agent view for an entry without options", installed({}), AGENT_VIEW_OFF],
+    ["only turn off the agent view for an entry that holds no option value", installed({ options: {} }), AGENT_VIEW_OFF],
+  ])("%s", (_, userSettings, expected) => {
+    expect(sessionSettings(userSettings)).toBe(expected);
   });
 });
 

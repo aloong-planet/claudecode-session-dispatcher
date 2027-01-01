@@ -11,7 +11,7 @@ import { TerminalApp } from "./adapters/terminal-app.ts";
 import { TmuxTerminal } from "./adapters/tmux.ts";
 import { FileTranscripts } from "./adapters/transcripts.ts";
 import { BOARD_SOCKET_VARIABLE } from "./board-messages.ts";
-import { inlineOptionSettings } from "./plugin-options.ts";
+import { sessionSettings } from "./plugin-options.ts";
 import type { PoolDeps } from "./pool.ts";
 import { StartOrders } from "./start-orders.ts";
 import { STATE_DIRECTORY } from "./state-directory.ts";
@@ -58,8 +58,7 @@ function workerArguments(): string[] {
   } catch {
     userSettings = undefined;
   }
-  const settings = inlineOptionSettings(userSettings);
-  return ["--plugin-dir", pluginDirectory, ...(settings === undefined ? [] : ["--settings", settings])];
+  return ["--plugin-dir", pluginDirectory, "--settings", sessionSettings(userSettings)];
 }
 
 /**

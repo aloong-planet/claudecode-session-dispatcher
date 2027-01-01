@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::offline::Reason;
-use crate::plugin::PluginCopy;
+use crate::plugin::{PluginCopy, session_settings};
 use crate::project::{Placement, place, resolve_project};
 use crate::restore::Failure;
 use crate::status::Agents;
@@ -263,8 +263,9 @@ impl Workspace {
     }
 
     /// Starts the session `name` of the project `project` in `folder` in a new tmux session, resuming `resume` where
-    /// it is given, records it in the workspace file and returns its id. A dispatcher is marked as a dispatcher session
-    /// and given the app's plugin, its options and the board socket; a standalone session none of them
+    /// it is given, records it in the workspace file and returns its id. Claude Code's agent view is off in either kind
+    /// (session-workspace-creation::US-001/AC-13). A dispatcher is marked as a dispatcher session and given the app's
+    /// plugin, its options and the board socket; a standalone session none of them
     /// (session-workspace-creation::US-006/AC-01). The session's hibernation mark is removed first, and nothing starts
     /// while it cannot be (session-workspace-idle-stop::US-001/AC-05).
     fn launch(
@@ -313,7 +314,10 @@ impl Workspace {
                 ]);
                 DISPATCHER
             }
-            Kind::Standalone => STANDALONE,
+            Kind::Standalone => {
+                command.extend(["--settings".into(), session_settings(None).into()]);
+                STANDALONE
+            }
         };
         let id = self.tmux.new_session(
             folder,
