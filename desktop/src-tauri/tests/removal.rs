@@ -2,16 +2,18 @@
 //! sessions running in a tmux server of the test's own.
 //!
 //! Gaps: that a restore chosen while a session is removed waits until it is gone is not driven; that one which runs keeps
-//! the session is, in the running app (desktop/e2e/session-workspace.e2e.ts). Once both the folder of a dispatcher and the
-//! link it was reached through are gone, its files are not found and stay.
+//! the session is, in the running app (desktop/e2e/session-workspace.e2e.ts). Nor is a disk without room for a part of
+//! the steps, that a board stays with its log when only the log cannot go back, or that the files of a dispatcher stay
+//! whose folder's path leads elsewhere by then.
 
 mod common;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use common::{TestWorkspace, no_sessions};
@@ -118,6 +120,12 @@ fn open_worker(test: &TestWorkspace, folder: &Path, dispatcher: &str) -> String 
         .unwrap()
 }
 
+/// Changes the access control list of `path` with `chmod`, by which macOS refuses single rights.
+fn access(path: &Path, change: &[&str]) {
+    let done = Command::new("/bin/chmod").args(change).arg(path).status();
+    assert!(done.unwrap().success());
+}
+
 // session-workspace-removal::US-001/AC-05, session-workspace-removal::US-001/AC-06; "A removed dispatcher's files"
 #[test]
 fn a_removed_dispatcher_is_held_no_more_and_its_files_are_put_aside_so_that_one_of_its_name_starts_without_them()
@@ -212,13 +220,15 @@ fn a_dispatcher_started_through_a_link_is_removed_with_its_files_once_its_folder
     let state = state(&test);
     let own = pool_files(&state, &folder, "atlas.dispatcher");
     let worker = open_worker(&test, &folder, "atlas.dispatcher");
-    fs::remove_dir(&folder).unwrap();
     let removed = || remove(&test.saved, &test.tmux, &folder, "dispatcher", now());
+    let worker_runs = Err("dispatcher 还有 worker 在运行。".to_string());
 
-    assert_eq!(
-        removed(),
-        Err("dispatcher 还有 worker 在运行。".to_string())
-    );
+    fs::remove_dir(&folder).unwrap();
+    assert_eq!(removed(), worker_runs);
+    // Nor once nothing leads to the folder that the worker's pool names any more.
+    fs::remove_file(&code).unwrap();
+    assert_eq!(removed(), worker_runs);
+    symlink(&volume, &code).unwrap();
     test.end(&worker);
     assert_eq!(removed(), Ok(()));
 
@@ -258,9 +268,11 @@ fn a_dispatcher_that_runs_or_has_a_worker_that_runs_is_not_removed_and_nothing_c
     assert_eq!(removed(), Ok(()));
 }
 
-// session-workspace-removal::US-001/AC-08; the failure-mode row "The workspace file cannot be written, …"
+// session-workspace-removal::US-001/AC-08; the failure-mode rows "The workspace file cannot be written, …", "What was moved
+// cannot be moved back" and "The app ends while it removes a dispatcher"
 #[test]
-fn a_dispatcher_whose_files_cannot_all_be_moved_or_that_the_file_cannot_lose_keeps_everything() {
+fn a_dispatcher_whose_files_cannot_all_be_moved_or_that_the_file_cannot_lose_keeps_what_can_go_back()
+ {
     let test = TestWorkspace::new(CLAUDE);
     let folder = test.folder("atlas");
     let id = test
@@ -269,32 +281,61 @@ fn a_dispatcher_whose_files_cannot_all_be_moved_or_that_the_file_cannot_lose_kee
         .unwrap();
     test.end(&id);
     let state = state(&test);
-    pool_files(&state, &folder, "atlas.dispatcher");
+    let own = pool_files(&state, &folder, "atlas.dispatcher");
     let key = group_key(&folder, "atlas.dispatcher");
     let removed = || remove(&test.saved, &test.tmux, &folder, "dispatcher", now());
-
-    // A file where the folder for the roster would be made, which is moved after the others.
-    let in_the_way = state.join(format!("removed/{key}-20261205T081530Z/groups"));
-    write(&in_the_way, "in the way");
-    let before = files(&state);
-    let error = removed().unwrap_err();
-    assert!(error.starts_with("无法移动 "), "{error}");
-    assert_eq!(files(&state), before);
-    fs::remove_file(&in_the_way).unwrap();
+    let workspace_file = state.join("workspace.json");
+    let written = || fs::metadata(&workspace_file).unwrap().ino();
+    let before = (files(&state), written());
+    let fails_with = |what: &str| {
+        let error = removed().unwrap_err();
+        assert!(error.starts_with(what), "{error}");
+        error
+    };
 
     // A folder where the app writes the file before it puts it in place of the one there.
     let partial = state.join(format!("workspace.json.{}.partial", std::process::id()));
     fs::create_dir(&partial).unwrap();
-    let before = files(&state);
-    let error = removed().unwrap_err();
-    assert!(error.starts_with("无法写入 "), "{error}");
-    assert_eq!(files(&state), before);
+    fails_with("无法写入 ");
     fs::remove_dir(&partial).unwrap();
+    assert_eq!((files(&state), written()), before);
 
-    // One whose removal was cut short after some of its files had been moved is still listed, and goes now.
-    fs::remove_dir_all(state.join("group-boards")).unwrap();
+    // A file where the folder for the roster would be made, which is moved after the others. The workspace file has not
+    // been written by then, so that the app's end at this point leaves the dispatcher listed.
+    let aside_to = state.join(format!("removed/{key}-20261205T081530Z"));
+    let in_the_way = aside_to.join("groups");
+    write(&in_the_way, "in the way");
+    fails_with("无法移动 ");
+    fs::remove_file(&in_the_way).unwrap();
+    assert_eq!((files(&state), written()), before);
+
+    // The file cannot be replaced, which is the last step.
+    access(&workspace_file, &["+a", "everyone deny delete"]);
+    fails_with("无法写入 ");
+    assert_eq!((files(&state), written()), before);
+
+    // Nor can the board go back then: what can is back, the failure says where the board is, and the dispatcher goes with
+    // the rest when it is removed again.
+    access(
+        &state.join("group-boards"),
+        &["+a", "everyone deny add_file"],
+    );
+    let error = fails_with("无法写入 ");
+    let where_it_is = format!("；有文件没能放回原处，它们在 {}", aside_to.display());
+    assert!(error.ends_with(&where_it_is), "{error}");
+    access(&workspace_file, &["-N"]);
+    let (boards, others): (BTreeMap<_, _>, _) = before
+        .0
+        .into_iter()
+        .partition(|(name, _)| name.starts_with("group-boards/"));
+    let mut expected = aside(boards, &folder, "atlas.dispatcher");
+    expected.extend(others);
+    assert_eq!(files(&state), expected);
+    assert_eq!(held(&test), json!([["atlas"], ["dispatcher"], []]));
+
     assert_eq!(removed(), Ok(()));
     assert_eq!(held(&test), json!([[], [], []]));
-    let mut left = files(&state).into_keys();
-    assert!(left.all(|name| name == "workspace.json" || name.starts_with("removed/")));
+    let mut left = files(&state);
+    left.remove("workspace.json");
+    assert_eq!(left, aside(own, &folder, "atlas.dispatcher"));
 }

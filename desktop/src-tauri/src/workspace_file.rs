@@ -10,6 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::dispatcher::{Dispatcher, Kind};
+use crate::staged_file::{Staged, stage};
 
 const VERSION: u32 = 1;
 
@@ -105,11 +106,23 @@ pub struct Opened<'a> {
 }
 
 impl Opened<'_> {
-    /// Has the file hold `saved`.
-    pub fn write(&self, saved: &Saved) -> Result<(), String> {
+    /// Writes `saved` beside the file, which holds it once `replace` has put it in its place.
+    pub fn stage(&self, saved: &Saved) -> Result<Staged, String> {
         self.file
-            .write(saved)
-            .map_err(|error| format!("无法写入 {}：{error}", self.file.path.display()))
+            .stage(saved)
+            .map_err(|error| self.unwritable(&error))
+    }
+
+    /// Puts what `stage` wrote in the file's place.
+    pub fn replace(&self, staged: Staged, now: SystemTime) -> Result<(), String> {
+        staged
+            .commit(false, now)
+            .map(|_| ())
+            .map_err(|error| self.unwritable(&error))
+    }
+
+    fn unwritable(&self, error: &str) -> String {
+        format!("无法写入 {}：{error}", self.file.path.display())
     }
 }
 
@@ -197,7 +210,9 @@ impl WorkspaceFile {
         };
         if writable && changed {
             // A failed write leaves the file as it was; the next refresh records again.
-            let _ = self.write(&saved);
+            let _ = self
+                .stage(&saved)
+                .and_then(|staged| staged.commit(false, now));
         }
         saved
     }
@@ -219,23 +234,16 @@ impl WorkspaceFile {
         })
     }
 
-    fn write(&self, saved: &Saved) -> std::io::Result<()> {
-        if let Some(folder) = self.path.parent() {
-            std::fs::create_dir_all(folder)?;
-        }
+    /// Writes `saved` in the file's form beside the file.
+    fn stage(&self, saved: &Saved) -> Result<Staged, String> {
         let form = Form {
             version: VERSION,
             projects: saved.projects.clone(),
             dispatchers: saved.dispatchers.clone(),
             sessions: saved.sessions.clone(),
         };
-        let text = serde_json::to_string_pretty(&form).map_err(std::io::Error::other)? + "\n";
-        // Written beside it and renamed over it, so that a reader never finds half a file.
-        let partial = self
-            .path
-            .with_file_name(format!("workspace.json.{}.partial", std::process::id()));
-        std::fs::write(&partial, text)?;
-        std::fs::rename(&partial, &self.path)
+        let text = serde_json::to_string_pretty(&form).map_err(|error| error.to_string())? + "\n";
+        stage(&self.path, &text)
     }
 }
 

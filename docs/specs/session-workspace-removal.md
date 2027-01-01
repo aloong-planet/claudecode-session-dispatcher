@@ -33,9 +33,11 @@ As the owner, I take a dispatcher or standalone session I no longer need out of 
 |---|---|
 | The session or a worker of it runs again, or a restore that covers it starts, after the window last showed otherwise and before 确认移除 is chosen | Nothing is removed: session-workspace-removal::US-001/AC-08 |
 | The workspace file cannot be written, or one of the dispatcher's files cannot be moved | session-workspace-removal::US-001/AC-08 |
+| What was moved before such a failure cannot be moved back | The dispatcher is listed without those files, and <text> also names the folder they are in; removing the dispatcher again moves the rest |
 | The app ends while it removes a dispatcher | The dispatcher is listed still, without those of its files that had been moved; removing it again moves the rest |
 | A restore that covers the session waits | The session can be removed; the restore sets out from the sessions listed when it starts ([session-workspace::US-003/AC-11](session-workspace.md)) |
-| The session's folder is gone | The session can be removed, and a dispatcher's files are put aside all the same: the symbolic links on the way to the folder are resolved as far as they are there |
+| The session's folder is gone | The session can be removed, and a dispatcher's files are put aside all the same |
+| The path of the dispatcher's folder leads elsewhere than when the dispatcher was started, as after a symbolic link on it was changed or went with the folder | While a worker of it runs, the dispatcher is not removed (session-workspace-removal::US-001/AC-08), also when the sidebar does not list that worker; once the dispatcher is removed, its files stay where they are |
 | A live session elsewhere answers to the session's name or holds its conversation, or a tool that restoring it needs is missing | The session can be removed |
 | The roster or the task board of the dispatcher cannot be read | It is put aside as it is |
 | A session is started under the name of a removed one in the same folder and ends before anything was said in it | The conversation taken for its own is the removed one's ([session-workspace](session-workspace.md), "A dispatcher's conversation") |

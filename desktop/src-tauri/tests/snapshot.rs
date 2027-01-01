@@ -11,6 +11,7 @@ mod common;
 
 use std::cell::RefCell;
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use common::transcripts_with;
@@ -18,11 +19,12 @@ use serde_json::json;
 use session_workspace::dispatcher::{Dispatcher, Kind, WorkerPane};
 use session_workspace::group::group_key;
 use session_workspace::group_command::SlotJudgement;
-use session_workspace::hibernation::mark_path;
+use session_workspace::hibernation::{mark_path, remove_mark};
 use session_workspace::offline::Reason;
 use session_workspace::restore::{GroupPlan, OfflineDispatcher, OfflineWorker, Scope};
 use session_workspace::snapshot::{Group, Judged, SessionView, Sources, plan, session_views};
 use session_workspace::status::Agents;
+use session_workspace::task_board;
 use session_workspace::transcript::Transcripts;
 use session_workspace::workspace_file::{Saved, SavedDispatcher, SavedProject};
 
@@ -1289,6 +1291,115 @@ fn hibernated_workspace() -> (tempfile::TempDir, tempfile::TempDir, Vec<SessionV
         },
     );
     (state, root, views)
+}
+
+// session-workspace::US-003/AC-08; "A dispatcher's roster", "A dispatcher's conversation" and "Hibernation mark", whose
+// names come from the folder with its symbolic links resolved
+#[test]
+fn a_dispatcher_started_through_a_link_has_its_workers_mark_conversation_and_board_also_once_its_folder_is_gone()
+ {
+    let places = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(places.path()).unwrap();
+    let (folder, given) = (root.join("volume/atlas"), root.join("code/atlas"));
+    fs::create_dir_all(&folder).unwrap();
+    symlink(root.join("volume"), root.join("code")).unwrap();
+    let state = root.join("state");
+    write_roster(
+        &state,
+        &folder,
+        "atlas.dispatcher",
+        json!([{"name": "worker-01", "origin": "opened"}, {"name": "worker-02", "origin": "opened"}]),
+    );
+    write_mark(&state, &folder, "atlas.dispatcher", 2);
+    write_mark(&state, &folder, "atlas.dispatcher.worker-02", 4);
+    // No board: it can be read only as far as that it cannot be.
+    let key = group_key(&folder, "atlas.dispatcher");
+    let board = state.join(format!("group-boards/{key}.sqlite"));
+    fs::create_dir(board.parent().unwrap()).unwrap();
+    fs::write(&board, "no board").unwrap();
+    // A temporary folder's resolved path holds only letters, digits, `/`, `.` and `_`.
+    let named = folder.to_str().unwrap().replace(['/', '.', '_'], "-");
+    let transcript = root.join("projects").join(named);
+    fs::create_dir_all(&transcript).unwrap();
+    let records = [
+        json!({"type": "custom-title", "customTitle": "atlas.dispatcher", "sessionId": PROMPTED}),
+        json!({"type": "user", "message": {"role": "user", "content": "启动 2 个 worker"}, "sessionId": PROMPTED}),
+        json!({"type": "last-prompt", "lastPrompt": "启动 2 个 worker", "leafUuid": "u1", "sessionId": PROMPTED}),
+    ];
+    fs::write(
+        transcript.join(format!("{PROMPTED}.jsonl")),
+        records.map(|record| format!("{record}\n")).concat(),
+    )
+    .unwrap();
+    let saved = Saved {
+        projects: vec![SavedProject {
+            name: "atlas".into(),
+            key: given.clone(),
+        }],
+        dispatchers: vec![SavedDispatcher {
+            project: given.clone(),
+            name: "dispatcher".into(),
+            folder: given.clone(),
+            session_id: None,
+        }],
+        sessions: Vec::new(),
+    };
+    fs::remove_dir(&folder).unwrap();
+
+    let views = views_of(
+        Vec::new(),
+        &saved,
+        (
+            &[worker_pane(
+                "$5",
+                50001,
+                1796263500,
+                ("atlas.dispatcher", &folder),
+                "worker-01",
+            )],
+            &Agents::parse("[]").unwrap(),
+            &Transcripts::new(root.join("projects")),
+            &state,
+        ),
+        |groups| {
+            assert_eq!(groups, [(folder.clone(), "atlas.dispatcher".to_string())]);
+            let judged = judged(
+                "atlas.dispatcher",
+                "worker-02",
+                "restore",
+                Some(PROMPTED),
+                Some(true),
+            );
+            Judged::from([(groups[0].clone(), vec![judged])])
+        },
+    );
+
+    let shown: Vec<serde_json::Value> = serde_json::to_value(views)
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|view| {
+            json!([
+                view["name"],
+                view["title"],
+                view["offline"],
+                view["hibernated"],
+                view["board"]
+            ])
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            json!(["dispatcher", "启动 2 个 worker", {"code": "restorable"}, {"afterHours": 2}, key]),
+            json!(["worker-01", null, null, null, key]),
+            json!(["worker-02", null, {"code": "restorable"}, {"afterHours": 4}, key]),
+        ]
+    );
+    assert!(task_board::read(&state, &given, "atlas.dispatcher").is_err());
+    remove_mark(&state, &given, "atlas.dispatcher").unwrap();
+    assert!(!mark_path(&state, &folder, "atlas.dispatcher").exists());
 }
 
 // session-workspace-idle-stop::US-002/AC-01, session-workspace-idle-stop::US-002/AC-02,

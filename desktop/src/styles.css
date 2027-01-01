@@ -320,8 +320,9 @@
 .swdesk-xterm { height: 100%; }
 /* An offline selection: its label and its reason where the terminal would be (session-workspace::US-002/AC-04). The room
    of its scroll bar, of which nothing is seen while all of it fits, is there always: what stands in the middle would move
-   aside as the bar comes, and WebKit gives a styled bar no gutter. */
-.swdesk-offline { flex: 1; display: grid; place-content: safe center; justify-items: center; gap: 10px; padding: 20px; overflow: hidden scroll; text-align: center; color: var(--dim); font: 13px/1.6 var(--sans); overflow-wrap: anywhere; }
+   aside as the bar comes, and WebKit gives a styled bar no gutter. The bar has the colours of the kit's dark mode, as the
+   view is dark in every mode. */
+.swdesk-offline { --scrollbar-thumb: rgba(255, 255, 255, 0.22); --scrollbar-thumb-hover: rgba(255, 255, 255, 0.36); flex: 1; display: grid; place-content: safe center; justify-items: center; gap: 10px; padding: 20px; overflow: hidden scroll; text-align: center; color: var(--dim); font: 13px/1.6 var(--sans); overflow-wrap: anywhere; }
 .swdesk-offline::before { content: ""; width: 34px; height: 34px; border-radius: 50%; border: 1.5px dotted var(--offline-mark); }
 .swdesk-offline strong { color: var(--output); font-size: 14px; font-weight: 600; }
 /* What stands below the buttons takes no height, so that they stay in their place as it changes (session-workspace-removal::US-001/AC-02). */

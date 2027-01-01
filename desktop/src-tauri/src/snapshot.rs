@@ -359,7 +359,7 @@ fn listed_dispatcher(
 
 /// Whether the tmux session `pane` is one the pool of `group` marked as its own, by the dispatcher's session name and its
 /// folder with symbolic links resolved (docs/specs/session-workspace.md, "A worker's tmux session").
-pub fn is_of(pane: &WorkerPane, (folder, session_name): &Group) -> bool {
+fn is_of(pane: &WorkerPane, (folder, session_name): &Group) -> bool {
     pane.dispatcher == *session_name && pane.folder == *folder
 }
 

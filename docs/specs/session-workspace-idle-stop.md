@@ -114,7 +114,7 @@ As the owner, I start a hibernated dispatcher or standalone session when I want 
   |---|---|---|
   | `version` | number | `1`. |
   | `name` | text | The session name ([session-workspace::REQ-002/AC-03](session-workspace.md)). |
-  | `folder` | text | The folder, its symbolic links resolved. |
+  | `folder` | text | The folder, its symbolic links resolved as for `<key>`. |
   | `hibernatedAt` | text | The moment of hibernation, ISO 8601 in UTC: `YYYY-MM-DDTHH:MM:SS`, up to three digits of fraction, and `Z`, a time JavaScript's `Date.parse` reads. |
   | `afterHours` | `1`, `2`, `4` or `8` | The hibernation timeout in hours in force then. |
 

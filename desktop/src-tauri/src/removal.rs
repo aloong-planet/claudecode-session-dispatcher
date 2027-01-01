@@ -11,13 +11,13 @@ use crate::dispatcher::{Kind, started, worker_panes};
 use crate::folder::resolved;
 use crate::group::{group_key, roster};
 use crate::hibernation::remove_mark;
-use crate::snapshot::{Group, is_of};
 use crate::tmux::Tmux;
 use crate::workspace_file::{WorkspaceFile, utc_stamp};
 
 /// Takes the dispatcher or standalone session `name` of the project with the key `key` out of the workspace kept in
 /// `file`, whose sessions run in `tmux`. Errs while it or a worker of it runs, and when one of its files cannot be
-/// written or moved, with everything as it was (session-workspace-removal::US-001/AC-08).
+/// written or moved, with everything as it was (session-workspace-removal::US-001/AC-08) but for a file that cannot be
+/// moved back either, of which the error says where it is.
 pub fn remove(
     file: &WorkspaceFile,
     tmux: &Tmux,
@@ -32,42 +32,52 @@ pub fn remove(
     else {
         return Ok(());
     };
-    let group: Group = (
-        resolved(&session.folder),
-        format!("{}.{name}", project.name),
-    );
+    let folder = resolved(&session.folder);
+    let session_name = format!("{}.{name}", project.name);
     let runs = started(tmux)?
         .iter()
         .any(|running| running.project_key == key && running.name == name);
     if runs {
         return Err(format!("{name} 又在运行了。"));
     }
-    if worker_panes(tmux)?.iter().any(|pane| is_of(pane, &group)) {
+    // By the dispatcher's session name alone: the folder a worker's pool names is the one the dispatcher started in, and
+    // what was the way to it then may lead elsewhere now.
+    if worker_panes(tmux)?
+        .iter()
+        .any(|pane| pane.dispatcher == session_name)
+    {
         return Err(format!("{name} 还有 worker 在运行。"));
     }
-    let (folder, session_name) = &group;
+    let state = file.state();
+    let group = group_key(&folder, &session_name);
     let slots = match kind {
-        Kind::Dispatcher => roster(file.state(), folder, session_name),
+        Kind::Dispatcher => roster(state, &folder, &session_name),
         Kind::Standalone => Vec::new(),
     };
 
-    let moved = match kind {
-        Kind::Dispatcher => put_aside(file.state(), &group_key(folder, session_name), now)?,
-        Kind::Standalone => Vec::new(),
+    // Before anything is moved, as it is what needs the most room on the disk.
+    let staged = opened.stage(&saved.without(key, name))?;
+    let aside = state
+        .join("removed")
+        .join(format!("{group}-{}", utc_stamp(now)));
+    let mut moved = Vec::new();
+    let all_aside = match kind {
+        Kind::Dispatcher => put_aside(state, &group, &aside, &mut moved),
+        Kind::Standalone => Ok(()),
     };
-    // Last, so that a session whose removal is cut short is still listed and can be removed again.
-    if let Err(error) = opened.write(&saved.without(key, name)) {
-        put_back(&moved);
-        return Err(error);
+    // The workspace file last, so that a session whose removal is cut short is still listed and can be removed again. When
+    // this fails, what was written beside the file is gone afterwards, and its room is there for the way back.
+    if let Err(error) = all_aside.and_then(|()| opened.replace(staged, now)) {
+        return Err(if put_back(&moved) {
+            error
+        } else {
+            format!("{error}；有文件没能放回原处，它们在 {}", aside.display())
+        });
     }
     // A mark that stays says nothing while no session has its name, and goes before one is started under it.
-    let _ = remove_mark(file.state(), folder, session_name);
+    let _ = remove_mark(state, &folder, &session_name);
     for slot in slots {
-        let _ = remove_mark(
-            file.state(),
-            folder,
-            &format!("{session_name}.{}", slot.name),
-        );
+        let _ = remove_mark(state, &folder, &format!("{session_name}.{}", slot.name));
     }
     Ok(())
 }
@@ -75,36 +85,35 @@ pub fn remove(
 /// A file's place before it was moved, and its place since.
 type Moved = (PathBuf, PathBuf);
 
-/// Moves what the state folder `state` holds for the pool of the key `key` into a folder of its own under `removed`
-/// (docs/specs/session-workspace-removal.md, "A removed dispatcher's files") and gives what it moved. Errs when one of it
-/// cannot be moved, with the others back in their places.
-fn put_aside(state: &Path, key: &str, now: SystemTime) -> Result<Vec<Moved>, String> {
-    let aside = state
-        .join("removed")
-        .join(format!("{key}-{}", utc_stamp(now)));
-    let mut moved = Vec::new();
+/// Moves what the state folder `state` holds for the pool of the key `key` into the folder `aside`
+/// (docs/specs/session-workspace-removal.md, "A removed dispatcher's files") and adds each file it has moved to `moved`.
+/// Errs at the first one that cannot be moved.
+fn put_aside(state: &Path, key: &str, aside: &Path, moved: &mut Vec<Moved>) -> Result<(), String> {
     for (folder, name) in files_of(state, key)? {
         let from = state.join(&folder).join(&name);
         let to = aside.join(&folder).join(&name);
-        let done = DirBuilder::new()
+        DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(aside.join(&folder))
-            .and_then(|()| fs::rename(&from, &to));
-        if let Err(error) = done {
-            put_back(&moved);
-            return Err(format!("无法移动 {}：{error}", from.display()));
-        }
+            .and_then(|()| fs::rename(&from, &to))
+            .map_err(|error| format!("无法移动 {}：{error}", from.display()))?;
         moved.push((from, to));
     }
-    Ok(moved)
+    Ok(())
 }
 
-/// Moves `moved` back, the last one first.
-fn put_back(moved: &[Moved]) {
-    for (from, to) in moved.iter().rev() {
-        let _ = fs::rename(to, from);
+/// Moves `moved` back in the order it went, and says whether all of it is back. When one file cannot go back, those of its
+/// folder that follow stay with it: a board that is back without its log would lack its latest tasks.
+fn put_back(moved: &[Moved]) -> bool {
+    let mut left: Vec<Option<&Path>> = Vec::new();
+    for (from, to) in moved {
+        let folder = from.parent();
+        if left.contains(&folder) || fs::rename(to, from).is_err() {
+            left.push(folder);
+        }
     }
+    left.is_empty()
 }
 
 /// What the state folder `state` holds for the pool of the key `key`, by folder and name: each entry named after the key

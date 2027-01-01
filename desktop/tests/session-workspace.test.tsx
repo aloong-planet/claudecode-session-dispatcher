@@ -9,6 +9,8 @@
 //   (WebKit bug 165004); which one the app's WebKit sends needs a real input method in the running app.
 // - The creation card drops a new placement of its folder that answers after the owner chose another folder; the
 //   stand-in answers at once, so no test holds an answer back until then.
+// - Headless Chromium draws no scroll bar, which in the app's WebKit takes 6 px of an offline view at all times, so that
+//   its buttons stay in their places.
 
 import { ThemeProvider } from "@aloong-planet/ui";
 import { emit } from "@tauri-apps/api/event";
@@ -3076,10 +3078,11 @@ describe("a workspace with offline sessions", () => {
         expect(lines[0]!.top).toBeGreaterThanOrEqual(own.bottom);
         expect(Math.min(...lines.map((line) => line.left))).toBeGreaterThanOrEqual(shown.left);
         expect(Math.max(...lines.map((line) => line.right))).toBeLessThanOrEqual(shown.right);
-        const scrolled = said(screen).closest(".swdesk-offline")!;
-        scrolled.scrollTop = scrolled.scrollHeight;
-        expect([...text.getClientRects()].at(-1)!.bottom).toBeLessThanOrEqual(shown.bottom);
-        scrolled.scrollTop = 0;
+        // The view scrolls, and the page with it where the window is lower than the workspace.
+        const scrolled = [said(screen).closest(".swdesk-offline")!, document.scrollingElement!];
+        for (const each of scrolled) each.scrollTop = each.scrollHeight;
+        expect([...text.getClientRects()].at(-1)!.bottom).toBeLessThanOrEqual(Math.min(boxOf(view(screen)).bottom, innerHeight));
+        for (const each of scrolled) each.scrollTop = 0;
       };
 
       await button(screen, "移除").click();
@@ -3147,6 +3150,35 @@ describe("a workspace with offline sessions", () => {
       // eslint-disable-next-line @typescript-eslint/require-await
       await act(async () => answer());
       expect(sidebarRows(screen)).toEqual(["atlas", "scratch", "harbor", "dispatcher", "worker-01"]);
+    });
+
+    // session-workspace-creation::US-001/AC-06
+    test("a session just started is shown although another is removed while its first listing is on its way", async () => {
+      const rust = backend({
+        sessions: [...restarted, scratch],
+        projectOrder: ["/work/atlas", "/work/harbor"],
+        chosen: "/work/atlas",
+        project: { name: "atlas", key: "/work/atlas", kind: "git", joins: true, renamedFrom: null },
+      });
+      const screen = await showApp();
+      await screen.getByRole("button", { name: "新建会话池" }).click();
+      await screen.getByRole("button", { name: "选择…" }).click();
+      await screen.getByRole("textbox", { name: "名称" }).fill("fresh");
+      const answerCard = rust.holdNextSnapshot();
+      const asked = rust.calls("workspace_snapshot").length;
+      await screen.getByRole("button", { name: "启动", exact: true }).click();
+      await expect.poll(() => rust.calls("workspace_snapshot").length).toBeGreaterThan(asked);
+
+      await row(screen, "atlas / dispatcher").click();
+      await button(screen, "移除").click();
+      const answerRemoval = rust.holdNextSnapshot();
+      await button(screen, "确认移除").click();
+      await expect.element(row(screen, "atlas / dispatcher")).not.toBeInTheDocument();
+      for (const answer of [answerCard, answerRemoval]) {
+        // eslint-disable-next-line @typescript-eslint/require-await
+        await act(async () => answer());
+      }
+      await expect.element(row(screen, "atlas / fresh")).toHaveAttribute("aria-pressed", "true");
     });
 
     // session-workspace-removal::US-001/AC-05, session-workspace-removal::US-001/AC-07

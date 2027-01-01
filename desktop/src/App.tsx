@@ -177,20 +177,23 @@ export function App() {
   const statesKnown = tools?.some((tool) => tool.tool === "claude" && tool.found) ?? false;
   const sessions = (listable && snapshot?.sessions) || NONE;
   const { boards, lastReads } = useBoards(sessions);
-  // The number of the last listing asked for, and of the one shown: one asked for before that, or before a removal, is
-  // not shown when it comes.
+  // The listings are numbered as they are asked for: the last one asked for, the one shown, and the last one asked for
+  // before a session was removed, which may have that session still.
   const asked = useRef(0);
   const shownListing = useRef(0);
+  const outdated = useRef(0);
+  /** Shows the sessions as they are listed now; done once a listing asked for no earlier than this call is shown. */
   const refresh = useCallback(() => {
-    const number = ++asked.current;
-    return workspaceSnapshot().then(
-      (listing) => {
-        if (number <= shownListing.current) return;
+    const ask = (): Promise<void> => {
+      const number = ++asked.current;
+      return workspaceSnapshot().then((listing) => {
+        if (number < shownListing.current) return;
+        if (number <= outdated.current) return ask();
         shownListing.current = number;
         setSnapshot(listing);
-      },
-      (error: unknown) => console.error("Listing the workspace failed:", error),
-    );
+      });
+    };
+    return ask().catch((error: unknown) => console.error("Listing the workspace failed:", error));
   }, []);
   const recheck = useCallback(() => checkTools().then(setTools), []);
 
@@ -457,7 +460,7 @@ export function App() {
   /** Takes `session` out of the workspace, with its workers, and shows the next one (session-workspace-removal::US-001/AC-05, AC-07). */
   const remove = async (session: Session) => {
     await removeSession(session.projectKey, session.name);
-    shownListing.current = asked.current;
+    outdated.current = asked.current;
     const gone = new Set(sessions.filter((each) => each.id === session.id || each.dispatcherId === session.id).map((each) => each.id));
     const next = nextAfter(session, sidebarProjects(sessions, projectOrder), collapsed);
     flushSync(() => {
