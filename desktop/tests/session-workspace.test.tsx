@@ -2452,6 +2452,47 @@ describe("the terminal", () => {
     await userEvent.keyboard("ls");
     await expect.poll(() => rust.calls("terminal_input").map((call) => call.data).join("")).toBe("ls");
   });
+
+  // session-workspace::REQ-003/AC-04: what the app's WebKit dispatches for one key event whose text is a word, as
+  // remote-control programs send it: a `keypress` with the code of the first character, or none where that is an emoji,
+  // and then the text. Chromium, which runs this, dispatches other events for such a key, so these are dispatched here.
+  test.each([
+    { text: "你好", keyCode: 65, keypress: true },
+    { text: "ls -la", keyCode: 76, keypress: true },
+    { text: "Enter", keyCode: 69, keypress: true },
+    { text: "👍", keyCode: 65, keypress: false },
+    { text: "👍好", keyCode: 65, keypress: false },
+    // Lines arrive as a paste, which submits nothing.
+    { text: "一\n二", keyCode: 65, keypress: true, sent: "\x1b[200~一\r二\x1b[201~" },
+  ])("sends $text whole and once when it comes as the text of one key", async ({ text, keyCode, keypress, sent = text }) => {
+    const rust = backend({ sessions: [atlasDispatcher] });
+    const screen = await showApp();
+    await expect.poll(() => rust.calls("select_session").length).toBeGreaterThan(0);
+    const terminal = screen.getByRole("region", { name: "终端" });
+    // The session asks for its pastes to be marked, as Claude Code does.
+    await print(rust, "\x1b[?2004hready\r\n");
+    await expect.element(terminal.getByText("ready")).toBeVisible();
+    await terminal.click();
+    const field = document.activeElement as HTMLTextAreaElement;
+    const press = () => {
+      const key = { key: text, bubbles: true, cancelable: true, composed: true };
+      expect(field.dispatchEvent(new KeyboardEvent("keydown", { ...key, keyCode }))).toBe(true);
+      const code = text.charCodeAt(0);
+      if (keypress) field.dispatchEvent(new KeyboardEvent("keypress", { ...key, keyCode: code, charCode: code }));
+      for (const [index, line] of text.split("\n").entries()) {
+        if (index > 0) field.dispatchEvent(new InputEvent("input", { inputType: "insertParagraph", bubbles: true, composed: true }));
+        field.dispatchEvent(new InputEvent("input", { data: line, inputType: "insertText", bubbles: true, composed: true }));
+      }
+      field.dispatchEvent(new KeyboardEvent("keyup", { ...key, keyCode }));
+    };
+
+    press();
+    await userEvent.keyboard("a");
+    press();
+    await userEvent.keyboard("{Enter}");
+
+    await expect.poll(() => rust.calls("terminal_input").map((call) => call.data)).toEqual([sent, "a", sent, "\r"]);
+  });
 });
 
 describe("a workspace with offline sessions", () => {
