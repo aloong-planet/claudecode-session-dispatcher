@@ -2183,7 +2183,7 @@ describe("the session workspace's standalone sessions", () => {
     const offline = ["atlas / dispatcher · atlas · 空闲", "atlas / session · 记要点 · 已离线"];
     expect(await run.driver.waitFor<string[]>(ROW_LABELS, (labels) => JSON.stringify(labels) === JSON.stringify(offline))).toEqual(offline);
     // The session selected before it ended is still selected, offline.
-    expect(await run.driver.waitFor<string | null>(REASON, (reason) => reason !== null)).toBe("已离线\n进程已结束，可恢复上次对话。\n恢复会话");
+    expect(await run.driver.waitFor<string | null>(REASON, (reason) => reason !== null)).toBe("已离线\n进程已结束，可恢复上次对话。\n恢复会话\n移除");
     await run.driver.screenshot(join(OUTPUT, "us-006-offline.png"));
 
     await run.driver.click(".swdesk-offline button");
