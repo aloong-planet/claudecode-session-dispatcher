@@ -4,13 +4,14 @@
 //! resume is read as a restore reads it, from the listing of the last look.
 //!
 //! The names are as Claude Code 2.1.354 gives them (measured): a conversation of a session started with a name bears it,
-//! also the next one after `/clear`, and a Terminal window that opens it with `claude --resume` can be listed under it too;
+//! also the next one after `/clear` in it, and a Terminal window that opens it with `claude --resume` can be listed under it;
 //! one that `/resume` goes to has the name it had before. A session is listed under the name of the conversation it is in,
-//! and under its own where that bears none.
+//! and under its own where that bears none. What it writes and lists of a session moved to the background is as measured too.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -20,7 +21,7 @@ use session_workspace::group::group_key;
 use session_workspace::offline::Reason;
 use session_workspace::restore::Scope;
 use session_workspace::snapshot::{Judged, Sources, plan, session_views};
-use session_workspace::status::Agents;
+use session_workspace::status::{Agents, Registry};
 use session_workspace::transcript::Transcripts;
 use session_workspace::workspace_file::{Began, WorkspaceFile, utc_time};
 
@@ -36,6 +37,8 @@ const PRESENT: &str = "22222222-2222-4222-8222-222222222222";
 const NAMELESS: &str = "33333333-3333-4333-8333-333333333333";
 /// The one Claude Code lists for a session started with a new conversation, without a transcript until something is said.
 const FRESH: &str = "44444444-4444-4444-8444-444444444444";
+/// The ID under which Claude Code lists the background session that goes on from a conversation in `PRESENT`.
+const IN_PRESENT: &str = "22222222";
 
 /// The moment `ms` milliseconds after 2027-01-01 02:00 UTC.
 fn at(ms: u64) -> SystemTime {
@@ -68,11 +71,17 @@ fn found(name: &str, conversation: &str) -> Found {
     (name.into(), Some(conversation.into()), Reason::Restorable)
 }
 
-/// The session in `conversation`, which another window is in as well, and so under the session's name.
+/// The session in `conversation`, while a live session answers to its name: another window that is in the conversation as
+/// well, or the background session that it was moved to.
 fn taken_meanwhile(conversation: &str) -> Found {
     let session_name = "atlas.session".to_string();
     let reason = Reason::NameTaken { session_name };
     ("session".into(), Some(conversation.into()), reason)
+}
+
+/// The record of a prompt.
+fn prompt(text: &str) -> serde_json::Value {
+    json!({"type": "user", "message": {"role": "user", "content": text}, "uuid": "u2"})
 }
 
 struct Scene {
@@ -138,6 +147,55 @@ impl Scene {
         file.set_modified(at(ms)).unwrap();
     }
 
+    /// The entry that the workspace file has for the session `name`.
+    fn entry(&self, name: &str) -> serde_json::Value {
+        let text = fs::read_to_string(self.state().join("workspace.json")).unwrap();
+        let file: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let entries = ["dispatchers", "sessions"].map(|kind| file[kind].as_array().unwrap());
+        let entry = entries
+            .into_iter()
+            .flatten()
+            .find(|entry| entry["name"] == name);
+        entry.unwrap().clone()
+    }
+
+    /// Adds `record` to the transcript of `conversation`.
+    fn append(&self, conversation: &str, record: serde_json::Value) {
+        let transcript = fs::File::options()
+            .append(true)
+            .open(self.transcript(conversation));
+        writeln!(transcript.unwrap(), "{record}").unwrap();
+    }
+
+    /// Claude Code moves a session that is in `conversation` to the background at `ms`, where it goes on in `next`.
+    fn continued(&self, conversation: &str, next: &str, ms: u64) {
+        self.append(
+            conversation,
+            json!({"type": "continued-in", "timestamp": utc_time(at(ms)), "sessionId": conversation, "continuedInSessionId": next}),
+        );
+        // What it writes as the session's own process ends.
+        self.append(
+            conversation,
+            json!({"type": "last-prompt", "lastPrompt": "go", "leafUuid": "u1", "sessionId": conversation}),
+        );
+    }
+
+    fn registry(&self) -> PathBuf {
+        self.dir.path().join("sessions")
+    }
+
+    /// The process of `session` goes on, and shows the background session `id`, to which the session was moved.
+    fn shows(&self, session: &Dispatcher, id: &str) {
+        fs::create_dir_all(self.registry()).unwrap();
+        let pid = session.pid.unwrap();
+        fs::write(
+            self.registry().join(format!("{pid}.json")),
+            json!({"pid": pid, "sessionId": EARLIER, "cwd": FOLDER, "kind": "interactive", "status": "idle", "parkedJobId": id})
+                .to_string(),
+        )
+        .unwrap();
+    }
+
     /// The keeper looks at `ms`, while each of `running` runs in the conversation beside it, which has a transcript.
     fn keeper_looks(&self, ms: u64, running: &[(&Dispatcher, &str)]) {
         for (session, conversation) in running {
@@ -176,6 +234,23 @@ impl Scene {
         self.look_with(ms, &running, &json!(entries).to_string())
     }
 
+    /// What the app has recorded and lists after a look that began at `ms`, while `running` run and Claude Code lists none of
+    /// them, but the session `background` in the background: the ID it has there, and its conversation.
+    fn look_at_background(
+        &self,
+        ms: u64,
+        running: &[&Dispatcher],
+        background: &[(&str, &str)],
+    ) -> Vec<Found> {
+        let entries: Vec<serde_json::Value> = (60_000..)
+            .zip(background)
+            .map(|(pid, (id, conversation))| {
+                json!({"pid": pid, "id": id, "cwd": FOLDER, "kind": "background", "sessionId": conversation, "name": "atlas.session", "status": "idle", "state": "working"})
+            })
+            .collect();
+        self.look_with(ms, running, &json!(entries).to_string())
+    }
+
     /// The app looks at `ms` while it does not find Claude Code, and so not which conversation each of `running` is in.
     fn look_without_claude_code(&self, ms: u64, running: &[&Dispatcher]) -> Vec<Found> {
         self.look_with(ms, running, "[]")
@@ -183,13 +258,16 @@ impl Scene {
 
     fn look_with(&self, ms: u64, running: &[&Dispatcher], listed: &str) -> Vec<Found> {
         let agents = Agents::parse(listed).unwrap();
+        let registry = Registry::new(self.registry());
         let transcripts = Transcripts::new(self.dir.path().join("projects"));
         let running: Vec<Dispatcher> = running.iter().map(|session| (*session).clone()).collect();
         let began = Began {
             time: at(ms),
             order: self.began + Duration::from_millis(ms),
         };
-        let saved = self.app.follow(&running, &agents, &transcripts, began);
+        let saved = self
+            .app
+            .follow(&running, &agents, &registry, &transcripts, began);
         let sources = Sources {
             panes: &[],
             agents: &agents,
@@ -425,6 +503,318 @@ fn a_look_that_cannot_tell_the_conversation_leaves_the_recorded_one() {
         Reason::NoTranscript,
     );
     assert_eq!(scene.look(50_000, &[], &[]), [gone]);
+}
+
+// "A session moved to the background"
+#[test]
+fn a_session_moved_to_the_background_is_resumed_in_the_conversation_it_was_in_there_last() {
+    for (kind, name) in [
+        (Kind::Standalone, "session"),
+        (Kind::Dispatcher, "dispatcher"),
+    ] {
+        for goes_on in [false, true] {
+            let scene = Scene::new();
+            let session = running(kind, name, 0);
+            scene.written(EARLIER, NAMED, 10_000);
+            scene.look(12_000, &[(&session, EARLIER)], &[]);
+            scene.keeper_looks(20_000, &[(&session, EARLIER)]);
+            scene.continued(EARLIER, PRESENT, 30_000);
+            scene.shows(&session, IN_PRESENT);
+            // Nothing is said there yet, and so it has no transcript; then something is.
+            scene.look_at_background(32_000, &[&session], &[(IN_PRESENT, PRESENT)]);
+            scene.written(PRESENT, NAMED, 33_000);
+            scene.look_at_background(34_000, &[&session], &[(IN_PRESENT, PRESENT)]);
+            let entry = scene.entry(name);
+            let moved = [&entry["background"], &entry["sessionId"]];
+            assert_eq!(moved, [IN_PRESENT, PRESENT], "{name}");
+            let mut last = PRESENT;
+            if goes_on {
+                // `/clear` or `/resume` there.
+                scene.written(NAMELESS, None, 40_000);
+                scene.look_at_background(42_000, &[&session], &[(IN_PRESENT, NAMELESS)]);
+                last = NAMELESS;
+            }
+
+            // The Mac loses power.
+            assert_eq!(
+                scene.look(200_000, &[], &[]),
+                [found(name, last)],
+                "{name}, goes on to another conversation: {goes_on}"
+            );
+            // Resumed, it runs in a process of its own again.
+            scene.look(210_000, &[(&running(kind, name, 205_000), last)], &[]);
+            assert_eq!(scene.entry(name).get("background"), None, "{name}");
+        }
+    }
+}
+
+// "A session moved to the background"
+#[test]
+fn a_session_that_ended_before_a_look_saw_it_in_the_background_goes_on_as_its_transcript_says() {
+    for app_is_closed in [false, true] {
+        for something_is_said in [false, true] {
+            let mut scene = Scene::new();
+            let session = session(0);
+            scene.written(EARLIER, NAMED, 10_000);
+            scene.look(12_000, &[(&session, EARLIER)], &[]);
+            if app_is_closed {
+                scene.close_app();
+            }
+            scene.keeper_looks(20_000, &[(&session, EARLIER)]);
+            scene.continued(EARLIER, PRESENT, 30_000);
+            let mut last = EARLIER;
+            if something_is_said {
+                scene.written(PRESENT, NAMED, 31_000);
+                last = PRESENT;
+            }
+            assert_eq!(
+                scene.look(200_000, &[], &[]),
+                [found("session", last)],
+                "app closed: {app_is_closed}, something said there: {something_is_said}"
+            );
+        }
+    }
+
+    // A move that comes long after the session was last seen is not its own.
+    for (after, last) in [(90_000, PRESENT), (90_001, EARLIER)] {
+        let scene = Scene::new();
+        scene.written(EARLIER, NAMED, 10_000);
+        scene.look(12_000, &[(&session(0), EARLIER)], &[]);
+        scene.continued(EARLIER, PRESENT, 12_000 + after);
+        scene.written(PRESENT, NAMED, 12_000 + after);
+        let went_on = [found("session", last)];
+        assert_eq!(scene.look(200_000, &[], &[]), went_on, "{after} ms after");
+    }
+
+    // It is moved a second time, after it was resumed there; or another window is, which opened the same conversation.
+    for is_its_own in [true, false] {
+        let scene = Scene::new();
+        let session = session(0);
+        scene.written(EARLIER, NAMED, 10_000);
+        scene.look(12_000, &[(&session, EARLIER)], &[]);
+        scene.continued(EARLIER, PRESENT, 30_000);
+        scene.written(PRESENT, NAMED, 31_000);
+        let mut last = PRESENT;
+        if is_its_own {
+            assert_eq!(scene.look(40_000, &[], &[]), [found("session", PRESENT)]);
+            scene.look(44_000, &[(&session, PRESENT)], &[]);
+            last = NAMELESS;
+        }
+        // Something is said after that, by another window, in the one that the session left.
+        scene.continued(PRESENT, NAMELESS, 50_000);
+        scene.append(PRESENT, prompt("go on"));
+        scene.written(NAMELESS, NAMED, 51_000);
+        for ms in [60_000, 62_000] {
+            let what = format!("its own: {is_its_own}, at {ms}");
+            assert_eq!(scene.look(ms, &[], &[]), [found("session", last)], "{what}");
+        }
+    }
+
+    // It is known in which background session it is, and another window in the same conversation was moved after it.
+    let scene = Scene::new();
+    let session = session(0);
+    scene.written(EARLIER, NAMED, 10_000);
+    scene.look(12_000, &[(&session, EARLIER)], &[]);
+    scene.continued(EARLIER, PRESENT, 30_000);
+    scene.shows(&session, IN_PRESENT);
+    scene.look_at_background(32_000, &[&session], &[(IN_PRESENT, PRESENT)]);
+    scene.written(PRESENT, NAMED, 33_000);
+    scene.continued(EARLIER, NAMELESS, 34_000);
+    scene.written(NAMELESS, None, 35_000);
+    assert_eq!(scene.look(40_000, &[], &[]), [found("session", PRESENT)]);
+}
+
+// "A session moved to the background": `/background` ends the session's own process, and the background session goes on.
+#[test]
+fn a_session_that_went_on_in_the_background_after_its_end_is_followed_there() {
+    let scene = Scene::new();
+    let session = session(0);
+    scene.written(EARLIER, NAMED, 10_000);
+    scene.look(12_000, &[(&session, EARLIER)], &[]);
+    scene.continued(EARLIER, PRESENT, 13_000);
+    // Nothing is said there before it goes on to another conversation.
+    let meanwhile = scene.look_at_background(14_000, &[], &[(IN_PRESENT, PRESENT)]);
+    assert_eq!(meanwhile, [taken_meanwhile(EARLIER)]);
+    scene.written(NAMELESS, None, 20_000);
+    let meanwhile = scene.look_at_background(22_000, &[], &[(IN_PRESENT, NAMELESS)]);
+    assert_eq!(meanwhile, [taken_meanwhile(NAMELESS)]);
+    scene.written(FRESH, NAMED, 30_000);
+    let meanwhile = scene.look_at_background(32_000, &[], &[(IN_PRESENT, FRESH)]);
+    assert_eq!(meanwhile, [taken_meanwhile(FRESH)]);
+
+    // Its process has ended: for a moment Claude Code still lists it, in the conversation it began with.
+    let ended = json!([{"id": IN_PRESENT, "cwd": FOLDER, "kind": "background", "sessionId": PRESENT, "name": "atlas.session", "state": "working"}]);
+    scene.written(PRESENT, NAMED, 13_500);
+    let own = [found("session", FRESH)];
+    assert_eq!(scene.look_with(40_000, &[], &ended.to_string()), own);
+    assert_eq!(scene.look(42_000, &[], &[]), own);
+
+    // Once it is restored, its own process counts, and the background session no more, should that be opened again: as soon as
+    // it is started, and also once Claude Code lists it.
+    let again = Dispatcher {
+        pid: Some(50_100),
+        ..self::session(49_000)
+    };
+    scene.app.record(std::slice::from_ref(&again), at(49_500));
+    let opened_again = [(IN_PRESENT, NAMELESS)];
+    let meanwhile = scene.look_at_background(50_000, &[], &opened_again);
+    assert_eq!(meanwhile, [taken_meanwhile(FRESH)]);
+    scene.look(52_000, &[(&again, FRESH)], &[]);
+    let meanwhile = scene.look_at_background(60_000, &[], &opened_again);
+    assert_eq!(meanwhile, [taken_meanwhile(FRESH)]);
+}
+
+// "A session moved to the background": a session in which nothing was said has no transcript that could tell.
+#[test]
+fn a_session_moved_to_the_background_before_anything_was_said_is_resumed_in_what_was_said_there() {
+    let scene = Scene::new();
+    let session = session(0);
+    scene.look(2_000, &[(&session, FRESH)], &[]);
+    scene.shows(&session, IN_PRESENT);
+    // Another session is in the background as well.
+    scene.written(EARLIER, None, 3_000);
+    let others = [("11111111", EARLIER), (IN_PRESENT, PRESENT)];
+    scene.look_at_background(4_000, &[&session], &others);
+    scene.written(PRESENT, None, 5_000);
+    scene.look_at_background(6_000, &[&session], &others);
+    assert_eq!(scene.look(10_000, &[], &[]), [found("session", PRESENT)]);
+}
+
+// "A session moved to the background"
+#[test]
+fn a_conversation_that_another_window_moved_to_the_background_stays_the_sessions_own() {
+    // The session is in it, or was in it last, and is not moved. Another window opens it, and is, half an hour after
+    // `EARLIER` became the session's conversation.
+    let another_window_is_moved = |scene: &Scene| {
+        scene.continued(EARLIER, PRESENT, 1_800_000);
+        scene.written(PRESENT, NAMED, 1_801_000);
+    };
+    let begin = || {
+        let scene = Scene::new();
+        let session = session(0);
+        scene.written(EARLIER, NAMED, 10_000);
+        scene.look(12_000, &[(&session, EARLIER)], &[]);
+        scene.keeper_looks(20_000, &[(&session, EARLIER)]);
+        (scene, session)
+    };
+    let own = [found("session", EARLIER)];
+
+    // It had ended, seen by the app or not.
+    for app_is_closed in [false, true] {
+        let (mut scene, _) = begin();
+        if app_is_closed {
+            scene.close_app();
+        } else {
+            scene.look(30_000, &[], &[]);
+        }
+        another_window_is_moved(&scene);
+        for ms in [1_802_000, 1_804_000] {
+            let what = format!("app closed: {app_is_closed}, at {ms}");
+            assert_eq!(scene.look(ms, &[], &[]), own, "{what}");
+        }
+    }
+
+    // It runs on, and ends after the app or, while that is closed, the keeper saw it there again.
+    for app_is_closed in [false, true] {
+        let (mut scene, session) = begin();
+        let seen_again = |ms: u64| {
+            if app_is_closed {
+                scene.keeper_looks(ms, &[(&session, EARLIER)]);
+            } else {
+                scene.look(ms, &[(&session, EARLIER)], &[]);
+            }
+        };
+        seen_again(1_790_000);
+        another_window_is_moved(&scene);
+        seen_again(1_850_000);
+        if app_is_closed {
+            scene.close_app();
+        }
+        let what = format!("app closed: {app_is_closed}");
+        assert_eq!(scene.look(1_860_000, &[], &[]), own, "{what}");
+    }
+
+    // Claude Code is not found for a while, in which it is not known where the session is.
+    let (scene, session) = begin();
+    scene.look(1_790_000, &[(&session, EARLIER)], &[]);
+    another_window_is_moved(&scene);
+    scene.look_without_claude_code(1_802_000, &[&session]);
+    scene.look(1_804_000, &[(&session, EARLIER)], &[]);
+    assert_eq!(scene.look(1_806_000, &[], &[]), own);
+
+    // The session itself is moved after the other window was.
+    let (scene, session) = begin();
+    another_window_is_moved(&scene);
+    scene.look(1_850_000, &[(&session, EARLIER)], &[]);
+    scene.continued(EARLIER, NAMELESS, 1_851_000);
+    scene.written(NAMELESS, None, 1_851_500);
+    let went_on = [found("session", NAMELESS)];
+    assert_eq!(scene.look(1_852_000, &[], &[]), went_on);
+}
+
+// "A session moved to the background"
+#[test]
+fn a_session_that_went_back_to_the_conversation_it_was_moved_from_is_resumed_in_that() {
+    let scene = Scene::new();
+    let session = session(0);
+    scene.written(EARLIER, NAMED, 10_000);
+    scene.look(12_000, &[(&session, EARLIER)], &[]);
+    scene.continued(EARLIER, PRESENT, 20_000);
+    scene.written(PRESENT, NAMED, 21_000);
+    assert_eq!(scene.look(30_000, &[], &[]), [found("session", PRESENT)]);
+    // Resumed, and then `/resume` with nothing said since.
+    scene.look(40_000, &[(&session, PRESENT)], &[]);
+    scene.look(42_000, &[(&session, EARLIER)], &[]);
+    assert_eq!(scene.look(50_000, &[], &[]), [found("session", EARLIER)]);
+
+    // `/resume` in the background, before or after a look saw it in the other one there.
+    for is_seen_in_the_other in [false, true] {
+        let scene = Scene::new();
+        scene.written(EARLIER, NAMED, 10_000);
+        scene.look(12_000, &[(&session, EARLIER)], &[]);
+        scene.continued(EARLIER, PRESENT, 20_000);
+        scene.shows(&session, IN_PRESENT);
+        if is_seen_in_the_other {
+            scene.look_at_background(21_000, &[&session], &[(IN_PRESENT, PRESENT)]);
+        }
+        scene.written(PRESENT, NAMED, 21_500);
+        scene.look_at_background(22_000, &[&session], &[(IN_PRESENT, EARLIER)]);
+        let what = format!("seen in the other one: {is_seen_in_the_other}");
+        assert_eq!(
+            scene.look(50_000, &[], &[]),
+            [found("session", EARLIER)],
+            "{what}"
+        );
+    }
+}
+
+// session-workspace::US-003/AC-09; the failure-mode row of a session that runs in an ended one's conversation
+#[test]
+fn a_conversation_is_held_by_a_session_that_runs_in_it_without_being_listed_yet() {
+    let scene = Scene::new();
+    let (one, two) = (
+        running(Kind::Standalone, "one", 0),
+        running(Kind::Dispatcher, "dispatcher", 0),
+    );
+    scene.written(EARLIER, None, 10_000);
+    scene.written(PRESENT, None, 11_000);
+    scene.look(12_000, &[(&one, EARLIER), (&two, EARLIER)], &[]);
+    let both = [found("dispatcher", EARLIER), found("one", EARLIER)];
+    assert_eq!(scene.look(14_000, &[], &[]), both);
+
+    // One of them is restored, and waits at a question before Claude Code lists it.
+    let held = |name: &str| {
+        let conversation = Some(EARLIER.to_string());
+        [(name.to_string(), conversation, Reason::ConversationHeld)]
+    };
+    assert_eq!(scene.look_with(20_000, &[&one], "[]"), held("dispatcher"));
+    assert_eq!(scene.look_with(22_000, &[&two], "[]"), held("one"));
+    // It is listed, and has gone on to another conversation.
+    let free = [found("dispatcher", EARLIER)];
+    assert_eq!(scene.look(24_000, &[(&one, PRESENT)], &[]), free);
+    // That also holds while nothing is said there.
+    scene.look(26_000, &[(&one, EARLIER)], &[]);
+    assert_eq!(scene.look(28_000, &[(&one, FRESH)], &[]), free);
 }
 
 // "The workspace file": the window may refresh while an earlier refresh still reads.

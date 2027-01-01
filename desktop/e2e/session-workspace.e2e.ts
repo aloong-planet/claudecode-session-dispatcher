@@ -1008,8 +1008,9 @@ const REASON = "return document.querySelector('.swdesk-offline')?.innerText ?? n
 // session-workspace::US-003/AC-02 to AC-07, AC-09 to AC-11, session-workspace::US-002/AC-05,
 // session-workspace::REQ-001/AC-03 and session-workspace::CON-002.
 describe("the session workspace after a host restart", () => {
-  /** The conversation atlas's dispatcher goes to while the app is closed. */
+  /** The conversation atlas's dispatcher goes to while the app is closed, and the one atlas's standalone session does. */
   const DISPATCHER = "5848f792-6091-4f71-b52f-898b2cf6064e";
+  const NOTES = "9a1f3c2e-5b7d-4e08-a6c4-1d2e3f405162";
   const WORKER_01 = "0b6f4c1e-3d2a-4f5b-9c8d-7e6f5a4b3c21";
   const WORKER_02 = "2b6f4c1e-3d2a-4f5b-9c8d-7e6f5a4b3c22";
   const WORKER_03 = "3b6f4c1e-3d2a-4f5b-9c8d-7e6f5a4b3c23";
@@ -1025,7 +1026,6 @@ describe("the session workspace after a host restart", () => {
   };
   let run: Run;
   let atlas: string;
-  let notes: string;
   let terminalPool: { path: string; text: string };
   let startedBefore: string[];
 
@@ -1053,7 +1053,7 @@ describe("the session workspace after a host restart", () => {
     // transcripts of worker-03 and atlas-2's dispatcher are gone by the time the app opens again.
     await converse(run, atlas, "atlas.dispatcher", "看一下任务");
     const lost = await converse(run, other, "atlas-2.dispatcher", "启动 1 个 worker");
-    notes = await converse(run, atlas, "atlas.notes", "记要点");
+    await converse(run, atlas, "atlas.notes", "先试一句");
     writeTranscript(run, atlas, WORKER_01, "atlas.dispatcher.worker-01", "跑搜索回归");
     writeTranscript(run, atlas, WORKER_02, "atlas.dispatcher.worker-02", "看一下");
     writeTranscript(run, other, OTHER_WORKER, "atlas-2.dispatcher.worker-01", "键盘验收");
@@ -1070,10 +1070,14 @@ describe("the session workspace after a host restart", () => {
     terminalPool = { path, text: readFileSync(path, "utf8") };
     startedBefore = run.sessionsStarted();
     await run.closeApp();
-    // `/resume` in atlas's dispatcher while the app is closed, which its keeper sees at its next look.
+    // While the app is closed, `/resume` in atlas's dispatcher, and atlas's standalone session is moved to the background,
+    // which the keeper sees at its next look.
     writeTranscript(run, atlas, DISPATCHER, null, "启动 3 个 worker");
     run.goTo("atlas.dispatcher", DISPATCHER);
-    expect(await waitUntil(() => notedConversation(run, atlas, "atlas.dispatcher") === DISPATCHER, LOOK_INTERVAL_MS + 15_000)).toBe(true);
+    writeTranscript(run, atlas, NOTES, "atlas.notes", "记要点");
+    run.moveToBackground("atlas.notes", NOTES);
+    const isNoted = () => notedConversation(run, atlas, "atlas.dispatcher") === DISPATCHER && notedConversation(run, atlas, "atlas.notes") === NOTES;
+    expect(await waitUntil(isNoted, LOOK_INTERVAL_MS + 15_000)).toBe(true);
     rmSync(transcriptPath(run, other, lost));
     // The Mac restarts: every session ends with the app's tmux server.
     run.tmuxCommand("kill-server");
@@ -1168,7 +1172,7 @@ describe("the session workspace after a host restart", () => {
     const shown = await run.driver.waitFor<{ kicker: string | null; name: string | null; terminal: string | null }>(DETAIL, (detail) => detail.terminal !== null);
     expect([shown.kicker, shown.name]).toEqual(["atlas / dispatcher /", "worker-01"]);
     await run.driver.screenshot(join(OUTPUT, "us-002-selection-kept.png"));
-    expect(run.sessionsResumed()).toEqual([`atlas.dispatcher ${DISPATCHER}`, `atlas.dispatcher.worker-01 ${WORKER_01}`, `atlas.notes ${notes}`]);
+    expect(run.sessionsResumed()).toEqual([`atlas.dispatcher ${DISPATCHER}`, `atlas.dispatcher.worker-01 ${WORKER_01}`, `atlas.notes ${NOTES}`]);
     // Each restored session shows its own screen alone: nothing was typed into it (session-workspace::US-003/AC-06).
     const restored = run
       .tmuxCommand("list-sessions", ...NOT_KEEPER, "-F", "#{session_id}\t#{@sw-project}.#{@sw-dispatcher}#{@sw-session}#{@sw-worker-of}#{?@sw-slot,.,}#{@sw-slot}")
@@ -2183,13 +2187,19 @@ describe("the session workspace's standalone sessions", () => {
     await run.driver.resize(1200, 780);
   });
 
-  it("lists the session offline once it has ended, and its view's restore resumes the conversation it went to, not the one of its name that it left, as a standalone session", async () => {
+  it("lists the session offline once it has ended, and its view's restore resumes the conversation it went to, also in the background, not the one of its name that it left, as a standalone session", async () => {
     const left = await converse(run, atlas, "atlas.session", "先试一句");
     // `/resume` in the session goes to a conversation that bears no name, and Claude Code writes into the one it leaves last.
-    const conversation = "0c46968e-f033-4a32-bcc4-dcbcfe4040c6";
-    writeTranscript(run, atlas, conversation, null, "记要点");
-    run.goTo("atlas.session", conversation);
+    const resumed = "0c46968e-f033-4a32-bcc4-dcbcfe4040c6";
+    writeTranscript(run, atlas, resumed, null, "找一下记录");
+    run.goTo("atlas.session", resumed);
     writeTranscript(run, atlas, left, "atlas.session", "先试一句");
+    expect(await waitUntil(() => recordedConversation(run, "atlas.session") === resumed)).toBe(true);
+    // ← moves the session to the background, where it goes on in another one (docs/specs/session-workspace.md, "A session
+    // moved to the background").
+    const conversation = "c6882693-358a-4174-a119-b8340828ac32";
+    writeTranscript(run, atlas, conversation, "atlas.session", "记要点");
+    run.moveToBackground("atlas.session", conversation);
     expect(await waitUntil(() => recordedConversation(run, "atlas.session") === conversation)).toBe(true);
     run.tmuxCommand("kill-session", "-t", started().find(([, , standalone]) => standalone === "session")![0]);
 

@@ -1,5 +1,5 @@
 //! The folder a session was started in, by which Claude Code, the plugin and the app name its files: with its symbolic
-//! links resolved (docs/specs/session-workspace.md, "A dispatcher's roster" and "A dispatcher's conversation"). The
+//! links resolved (docs/specs/session-workspace.md, "A dispatcher's roster" and "Conversation record"). The
 //! keeper, which marks the sessions it hibernates, resolves it in the same way (src/folder.ts), and both are tested on the
 //! cases of tests/fixtures/folders.json.
 

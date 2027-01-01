@@ -14,10 +14,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::json;
 use session_workspace::conversation_record::record_path;
 use session_workspace::dispatcher::{Dispatcher, Kind};
-use session_workspace::status::Agents;
+use session_workspace::status::{Agents, Registry};
 use session_workspace::transcript::Transcripts;
 use session_workspace::workspace_file::{
-    Began, Saved, SavedDispatcher, SavedProject, WorkspaceFile,
+    Began, Saved, SavedDispatcher, SavedProject, WorkspaceFile, time_of, utc_time,
 };
 
 /// 2026-12-05 08:15:30 UTC.
@@ -58,6 +58,7 @@ fn saved_dispatcher(
         folder: folder.into(),
         session_id: session_id.map(str::to_string),
         conversation_since: None,
+        background: None,
     }
 }
 
@@ -80,7 +81,8 @@ fn follow(file: &WorkspaceFile, running: &[Dispatcher], listed: &[(&Dispatcher, 
         time: now(),
         ..Began::now()
     };
-    file.follow(running, &agents, &transcripts, began)
+    let registry = Registry::new(root.path().join("no-registry"));
+    file.follow(running, &agents, &registry, &transcripts, began)
 }
 
 /// A workspace file in its form as the app wrote it before it had standalone sessions, so without `sessions`, and before
@@ -394,6 +396,30 @@ fn a_session_started_through_a_link_has_the_conversation_the_keeper_noted_also_o
 
         let conversation = saved.sessions[0].session_id.as_deref();
         assert_eq!(conversation, Some(noted), "gone: {is_gone}");
+    }
+}
+
+#[test]
+fn a_time_is_read_back_from_its_text_in_any_year_and_from_no_text_in_another_form() {
+    // `date -u -j -f %Y-%m-%dT%H:%M:%S <text> +%s`, and the milliseconds.
+    for (text, millis) in [
+        ("1970-01-01T00:00:00.000Z", 0),
+        ("2000-02-29T12:00:00.500Z", 951_825_600_500),
+        ("2024-02-29T23:59:59.999Z", 1_709_251_199_999),
+        ("2026-12-31T23:59:59.001Z", 1_798_761_599_001),
+        ("2100-03-01T00:00:00.000Z", 4_107_542_400_000),
+    ] {
+        let time = UNIX_EPOCH + Duration::from_millis(millis);
+        assert_eq!(time_of(text), Some(time), "{text}");
+        assert_eq!(utc_time(time), text);
+    }
+    for text in [
+        "",
+        "2026-12-31T23:59:59Z",
+        "2026-13-01T00:00:00.000Z",
+        "yesterday",
+    ] {
+        assert_eq!(time_of(text), None, "{text}");
     }
 }
 

@@ -1,4 +1,5 @@
-//! What a conversation's transcript says about it: whether it holds a prompt or response, and the prompt it was given last.
+//! What a conversation's transcript says about it: whether it holds a prompt or response, the prompt it was given last, and
+//! the conversations in which sessions went on that were moved from it to the background.
 //!
 //! Claude Code keeps each conversation's transcript as `<session id>.jsonl` in one of the folders under
 //! `~/.claude/projects/`, one JSON record per line, and appends a `last-prompt` record holding the latest prompt as
@@ -10,9 +11,20 @@ use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
+use crate::workspace_file::is_utc_time;
+
 /// How much of a transcript's end is read. Transcripts reach hundreds of megabytes, and the latest `last-prompt`
 /// record was at most 150 KB from the end in the 186 named transcripts of the owner's last 14 days.
 const TAIL: u64 = 512 * 1024;
+
+/// That Claude Code moved a session that was in a conversation to the background, where the session went on in another one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Move {
+    /// The conversation in which it went on.
+    pub to: String,
+    /// When, as `utc_time` gives a time.
+    pub at: String,
+}
 
 pub struct Transcripts {
     /// The folder holding one folder per working directory, `~/.claude/projects`.
@@ -34,6 +46,16 @@ impl Transcripts {
             lines.pop();
         }
         lines.into_iter().find_map(prompt_of)
+    }
+
+    /// The moves to the background out of conversation `session_id`, in their order (docs/specs/session-workspace.md, "A
+    /// session moved to the background").
+    pub fn moves(&self, session_id: &str) -> Vec<Move> {
+        let Some(tail) = self.find(session_id).and_then(|path| read_tail(&path)) else {
+            return Vec::new();
+        };
+        let text = String::from_utf8_lossy(&tail.bytes);
+        text.lines().filter_map(move_of).collect()
     }
 
     /// Whether the transcript of conversation `session_id` holds a prompt or response: a record whose `type` is `user` or
@@ -110,6 +132,22 @@ fn prompt_of(line: &str) -> Option<String> {
         return None;
     }
     record.get("lastPrompt")?.as_str().map(str::to_string)
+}
+
+/// The move that a `continued-in` record tells of, which Claude Code adds to the conversation that the session left.
+fn move_of(line: &str) -> Option<Move> {
+    if !line.contains("\"continued-in\"") {
+        return None;
+    }
+    let record: serde_json::Value = serde_json::from_str(line).ok()?;
+    if record.get("type")?.as_str()? != "continued-in" {
+        return None;
+    }
+    let text = |field: &str| record.get(field)?.as_str().map(str::to_string);
+    Some(Move {
+        to: text("continuedInSessionId")?,
+        at: text("timestamp").filter(|at| is_utc_time(at))?,
+    })
 }
 
 /// Whether a line is a prompt or response record; a line still being written is not valid JSON and is none.

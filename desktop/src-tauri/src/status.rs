@@ -1,6 +1,6 @@
 //! What Claude Code reports about its running sessions.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use serde::{Deserialize, Serialize};
@@ -29,12 +29,36 @@ pub struct ListedSession {
 #[serde(rename_all = "camelCase")]
 struct Entry {
     pid: Option<u32>,
+    /// A background session has one, which stays while it goes from one conversation to the next. Like `waiting_for` of any
+    /// form: one that is no text says nothing, and leaves the listing readable.
+    id: Option<Value>,
     session_id: Option<String>,
     status: Option<String>,
-    /// Of any form: one that is no text says nothing, and leaves the listing readable.
     waiting_for: Option<Value>,
     name: Option<String>,
     cwd: Option<String>,
+}
+
+/// What Claude Code notes of each session's process while that runs, in a file `<pid>.json`. It does not document these
+/// files.
+pub struct Registry {
+    /// The folder that holds them, `~/.claude/sessions`.
+    root: PathBuf,
+}
+
+impl Registry {
+    pub fn new(root: PathBuf) -> Registry {
+        Registry { root }
+    }
+
+    /// The background session to which Claude Code moved the session of the process `pid`, which goes on to show it: the ID
+    /// under which Claude Code lists that one. None while the session runs in the process itself
+    /// (docs/specs/session-workspace.md, "A session moved to the background").
+    pub fn moved_to(&self, pid: u32) -> Option<String> {
+        let text = std::fs::read_to_string(self.root.join(format!("{pid}.json"))).ok()?;
+        let process: Value = serde_json::from_str(&text).ok()?;
+        process.get("parkedJobId")?.as_str().map(str::to_string)
+    }
 }
 
 /// The sessions `claude agents --json` lists; by default none, as while Claude Code is not found.
@@ -98,6 +122,15 @@ impl Agents {
     /// The conversation of the session whose process is `pid`, whatever its state.
     pub fn conversation(&self, pid: u32) -> Option<&str> {
         let entry = self.entries.iter().find(|entry| entry.pid == Some(pid))?;
+        entry.session_id.as_deref()
+    }
+
+    /// The conversation of the live background session that Claude Code lists under the ID `id`. One whose process has ended
+    /// can still be listed, in the conversation it began with, and has none here.
+    pub fn in_background(&self, id: &str) -> Option<&str> {
+        let entry = self.entries.iter().find(|entry| {
+            entry.pid.is_some() && entry.id.as_ref().and_then(Value::as_str) == Some(id)
+        })?;
         entry.session_id.as_deref()
     }
 

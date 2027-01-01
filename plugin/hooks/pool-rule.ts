@@ -10,6 +10,8 @@
 export type SessionEntry = {
   kind: string;
   cwd: string;
+  /** Of a background session: it keeps the ID while it goes from one conversation to the next. */
+  id?: string;
   pid?: number;
   name?: string;
   sessionId?: string;
@@ -68,12 +70,13 @@ export function parseSessionListing(text: string): SessionEntry[] {
   if (!Array.isArray(data)) throw new Error("`claude agents --json` did not print a list of sessions.");
   return data.flatMap((item: unknown) => {
     if (typeof item !== "object" || item === null) return [];
-    const { kind, cwd, pid, name, sessionId, status, waitingFor } = item as Record<string, unknown>;
+    const { kind, cwd, id, pid, name, sessionId, status, waitingFor } = item as Record<string, unknown>;
     if (typeof kind !== "string" || typeof cwd !== "string") return [];
     return [
       {
         kind,
         cwd,
+        id: typeof id === "string" ? id : undefined,
         pid: typeof pid === "number" ? pid : undefined,
         name: typeof name === "string" ? name : undefined,
         sessionId: typeof sessionId === "string" ? sessionId : undefined,

@@ -825,6 +825,22 @@ fn a_worker_whose_session_has_just_left_the_listing_has_the_start_its_pool_gave_
     assert_eq!(workers, [(id.as_str(), replaced, None)]);
 }
 
+// docs/specs/session-workspace.md, "The workspace file": a conversation that the keeper sees while the app reads the listing is
+// the later one.
+#[test]
+fn a_look_has_the_time_before_it_read_the_listing() {
+    let test = TestWorkspace::new("#!/bin/sh\nexec cat\n");
+    let claude = test.dir.path().join("lists-no-session");
+    let listed = test.dir.path().join("listed");
+    let script = format!("#!/bin/sh\ntouch '{}' && echo '[]'\n", listed.display());
+    write_executable(&claude, &script);
+
+    let observed = observe(&test.tmux, Some(&claude)).unwrap();
+
+    let read = fs::metadata(&listed).unwrap().modified().unwrap();
+    assert!(observed.began.time <= read);
+}
+
 /// A stand-in for Claude Code that records in `.launch` of its folder each variable a dispatcher session is given, as
 /// `unset` when it has none, and then its arguments, one per line.
 const RECORDS_ITS_VARIABLES_AND_ARGUMENTS: &str = "#!/bin/sh\n{ echo \"${CLAUDE_SESSION_POOL_DISPATCHER_PID-unset}\"; echo \"${CLAUDE_SESSION_POOL_DISPATCHER_NAME-unset}\"; echo \"${CLAUDE_SESSION_POOL_TMUX-unset}\"; echo \"${CLAUDE_SESSION_POOL_TMUX_SOCKET-unset}\"; echo \"${CLAUDE_SESSION_POOL_BOARD_SOCKET-unset}\"; for arg; do echo \"$arg\"; done; } > .launch.tmp && mv .launch.tmp .launch\nexec cat\n";

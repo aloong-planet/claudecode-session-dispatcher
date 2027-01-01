@@ -721,6 +721,7 @@ fn listed_from_a_workspace_file() -> (Vec<SessionView>, Vec<Group>) {
                 folder: atlas.into(),
                 session_id: Some(WORKED.into()),
                 conversation_since: None,
+                background: None,
             },
             SavedDispatcher {
                 project: "/work/atlas".into(),
@@ -728,6 +729,7 @@ fn listed_from_a_workspace_file() -> (Vec<SessionView>, Vec<Group>) {
                 folder: atlas.into(),
                 session_id: None,
                 conversation_since: None,
+                background: None,
             },
             SavedDispatcher {
                 project: "/work/notes".into(),
@@ -735,6 +737,7 @@ fn listed_from_a_workspace_file() -> (Vec<SessionView>, Vec<Group>) {
                 folder: notes.into(),
                 session_id: None,
                 conversation_since: None,
+                background: None,
             },
             SavedDispatcher {
                 project: "/work/notes".into(),
@@ -742,6 +745,7 @@ fn listed_from_a_workspace_file() -> (Vec<SessionView>, Vec<Group>) {
                 folder: notes.into(),
                 session_id: Some(GONE.into()),
                 conversation_since: None,
+                background: None,
             },
             SavedDispatcher {
                 project: "/work/notes".into(),
@@ -749,6 +753,7 @@ fn listed_from_a_workspace_file() -> (Vec<SessionView>, Vec<Group>) {
                 folder: notes.into(),
                 session_id: Some(REVIEWED.into()),
                 conversation_since: None,
+                background: None,
             },
         ],
         sessions: vec![
@@ -758,6 +763,7 @@ fn listed_from_a_workspace_file() -> (Vec<SessionView>, Vec<Group>) {
                 folder: atlas.into(),
                 session_id: None,
                 conversation_since: None,
+                background: None,
             },
             SavedDispatcher {
                 project: "/work/notes".into(),
@@ -765,6 +771,7 @@ fn listed_from_a_workspace_file() -> (Vec<SessionView>, Vec<Group>) {
                 folder: notes.into(),
                 session_id: None,
                 conversation_since: None,
+                background: None,
             },
             SavedDispatcher {
                 project: "/work/notes".into(),
@@ -772,6 +779,7 @@ fn listed_from_a_workspace_file() -> (Vec<SessionView>, Vec<Group>) {
                 folder: notes.into(),
                 session_id: Some(MEMO.into()),
                 conversation_since: None,
+                background: None,
             },
             SavedDispatcher {
                 project: "/work/notes".into(),
@@ -779,6 +787,7 @@ fn listed_from_a_workspace_file() -> (Vec<SessionView>, Vec<Group>) {
                 folder: notes.into(),
                 session_id: Some(LOST.into()),
                 conversation_since: None,
+                background: None,
             },
             SavedDispatcher {
                 project: "/work/atlas".into(),
@@ -786,6 +795,7 @@ fn listed_from_a_workspace_file() -> (Vec<SessionView>, Vec<Group>) {
                 folder: atlas.into(),
                 session_id: Some(MEMO.into()),
                 conversation_since: None,
+                background: None,
             },
         ],
     };
@@ -1194,6 +1204,7 @@ fn hibernated_workspace() -> (tempfile::TempDir, tempfile::TempDir, Vec<SessionV
         folder: atlas.into(),
         session_id: session_id.map(str::to_string),
         conversation_since: None,
+        background: None,
     };
     let saved = Saved {
         projects: vec![SavedProject {
@@ -1346,6 +1357,7 @@ fn a_dispatcher_started_through_a_link_has_its_workers_mark_and_board_also_once_
             folder: given.clone(),
             session_id: Some(PROMPTED.into()),
             conversation_since: None,
+            background: None,
         }],
         sessions: Vec::new(),
     };

@@ -1,8 +1,10 @@
 //! A session's state as Claude Code lists it.
 
-use session_workspace::status::{Agents, SessionState};
+use std::fs;
 
-/// Shaped like the output of `claude agents --json`: background sessions have no process id; interactive ones do.
+use session_workspace::status::{Agents, Registry, SessionState};
+
+/// Shaped like the output of `claude agents --json`: a background session whose process has ended has no process id.
 const AGENTS: &str = r#"[
   {"id":"dae87c04","cwd":"/Users/owner/code/harbor","kind":"background","startedAt":1794891452862,"sessionId":"dae87c04-080c-444e-98f5-38902e6915f9","name":"nightly","state":"blocked"},
   {"pid":37993,"cwd":"/Users/owner/code/atlas","kind":"interactive","startedAt":1796263449647,"sessionId":"5848f792-6091-4f71-b52f-898b2cf6064e","name":"atlas.dispatcher","status":"idle"},
@@ -98,4 +100,45 @@ fn a_waiting_session_has_what_claude_code_says_it_waits_for_and_another_form_of_
         assert_eq!(listed.state, SessionState::Waiting, "{waiting_for}");
         assert_eq!(listed.waiting_for.as_deref(), given, "{waiting_for}");
     }
+}
+
+// docs/specs/session-workspace.md, "A session moved to the background"
+#[test]
+fn a_background_session_is_found_under_its_id_while_its_process_runs() {
+    // As Claude Code 2.1.354 lists them: one that began with conversation c6882693 and went on to another, and one whose
+    // process has ended.
+    let agents = Agents::parse(
+        r#"[
+          {"pid":91957,"id":"c6882693","cwd":"/Users/owner/code/atlas","kind":"background","startedAt":1798790071624,"sessionId":"0b6e629e-743c-4768-b152-e9e6b782244e","name":"atlas.session","status":"idle","state":"working"},
+          {"id":"e62a4349","cwd":"/Users/owner/code/atlas","kind":"background","startedAt":1798792343752,"sessionId":"e62a4349-cee7-44d6-b528-114f986dd72f","name":"atlas.notes","state":"working"},
+          {"pid":7,"id":7,"cwd":"/Users/owner/code/atlas","kind":"background","sessionId":"5848f792-6091-4f71-b52f-898b2cf6064e"}
+        ]"#,
+    )
+    .unwrap();
+
+    let conversation = Some("0b6e629e-743c-4768-b152-e9e6b782244e");
+    assert_eq!(agents.in_background("c6882693"), conversation);
+    for id in ["e62a4349", "0b6e629e", "7", ""] {
+        assert_eq!(agents.in_background(id), None, "{id}");
+    }
+}
+
+// docs/specs/session-workspace.md, "A session moved to the background"
+#[test]
+fn a_process_names_the_background_session_that_its_session_was_moved_to() {
+    let root = tempfile::tempdir().unwrap();
+    let registry = Registry::new(root.path().to_path_buf());
+    // As Claude Code 2.1.354 writes it, but for the path of its socket.
+    let noted = r#""pid":52134,"sessionId":"79c7f6b8-91fd-42e4-a616-0597a39b7878","cwd":"/Users/owner/code/atlas","kind":"interactive","name":"atlas.session","status":"idle""#;
+    for (pid, text) in [
+        (1, format!("{{{noted},\"parkedJobId\":\"c56abdd8\"}}")),
+        (2, format!("{{{noted}}}")),
+        (3, format!("{{{noted},\"parkedJobId\":7}}")),
+        (4, "{".to_string()),
+    ] {
+        fs::write(root.path().join(format!("{pid}.json")), text).unwrap();
+    }
+
+    let moved_to: Vec<Option<String>> = (1..=5).map(|pid| registry.moved_to(pid)).collect();
+    assert_eq!(moved_to, [Some("c56abdd8".into()), None, None, None, None]);
 }

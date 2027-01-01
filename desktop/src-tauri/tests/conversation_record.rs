@@ -43,7 +43,8 @@ fn a_record_is_read_as_the_keeper_writes_it_and_there_is_none_of_a_session_witho
     assert_eq!(seen(state.path(), folder, "atlas.d2"), None);
 }
 
-// The failure row "A conversation record cannot be read or is not in its form"
+// The failure row "The keeper cannot tell whether a conversation has a transcript, or cannot write a conversation record; or a
+// record cannot be read or is not in its form"
 #[test]
 fn a_record_that_cannot_be_read_or_is_not_in_its_form_says_nothing() {
     let written = written();

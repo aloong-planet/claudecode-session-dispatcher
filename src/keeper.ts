@@ -75,6 +75,11 @@ export type KeeperDeps = {
   sessions: SessionLister;
   transcripts: ConversationTranscripts;
   /**
+   * The background session that Claude Code moved the session of the process `pid` to, by the ID under which it lists that
+   * one; undefined while the session runs in the process itself, and when it cannot be told.
+   */
+  movedTo: (pid: number) => string | undefined;
+  /**
    * When the task that a worker is on was dispatched to its slot, in milliseconds since the epoch; undefined while it is
    * on none. Throws when the task board of its pool, that of the dispatcher session `dispatcher` in `folder`, cannot be used.
    */
@@ -175,12 +180,21 @@ export class Keeper {
    * app goes by who saw the session later.
    */
   private noteConversation(session: AppSession, listed: readonly SessionEntry[], seenAt: number): void {
-    const sessionId = session.kind === "worker" ? undefined : listedFor(session, listed)?.sessionId;
+    const sessionId = session.kind === "worker" ? undefined : (listedFor(session, listed) ?? this.inBackground(session, listed))?.sessionId;
     if (sessionId === undefined) return;
     const { name, folder } = session;
     this.attempt(`note the conversation of ${name}`, () => {
       if (this.deps.transcripts.exists(sessionId)) writeConversationRecord(this.deps.root, { name, folder, sessionId, seenAt: new Date(seenAt).toISOString() });
     });
+  }
+
+  /**
+   * The entry of the background session that the session was moved to (docs/specs/session-workspace.md, "A session moved to the
+   * background"). One without a process has ended, and names the conversation it began with.
+   */
+  private inBackground({ panePid }: AppSession, listed: readonly SessionEntry[]): SessionEntry | undefined {
+    const background = panePid === undefined ? undefined : this.deps.movedTo(panePid);
+    return background === undefined ? undefined : listed.find(({ id, pid }) => id === background && pid !== undefined);
   }
 
   /** session-workspace-idle-stop::US-001/AC-01, session-workspace-idle-stop::REQ-001/AC-01 */

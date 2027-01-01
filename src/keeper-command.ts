@@ -9,6 +9,7 @@ import { parseArgs } from "node:util";
 import { ClaudeCli } from "./adapters/claude-cli.ts";
 import { run, runWith } from "./adapters/exec.ts";
 import { SystemProcesses } from "./adapters/processes.ts";
+import { SessionRegistry } from "./adapters/session-registry.ts";
 import { TmuxAppServer } from "./adapters/tmux.ts";
 import { FileTranscripts } from "./adapters/transcripts.ts";
 import { tmuxClientEnvironment } from "./app-pool.ts";
@@ -26,11 +27,13 @@ if (values.tmux === undefined || values.socket === undefined) {
 const log = (line: string) => process.stderr.write(`${new Date().toISOString()} ${line}\n`);
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const root = values["state-directory"] ?? STATE_DIRECTORY;
+const registry = new SessionRegistry(join(homedir(), ".claude", "sessions"));
 const keeper = new Keeper({
   root,
   server: new TmuxAppServer(runWith({ env: tmuxClientEnvironment(), cwd: "/" }), { tmux: values.tmux, socket: values.socket }),
   sessions: new ClaudeCli(run),
   transcripts: new FileTranscripts(join(homedir(), ".claude", "projects")),
+  movedTo: (pid) => registry.movedTo(pid),
   dispatchedAt: (folder, dispatcher, slot) => new TaskBoard(boardPath(root, folder, dispatcher), folder, dispatcher).dispatchedAt(slot),
   processes: new SystemProcesses(run),
   clock: { now: () => Date.now(), sleep },
