@@ -350,7 +350,7 @@ fn listed_dispatcher(
     view.group = (resolved.clone(), session_name.clone());
     view.board = Some(group_key(&resolved, &session_name));
     Listed {
-        slots: roster(state, folder, &session_name),
+        slots: roster(state, &resolved, &session_name),
         folder: resolved,
         session_name,
         view,

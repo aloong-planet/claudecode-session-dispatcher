@@ -3,8 +3,7 @@
 //!
 //! Gaps: that a restore chosen while a session is removed waits until it is gone is not driven; that one which runs keeps
 //! the session is, in the running app (desktop/e2e/session-workspace.e2e.ts). Nor is a disk without room for a part of
-//! the steps, that a board stays with its log when only the log cannot go back, or that the files of a dispatcher stay
-//! whose folder's path leads elsewhere by then.
+//! the steps, or that a board stays with its log when only the log cannot go back.
 
 mod common;
 
@@ -82,15 +81,21 @@ fn held(test: &TestWorkspace) -> Value {
 /// their path in the state folder.
 fn pool_files(state: &Path, folder: &Path, session_name: &str) -> BTreeMap<String, String> {
     let key = group_key(folder, session_name);
-    let roster = json!({"version": 1, "directory": folder, "dispatcher": session_name, "slots": [{"name": "worker-01", "origin": "opened"}]});
-    let mut files = BTreeMap::from([(format!("groups/{key}.json"), roster.to_string())]);
+    let of_slots = |slots: Value| {
+        json!({"version": 1, "directory": folder, "dispatcher": session_name, "slots": slots})
+            .to_string()
+    };
+    let roster = of_slots(json!([{"name": "worker-01", "origin": "opened"}]));
+    let mut files = BTreeMap::from([
+        (format!("groups/{key}.json"), roster),
+        (format!("group-states/{key}.json"), of_slots(json!([]))),
+    ]);
     for name in [
-        format!("group-states/{key}.json"),
         format!("group-boards/{key}.sqlite"),
         format!("group-boards/{key}.sqlite-wal"),
         format!("group-boards/{key}.sqlite-shm"),
         format!("group-boards/{key}.notices/5848f792.json"),
-        format!("group-later/{key}.json"),
+        format!("group-timers/{key}.json"),
     ] {
         files.insert(name.clone(), format!("{name} of {session_name}"));
     }
@@ -237,6 +242,118 @@ fn a_dispatcher_started_through_a_link_is_removed_with_its_files_once_its_folder
     assert_eq!(left, aside(own, &folder, "atlas.dispatcher"));
 }
 
+// session-workspace-removal::US-001/AC-06; the failure-mode row "The path of the dispatcher's folder leads elsewhere …"
+#[test]
+fn a_dispatcher_whose_path_leads_elsewhere_by_then_is_removed_with_the_files_named_after_the_folder_it_ran_in()
+ {
+    // What happens in the test's folder to `code`, the link to `volume` through which the dispatcher was started, and
+    // where its path leads then.
+    type Change = fn(&Path) -> std::io::Result<()>;
+    let changes: [(Change, &str); 3] = [
+        // The link is set to another folder.
+        (
+            |dir| {
+                fs::create_dir(dir.join("other"))?;
+                fs::remove_file(dir.join("code"))?;
+                symlink(dir.join("other"), dir.join("code"))
+            },
+            "other/atlas",
+        ),
+        // The link goes with the folder.
+        (
+            |dir| {
+                fs::remove_dir_all(dir.join("volume"))?;
+                fs::remove_file(dir.join("code"))
+            },
+            "code/atlas",
+        ),
+        // The folder is moved, and a link to it left in its place.
+        (
+            |dir| {
+                fs::rename(dir.join("volume"), dir.join("other"))?;
+                symlink(dir.join("other"), dir.join("volume"))
+            },
+            "other/atlas",
+        ),
+    ];
+    for (change, leads_to) in changes {
+        // A pool without slots has no roster, and only its look record names the folder.
+        for has_slots in [true, false] {
+            let test = TestWorkspace::new(CLAUDE);
+            let volume = test.folder("volume");
+            let dir = volume.parent().unwrap();
+            let code = dir.join("code");
+            symlink(&volume, &code).unwrap();
+            let folder = test.folder("volume/atlas");
+            let id = test
+                .workspace
+                .start_dispatcher(&code.join("atlas"), "dispatcher", &no_sessions())
+                .unwrap();
+            test.end(&id);
+            let state = state(&test);
+            let mut own = pool_files(&state, &folder, "atlas.dispatcher");
+            if !has_slots {
+                let roster = format!("groups/{}.json", group_key(&folder, "atlas.dispatcher"));
+                fs::remove_file(state.join(&roster)).unwrap();
+                own.remove(&roster);
+                fs::remove_file(mark_path(&state, &folder, "atlas.dispatcher.worker-01")).unwrap();
+            }
+
+            change(dir).unwrap();
+            remove(&test.saved, &test.tmux, &folder, "dispatcher", now()).unwrap();
+
+            let mut left = files(&state);
+            left.remove("workspace.json");
+            let expected = aside(own, &dir.join(leads_to), "atlas.dispatcher");
+            assert_eq!(left, expected, "{leads_to}, with slots: {has_slots}");
+        }
+    }
+}
+
+// The failure-mode row "Another dispatcher of the workspace has the same session name, …"
+#[test]
+fn the_files_and_the_worker_of_another_projects_dispatcher_with_the_same_session_name_are_left_alone()
+ {
+    let test = TestWorkspace::new(CLAUDE);
+    let atlas = test.folder("atlas");
+    let volume = test.folder("volume");
+    let code = volume.with_file_name("code");
+    symlink(&volume, &code).unwrap();
+    let other = test.folder("volume/atlas.qa");
+    let start = |folder: &Path, name: &str| {
+        test.workspace
+            .start_dispatcher(folder, name, &no_sessions())
+            .unwrap()
+    };
+    let state = state(&test);
+    let removed = || remove(&test.saved, &test.tmux, &atlas, "qa.main", now());
+    let left = || {
+        let mut left = files(&state);
+        left.remove("workspace.json");
+        left
+    };
+
+    start(&code.join("atlas.qa"), "main");
+    pool_files(&state, &other, "atlas.qa.main");
+    let worker = open_worker(&test, &other, "atlas.qa.main");
+    let others = left();
+    test.end(&start(&atlas, "qa.main"));
+    let own = pool_files(&state, &atlas, "atlas.qa.main");
+
+    assert_eq!(removed(), Ok(()));
+    let mut expected = aside(own, &atlas, "atlas.qa.main");
+    expected.extend(others);
+    assert_eq!(left(), expected);
+
+    // Also once the path of the other leads elsewhere, so that its files lie under a folder that is neither's.
+    test.end(&worker);
+    test.end(&start(&atlas, "qa.main"));
+    fs::remove_file(&code).unwrap();
+    assert_eq!(removed(), Ok(()));
+    assert_eq!(held(&test), json!([["atlas.qa"], ["main"], []]));
+    assert_eq!(left(), expected);
+}
+
 // session-workspace-removal::US-001/AC-08; the failure-mode row "The session or a worker of it runs again, …"
 #[test]
 fn a_dispatcher_that_runs_or_has_a_worker_that_runs_is_not_removed_and_nothing_changes() {
@@ -306,6 +423,20 @@ fn a_dispatcher_whose_files_cannot_all_be_moved_or_that_the_file_cannot_lose_kee
     let in_the_way = aside_to.join("groups");
     write(&in_the_way, "in the way");
     fails_with("无法移动 ");
+    fs::remove_file(&in_the_way).unwrap();
+    assert_eq!((files(&state), written()), before);
+
+    // One where the folder for a later version's file would be made. The look record, which like the roster names the
+    // folder that the files are named after, has not been moved by then: it could not go back.
+    let in_the_way = aside_to.join("group-timers");
+    fs::remove_dir(&in_the_way).unwrap();
+    write(&in_the_way, "in the way");
+    access(
+        &state.join("group-states"),
+        &["+a", "everyone deny add_file"],
+    );
+    fails_with("无法移动 ");
+    access(&state.join("group-states"), &["-N"]);
     fs::remove_file(&in_the_way).unwrap();
     assert_eq!((files(&state), written()), before);
 

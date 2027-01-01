@@ -2,6 +2,7 @@
 //! leaves the workspace file, and a dispatcher's files are put aside, so that a new dispatcher of its name starts without
 //! them. Its conversation, which Claude Code keeps, is not touched.
 
+use std::collections::BTreeSet;
 use std::fs::{self, DirBuilder};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
@@ -9,8 +10,8 @@ use std::time::SystemTime;
 
 use crate::dispatcher::{Kind, started, worker_panes};
 use crate::folder::resolved;
-use crate::group::{group_key, roster};
-use crate::hibernation::remove_mark;
+use crate::group::{NAMING, group_key, pool_folders, roster};
+use crate::hibernation::mark_path;
 use crate::tmux::Tmux;
 use crate::workspace_file::{WorkspaceFile, utc_stamp};
 
@@ -32,7 +33,6 @@ pub fn remove(
     else {
         return Ok(());
     };
-    let folder = resolved(&session.folder);
     let session_name = format!("{}.{name}", project.name);
     let runs = started(tmux)?
         .iter()
@@ -40,56 +40,87 @@ pub fn remove(
     if runs {
         return Err(format!("{name} 又在运行了。"));
     }
-    // By the dispatcher's session name alone: the folder a worker's pool names is the one the dispatcher started in, and
-    // what was the way to it then may lead elsewhere now.
-    if worker_panes(tmux)?
-        .iter()
-        .any(|pane| pane.dispatcher == session_name)
-    {
-        return Err(format!("{name} 还有 worker 在运行。"));
-    }
     let state = file.state();
-    let group = group_key(&folder, &session_name);
-    let slots = match kind {
-        Kind::Dispatcher => roster(state, &folder, &session_name),
-        Kind::Standalone => Vec::new(),
-    };
+    let folder = resolved(&session.folder);
+    // The folders its files and marks are named after.
+    let mut folders = BTreeSet::from([folder.clone()]);
+    let mut files = Vec::new();
+    if kind == Kind::Dispatcher {
+        // A pool is the dispatcher's by its session name, whatever its folder: that is the one the dispatcher started in,
+        // and what was the way to it then may lead elsewhere now. When a dispatcher of another project has the same
+        // session name, as `b.c` of the project `a` and `c` of `a.b` have, only what has the folder as well is this one's.
+        let is_shared = saved.dispatchers.iter().any(|held| {
+            held.project != key
+                && saved.project(&held.project).is_some_and(|project| {
+                    format!("{}.{}", project.name, held.name) == session_name
+                })
+        });
+        let is_own = |pool: &Path| !is_shared || pool == folder;
+        if worker_panes(tmux)?
+            .iter()
+            .any(|pane| pane.dispatcher == session_name && is_own(&pane.folder))
+        {
+            return Err(format!("{name} 还有 worker 在运行。"));
+        }
+        let named = pool_folders(state, &session_name);
+        folders.extend(named.into_iter().filter(|pool| is_own(pool)));
+        files = files_of(state, &folders, &session_name)?;
+    }
+    let marks = marks_of(state, &folders, &session_name);
 
     // Before anything is moved, as it is what needs the most room on the disk.
     let staged = opened.stage(&saved.without(key, name))?;
-    let aside = state
-        .join("removed")
-        .join(format!("{group}-{}", utc_stamp(now)));
+    let aside = state.join("removed").join(format!(
+        "{}-{}",
+        group_key(&folder, &session_name),
+        utc_stamp(now)
+    ));
     let mut moved = Vec::new();
-    let all_aside = match kind {
-        Kind::Dispatcher => put_aside(state, &group, &aside, &mut moved),
-        Kind::Standalone => Ok(()),
-    };
     // The workspace file last, so that a session whose removal is cut short is still listed and can be removed again. When
     // this fails, what was written beside the file is gone afterwards, and its room is there for the way back.
-    if let Err(error) = all_aside.and_then(|()| opened.replace(staged, now)) {
+    let done =
+        put_aside(state, files, &aside, &mut moved).and_then(|()| opened.replace(staged, now));
+    if let Err(error) = done {
         return Err(if put_back(&moved) {
             error
         } else {
             format!("{error}；有文件没能放回原处，它们在 {}", aside.display())
         });
     }
-    // A mark that stays says nothing while no session has its name, and goes before one is started under it.
-    let _ = remove_mark(state, &folder, &session_name);
-    for slot in slots {
-        let _ = remove_mark(state, &folder, &format!("{session_name}.{}", slot.name));
+    for mark in marks {
+        // One that stays says nothing while no session has its name, and goes before one is started under it.
+        let _ = fs::remove_file(mark);
     }
     Ok(())
+}
+
+/// Where the hibernation marks of the session `session_name` and of the workers that its roster names are, for each of
+/// `folders`.
+fn marks_of(state: &Path, folders: &BTreeSet<PathBuf>, session_name: &str) -> Vec<PathBuf> {
+    let mut marks = Vec::new();
+    for folder in folders {
+        marks.push(mark_path(state, folder, session_name));
+        for slot in roster(state, folder, session_name) {
+            let worker = format!("{session_name}.{}", slot.name);
+            marks.push(mark_path(state, folder, &worker));
+        }
+    }
+    marks
 }
 
 /// A file's place before it was moved, and its place since.
 type Moved = (PathBuf, PathBuf);
 
-/// Moves what the state folder `state` holds for the pool of the key `key` into the folder `aside`
+/// Moves `files`, each given by its folder in the state folder `state` and its name, into the folder `aside`
 /// (docs/specs/session-workspace-removal.md, "A removed dispatcher's files") and adds each file it has moved to `moved`.
 /// Errs at the first one that cannot be moved.
-fn put_aside(state: &Path, key: &str, aside: &Path, moved: &mut Vec<Moved>) -> Result<(), String> {
-    for (folder, name) in files_of(state, key)? {
+fn put_aside(
+    state: &Path,
+    files: Vec<(String, String)>,
+    aside: &Path,
+    moved: &mut Vec<Moved>,
+) -> Result<(), String> {
+    for (folder, name) in files {
         let from = state.join(&folder).join(&name);
         let to = aside.join(&folder).join(&name);
         DirBuilder::new()
@@ -116,11 +147,20 @@ fn put_back(moved: &[Moved]) -> bool {
     left.is_empty()
 }
 
-/// What the state folder `state` holds for the pool of the key `key`, by folder and name: each entry named after the key
-/// in `groups` and in the folders whose names begin with `group-`. A board's log comes before the board, as SQLite would
-/// read a log left behind into the next board of that name, and the roster, which names the workers, comes last.
-fn files_of(state: &Path, key: &str) -> Result<Vec<(String, String)>, String> {
-    let prefix = format!("{key}.");
+/// What the state folder `state` holds for the pools that the dispatcher `session_name` has in `folders`, by folder and
+/// name: each entry named after the key of one of them in `groups` and in the folders whose names begin with `group-`. A
+/// board's log comes before the board, as SQLite would read a log left behind into the next board of that name, and what
+/// names a pool's folder and its workers comes last, so that a removal cut short finds the rest when it is done again.
+fn files_of(
+    state: &Path,
+    folders: &BTreeSet<PathBuf>,
+    session_name: &str,
+) -> Result<Vec<(String, String)>, String> {
+    let prefixes: Vec<String> = folders
+        .iter()
+        .map(|folder| format!("{}.", group_key(folder, session_name)))
+        .collect();
+    let is_of_them = |name: &String| prefixes.iter().any(|prefix| name.starts_with(prefix));
     let mut files = Vec::new();
     for folder in names_in(state)? {
         let path = state.join(&folder);
@@ -131,12 +171,16 @@ fn files_of(state: &Path, key: &str) -> Result<Vec<(String, String)>, String> {
         files.extend(
             named
                 .into_iter()
-                .filter(|name| name.starts_with(&prefix))
+                .filter(is_of_them)
                 .map(|name| (folder.clone(), name)),
         );
     }
+    let names_the_pool = |folder: &String| NAMING.contains(&folder.as_str());
     files.sort_by(|(folder, name), (other_folder, other_name)| {
-        folder.cmp(other_folder).then(other_name.cmp(name))
+        names_the_pool(folder)
+            .cmp(&names_the_pool(other_folder))
+            .then(folder.cmp(other_folder))
+            .then(other_name.cmp(name))
     });
     Ok(files)
 }
