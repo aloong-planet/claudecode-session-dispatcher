@@ -1,4 +1,4 @@
-// The conversation records (docs/specs/session-workspace-idle-stop.md, "Conversation record"): the keeper writes them, and
+// The conversation records (docs/specs/session-workspace.md, "Conversation record"): the keeper writes them, and
 // the desktop app reads them (desktop/src-tauri/src/conversation_record.rs).
 import { join } from "node:path";
 import { groupKey } from "../plugin/hooks/pool-rule.ts";

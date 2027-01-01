@@ -606,7 +606,7 @@ describe("a keeper's look", () => {
   });
 });
 
-// "Conversation record" and "The keeper"
+// docs/specs/session-workspace.md, "Conversation record"
 describe("the conversations a keeper's look notes", () => {
   it("writes a conversation record as the app reads it", () => {
     const root = temporaryDirectory();

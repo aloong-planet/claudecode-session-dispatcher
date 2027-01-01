@@ -171,7 +171,8 @@ export class Keeper {
 
   /**
    * Notes the conversation in which `listed`, which was read after `seenAt`, has the dispatcher or standalone session, once
-   * that has a transcript ("Conversation record"). It is noted anew while it stays, as the app goes by what was seen last.
+   * that has a transcript (docs/specs/session-workspace.md, "Conversation record"). It is noted anew while it stays, as the
+   * app goes by who saw the session later.
    */
   private noteConversation(session: AppSession, listed: readonly SessionEntry[], seenAt: number): void {
     const sessionId = session.kind === "worker" ? undefined : listedFor(session, listed)?.sessionId;
