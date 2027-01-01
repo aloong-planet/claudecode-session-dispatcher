@@ -71,10 +71,12 @@
   --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
 
+  position: relative;
   height: 100dvh;
   min-height: 420px;
   display: grid;
-  grid-template-columns: 324px minmax(0, 1fr);
+  /* --sidebar is the width the owner gave the sidebar. What limits it here and in narrow windows, Columns.tsx knows too. */
+  grid-template-columns: min(var(--sidebar), 50vw) minmax(0, 1fr);
   color: var(--foreground);
   font: 14px/1.5 var(--sans);
   -webkit-font-smoothing: antialiased;
@@ -122,9 +124,11 @@
 /* The list of projects. It always has its scroll bar's 6 px, so that the cards end where 等你处理 does whether there is
    something to scroll or not. The mask rounds the two corners at which the cards leave the list, so that a strip that
    stays at the top still looks like the top of a card, and lets the cards fade out over the list's last 18 px; the scroll
-   bar, in the mask's last layer, is left whole. */
+   bar, in the mask's last layer, is left whole. What its rows have no room for goes by its width, which is the sidebar's
+   less its sides and the scroll bar, 20 px. */
 .swdesk-projects {
   --r: var(--radius-card);
+  container: projects / inline-size;
   flex: 1;
   min-height: 0;
   overflow-y: scroll;
@@ -207,6 +211,12 @@
 .swdesk-boardbtn { grid-area: 1 / 4; display: flex; align-items: center; gap: 5px; height: 22px; margin-left: 6px; padding: 0 8px 0 7px; border: 1px solid var(--control-border); border-radius: 999px; background: var(--control); color: var(--muted-foreground); font-size: var(--text-xs); line-height: 16px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .swdesk-boardbtn:hover { border-color: var(--control-hover-border); background: var(--control-hover); color: var(--primary-strong); }
 .swdesk-boardbtn[aria-pressed="true"] { border-color: var(--chosen-border); background: var(--chosen); color: var(--primary-strong); }
+/* In a sidebar narrower than 300 px the button is without the completion, which its tooltip and the board itself still
+   give, so that the dispatcher's name keeps its room (session-workspace::US-002/AC-17). */
+@container projects (width < 280px) {
+  .swdesk-boardcount { display: none; }
+  .swdesk-boardbtn { justify-content: center; width: 24px; padding: 0; }
+}
 /* A dispatcher's or a standalone session's icon, coloured by the state. */
 .swdesk-rowicon { flex: none; display: grid; place-items: center; width: 14px; height: 14px; margin-right: 8px; color: var(--pill-ink); }
 .swdesk-rowicon[data-s="busy"] { color: var(--green); }
@@ -288,6 +298,18 @@
    ground (session-workspace::US-002/AC-15). */
 .swdesk-small { flex: none; padding: 0 7px; font-size: var(--text-xs); line-height: 16px; border-radius: var(--radius-small); }
 .swdesk-small:not([data-s="waiting"], [data-work="gate"], [data-work="gates"]) { padding: 0; background: transparent; font-weight: 500; }
+
+/* ---------- The sidebar's right edge ---------- */
+/* By it the owner sets the sidebar's width (session-workspace::US-002/AC-19). It lies in the gap the terminal area leaves
+   beside the sidebar, clear of the list's scroll bar, and over the drawer, which has the same gap. Its line is seen only
+   under the pointer, while the edge is dragged and with the keyboard focus. */
+.swdesk-edge { position: absolute; z-index: 4; grid-area: 1 / 2; inset: 0 auto 0 0; width: 8px; cursor: col-resize; }
+.swdesk-edge::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 2px; background: var(--primary); opacity: 0; transition: opacity 0.15s; }
+.swdesk-edge:hover::before { opacity: 0.5; }
+.swdesk-edge:active::before, .swdesk-edge:focus-visible::before { opacity: 1; }
+.swdesk-edge:focus-visible { outline: none; }
+/* A drag that runs on past the narrowest or widest sidebar keeps its pointer over what lies there. */
+.swdesk-app:has(> .swdesk-edge:active) * { cursor: col-resize; }
 
 /* ---------- Detail ---------- */
 /* Its left side is the narrower one, as the sidebar leaves a gap of its own beside it. */
@@ -419,10 +441,7 @@
 
 /* ---------- Narrow windows (session-workspace::US-002/AC-17) ---------- */
 @media (max-width: 760px) {
-  .swdesk-app { grid-template-columns: 260px minmax(0, 1fr); }
-  /* The task-board button without the completion, which its tooltip and the board itself still give. */
-  .swdesk-boardcount { display: none; }
-  .swdesk-boardbtn { justify-content: center; width: 24px; padding: 0; }
+  .swdesk-app { grid-template-columns: min(var(--sidebar), 260px) minmax(0, 1fr); }
   .swdesk-content { padding: 12px 10px; gap: 10px; }
   .swdesk-drawer { padding: 12px 10px; gap: 10px; }
   .swdesk-drawerclose { top: 12px; right: 10px; }
@@ -435,6 +454,7 @@
 }
 @media (max-width: 480px) {
   .swdesk-app { grid-template-columns: 166px minmax(0, 1fr); }
+  .swdesk-edge { display: none; }
   .swdesk-nav { --gap: 7px; }
   .swdesk-top { padding: 4px 6px 0 14px; }
   .swdesk-top h1 { margin-left: 0; }
