@@ -22,6 +22,32 @@ function openOnCommandClick(event: MouseEvent, url: string) {
 }
 
 /**
+ * Has `xterm` send the text of a key event whole (session-workspace::REQ-003/AC-04). A program that types for the owner,
+ * such as remote control, can put a whole word into one key event. Of that xterm sends the first character alone: it
+ * takes it from `keypress`, which names no more, and passes over the `input` events that follow with the text.
+ */
+function sendKeyTextWhole(xterm: Terminal) {
+  // The `key` of the key held down: its text, or the name of a key such as Enter, until its text has been sent.
+  let pressed = "";
+  xterm.attachCustomKeyEventHandler((event) => {
+    // What an input method makes of a key (key code 229) xterm reads from its text field.
+    if (event.type !== "keypress") pressed = event.type === "keydown" && event.keyCode !== 229 ? event.key : "";
+    // The `keypress` of a key with a name has the code of what the key types, not of the name's first letter.
+    return event.type !== "keypress" || event.key.length === 1 || event.key.codePointAt(0) !== event.charCode;
+  });
+  xterm.textarea?.addEventListener("input", ({ data, inputType }) => {
+    // A text of one UTF-16 unit xterm has sent at the key's `keydown` or `keypress`. One with line breaks comes in
+    // pieces, of which the first is enough to know it by.
+    if (inputType !== "insertText" || !data || pressed.length === 1 || !pressed.startsWith(data)) return;
+    const text = pressed;
+    pressed = "";
+    // Lines are pasted, as a line break that is typed would submit what stands before it.
+    if (/[\r\n]/.test(text)) xterm.paste(text);
+    else xterm.input(text);
+  });
+}
+
+/**
  * The terminal of the selected session (session-workspace::US-002/AC-03). One tmux client shows whichever session is
  * selected, so this one terminal stays while the selection changes; what is typed goes to that client, and with it to
  * the selected session only. A terminal drawn anew, as after another view stood in its place, has a number and with it a
@@ -49,6 +75,7 @@ export function TerminalView({ sessionId, sizeRef }: { sessionId: string; sizeRe
     xterm.loadAddon(fit);
     xterm.loadAddon(new WebLinksAddon(openOnCommandClick));
     xterm.open(element);
+    sendKeyTextWhole(xterm);
     terminal.current = { number, xterm, fit };
 
     const typed = xterm.onData((data) => {

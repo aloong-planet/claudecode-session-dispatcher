@@ -96,6 +96,7 @@ As the owner, I see everything that waits for my answer in one place, with what 
 - session-workspace::REQ-003/AC-01: ⌘-click on an `http` or `https` link in the terminal opens it in the default browser. A plain click opens nothing and reaches the session as it would in a terminal; a link of any other scheme opens nothing.
 - session-workspace::REQ-003/AC-02: Files dropped onto the window are ignored: nothing is opened, typed or started.
 - session-workspace::REQ-003/AC-03: The mouse wheel over the terminal scrolls the session's conversation, and several lines pasted into the terminal reach the session as one text and submit nothing, also after another view (the creation card, the settings, an offline session's) has stood in the terminal's place.
+- session-workspace::REQ-003/AC-04: Text that another program sends as one key event, as remote control does with a word composed on the other computer, reaches the session whole and once.
 
 ### session-workspace::REQ-004 Interface text (direct acceptance)
 
