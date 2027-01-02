@@ -30,14 +30,14 @@ import { userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
-import { boardPath, TaskBoard } from "../../src/board.ts";
+import type { TaskBoard } from "../../src/board.ts";
 import { groupKey, poolKey } from "../../plugin/hooks/pool-rule.ts";
 import { hibernationSettingsPath, readHibernationSettings, writeHibernationMark } from "../../src/hibernation.ts";
 import { LOOK_INTERVAL_MS } from "../../src/keeper.ts";
 import { readWorkerSettings, workerSettingsPath } from "../../src/worker-settings.ts";
 import { testIdentifier } from "./support/build.ts";
 import { DESKTOP, KEEPER_IDENTITY, OUTPUT } from "./support/paths.ts";
-import { converse, notedConversation, openWorkers, recordedConversation, temporaryBoard, transcriptPath, writeTranscript } from "./support/pool.ts";
+import { converse, liveBoard, notedConversation, openWorkers, recordedConversation, temporaryBoard, transcriptPath, writeTranscript } from "./support/pool.ts";
 import { Run, type SessionScript } from "./support/run.ts";
 import { waitUntil } from "./support/wait.ts";
 import { clickDropDown, clickText, ROW_LABELS, startDispatcher, typeInTerminal } from "./support/window.ts";
@@ -383,12 +383,6 @@ boardScenario("reads the board each time the drawer opens or changes, also an of
   expect(terminal).toContain("worker-01 of dispatcher-qa finished the keyboard acceptance");
   expect(readFileSync(first.path)).toEqual(updated);
 });
-
-/** The plugin's board of a dispatcher the app started, as its server changes it: telling the app's board socket of each change. */
-function liveBoard(run: Run, folder: string, dispatcher: string): TaskBoard {
-  const state = join(run.home, ".claude-session-pool");
-  return new TaskBoard(boardPath(state, folder, dispatcher), folder, dispatcher, join(run.temporary, "claude-session-pool-board.sock"));
-}
 
 /** Runs the page's clock `slower` times slower, so that a move lasts long enough for a sequence of screenshots. */
 async function slowPageClock(run: Run, slower: number): Promise<void> {
@@ -1547,7 +1541,7 @@ describe("what waits for the owner in the session workspace", () => {
     await run.driver.click(".swdesk-project:nth-of-type(2) .swdesk-projecttoggle");
     // session-workspace-waiting::US-007/AC-07
     const strip = "return document.querySelector('.swdesk-project:nth-of-type(2) .swdesk-projecttoggle').getAttribute('aria-label')";
-    expect(await run.driver.waitFor<string>(strip, (name) => name !== "beacon")).toBe("beacon · 1 件等你处理，6 个工作中");
+    expect(await run.driver.waitFor<string>(strip, (name) => name !== "beacon")).toBe("beacon · 1 件等你批准或回答，6 个工作中");
     await run.driver.click(MORE);
 
     await expectAsks(["等你处理4", GATE, ...PROMPTS]);

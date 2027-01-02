@@ -34,6 +34,11 @@ export function temporaryBoard(run: Run, folder: string, dispatcher: string): Ta
   return new TaskBoard(boardPath(join(run.home, ".claude-session-pool"), folder, dispatcher), folder, dispatcher);
 }
 
+/** The task board of the pool of `dispatcher`, as the plugin's server changes it: telling the app's board socket of each change. */
+export function liveBoard(run: Run, folder: string, dispatcher: string): TaskBoard {
+  return new TaskBoard(boardPath(join(run.home, ".claude-session-pool"), folder, dispatcher), folder, dispatcher, join(run.temporary, "claude-session-pool-board.sock"));
+}
+
 /** Where Claude Code keeps the transcript of conversation `sessionId` of a session started in `folder`. */
 export function transcriptPath(run: Run, folder: string, sessionId: string): string {
   return join(run.home, ".claude", "projects", folder.replace(/[^A-Za-z0-9]/g, "-"), `${sessionId}.jsonl`);

@@ -6,6 +6,7 @@
 .swtopo-counts { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-left: auto; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .swtopo-counts strong, .swtopo-progress strong { color: var(--foreground); font-weight: 600; }
 .swtopo-counts [data-waiting="true"], .swtopo-counts [data-waiting="true"] strong { color: var(--amber-ink); }
+.swtopo-counts [data-done="true"], .swtopo-counts [data-done="true"] strong { color: var(--review-ink); }
 
 /* The lanes, each as high as what is in it. They end where the header does whether there is something to scroll or not: the
    list always has its scroll bar's 6 px, which with a gap before it lie in the drawer's padding. A change scrolls nothing. */
