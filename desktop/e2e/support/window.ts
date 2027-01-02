@@ -42,6 +42,30 @@ export async function typeInTerminal(run: Run, text: string): Promise<void> {
   );
 }
 
+/** Types `text` into what has the keyboard focus in the window, such as the command line in the drawer. */
+export async function typeAtFocus(run: Run, text: string): Promise<void> {
+  await run.driver.execute(
+    "document.activeElement.dispatchEvent(new InputEvent('input', { data: arguments[0], inputType: 'insertText', bubbles: true, composed: true }))",
+    text,
+  );
+}
+
+/** Presses a key at what has the keyboard focus, and lets it go at what has it then: `key` has what the events say of it. */
+export async function pressAtFocus(run: Run, key: { key: string; code: string; keyCode: number; ctrlKey?: boolean }): Promise<void> {
+  await run.driver.execute(
+    "for (const type of ['keydown', 'keyup']) document.activeElement.dispatchEvent(new KeyboardEvent(type, { ...arguments[0], bubbles: true, cancelable: true, composed: true }))",
+    key,
+  );
+}
+
+/** Pastes `text` into what has the keyboard focus. */
+export async function pasteAtFocus(run: Run, text: string): Promise<void> {
+  await run.driver.execute(
+    "const clipboardData = new DataTransfer(); clipboardData.setData('text/plain', arguments[0]); document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))",
+    text,
+  );
+}
+
 /** Clicks the element of `role` in the window whose text is `text`, as a pointer would. */
 export async function clickText(run: Run, role: string, text: string): Promise<void> {
   await run.driver.execute(

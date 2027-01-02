@@ -144,6 +144,9 @@ export class Run {
       TMPDIR: join(root, "tmp"),
       LANG: "en_US.UTF-8",
       SESSION_WORKSPACE_E2E_SOCKET: socket,
+      // `tmux` typed in a command line is the owner's own (session-workspace-command-line::REQ-002): a run's finds its
+      // servers here, never the owner's.
+      SESSION_WORKSPACE_E2E_TMUX_FOLDER: join(root, "tmux"),
       // The run's folders are in a temporary folder of macOS, whose projects the app's list leaves out; the test build
       // leaves out this one instead, where no case puts a project.
       SESSION_WORKSPACE_E2E_TEMPORARY: join(root, "temporary"),
@@ -153,6 +156,7 @@ export class Run {
     try {
       mkdirSync(join(home, ".claude-session-pool"), { recursive: true });
       mkdirSync(join(root, "tmp"));
+      mkdirSync(join(root, "tmux"));
       let answered: { connections: number } | undefined;
       if (options.boardSocketAnswered) {
         const counted = { connections: 0 };
@@ -191,6 +195,11 @@ export class Run {
   /** The run's own temporary folder, the app's `$TMPDIR`, which holds its board socket. */
   get temporary(): string {
     return join(this.root, "tmp");
+  }
+
+  /** The folder in which `tmux` typed in a command line of the run finds its servers. */
+  get ownTmux(): string {
+    return join(this.root, "tmux");
   }
 
   /** A new folder `name` for a project, its symbolic links resolved. */
