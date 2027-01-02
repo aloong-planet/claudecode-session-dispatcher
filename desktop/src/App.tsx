@@ -317,7 +317,6 @@ export function App() {
       const terminal = toSession ? document.querySelector<HTMLElement>(".swdesk-under .xterm-helper-textarea") : null;
       (terminal ?? button)?.focus();
     };
-    stopWaiting.current();
     if (ended) stopWaiting.current = focusOnceTypingStops(focus);
     else focus();
   }
@@ -359,8 +358,9 @@ export function App() {
   const boardOf = inDrawer?.kind === "board" ? sessions.find((s) => s.kind === "dispatcher" && sessionKey(s, sessions) === inDrawer.key) : undefined;
   const topologyOf = inDrawer?.kind === "topology" ? sessions.find((s) => s.kind !== "worker" && s.projectKey === inDrawer.key) : undefined;
   const commandLinesOf = inDrawer?.kind === "command line" ? inDrawer : undefined;
+  const drawerOpen = Boolean(boardOf ?? topologyOf ?? commandLinesOf);
 
-  useSeen(sessions, boardOf || topologyOf ? null : terminalOf, ({ folder, project, name }) => {
+  useSeen(sessions, drawerOpen ? null : terminalOf, ({ folder, project, name }) => {
     sessionSeen(folder, `${project}.${name}`).then(refresh, (error: unknown) => console.error("Noting a session as seen failed:", error));
   });
 
@@ -369,7 +369,7 @@ export function App() {
    * and leaves them when they are what the terminal area shows (worker-settings::US-004/AC-01).
    */
   function chooseSettings() {
-    if (settingsOpen && !boardOf && !topologyOf && !commandLinesOf) {
+    if (settingsOpen && !drawerOpen) {
       setDestination("workspace");
       return;
     }

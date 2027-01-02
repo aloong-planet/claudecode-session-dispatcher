@@ -1657,7 +1657,7 @@ describe("the sidebar", () => {
     });
 
     // session-workspace-command-line::US-002/AC-06
-    test("leaves a project its name beside all that a strip can hold, without the folder icon once the sidebar is narrower than 260 px", async () => {
+    test("leaves a project its name beside its restore button and two counts of one digit, without the folder icon once the sidebar is narrower than 260 px", async () => {
       const waiting: Session = { ...harborDispatcher, id: "$9", name: "dispatcher-2", state: "waiting" };
       const ended: Session = { ...harborDispatcher, id: "offline\u001f/work/harbor\u001fdispatcher-3", name: "dispatcher-3", created: 0, state: null, offline: { code: "restorable" } };
       backend({ sessions: [atlasDispatcher, harborDispatcher, waiting, ended] });
@@ -5205,6 +5205,17 @@ describe("a project's command lines", () => {
   const keydown = (init: KeyboardEventInit) => key("keydown", init);
   const ENTER = { key: "Enter", code: "Enter", keyCode: 13 };
   const BACKQUOTE = { key: "`", code: "Backquote", keyCode: 192, ctrlKey: true };
+  /** Return repeated, as the keyboard does while it is held down. Only such an event, and none that a test dispatches itself, presses a button. */
+  const repeatReturn = async (times: number) => {
+    const event = { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r", unmodifiedText: "\r", autoRepeat: true } as const;
+    for (let time = 0; time < times; time += 1) await cdp().send("Input.dispatchKeyEvent", event);
+  };
+  /** ⌘V, and the `text` that is pasted with it at what has the keyboard focus. */
+  const pressCommandV = (text: string) => {
+    keydown({ key: "Meta", code: "MetaLeft", keyCode: 91, metaKey: true });
+    keydown({ key: "v", code: "KeyV", keyCode: 86, metaKey: true });
+    document.activeElement!.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: pasted(text) }));
+  };
 
   const offline: Partial<Session> = { state: null, created: 0, offline: { code: "restorable" } };
   const atlas: Project = { name: "atlas", key: "/work/atlas", kind: "git", joins: true, renamedFrom: null };
@@ -5561,20 +5572,26 @@ describe("a project's command lines", () => {
   });
 
   // session-workspace-command-line::REQ-001/AC-08: what was typed for a command line could answer a question of Claude Code's.
-  test("a key that is held down as the keyboard focus goes to another terminal types nothing there until it is pressed anew, whatever is pressed meanwhile", async () => {
-    const { rust, screen } = await opened();
+  test("a key pressed before the keyboard focus comes to a terminal types nothing there until it is pressed anew, whatever is pressed meanwhile", async () => {
+    const rust = backend({ sessions: workspaceWithWorkers });
+    const screen = await showApp();
     const ways: [string, "session" | "commandLine", () => unknown][] = [
-      ["to the session", "session", () => keydown(BACKQUOTE)],
+      ["to the session, in which it was typed before", "session", () => keydown(BACKQUOTE)],
+      // As WebKit tells the page when another window gets the keyboard: the terminal has the focus still, and there is no `focusout`.
+      ["back to the window", "session", () => document.activeElement!.dispatchEvent(new FocusEvent("blur"))],
       ["to the command line", "commandLine", () => keydown(BACKQUOTE)],
       ["to another command line", "commandLine", () => commandLineButton(screen, "harbor").click()],
     ];
-    const got = { session: "", commandLine: "" };
     const held = (times: number) => {
       for (let time = 0; time < times; time += 1) keydown({ ...ENTER, repeat: true });
     };
+    await region(screen, "session").click();
+    keydown(ENTER);
+    await commandLineButton(screen).click();
+    await expect.poll(() => hasFocus(screen, "commandLine")).toBe(true);
     keydown(ENTER);
     held(1);
-    got.commandLine = "\r\r";
+    const got = { session: "\r", commandLine: "\r\r" };
     for (const [way, to, go] of ways) {
       await go();
       expect(hasFocus(screen, to), way).toBe(true);
@@ -5590,36 +5607,81 @@ describe("a project's command lines", () => {
     }
   });
 
-  // session-workspace-command-line::REQ-001/AC-09. `exit` twice is what zsh wants while a job runs; once is enough without one.
+  /** Holds the clock, which the returned function moves on; what waits for the page with a clock of its own, as `expect.poll`, would move it too. */
+  const holdClock = () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    return (ms: number) => acted(() => vi.advanceTimersByTime(ms));
+  };
+
+  // session-workspace-command-line::REQ-001/AC-08, session-workspace-command-line::REQ-001/AC-09
   test.each<{ then: string; under?: "the settings"; next?: string }>([
     { then: "the session" },
     { then: "the next command line", next: "$12" },
     { then: "the button that opens another one", under: "the settings" },
-  ])("what is typed on as a command line ends reaches nothing, and only then $then gets the keyboard focus", async ({ under, next }) => {
+  ])("what is typed on as a command line ends reaches nothing, and half a second after the last key $then gets the keyboard focus, but not a Return held down since", async ({ under, next = null }) => {
     const lines = ["$11", "$12"].map((id) => ({ id, projectKey: "/work/atlas", folder: "/work/atlas" }));
     const rust = backend({ sessions: workspace, commandLines: lines });
     const screen = await showApp();
     if (under) await settingsButton(screen).click();
     await commandLineButton(screen).click();
     await expect.poll(() => rust.calls("show_command_line")).toHaveLength(1);
-    const got = { session: "", commandLine: "exit\r" };
+    const pass = holdClock();
+    const now = () => ({
+      typed: typed(rust),
+      drawer: screen.getByRole("dialog").query() !== null,
+      shown: rust.calls("show_command_line").length,
+      focus: document.activeElement === commandLineButton(screen).element() ? "button" : hasFocus(screen, "session") ? "session" : hasFocus(screen, "commandLine") ? "commandLine" : document.activeElement?.tagName,
+    });
 
-    await userEvent.keyboard("exit{Enter>}");
-    await act(() => rust.endCommandLine({ next: next ?? null }));
-    // The same Return held down, as the browser repeats it, and then the second `exit`, and a name that Tab completes.
-    await userEvent.keyboard("{Enter>3/}exit{Enter}cd sr{Tab}{Enter}");
+    await userEvent.keyboard("exit{Enter}");
+    await acted(() => rust.endCommandLine({ next }));
+    const ended = { typed: { session: "", commandLine: "exit\r" }, drawer: next !== null, shown: next ? 2 : 1, focus: "BODY" };
+    expect(now()).toEqual(ended);
+    // Return again, held down until it repeats; `exit` once more, as zsh wants it while a job runs; a folder that Tab
+    // completes; and a command that is pasted and run.
+    for (const typedOn of ["{Enter>3/}", "e", "x", "i", "t", "{Enter}", "c", "d", " ", "s", "{Tab}", "{Enter}"]) {
+      await pass(120);
+      await userEvent.keyboard(typedOn);
+    }
+    await pass(300);
+    pressCommandV("git status");
+    await pass(250);
+    await userEvent.keyboard("{Enter>}");
+    await pass(499);
+    expect(now()).toEqual(ended);
 
-    const shownNow = () => [screen.getByRole("dialog").query() !== null, rust.calls("show_command_line").length];
-    expect(typed(rust)).toEqual(got);
-    expect(shownNow()).toEqual(next ? [true, 2] : [false, 1]);
+    await pass(1);
+    const then = under ? "button" : next ? "commandLine" : "session";
+    expect(now()).toEqual({ ...ended, focus: then });
+    await repeatReturn(3);
+    expect(now()).toEqual({ ...ended, focus: then });
+    await userEvent.keyboard("{/Enter}{Enter}");
+    vi.useRealTimers();
+    if (then === "button") await expect.poll(() => rust.calls("show_command_line")).toHaveLength(2);
+    else await expect.poll(() => typed(rust)).toEqual({ ...ended.typed, [then]: `${ended.typed[then]}\r` });
+  });
+
+  // session-workspace-command-line::REQ-001/AC-09
+  test("a command line that is opened and ends within that half second has the next one wait half a second of its own", async () => {
+    const lines = ["$11", "$12"].map((id) => ({ id, projectKey: "/work/atlas", folder: "/work/atlas" }));
+    const rust = backend({ sessions: workspace, commandLines: lines });
+    const screen = await showApp();
+    await settingsButton(screen).click();
+    await commandLineButton(screen).click();
+    await expect.poll(() => rust.calls("show_command_line")).toHaveLength(1);
+    const pass = holdClock();
+    await acted(() => rust.endCommandLine());
+    await pass(200);
+    await acted(() => keydown(BACKQUOTE));
+    expect(hasFocus(screen, "commandLine")).toBe(true);
+
+    await acted(() => rust.endCommandLine({ next: "$12" }));
+
+    await pass(499);
     expect(document.activeElement).toBe(document.body);
-    const has = () => (under ? document.activeElement === commandLineButton(screen).element() : hasFocus(screen, next ? "commandLine" : "session"));
-    await expect.poll(has).toBe(true);
-    expect([typed(rust), shownNow()]).toEqual([got, next ? [true, 2] : [false, 1]]);
-    if (under) return;
-    await userEvent.keyboard("y{Enter}");
-    got[next ? "commandLine" : "session"] += "y\r";
-    await expect.poll(() => typed(rust)).toEqual(got);
+    await pass(1);
+    expect(hasFocus(screen, "commandLine")).toBe(true);
   });
 
   // session-workspace-command-line::REQ-001/AC-09
@@ -5827,6 +5889,23 @@ describe("a project's command lines", () => {
 
     expect([...screen.container.querySelectorAll("[data-session]")].map((each) => each.getAttribute("data-session"))).toEqual(workspace.map(({ id }) => id));
     await expect.element(screen.getByText("3 在线", { exact: true })).toBeVisible();
+  });
+
+  // session-workspace-waiting::US-008/AC-04
+  test("a session that has stopped is not seen while the drawer is over its terminal", async () => {
+    // The window is not in front until the drawer is open.
+    const inFront = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    onTestFinished(() => inFront.mockRestore());
+    const { rust, screen } = await opened({ sessions: [{ ...atlasDispatcher, unseen: "done" }] });
+    await userEvent.keyboard("ls");
+    inFront.mockReturnValue(true);
+    window.dispatchEvent(new Event("focus"));
+
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    expect(rust.calls("session_seen")).toEqual([]);
+
+    await closeButton(screen).click();
+    await expect.poll(() => rust.calls("session_seen"), { timeout: 5000 }).toEqual([{ folder: "/work/atlas", name: "atlas.dispatcher" }]);
   });
 
   // session-workspace-command-line::US-001/AC-10: whether a shell ended with nothing typed into it

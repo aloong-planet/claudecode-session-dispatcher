@@ -145,6 +145,11 @@ export function ProjectCard({
           title={commandLine.byKey ? "命令行（⌃`）" : "命令行"}
           aria-pressed={commandLine.shown}
           onClick={commandLine.onToggle}
+          // It gets the keyboard focus as the drawer closes, and a Return that is held down since would open the drawer again
+          // (session-workspace-command-line::REQ-001/AC-08).
+          onKeyDown={(event) => {
+            if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
+          }}
         >
           <CommandLineIcon size={14} />
         </Button>

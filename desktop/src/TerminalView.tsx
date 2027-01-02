@@ -85,7 +85,8 @@ function takeOwnRepeatsAlone(element: HTMLElement, signal: AbortSignal) {
     },
     { capture: true, signal },
   );
-  element.addEventListener("focusout", () => pressed.clear(), { signal });
+  // Of the window's own loss of the keyboard focus WebKit tells with a `blur`, which does not bubble, and no `focusout`.
+  element.addEventListener("blur", () => pressed.clear(), { capture: true, signal });
 }
 
 /** A terminal as it is drawn. */
