@@ -452,10 +452,8 @@ fn typing_reaches_only_the_selected_dispatcher_and_switching_submits_nothing() {
         .unwrap();
     let shown = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&shown);
-    let mut terminal = Terminal::attach(&test.tmux, &a, 80, 24, move |bytes| {
-        sink.lock().unwrap().extend_from_slice(bytes)
-    })
-    .unwrap();
+    let print = move |bytes: &[u8]| sink.lock().unwrap().extend_from_slice(bytes);
+    let mut terminal = Terminal::attach(&test.tmux, &a, 80, 24, print, || {}).unwrap();
     let shows = |text: &str| {
         let text = text.to_string();
         let shown = Arc::clone(&shown);

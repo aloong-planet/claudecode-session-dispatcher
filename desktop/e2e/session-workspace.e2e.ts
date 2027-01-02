@@ -130,6 +130,8 @@ const SET_SIDEBAR =
 const boardButton = (label: string) => `button.swdesk-boardbtn:is([aria-label="任务板 · ${label}"], [aria-label^="任务板 · ${label} · "])`;
 /** The topology button on the strip of `project` (session-workspace-topology::US-001/AC-01). */
 const topologyButton = (project: string) => `button.swdesk-projecttopology[aria-label="拓扑 · ${project}"]`;
+/** The command-line button on the strip of `project` (session-workspace-command-line::US-001/AC-01). */
+const commandLineButton = (project: string) => `button.swdesk-projectcli[aria-label="命令行 · ${project}"]`;
 const DRAWER_CLOSE = "aside.swdesk-drawer button.swdesk-drawerclose";
 /** 设置 in the sidebar's foot, which shows the settings and, chosen again, leaves them (worker-settings::US-004/AC-01). */
 const SETTINGS_BUTTON = ".swdesk-foot button.swdesk-settingsbtn";
@@ -1883,7 +1885,7 @@ describe("a project's topology in the session workspace", () => {
         return { buttons: buttons.map((button) => button.getAttribute('aria-label')),
           taken: buttons.map((button, at) => button.contains(document.elementFromPoint(boxes[at].left + boxes[at].width / 2, boxes[at].top + boxes[at].height / 2))),
           apart: boxes.every(({ left }, at) => at === 0 || left >= boxes[at - 1].right) }`);
-      expect(strip).toEqual({ buttons: ["恢复项目 · atlas", "拓扑 · atlas", "在 atlas 新建会话"], taken: [true, true, true], apart: true });
+      expect(strip).toEqual({ buttons: ["恢复项目 · atlas", "拓扑 · atlas", "命令行 · atlas", "在 atlas 新建会话"], taken: [true, true, true, true], apart: true });
       // Nothing of the drawer lies beyond its right edge but what its lanes scroll to.
       expect(await inPage<string[]>("const drawer = box(document.querySelector('aside.swdesk-drawer')); return [...document.querySelectorAll('aside.swdesk-drawer *')].filter((each) => !each.closest('.swtopo-graph') && box(each).right > drawer.right).map((each) => each.className)")).toEqual([]);
       await run.driver.screenshot(join(OUTPUT, `topology-us-001-${width}.png`));
@@ -2927,9 +2929,9 @@ describe("a part of the window that fails", () => {
     "return [...document.querySelectorAll('.swdesk-fault')].map((box) => ({ where: box.closest('.swdesk-foot') ? 'sidebar foot' : box.closest('nav.swdesk-nav') ? 'sidebar' : box.closest('main') ? 'main' : 'elsewhere', title: box.querySelector('strong')?.textContent ?? null, line: box.querySelector('code')?.textContent ?? null, select: box.querySelector('code') && getComputedStyle(box.querySelector('code')).webkitUserSelect, buttons: [...box.querySelectorAll('button')].map((button) => button.textContent) }))";
   /** What each part shows besides failure boxes. */
   const DRAWN =
-    "return { foot: document.querySelector('.swdesk-foot button.swdesk-settingsbtn') !== null, rows: document.querySelectorAll('nav.swdesk-nav button.swdesk-row').length, session: document.querySelector('main .swdesk-head h2')?.textContent ?? null, card: !!document.querySelector('main section[aria-label=\"新建会话池\"]:not([hidden] *)'), board: !!document.querySelector('main .swboard-view'), topology: !!document.querySelector('main .swtopo-view'), settings: document.querySelector('main section[aria-label=\"设置\"] .swdesk-cardtitle')?.textContent ?? null, selected: document.querySelector('button.swdesk-row[aria-pressed=\"true\"]')?.getAttribute('aria-label') ?? null }";
+    "return { foot: document.querySelector('.swdesk-foot button.swdesk-settingsbtn') !== null, rows: document.querySelectorAll('nav.swdesk-nav button.swdesk-row').length, session: document.querySelector('main .swdesk-head h2')?.textContent ?? null, card: !!document.querySelector('main section[aria-label=\"新建会话池\"]:not([hidden] *)'), board: !!document.querySelector('main .swboard-view'), topology: !!document.querySelector('main .swtopo-view'), commandLine: !!document.querySelector('main section[aria-label=\"命令行\"]'), settings: document.querySelector('main section[aria-label=\"设置\"] .swdesk-cardtitle')?.textContent ?? null, selected: document.querySelector('button.swdesk-row[aria-pressed=\"true\"]')?.getAttribute('aria-label') ?? null }";
   type Box = { where: string; title: string | null; line: string | null; select: string | null; buttons: string[] };
-  type Drawn = { foot: boolean; rows: number; session: string | null; card: boolean; board: boolean; topology: boolean; settings: string | null; selected: string | null };
+  type Drawn = { foot: boolean; rows: number; session: string | null; card: boolean; board: boolean; topology: boolean; commandLine: boolean; settings: string | null; selected: string | null };
   /** The rows of the sidebar: atlas's two dispatchers and a worker, and beacon's dispatcher. */
   const ROWS = 4;
   const DISPATCHER_ROW = 'button.swdesk-row[aria-label^="atlas / dispatcher · "]';
@@ -2972,19 +2974,22 @@ describe("a part of the window that fails", () => {
     "creation card": { where: "main", isDrawn: (shown: Drawn) => shown.card },
     "task board": { where: "main", isDrawn: (shown: Drawn) => shown.board },
     topology: { where: "main", isDrawn: (shown: Drawn) => shown.topology },
+    "command line": { where: "main", isDrawn: (shown: Drawn) => shown.commandLine },
     settings: { where: "main", isDrawn: (shown: Drawn) => shown.settings === "设置" },
   } as const;
   type PartName = keyof typeof parts;
 
   /**
    * Chooses the destination of `part`, with the dispatcher selected and the drawer closed, which choosing its row does;
-   * the sidebar and its foot go with its session, the task board is the dispatcher's and the topology its project's.
+   * the sidebar and its foot go with its session, the task board is the dispatcher's, and the topology and the command
+   * lines are its project's.
    */
   async function goTo(part: PartName): Promise<void> {
     await run.driver.click(DISPATCHER_ROW);
     if (part === "creation card") await run.driver.click("button.swdesk-add");
     if (part === "task board") await run.driver.click(boardButton("atlas / dispatcher"));
     if (part === "topology") await run.driver.click(topologyButton("atlas"));
+    if (part === "command line") await run.driver.click(commandLineButton("atlas"));
     if (part === "settings") await run.driver.click(SETTINGS_BUTTON);
   }
 
@@ -3203,10 +3208,11 @@ describe("a part of the window that fails", () => {
   });
 
   // session-workspace-part-failures::REQ-005/AC-07: without 重试, what the drawer shows once it is closed and opened again, or changed to
-  // another dispatcher's task board or another project's topology.
+  // another dispatcher's task board or another project's topology or command lines.
   it.each([
     { part: "task board", other: boardButton("atlas / dispatcher-qa"), shows: /^atlas\s*\/\s*dispatcher-qa\s*任务板/ },
     { part: "topology", other: topologyButton("beacon"), shows: /^beacon\s*拓扑/ },
+    { part: "command line", other: commandLineButton("beacon"), shows: /^beacon\s*命令行/ },
   ] as const)("draws the $part that failed anew when the drawer is opened again or changed to another", async ({ part, other, shows }) => {
     await show(part);
     await toggle("throwIn(arguments[0])", part);
@@ -3226,6 +3232,24 @@ describe("a part of the window that fails", () => {
     expect(parts[part].isDrawn(await drawn(parts[part].isDrawn))).toBe(true);
     expect(await run.driver.execute<Box[]>(BOXES)).toEqual([]);
     expect(await run.driver.execute<string>(DRAWER_TEXT)).toMatch(shows);
+  });
+
+  // session-workspace-part-failures::REQ-005/AC-07
+  it.each([
+    { between: "a task board", button: boardButton("atlas / dispatcher") },
+    { between: "the project's topology", button: topologyButton("atlas") },
+  ])("draws the command lines that failed anew once the drawer has shown $between in between", async ({ button }) => {
+    await show("command line");
+    await toggle("throwIn('command line')");
+    await boxOf("command line");
+    await toggle("stopThrowing()");
+
+    await run.driver.click(button);
+    await boxes(0);
+    await run.driver.click(commandLineButton("atlas"));
+
+    expect((await drawn(parts["command line"].isDrawn)).commandLine).toBe(true);
+    expect(await run.driver.execute<Box[]>(BOXES)).toEqual([]);
   });
 
   // session-workspace-part-failures::REQ-005/AC-04: errors no part catches are only logged.

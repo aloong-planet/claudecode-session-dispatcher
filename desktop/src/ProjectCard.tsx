@@ -7,7 +7,7 @@ import type { Ask } from "./asks.ts";
 import type { Session } from "./backend.ts";
 import type { Completion } from "./boards.ts";
 import { byWord, dotOf, isFree, type Placed } from "./freeWorkers.ts";
-import { BoardIcon, ChevronRightIcon, CloseIcon, FolderIcon, LoaderIcon, PlusIcon, RestoreIcon, TopologyIcon } from "./icons.tsx";
+import { BoardIcon, ChevronRightIcon, CloseIcon, CommandLineIcon, FolderIcon, LoaderIcon, PlusIcon, RestoreIcon, TopologyIcon } from "./icons.tsx";
 import { SessionIcon, StateDot, StateLabel } from "./SessionState.tsx";
 import type { Shown } from "./shown.ts";
 import { joined } from "./sidebar.ts";
@@ -61,6 +61,7 @@ export function ProjectCard({
   busy,
   restore,
   topology,
+  commandLine,
   menuOpen,
   onMenu,
   children,
@@ -74,6 +75,11 @@ export function ProjectCard({
   restore: Restore | null;
   /** Whether the drawer shows the project's topology, and what its button does (session-workspace-topology::US-001/AC-01). */
   topology: { shown: boolean; onToggle: () => void };
+  /**
+   * Whether the drawer shows the project's command lines, whether ⌃` does what their button does, and what that is
+   * (session-workspace-command-line::US-001/AC-01).
+   */
+  commandLine: { shown: boolean; byKey: boolean; onToggle: () => void };
   /** Whether the menu of the create button is open, and what the button does with itself as the menu's anchor (session-workspace-creation::US-006/AC-02). */
   menuOpen: boolean;
   onMenu: (anchor: HTMLElement) => void;
@@ -130,6 +136,22 @@ export function ProjectCard({
           onClick={topology.onToggle}
         >
           <TopologyIcon size={14} />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="swdesk-projectcli"
+          aria-label={joined("命令行", name)}
+          title={commandLine.byKey ? "命令行（⌃`）" : "命令行"}
+          aria-pressed={commandLine.shown}
+          onClick={commandLine.onToggle}
+          // It gets the keyboard focus as the drawer closes, and a Return that is held down since would open the drawer again
+          // (session-workspace-command-line::REQ-001/AC-08).
+          onKeyDown={(event) => {
+            if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
+          }}
+        >
+          <CommandLineIcon size={14} />
         </Button>
         <Button
           variant="ghost"

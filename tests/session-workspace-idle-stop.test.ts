@@ -262,10 +262,11 @@ class World {
 
   /**
    * A session of the given kind in the app's tmux server, created `createdAgo` before now, listed as `status` unless that
-   * is "unlisted", its last prompt or response `exchangeAgo` before now; without `exchangeAgo` it has no transcript.
+   * is "unlisted", its last prompt or response `exchangeAgo` before now; without `exchangeAgo` it has no transcript. Of a
+   * command line of the app's, `{}`, only the project and the folder are among the options that the keeper reads.
    */
   add(
-    session: { dispatcher: string } | { standalone: string } | { worker: string; of: string },
+    session: { dispatcher: string } | { standalone: string } | { worker: string; of: string } | Record<string, never>,
     { createdAgo = 3 * HOUR, status = "idle", exchangeAgo = undefined as number | undefined } = {},
   ): { id: string; pid: number; sessionId: string } {
     const n = this.nextId++;
@@ -346,6 +347,18 @@ describe("a keeper's look", () => {
 
     expect(world.events).toEqual([`terminate ${due.pid} (marked: true)`, `kill ${due.id} (process alive: false)`]);
     expect(world.running()).toEqual(["$2", "$3", "$4", "$5"]);
+  });
+
+  // session-workspace-command-line::US-002/AC-03
+  it("leaves a command line alone, also one in which Claude Code has taken the shell's place and has been idle for long", async () => {
+    const world = new World();
+    const line = world.add({}, { exchangeAgo: 5 * HOUR });
+
+    await world.keeper.look();
+
+    expect(world.events).toEqual([]);
+    expect(world.running()).toEqual([line.id]);
+    expect(world.conversations()).toEqual({});
   });
 
   // session-workspace-idle-stop::US-001/AC-02

@@ -112,6 +112,15 @@ export function onBoardMessage(handler: (board: string) => void): Promise<Unlist
   return listen<string>("board-message", (event) => handler(event.payload));
 }
 
+/** A command line that is open (docs/specs/session-workspace-command-line.md). */
+export interface CommandLine {
+  /** Its tmux session's id. */
+  id: string;
+  projectKey: string;
+  /** The folder in which its shell is. */
+  folder: string;
+}
+
 /** The workspace as `workspace_snapshot` gives it. */
 export interface Snapshot {
   /**
@@ -121,6 +130,10 @@ export interface Snapshot {
   sessions: Session[];
   /** The keys of the workspace's projects, in the order the app first started or found a session of each. */
   projects: string[];
+  /** The command lines, in the order in which they were opened. */
+  commandLines: CommandLine[];
+  /** The home folder, its symbolic links resolved. */
+  home: string;
 }
 
 /**
@@ -331,30 +344,94 @@ export function startStandalone(path: string, name: string, size: TerminalSize):
   return invoke<string>("start_standalone", { path, name, cols: size.cols, rows: size.rows });
 }
 
-let terminalCalls: Promise<unknown> = Promise.resolve();
+type Call = <T = void>(command: string, args: Record<string, unknown>) => Promise<T>;
 
 /**
- * Calls a command of the window's terminal once the one before has been answered. The Rust side runs each call on a
- * thread of its own, so that of two at once the later could be done first: a key before the one typed before it, or the
- * terminal drawn last given a client that the one before it then takes away.
+ * Calls commands each once the one before has been answered. The Rust side runs each call on a thread of its own, so that
+ * of two at once the later could be done first: a key before the one typed before it, or the terminal drawn last given a
+ * client that the one before it then takes away.
  */
-function callForTerminal(command: string, args: Record<string, unknown>): Promise<void> {
-  const call = terminalCalls.then(() => invoke<void>(command, args));
-  terminalCalls = call.catch(() => {});
-  return call;
+function oneAfterAnother(): Call {
+  let last: Promise<unknown> = Promise.resolve();
+  return <T>(command: string, args: Record<string, unknown>) => {
+    const call = last.then(() => invoke<T>(command, args));
+    last = call.catch(() => {});
+    return call;
+  };
 }
 
-/** Shows the session `id` in the window's terminal of the number `terminal`, for which the Rust side keeps a tmux client. */
-export function selectSession(terminal: number, id: string, size: TerminalSize): Promise<void> {
-  return callForTerminal("select_session", { terminal, id, cols: size.cols, rows: size.rows });
+/**
+ * The calls of the session's terminal and those of the command line's: at any time the window has one terminal of each at
+ * the most, and neither waits for the other, as a command line can take its time to open.
+ */
+const callForSession = oneAfterAnother();
+const callForCommandLine = oneAfterAnother();
+
+/** What the window's terminal of the number `terminal` sends to the Rust side, which keeps a tmux client for it. */
+export interface TerminalCalls {
+  input: (terminal: number, data: string) => Promise<void>;
+  resize: (terminal: number, size: TerminalSize) => Promise<void>;
 }
 
-export function terminalInput(terminal: number, data: string): Promise<void> {
-  return callForTerminal("terminal_input", { terminal, data });
+const terminalCalls = (call: Call): TerminalCalls => ({
+  input: (terminal, data) => call("terminal_input", { terminal, data }),
+  resize: (terminal, { cols, rows }) => call("terminal_resize", { terminal, cols, rows }),
+});
+export const sessionCalls = terminalCalls(callForSession);
+export const commandLineCalls = terminalCalls(callForCommandLine);
+
+/** Shows the session `id` in the window's terminal of the number `terminal`. */
+export function selectSession(terminal: number, id: string, { cols, rows }: TerminalSize): Promise<void> {
+  return callForSession("select_session", { terminal, id, cols, rows });
 }
 
-export function terminalResize(terminal: number, size: TerminalSize): Promise<void> {
-  return callForTerminal("terminal_resize", { terminal, cols: size.cols, rows: size.rows });
+/** The command line that the drawer is to show. */
+export interface WantedCommandLine {
+  /** The key and the name of its project. */
+  key: string;
+  project: string;
+  /** The folder the drawer was opened for (session-workspace-command-line::US-001/AC-07). */
+  folder: string;
+  /** Its id; without one, the one that session-workspace-command-line::US-001/AC-08 has for that folder, which can be a new one. */
+  id: string | null;
+}
+
+/** Why the drawer shows no command line (session-workspace-command-line::US-001/AC-09, AC-10). */
+export type NotOpened = { kind: "folderGone" } | { kind: "refused"; text: string } | { kind: "shellEnded"; shell: string };
+
+/**
+ * Shows the command line `wanted` in the window's terminal of the number `terminal`, which shows no other: what is typed
+ * for one can then reach no other. Resolves to it or, when the one with that id has ended, to the one that takes its place;
+ * to null when its project has no other. Rejects with the `NotOpened`.
+ */
+export function showCommandLine(terminal: number, wanted: WantedCommandLine, { cols, rows }: TerminalSize): Promise<CommandLine | null> {
+  return callForCommandLine("show_command_line", { terminal, ...wanted, cols, rows });
+}
+
+/** Says that the owner typed something into the terminal of the number `terminal`, which its answers to tmux are not. */
+export function typedInCommandLine(terminal: number): Promise<void> {
+  return callForCommandLine("typed_in_command_line", { terminal });
+}
+
+/** Says that the terminal of the number `terminal` is gone. Its command line runs on. */
+export function leaveCommandLine(terminal: number): Promise<void> {
+  return callForCommandLine("leave_command_line", { terminal });
+}
+
+/** What the window is told once the command line in its terminal of the number `terminal` has ended. */
+export interface CommandLineEnded {
+  terminal: number;
+  /** The name of its shell when that ended as it started (session-workspace-command-line::US-001/AC-10). */
+  atStart: string | null;
+  /** The id of the command line to show in its place, unless its project has no other. */
+  next: string | null;
+}
+
+/** Calls `handler` once the command line in the terminal of the number `terminal` has ended, until the returned function is called. */
+export function onCommandLineEnded(terminal: number, handler: (ended: CommandLineEnded) => void): Promise<UnlistenFn> {
+  return listen<CommandLineEnded>("command-line-ended", ({ payload }) => {
+    if (payload.terminal === terminal) handler(payload);
+  });
 }
 
 /** Opens a web link in the default browser; the Rust side refuses any other kind of link. */
