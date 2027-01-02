@@ -41,7 +41,7 @@ As the owner, I leave a server or a long command running while I go back to the 
 - session-workspace-command-line::US-002/AC-04: A project stays listed while one of its command lines is open, also once its last session has been removed ([session-workspace-removal::US-001/AC-05](session-workspace-removal.md)). Without a session its card has 没有会话，命令行还开着 in place of the rows, and its strip has no topology button ([session-workspace-topology::US-001/AC-01](session-workspace-topology.md)). Once its last command line has ended too, it is listed no more.
   > Pending: a project without a session is listed while one of its command lines is open.
 - session-workspace-command-line::US-002/AC-05: After a restart of the Mac there are no command lines, and no restore brings one back.
-- session-workspace-command-line::US-002/AC-06: In a sidebar narrower than 260 px, as it is at window widths of 480 px or less ([session-workspace::US-002/AC-17](session-workspace.md)), a strip leaves out its folder icon.
+- session-workspace-command-line::US-002/AC-06: In a sidebar narrower than 260 px, as it is at window widths of 480 px or less ([session-workspace::US-002/AC-17](session-workspace.md)), a strip leaves out its folder icon. A strip with three numbers or more ([session-workspace-waiting::US-007/AC-07](session-workspace-waiting.md)) leaves it out in one narrower than 320 px.
 
 ### session-workspace-command-line::US-003 Work with several command lines
 

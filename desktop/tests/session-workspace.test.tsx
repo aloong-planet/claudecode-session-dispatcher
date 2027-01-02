@@ -1657,19 +1657,27 @@ describe("the sidebar", () => {
     });
 
     // session-workspace-command-line::US-002/AC-06
-    test("leaves a project its name beside its restore button and two counts of one digit, without the folder icon once the sidebar is narrower than 260 px", async () => {
+    test.each([
+      { counts: 2, more: [], title: "1 件等你批准或回答，1 个工作中", widths: [[324, true], [260, true], [250, false], [220, false]] },
+      {
+        counts: 3,
+        more: [{ ...harborDispatcher, id: "$10", name: "dispatcher-4", state: "idle", unseen: "error" }],
+        title: "1 件等你批准或回答，1 个出错停下，1 个工作中",
+        widths: [[324, true], [320, true], [310, false], [260, false]],
+      },
+    ] as const)("leaves a project its name beside its restore button and $counts counts of one digit, without the folder icon where the sidebar has no room for both", async ({ more, title, widths }) => {
       const waiting: Session = { ...harborDispatcher, id: "$9", name: "dispatcher-2", state: "waiting" };
       const ended: Session = { ...harborDispatcher, id: "offline\u001f/work/harbor\u001fdispatcher-3", name: "dispatcher-3", created: 0, state: null, offline: { code: "restorable" } };
-      backend({ sessions: [atlasDispatcher, harborDispatcher, waiting, ended] });
+      backend({ sessions: [atlasDispatcher, harborDispatcher, waiting, ...more, ended] });
       const screen = await showApp();
       await nameOf(screen, "harbor").click();
       const strip = projectStrip(screen, "harbor");
-      await expect.element(strip).toHaveAccessibleName("harbor · 1 件等你处理，1 个工作中");
+      await expect.element(strip).toHaveAccessibleName(`harbor · ${title}`);
       await expect.element(screen.getByRole("button", { name: "恢复项目 · harbor" })).toBeVisible();
       const folder = strip.element().querySelector(".swdesk-projecttitle > svg")!;
       const room = (width: number) => [width, folder.checkVisibility(), nameOf(screen, "harbor").element().clientWidth > 15];
 
-      for (const [width, icon] of [[324, true], [260, true], [250, false], [220, false]] as const) {
+      for (const [width, icon] of widths) {
         await dragTo(screen, width);
         expect(widthOf(screen)).toBe(width);
         expect(room(width)).toEqual([width, icon, true]);
