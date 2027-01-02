@@ -8,11 +8,11 @@ Does a button on the project's strip read as the way to it? Is it clear that clo
 
 The window is the app's session workspace window, its sidebar and the area beside it drawn by the shared app shell; the session workspace prototype's notes describe the sidebar. Tabs and buttons on the terminal's dark ground have the look of the owner's UI kit in its dark mode, as those of the app's offline view have.
 
-The owner left two directions open, a row of its own in the sidebar and a drawer over the session. The page draws the drawer, which is the one of the task board and the topology: it covers the area beside the sidebar, comes and goes at once, and the sidebar stays.
+The entry and the drawer follow the direction the owner chose. The drawer is the one of the task board and the topology: it covers the area beside the sidebar, comes and goes at once, and the sidebar stays.
 
 ### Opening and closing
 
-- A project's strip has a command-line button after its topology button and before its create button. It opens the drawer with the project's command lines, is pressed while they are shown and then closes them, and changes an open drawer to its project.
+- A project's strip has a command-line button, with the Lucide `square-terminal` icon, after its topology button and before its create button. It opens the drawer with the project's command lines, is pressed while they are shown and then closes them, and changes an open drawer to its project.
 - ⌃` does the same for the project of the session shown, wherever the focus is, and closes the drawer whichever project it shows. The button of that project names the key in its tooltip.
 - The drawer also closes with its close button, and when a session is chosen in the sidebar. Escape, which closes the other drawers, does not close this one: every key but ⌃` is the command line's, Escape for an editor and also Ctrl+Z, which the app keeps from a session.
 - The command line has the focus when the drawer opens. Closed with ⌃`, the session's terminal has it; closed with a button, the project's button has it.
@@ -47,10 +47,6 @@ Not part of the design; do not implement:
 - The group 侧栏宽度: the sidebar's own width, and the narrowest the owner can drag it to.
 - The command line is a stand-in that knows `pnpm dev`, `vim`, `git status`, `ls`, `cd`, `pwd`, `clear`, `fg`, `exit`, Ctrl+C, Ctrl+Z, Ctrl+D and Ctrl+L. In the app it is the owner's own shell. Its server writes a line every few seconds, whether it is shown or not.
 - In the gallery the command line has the focus only once something on the page was chosen.
-
-## Pending candidates
-
-- The icon of the command-line button. The page has Lucide `square-terminal`, which is recommended; `candidates-command-line.html` shows it beside `terminal`.
 
 ## Uncovered dimensions
 
