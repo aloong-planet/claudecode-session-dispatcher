@@ -8,7 +8,7 @@ The owner needs to know how far a dispatcher's run has come without reading its 
 
 ## Solution
 
-A drawer over the terminal area shows the task board of a dispatcher the app started and follows it as its tasks change status. The same drawer shows the topology of a project ([session-workspace-topology](session-workspace-topology.md)).
+A drawer over the terminal area shows the task board of a dispatcher the app started and follows it as its tasks change status. The same drawer shows the topology of a project ([session-workspace-topology](session-workspace-topology.md)) and its command lines ([session-workspace-command-line](session-workspace-command-line.md)).
 
 For the interface text, see [session-workspace::REQ-004](session-workspace.md).
 

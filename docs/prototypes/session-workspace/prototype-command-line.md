@@ -26,15 +26,15 @@ Where the folder is gone, as a worktree that was deleted, the drawer says so in 
 
 ### Several
 
-A project can have several command lines. A strip at the terminal's top has a tab for each in the order they were opened, a + that opens one more in the folder of the one shown, and 结束. A tab says the command that runs in it, after a green dot, or its shell while it waits for one, and then the name of its folder where that is not the project's. The command is the one the system lists for the terminal, without the folders of its files and without an interpreter before a script: `node …/pnpm.cjs dev` is `pnpm dev`. The tabs scroll sideways where they do not fit; the two buttons keep their places.
+A project can have several command lines. A strip at the terminal's top has a tab for each in the order they were opened, a + that opens one more in the folder of the one shown, and 结束. A tab says the command that runs in it, after a green dot, or its shell while it waits for one, and then the name of its folder where that is not the project's. The command is the one the system lists for the terminal, without the folders of its files and without an interpreter before a script that was found by its name: `node …/pnpm.cjs dev` is `pnpm dev`. While one runs in the background alone, the tab has the dot and its shell's name. The tabs scroll sideways where they do not fit; the two buttons keep their places.
 
 ### Ending
 
 - `exit` or 结束 ends the one shown. The next one is shown then, or the one before; after the last one the drawer closes.
-- 结束 ends one that waits for a command at once. While a command runs in it, or one is suspended, it turns into 确认结束, and a note under it, over the terminal, names the command that stops with it. Nothing else moves. A press elsewhere, Escape or Tab takes the question back.
+- 结束 ends one that waits for a command at once. While a command runs in it, also in the background, or one is suspended, it turns into 确认结束, and a note under it, over the terminal, names the commands that stop with it. Nothing else moves. A press elsewhere, Escape or Tab takes the question back.
 - After a restart of the Mac there are none, and a restore brings none back.
 
-A project stays in the sidebar while one of its command lines is open, also without a session; its card then says 没有会话，命令行还开着.
+A project stays in the sidebar while one of its command lines is open, also without a session; its card then says 没有会话，命令行还开着, and its strip has no topology button.
 
 In a window of 480 px or less a strip leaves out its folder icon, so that the project's name keeps some room beside its four buttons.
 

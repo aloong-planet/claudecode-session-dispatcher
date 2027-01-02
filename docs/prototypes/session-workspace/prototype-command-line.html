@@ -157,7 +157,7 @@ function render(){
  const states=pi=>!hasSessions(pi)?[]:[...projects[pi].dispatchers.flatMap(d=>[d[2],...d[4].map(w=>w[1])]),...projects[pi].sessions.map(s=>s[2])];
  document.querySelector('.swdesk-app').style.setProperty('--sidebar',demo.sidebar==='own'?'324px':'220px');
  AppShell.renderSidebar($('sidebar'),{online:projects.flatMap((_,pi)=>states(pi)).filter(s=>!(s in offlineLabels)).length,projects:listed().map(pi=>{const p=projects[pi],there=hasSessions(pi);return {name:p.name,open:!folded.has(pi),onToggle:o=>o?folded.delete(pi):folded.add(pi),onCreate(){},restore:states(pi).includes('offline'),
-  topology:{link:TOPOLOGY},commandLine:{pressed:open===pi,onOpen:()=>toggle(pi),runs:runsOf(pi),key:selected[0]===pi},
+  topology:there?{link:TOPOLOGY}:null,commandLine:{pressed:open===pi,onOpen:()=>toggle(pi),runs:runsOf(pi),key:selected[0]===pi},
   dispatchers:!there?[]:p.dispatchers.map(([name,task,state,[done,total],workers],di)=>[row([pi,di,-1],[p.name,name],{task,board:{link:BOARD,done,total},restore:state==='offline'}),...workers.map((w,wi)=>row([pi,di,wi],[p.name,name,w[0]],{title:w[2],num:w[3]}))]),
   sessions:!there?[]:p.sessions.map(([name,task],si)=>row([pi,-1,si],[p.name,name],{task}))}})});
  AppShell.renderArea($('detail'),session(),open===null?null:drawer());
