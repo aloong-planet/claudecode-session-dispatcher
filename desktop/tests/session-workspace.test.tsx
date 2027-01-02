@@ -5364,6 +5364,28 @@ describe("a project's command lines", () => {
     }
   });
 
+  // session-workspace-command-line::US-001/AC-03: a list stands over the whole window, so that one left open would cover the drawer.
+  test.each([
+    { when: "as it opens", wait: () => Promise.resolve() },
+    { when: "once its list has the keyboard focus", wait: () => expect.poll(() => document.activeElement?.getAttribute("role")).toBe("option") },
+  ])("⌃` closes an open drop-down of the settings and changes nothing in it, $when", async ({ wait }) => {
+    const rust = backend({ sessions: workspace, settingsFile: { state: "usable", values: { model: "sonnet", effort: "xhigh", permissionMode: "plan" } } });
+    const screen = await showApp();
+    await settingsButton(screen).click();
+    await screen.getByRole("combobox", { name: "模型" }).click();
+    await wait();
+
+    await userEvent.keyboard(KEY);
+
+    await expect.element(commandLinesOf(screen)).toBeVisible();
+    // The kit keeps a closed list in the page, where it is not seen.
+    await expect.poll(() => screen.getByRole("option").query()).toBeNull();
+    await userEvent.keyboard("ls");
+    await expect.poll(() => typed(rust).commandLine).toBe("ls");
+    await userEvent.keyboard(KEY);
+    await expect.element(screen.getByRole("combobox", { name: "模型" })).toHaveTextContent("Sonnetsonnet");
+  });
+
   // session-workspace-command-line::US-001/AC-03
   test.each([
     { of: "a layout that makes another character of the key", event: { ...BACKQUOTE, key: "§" }, opens: true },

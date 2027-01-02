@@ -324,6 +324,7 @@ export function App() {
   // it (session-workspace-command-line::US-001/AC-03).
   const onCommandLineKey = useEffectEvent(() => {
     setMenu(null);
+    closeDropDown();
     if (inDrawer?.kind === "command line") {
       closeDrawer(true);
       return;
@@ -841,6 +842,16 @@ function SessionHeader({ session, ancestors, shown, subtitle }: InRow) {
       <StateLabel shown={shown} header />
     </header>
   );
+}
+
+/**
+ * Closes the drop-down whose list has the keyboard focus, as Escape does. A press of a button closes it by itself; without
+ * one it would stay over a drawer that opens.
+ */
+function closeDropDown() {
+  const focused = document.activeElement;
+  if (!focused?.closest('[role="listbox"], [role="combobox"][aria-expanded="true"]')) return;
+  focused.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
 }
 
 /** Gives the row of `session` in the sidebar the keyboard focus, while the sidebar shows it. */
