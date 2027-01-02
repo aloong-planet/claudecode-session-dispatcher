@@ -9,7 +9,7 @@ Where a spec states something that is not built yet, a line `> Pending: <conditi
 | Spec | In one line |
 |---|---|
 | [session-workspace](session-workspace.md) | A macOS workspace that lists the owner's projects with their dispatcher, worker and standalone sessions beside an interactive terminal, and recovers their conversations. |
-| [session-workspace-waiting](session-workspace-waiting.md) | The block above the sidebar's projects that lists what waits for the owner, the prompts in the sessions' terminals and the unanswered gates, and leads to the session in which to answer. |
+| [session-workspace-waiting](session-workspace-waiting.md) | What waits for the owner: the block above the sidebar's projects with the prompts, the unanswered gates and the sessions that have stopped unseen, the marks these sessions have until the owner has seen them, and the number at the app's icon in the Dock. |
 | [session-workspace-creation](session-workspace-creation.md) | The workspace's creation card, which starts a dispatcher or a standalone session in a chosen folder or known project and shows what to install while a tool is missing. |
 | [session-workspace-task-board](session-workspace-task-board.md) | The workspace's drawer that shows a dispatcher's task board and follows it as tasks change status. |
 | [session-workspace-topology](session-workspace-topology.md) | The workspace's drawer that shows one project as a picture: its dispatchers' tasks with their dependencies, the workers on the tasks they hold and moving between them, and the standalone sessions. |
