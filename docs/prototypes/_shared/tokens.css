@@ -7,7 +7,7 @@
   --amber:#8f3f06;--amber-dot:#d9780f;--amber-ink:#8f3f06;--amber-wash:#f8eadf;
   --idle-ring:#a5a1b0;--offline-ring:#a5a1b0;--pill:#e9e7ec;--pill-ink:#5b5662;--dash:#d6d1dd;
   --term:#1c1b21;--edge:#35333c;--term-shadow:rgba(30,20,50,.45);--output:#e9e7ee;--dim:#928e9c;--offline-mark:#6a6674;
-  --t-amber:#ecc07f;--t-amber-wash:rgba(236,192,127,.09);--t-amber-line:rgba(236,192,127,.28);--t-green:#9fd4b4;
+  --t-amber:#ecc07f;--t-amber-wash:rgba(236,192,127,.09);--t-amber-line:rgba(236,192,127,.28);--t-green:#9fd4b4;--t-red:#f0a09a;
   /* What stands on the terminal's dark ground, as the kit's dark mode has it: a button, the same under the pointer, what is
      chosen, one that destroys, what stands over it, the ring of the keyboard focus and the dot of what runs */
   --t-control:rgba(255,255,255,.065);--t-control-edge:rgba(255,255,255,.1);--t-muted:#bfbdc8;
@@ -31,6 +31,8 @@
   --count:color-mix(in srgb,var(--shade) 4%,transparent);--count-edge:color-mix(in srgb,var(--shade) 14%,transparent);--count-hover:color-mix(in srgb,var(--tint) 10%,rgba(255,255,255,.55));--count-hover-edge:color-mix(in srgb,var(--tint) 45%,transparent);
   /* The block with what waits for the owner */
   --ask:color-mix(in srgb,#e07a1c 12%,rgba(255,255,255,.8));--ask-edge:rgba(204,92,12,.26);--ask-hover:rgba(204,92,12,.09);--ask-muted:#6a5a52;
+  /* The same block while it holds sessions that are done and nothing else */
+  --done:color-mix(in srgb,var(--tint) 18%,rgba(255,255,255,.8));--done-edge:color-mix(in srgb,var(--tint) 50%,transparent);
   --mark-top:#a07bd0;--mark-foot:#7a55ab;--mark-dot:#fff;--mark-halo:rgba(255,255,255,.3);--mark-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 2px 5px -1px rgba(138,99,184,.6);
   --focus-glow:0 0 0 1px rgba(138,99,184,.22),0 0 18px 2px rgba(138,99,184,.3);--scroll-thumb:rgba(0,0,0,.2);
   /* The UI kit's purple light tokens and type and radius steps, which its components use */

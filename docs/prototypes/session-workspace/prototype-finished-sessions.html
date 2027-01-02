@@ -1,0 +1,94 @@
+<!doctype html>
+<!-- prototype-finished-sessions.md -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>做完了的会话</title><script src="../manifest.js"></script><script src="../app-identity.js"></script>
+<link rel="stylesheet" href="../_shared/tokens.css"><link rel="stylesheet" href="../_shared/ui-kit.css"><link rel="stylesheet" href="../_shared/app-shell.css">
+<style>
+:root{--desk:#c9d3e0;--desk-deep:#9fb0c6;--bar:#eceaf0;--bar-line:#d8d4de;--light-red:#ff5f57;--light-amber:#febc2e;--light-green:#28c840;--dock:rgba(255,255,255,.42);--dock-edge:rgba(255,255,255,.6);--other:rgba(60,70,90,.28);--badge:#ff3b30;--badge-ink:#fff;--app-icon:#6b4f92;--dock-dot:rgba(30,35,50,.7);--desk-shadow:rgba(20,30,50,.5)}
+*{box-sizing:border-box}
+body{margin:0}
+/* ---------- The Mac around the window: a title bar over it and the Dock under it ---------- */
+.mac{--window-height:calc(100dvh - 28px - 12px - 84px);height:100dvh;min-height:544px;display:flex;flex-direction:column;padding-top:12px;background:linear-gradient(160deg,var(--desk),var(--desk-deep));font:14px/1.5 var(--sans)}
+.mac-window{margin:0 12px;border-radius:11px;overflow:hidden;box-shadow:0 18px 44px -18px var(--desk-shadow)}
+.mac-window[hidden]{display:none}
+.mac-title{position:relative;display:flex;align-items:center;gap:8px;height:28px;padding:0 10px;background:var(--bar);border-bottom:1px solid var(--bar-line);color:var(--muted);font-size:12px;font-weight:600}
+.mac-title>span{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}
+.mac-light{width:12px;height:12px;padding:0;border:0;border-radius:50%;background:var(--c)}
+button.mac-light{cursor:pointer}
+button.mac-light:hover{box-shadow:0 0 0 2px var(--bar-line)}
+.mac-light:focus-visible,.mac-app:focus-visible{outline:2px solid var(--purple);outline-offset:2px}
+.mac-dock{display:flex;align-items:center;gap:10px;width:fit-content;height:66px;margin:auto 12px 8px;padding:0 12px;border:1px solid var(--dock-edge);border-radius:20px;background:var(--dock)}
+.mac-other{width:46px;height:46px;border-radius:11px;background:var(--other)}
+.mac-app{position:relative;width:50px;height:50px;padding:0;border:0;background:transparent;cursor:pointer}
+.mac-app svg{display:block;width:50px;height:50px}
+.mac-app::after{content:"";position:absolute;left:50%;bottom:-6px;width:4px;height:4px;margin-left:-2px;border-radius:50%;background:var(--dock-dot)}
+.mac-badge{position:absolute;top:-5px;right:-5px;min-width:21px;height:21px;padding:0 6px;border-radius:999px;background:var(--badge);color:var(--badge-ink);font:600 12.5px/21px var(--sans);text-align:center;font-variant-numeric:tabular-nums}
+@media(max-width:480px){.mac-other{display:none}}
+</style></head><body>
+<div class="mac">
+  <div class="mac-window" id="window"><div class="mac-title"><button type="button" class="mac-light" id="close" style="--c:var(--light-red)" title="关闭窗口" aria-label="关闭窗口"></button><i class="mac-light" style="--c:var(--light-amber)"></i><i class="mac-light" style="--c:var(--light-green)"></i><span>Session Dispatcher</span></div><div class="swdesk-app" data-shared-block="app-shell"></div></div>
+  <div class="mac-dock" aria-label="程序坞"><i class="mac-other"></i><button type="button" class="mac-app" id="dock-icon"><svg viewBox="0 0 1024 1024" aria-hidden="true"><rect x="100" y="100" width="824" height="824" rx="190" fill="var(--app-icon)"/><circle cx="512" cy="512" r="190" fill="var(--mark-dot)" fill-opacity=".28"/><circle cx="512" cy="512" r="126" fill="var(--mark-dot)"/></svg><span class="mac-badge" id="badge"></span></button><i class="mac-other"></i></div>
+</div>
+<script src="../_shared/app-shell.js"></script>
+<script>AppShell.mount(document.querySelector('.swdesk-app'))</script>
+<div data-demo-harness><span class="dh-tag">Demo ·</span><div class="dh-group"><span class="dh-title">等着你的</span><div class="dh-opts" data-demo="set"><button type="button" class="dh-opt" data-v="mixed" aria-pressed="true">有卡住的，也有做完的</button><button type="button" class="dh-opt" data-v="done" aria-pressed="false">只有做完的</button><button type="button" class="dh-opt" data-v="broke" aria-pressed="false">有出错停下的</button><button type="button" class="dh-opt" data-v="none" aria-pressed="false">都看过了</button></div></div><div class="dh-group dh-actions"><span class="dh-title">模拟</span><div class="dh-acts"><button type="button" class="dh-act" id="instruct">给当前会话发下一步指令</button><button type="button" class="dh-act" id="elsewhere">另一个会话做完</button></div></div><p class="dh-note">这些开关和动作都是演示用，App 内没有：会话停没停、是不是出错停下，由 Claude Code 给出的状态和对话记录决定；看没看过，由它在最前面的窗口里显示满 1 秒、你又动过鼠标或键盘决定。发下一步指令后 3 秒做完；这段时间鼠标不进窗口，就是人不在电脑前的情形。</p></div><script src="../demo-harness.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+// What the sessions hold. `ended`: the turn has ended, `done` or `broke` by an error, and the owner has not seen the session
+// since; `touched`: they have done something in the window since. A dispatcher's workers follow it in `workers`; `num` and `held` are the task a worker holds and its status on the board
+const S=(name,task,state,screen,more={})=>({name,task,state,screen,ended:null,touched:false,...more});
+const talk=(ask,...answer)=>[['input',ask],...answer.map(t=>['text',t]),['empty','']];
+const sets={
+ mixed:()=>{const p=base();p.searchDispatcher.ended=p.checklist.ended=p.offline.ended='done';p.worker2.state='waiting';p.qa.gates=[{num:3,question:'验收报告里要不要附上闸门卡片的截图？'}];return p.projects},
+ done:()=>{const p=base();p.checklist.ended=p.offline.ended='done';return p.projects},
+ broke:()=>{const p=base();p.checklist.ended='done';p.offline.ended='broke';p.offline.screen.splice(-1,0,['error','API Error: Connection lost mid-response.']);return p.projects},
+ none:()=>base().projects,
+};
+function base(){
+ const worker1=S('worker-01','检查筛选后结果列表的键盘导航','busy',[['note','收到 dispatcher 的任务'],['text','正在检查焦点是否跟随选中行。']],{num:3,held:'dispatched'});
+ const worker2=S('worker-02','根据本轮变更整理发布说明','busy',[['note','收到 dispatcher 的任务'],['text','已整理出两项用户可见变更，准备写入发布说明。'],['prompt','允许修改 CHANGELOG.md 吗？  1. 允许  2. 拒绝']],{num:4,held:'dispatched'});
+ const searchDispatcher=S('dispatcher','把搜索回归和发布说明分给两个 worker','idle',talk('把搜索回归和发布说明分给两个 worker','已分派：worker-01 检查搜索回归，worker-02 整理发布说明。','两边交报告后我来汇总。'),{board:[1,4],workers:[worker1,worker2,S('worker-03','','idle',[['note','尚未收到任务。']])]});
+ const qa=S('dispatcher-qa','验收侧栏导航和弹窗','idle',talk('验收侧栏导航和弹窗','导航验收的报告到了，等键盘验收一起验收。'),{board:[2,3],workers:[S('worker-01','逐项检查弹窗的焦点顺序','idle',[['text','已检查完弹窗的焦点顺序。']],{num:1,held:'review'})]});
+ const checklist=S('发布检查清单','可以，继续','idle',talk('可以，继续','已标出能自动检查的项：9 项里有 6 项。','第 7 项「回滚演练」没有现成脚本，要我写一个吗？'));
+ const offline=S('scratch','试一下离线包脚本在空目录里能不能跑','idle',talk('试一下离线包脚本在空目录里能不能跑','能跑。空目录下缺少 dist/，脚本会自己建。'));
+ const harbor=S('dispatcher','汇总离线包的检查结果','busy',[['text','正在汇总离线包的检查结果。']],{board:[1,2],workers:[S('worker-01','检查离线安装包里的字体与语言资源','busy',[['text','检查安装包中的字体与语言资源。']],{num:2,held:'dispatched'})]});
+ const dotfiles=S('session','把 zsh 的启动时间降到 200 毫秒以内','busy',[['input','把 zsh 的启动时间降到 200 毫秒以内'],['text','正在逐个测量插件的加载时间。']]);
+ return{worker2,searchDispatcher,qa,checklist,offline,projects:[
+  {name:'atlas',dispatchers:[searchDispatcher,qa],sessions:[checklist]},
+  {name:'harbor',dispatchers:[harbor],sessions:[offline]},
+  {name:'dotfiles',dispatchers:[],sessions:[dotfiles]}]};
+}
+let projects,shown,open=new Set(),timers=[];
+function start(set){timers.forEach(clearTimeout);timers=[];projects=sets[set]();show(projects[0].dispatchers[1]);open=new Set(projects.map(p=>p.name));$('window').hidden=false;render()}
+const mains=()=>projects.flatMap(p=>[...p.dispatchers,...p.sessions]);
+const viewOf=s=>s.held?AppShell.workerView(s.state,s.held):AppShell.dispatcherView(s.state,s.gates?.length,s.ended);
+
+// The sidebar's rows, as the shell takes them
+function listed(){return projects.map(p=>{
+ const row=(s,path)=>({path,name:s.name,view:viewOf(s),ask:'permission',pressed:s===shown,onSelect:()=>{if(s!==shown)show(s);s.touched=true;render()}});
+ return{name:p.name,open:open.has(p.name),onToggle:on=>on?open.add(p.name):open.delete(p.name),topology:{onOpen(){}},commandLine:{onOpen(){}},onCreate(){},
+  dispatchers:p.dispatchers.map(d=>[{...row(d,[p.name,d.name]),task:d.task,gates:d.gates,board:{onOpen(){},done:d.board[0],total:d.board[1]}},...d.workers.map(w=>({...row(w,[p.name,d.name,w.name]),num:w.num,title:w.task}))]),
+  sessions:p.sessions.map(s=>({...row(s,[p.name,s.name]),task:s.task}))}})}
+function render(){
+ const list=listed(),n=AppShell.askCount(list);
+ AppShell.renderSidebar($('sidebar'),{online:projects.reduce((n,p)=>n+p.sessions.length+p.dispatchers.reduce((n,d)=>n+1+d.workers.length,0),0),projects:list});
+ $('badge').textContent=n;$('badge').hidden=!n;$('dock-icon').title=$('window').hidden?'Session Dispatcher：点击打开窗口':'Session Dispatcher';$('dock-icon').setAttribute('aria-label',n?`Session Dispatcher，${n} 件等你处理`:'Session Dispatcher');
+ drawArea()}
+function drawArea(){
+ const p=projects.find(p=>[...p.dispatchers.flatMap(d=>[d,...d.workers]),...p.sessions].includes(shown)),d=p.dispatchers.find(d=>d.workers.includes(shown));
+ AppShell.renderArea($('detail'),AppShell.session({path:[p.name,d?.name].filter(Boolean),name:shown.name,about:shown.num?`#${shown.num} ${shown.task}`:shown.task,view:viewOf(shown),lines:shown.screen.filter(([k])=>k!=='prompt'||shown.state==='waiting')}))}
+
+// Seen: the window has shown the session for a second, and the owner has done something in the window since it stopped
+let since=0,dwell;
+function show(s){shown=s;since=performance.now();clearTimeout(dwell);dwell=setTimeout(see,1000)}
+function see(){if(!shown.ended||!shown.touched||$('window').hidden||performance.now()-since<990)return;shown.ended=null;render()}
+for(const kind of ['pointermove','pointerdown','wheel','keydown'])$('window').addEventListener(kind,()=>{shown.touched=true;see()},{passive:true});
+function finish(s,answer){s.state='idle';s.ended='done';s.touched=false;s.screen=[...s.screen.filter(([k])=>k!=='empty'),['text',answer],['empty','']];render()}
+$('instruct').onclick=()=>{const free=s=>mains().includes(s)&&s.state==='idle',s=free(shown)?shown:mains().find(free);if(!s)return;if(s!==shown)show(s);const ask='好，按这个继续。';s.ended=null;s.state='busy';s.task=ask;s.screen=[...s.screen.filter(([k])=>k!=='empty'),['input',ask],['note','正在处理…']];render();
+ timers.push(setTimeout(()=>{s.screen=s.screen.filter(([k,t])=>t!=='正在处理…');finish(s,'这一步做完了，改动和检查结果列在上面。')},3000))};
+$('elsewhere').onclick=()=>{const s=mains().reverse().find(s=>s!==shown&&s.state==='busy');if(s)finish(s,'做完了，结果列在上面。')};
+$('close').onclick=()=>{$('window').hidden=true;clearTimeout(dwell);render();$('dock-icon').focus({preventScroll:true})};
+$('dock-icon').onclick=()=>{if($('window').hidden)show(shown);$('window').hidden=false;render()};
+document.querySelector('[data-demo=set]').addEventListener('click',e=>{const b=e.target.closest('.dh-opt');if(!b)return;for(const o of e.currentTarget.children)o.setAttribute('aria-pressed',String(o===b));start(b.dataset.v)});
+start('mixed');
+</script>
+</body></html>

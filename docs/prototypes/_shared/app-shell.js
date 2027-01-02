@@ -48,9 +48,10 @@ window.AppShell = (() => {
   // The shell's interface text
   const text = {
     sidebar: '会话', title: '会话工作区', create: '新建会话池', fold: '折叠所有项目', unfold: '展开所有项目',
-    asks: '等你处理', askNext: '跳到下一件', askMore: n => `还有 ${n} 件`, askFewer: '收起', prompt: '终端', gate: num => `闸门 #${num}`,
-    sum: (asks, busy) => [asks && `${asks} 件等你处理`, busy && `${busy} 个工作中`].filter(Boolean).join('，'),
-    topology: '拓扑', commandLine: '命令行', commandLineKey: '⌃`', commandsRun: names => `${names.join('、')} 正在运行`, createAny: '新建会话', createIn: name => `在 ${name} 新建会话`, board: '任务板', done: (done, total) => `${done}/${total} 已完成`,
+    asks: '等你处理', askNext: '跳到下一件', askMore: (n, finished) => `还有 ${n} 件${finished ? '做完的' : ''}`, askFewer: '收起', prompt: '终端', gate: num => `闸门 #${num}`,
+    done: '做完了', doneHint: '做完了，你还没看过', broke: '出错停下', brokeHint: '因为出错停下了，你还没看过', stillBusy: n => `${n} 个 worker 还在跑`,
+    sum: (asks, broke, done, busy) => [asks && `${asks} 件等你批准或回答`, broke && `${broke} 个出错停下`, done && `${done} 个做完了`, busy && `${busy} 个工作中`].filter(Boolean).join('，'),
+    topology: '拓扑', commandLine: '命令行', commandLineKey: '⌃`', commandsRun: names => `${names.join('、')} 正在运行`, createAny: '新建会话', createIn: name => `在 ${name} 新建会话`, board: '任务板', completed: (done, total) => `${done}/${total} 已完成`,
     restoreProject: '恢复项目', restorePool: '恢复会话池', restoreSession: '恢复会话', restoreRuns: '正在恢复', restoreWaits: '取消等待',
     starting: '启动中', unread: '任务板读不出来', settings: '设置', online: n => `${n} 在线`,
     noSessions: '没有会话，命令行还开着', here: '当前会话位置', offlineView: '离线会话', terminalView: '终端',
@@ -68,7 +69,7 @@ window.AppShell = (() => {
   // ---------- What is shown of a session ----------
   // A view is { s, t, label, hint, asleep }. `s` is the session's own state: idle, busy, waiting, starting or offline. `t` is
   // there when something else than that state is to be said: for a worker, what its task adds (a key of taskLabels); for a
-  // dispatcher, `gates`. A starting session has no label. `hint` says the label in a sentence. `asleep` says how the
+  // dispatcher, `gates`; for a dispatcher or a standalone session, `done` or `broke`. A starting session has no label. `hint` says the label in a sentence. `asleep` says how the
   // session ended where the label does not.
   // A session is given as a key of stateLabels or offlineLabels, or as 'starting'.
   //
@@ -87,10 +88,13 @@ window.AppShell = (() => {
     if (held === null && !off) return { s, hint: '任务板读不出来，不知道它手上有没有任务' }
     return { s, label: off || stateLabels.idle }
   }
-  // A running dispatcher whose board has unanswered gates says so, unless a prompt waits for the owner in its terminal
-  function dispatcherView(session, gates = 0) {
+  // A running dispatcher whose board has unanswered gates says so, unless a prompt waits for the owner in its terminal. A
+  // dispatcher or a standalone session that has ended its turn says so until the owner has seen it: `ended` is `done`, or
+  // `broke` where an error ended it. The view has it as `ended` also where the gates have the label
+  function dispatcherView(session, gates = 0, ended = null) {
     const off = offlineLabels[session]
-    if (!off && gates && session !== 'waiting' && session !== 'starting') return { s: session, t: 'gates', label: `闸门 ${gates}`, hint: `任务板上有 ${gates} 个闸门等你决定` }
+    if (!off && gates && session !== 'waiting' && session !== 'starting') return { s: session, t: 'gates', label: `闸门 ${gates}`, hint: `任务板上有 ${gates} 个闸门等你决定`, ended: session === 'idle' ? ended : null }
+    if (ended && session === 'idle') return { s: session, t: ended, label: text[ended], hint: text[ended + 'Hint'], ended }
     return { s: off ? 'offline' : session, label: off || stateLabels[session] }
   }
   // A view's dot, or, for a dispatcher or a standalone session (`kind` dispatcher or session), its icon, either with a
@@ -131,8 +135,8 @@ window.AppShell = (() => {
 
   // ---------- What the sidebar holds ----------
   // Between two renderings a sidebar keeps its projects with the functions that open them, the path of the chosen session,
-  // and whether all that waits for the owner is listed
-  const kept = new WeakMap(), of = nav => kept.get(nav) ?? kept.set(nav, { sections: [], shown: null, allAsks: false }).get(nav)
+  // whether all that waits for the owner is listed, and where among it the last item of the chosen session stands or stood
+  const kept = new WeakMap(), of = nav => kept.get(nav) ?? kept.set(nav, { sections: [], shown: null, allAsks: false, at: null }).get(nav)
   const part = (nav, name) => nav.querySelector('.swdesk-' + name)
 
   // Fills the sidebar. `listable` false: tmux is missing and nothing is listed. `online` is the count in the foot; left out,
@@ -159,7 +163,7 @@ window.AppShell = (() => {
     part(nav, 'add').setAttribute('aria-expanded', String(creating))
     if (settings) part(nav, 'settingsbtn').setAttribute('aria-current', 'page'); else part(nav, 'settingsbtn').removeAttribute('aria-current')
     part(nav, 'online').textContent = online == null || !listed.length ? '' : text.online(online)
-    renderAsks(nav, listed)
+    const refocus = renderAsks(nav, listed)
     keep.sections = listed.map(p => projectSection(nav, p))
     list.replaceChildren(...keep.sections.map(s => s.section))
     if (!listed.length) list.append(emptyNote(...listable ? [text.noProjects, text.noProjectsHint] : [text.noTmux, text.noTmuxHint]))
@@ -169,7 +173,10 @@ window.AppShell = (() => {
     // A session chosen anywhere, also from what waits for the owner, has its row in view
     const chosen = rowsOf(listed).find(r => r.pressed)?.path.join('/') ?? null
     if (chosen !== keep.shown) { keep.shown = chosen; reveal(nav) }
+    refocus()
   }
+  // How many items 等你处理 has, which is the number on the app's icon in the Dock
+  const askCount = projects => asksIn(projects).length
   const rowsOf = projects => projects.flatMap(p => [...p.dispatchers.flat(), ...p.sessions || []])
   const chosenRow = nav => part(nav, 'projects').querySelector(':is(.swdesk-row,.swdesk-worker,.swdesk-freeworker)[aria-pressed=true]')
   function reveal(nav) { chosenRow(nav)?.scrollIntoView({ block: 'nearest' }) }
@@ -192,35 +199,58 @@ window.AppShell = (() => {
       ...row.view?.s === 'waiting' ? [{ project: p, row, question: askTexts[row.ask] ?? askOther, kind: text.prompt }] : [],
       ...row.view?.s === 'offline' ? [] : (row.gates || []).map(g => ({ project: p, row, question: g.question, kind: text.gate(g.num) }))])
   }
-  // The first few, each with its question; the last line lists them all. The heading steps through the sessions that
-  // wait, from the chosen one to the next. Choosing either shows the session, where the owner answers, and leaves the focus
-  function renderAsks(nav, projects) {
-    const box = part(nav, 'asks'), keep = of(nav), asks = projects.flatMap(asksOf), few = asks.length <= ASKS_SHOWN
-    box.hidden = !asks.length; box.setAttribute('aria-label', text.asks); box.replaceChildren(); if (few) keep.allAsks = false
-    if (!asks.length) return
-    const choose = (ask, at) => { if (!ask.project.open) ask.project.onToggle(true); ask.row.onSelect(); reveal(nav); [part(nav, 'askhead'), ...box.querySelectorAll('.swdesk-ask')][at]?.focus({ preventScroll: true }) }
-    const head = button('swdesk-askhead', () => choose(asks[(asks.findLastIndex(a => a.row.pressed) + 1) % asks.length], 0)), body = el('div', 'swdesk-asklist')
-    head.title = text.askNext; head.append(dot({ s: 'waiting' }), text.asks, el('span', 'swdesk-askcount', asks.length))
-    asks.slice(0, keep.allAsks ? undefined : ASKS_SHOWN).forEach((ask, i) => {
-      const b = button('swdesk-ask', () => choose(ask, i + 1)), line = el('span', 'swdesk-askline'), { row } = ask
-      line.append(el('span', 'swdesk-askwhere', [ask.project.name, row.name, row.title].filter(Boolean).join(' · ')), el('span', '', ask.kind))
-      b.title = [ask.question, row.path.join(' / '), taskOf(row)].filter(Boolean).join(' · '); b.append(el('span', 'swdesk-asktext', ask.question), line); body.append(b)
+  // The sessions whose turn has ended and that the owner has not seen since, named on the first line: what was last asked of
+  // one is often no more than "go on". One with a gate is here too, as it may have stopped again since it put the gate
+  function endedOf(p, ended) {
+    return rowsOf([p]).filter(row => row.view?.ended === ended).map(row => {
+      const busy = (p.dispatchers.find(([d]) => d === row) || []).slice(1).filter(w => w.view?.s === 'busy').length
+      return { project: p, row, question: row.name, where: [p.name, busy && text.stillBusy(busy), row.task], kind: text[ended], ended, hint: [row.path.join(' / '), text[ended + 'Hint'], busy && text.stillBusy(busy), row.task] }
     })
-    if (!few) { const more = button('swdesk-asksmore', () => { keep.allAsks = !keep.allAsks; renderAsks(nav, projects); part(nav, 'asksmore').focus({ preventScroll: true }) }); more.textContent = keep.allAsks ? text.askFewer : text.askMore(asks.length - ASKS_SHOWN); body.append(more) }
+  }
+  // What the sidebar lists under 等你处理: what waits for an answer, what an error stopped, what is done
+  const asksIn = projects => [...projects.flatMap(asksOf), ...projects.flatMap(p => endedOf(p, 'broke')), ...projects.flatMap(p => endedOf(p, 'done'))]
+  // The first few; the last line lists them all. The heading steps from the chosen session's item to the next, or, when
+  // that has gone as the session was seen, to the one that followed it. Choosing either shows the session and leaves the
+  // focus; from an item that goes, the focus moves to the heading, or to the session's row when the block goes
+  function renderAsks(nav, projects) {
+    const box = part(nav, 'asks'), keep = of(nav), asks = asksIn(projects), few = asks.length <= ASKS_SHOWN, path = ask => `${ask.row.path.join('/')} ${ask.kind}`
+    const focused = box.contains(document.activeElement) ? document.activeElement.dataset.key ?? 'head' : null
+    const shown = rowsOf(projects).find(r => r.pressed)?.path.join('/'), last = asks.findLastIndex(a => a.row.pressed)
+    // `next`: the place of the item after the chosen session's last one. When that one goes, the item moves up by one place
+    if (last >= 0) keep.at = { shown, next: last + 1, there: true }
+    else if (!keep.at || keep.at.shown !== shown) keep.at = null
+    else if (keep.at.there) keep.at = { shown, next: keep.at.next - 1, there: false }
+    box.hidden = !asks.length; box.setAttribute('aria-label', text.asks); box.replaceChildren(); if (few) keep.allAsks = false
+    const refocus = () => { if (focused) ([...box.querySelectorAll('[data-key]')].find(n => n.dataset.key === focused) ?? part(nav, 'askhead') ?? chosenRow(nav))?.focus({ preventScroll: true }) }
+    if (!asks.length) return refocus
+    box.dataset.only = asks.every(a => a.ended === 'done') ? 'done' : ''
+    const choose = (ask, key) => {
+      if (!ask.project.open) ask.project.onToggle(true); ask.row.onSelect(); reveal(nav)
+      ;[...box.querySelectorAll('[data-key]')].find(n => n.dataset.key === key)?.focus({ preventScroll: true })
+    }
+    const head = button('swdesk-askhead', () => choose(asks[(keep.at?.next ?? 0) % asks.length], 'head')), body = el('div', 'swdesk-asklist')
+    head.dataset.key = 'head'; head.title = text.askNext; head.append(dot(asks[0].ended ? { s: 'idle', t: asks[0].ended } : { s: 'waiting' }), text.asks, el('span', 'swdesk-askcount', asks.length))
+    asks.slice(0, keep.allAsks ? undefined : ASKS_SHOWN).forEach(ask => {
+      const b = button('swdesk-ask', () => choose(ask, path(ask))), line = el('span', 'swdesk-askline'), { row } = ask
+      line.append(el('span', 'swdesk-askwhere', (ask.where ?? [ask.project.name, row.name, row.title]).filter(Boolean).join(' · ')), el('span', 'swdesk-askkind', ask.kind)); if (ask.ended) b.dataset.ended = ask.ended
+      b.dataset.key = path(ask); b.title = (ask.hint ?? [ask.question, row.path.join(' / '), taskOf(row)]).filter(Boolean).join(' · '); b.append(el('span', 'swdesk-asktext', ask.question), line); body.append(b)
+    })
+    if (!few) { const more = button('swdesk-asksmore', () => { keep.allAsks = !keep.allAsks; renderAsks(nav, projects); part(nav, 'asksmore').focus({ preventScroll: true }) }); more.textContent = keep.allAsks ? text.askFewer : text.askMore(asks.length - ASKS_SHOWN, asks.slice(ASKS_SHOWN).every(a => a.ended === 'done')); body.append(more) }
     body.dataset.all = String(keep.allAsks); box.append(head, body)
+    return refocus
   }
 
   // ---------- A project ----------
   function projectSection(nav, p) {
     const section = el('section', 'swdesk-project'), head = el('div', 'swdesk-projecthead'), toggle = button('swdesk-projecttoggle'), body = el('div', 'swdesk-projectbody'), sum = el('span', 'swdesk-projectsum')
-    const folder = el('span', 'swdesk-projecticon'), chevron = el('span', 'swdesk-chevron'), asks = asksOf(p).length, busy = rowsOf([p]).filter(r => r.view?.s === 'busy').length
+    const folder = el('span', 'swdesk-projecticon'), chevron = el('span', 'swdesk-chevron'), asks = asksOf(p).length, broke = endedOf(p, 'broke').length, done = endedOf(p, 'done').length, busy = rowsOf([p]).filter(r => r.view?.s === 'busy').length
     section.setAttribute('aria-label', p.name); folder.innerHTML = icons.project; chevron.innerHTML = icons.chevron; toggle.title = p.name
     toggle.append(folder, el('span', 'swdesk-projectname', p.name), chevron)
-    sum.title = text.sum(asks, busy); sum.setAttribute('aria-hidden', 'true')
-    for (const [n, s] of [[asks, 'waiting'], [busy, 'busy']]) if (n) { const count = el('span'); count.append(dot({ s }), String(n)); sum.append(count) }
+    const told = text.sum(asks, broke, done, busy); sum.title = told; sum.setAttribute('aria-hidden', 'true')
+    for (const [n, v] of [[asks, { s: 'waiting' }], [broke, { s: 'idle', t: 'broke' }], [done, { s: 'idle', t: 'done' }], [busy, { s: 'busy' }]]) if (n) { const count = el('span'); count.append(dot(v), String(n)); sum.append(count) }
     const draw = () => {
-      section.dataset.open = String(p.open); body.hidden = !p.open; sum.hidden = p.open || !(asks || busy)
-      toggle.setAttribute('aria-expanded', String(p.open)); toggle.setAttribute('aria-label', [p.name, !p.open && text.sum(asks, busy)].filter(Boolean).join(' · '))
+      section.dataset.open = String(p.open); body.hidden = !p.open; sum.hidden = p.open || !told
+      toggle.setAttribute('aria-expanded', String(p.open)); toggle.setAttribute('aria-label', [p.name, !p.open && told].filter(Boolean).join(' · '))
     }
     const setOpen = open => { p.open = open; draw(); p.onToggle(open) }
     toggle.onclick = () => {
@@ -272,7 +302,7 @@ window.AppShell = (() => {
     // The buttons are the row's siblings on its line, between the name and the label
     line.append(row); if (r.restore) line.append(restoreButton(r, kind === 'session' ? text.restoreSession : text.restorePool, path))
     if (r.board) {
-      const { pressed, onOpen, link: to, done, total } = r.board, b = button('swdesk-boardbtn', to ? null : onOpen), share = total ? text.done(done, total) : null
+      const { pressed, onOpen, link: to, done, total } = r.board, b = button('swdesk-boardbtn', to ? null : onOpen), share = total ? text.completed(done, total) : null
       b.innerHTML = icons.board; if (total) b.append(el('span', 'swdesk-boardcount', `${done}/${total}`)); link(b, to)
       b.title = [text.board, share].filter(Boolean).join(' · '); b.setAttribute('aria-label', [text.board, path, share].filter(Boolean).join(' · ')); b.setAttribute('aria-pressed', String(!!pressed))
       line.append(b)
@@ -309,8 +339,9 @@ window.AppShell = (() => {
     main.replaceChildren(under, ...drawer ? [drawer] : [])
   }
   // A session's header and its terminal. `path` names what the session belongs to, `about` says what it is about, `lines`
-  // is the still picture of its screen, as [kind, text] with the kind note, input, prompt or text; `offline`, how its
-  // session ended, is given in place of them, and its view is without the buttons the app has there
+  // is the still picture of its screen, as [kind, text] with the kind note, input, prompt, error, empty, the line that
+  // waits for input, or text; `offline`, how its session ended, is given in place of them, and its view is without the
+  // buttons the app has there
   function session({ path, name, about, view, lines = [], offline }) {
     const head = el('header', 'swdesk-head'), left = el('div'), kicker = el('div', 'swdesk-kicker', path.join(' / ') + ' /'), title = el('div', 'swdesk-titleline'), term = el('section', 'swdesk-terminal')
     kicker.setAttribute('aria-label', text.here); title.append(el('h2', '', name)); if (about) title.append(el('span', 'swdesk-task', about))
@@ -328,5 +359,5 @@ window.AppShell = (() => {
     return box
   }
 
-  return { mount, sidebar, renderSidebar, focusChosen, renderArea, session, drawer, workerView, dispatcherView, dot, icon, label, stateLabels, offlineLabels, icons, lucide }
+  return { mount, sidebar, renderSidebar, focusChosen, askCount, renderArea, session, drawer, workerView, dispatcherView, dot, icon, label, stateLabels, offlineLabels, icons, lucide }
 })()
