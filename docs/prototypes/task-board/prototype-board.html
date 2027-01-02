@@ -17,33 +17,15 @@
 *{box-sizing:border-box}
 body{margin:0}
 
-/* ---------- The area beside the sidebar: the selected session, and over it the drawer with a dispatcher's task board ---------- */
-.tb-stage{position:relative;flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;gap:12px}
-/* The selected session as the workspace shows it, simplified: its header and its terminal */
-.tb-sessionhead{flex:none;min-width:0;display:flex;align-items:flex-end;gap:14px}
-.tb-sessionhead>div{flex:1;min-width:0}
-.tb-sessionname{margin:1px 0 0;font:650 21px/1.3 var(--mono);letter-spacing:-.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tb-sessionhead .swdesk-pill{flex:none;margin-bottom:3px}
-.tb-term{flex:1;min-height:0;padding:16px 18px;border:1px solid var(--edge);border-radius:12px;background:var(--term);color:var(--output);font:12.5px/1.6 var(--mono);box-shadow:0 10px 30px -18px var(--term-shadow)}
-.tb-term[data-offline=true]{border:1px dashed var(--dash);background:var(--side);color:var(--muted);box-shadow:none;display:grid;place-content:center;font-family:var(--sans)}
-/* The drawer covers the whole area, out to its edges across the area's padding (16px clamp(12px,2vw,26px) 18px 16px;
-   12px 10px in a narrow window), and has that padding inside, at its left as wide as at its right; the sidebar stays
-   beside it. The header and the board are 14px apart at every width */
-.tb-drawer{position:absolute;z-index:3;inset:-16px calc(-1*clamp(12px,2vw,26px)) -18px -16px;padding:16px clamp(12px,2vw,26px) 18px;display:flex;flex-direction:column;gap:14px;min-width:0;background:var(--paper);border-left:1px solid var(--line);box-shadow:-14px 0 30px -18px var(--lift-deep)}
-.tb-close{position:absolute;top:0;right:0}
-
 /* ---------- Board header ---------- */
-.tb-head{flex:none;min-width:0;position:relative}
-.tb-kicker{font:11.5px/1.5 var(--mono);color:var(--muted);overflow-wrap:anywhere}
-/* The kicker's line leaves room for the close button at its right */
-.tb-head>.tb-kicker{padding-right:30px;min-height:22px}
+.tb-view{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;gap:14px}
+.tb-head{flex:none;min-width:0}
 /* The title's row: the title, then at the right the completion, the pool's worker limit and the dispatcher's state, in that
    order. The page's script measures what fits (layoutHead): data-wrap puts the completion on its own line under the title
    when it does not fit with its bar at its shortest; data-pool places the limit: on the title's row ("title"), at the right
    of the completion's line when the title's row cannot hold it ("beside"), or on a line of its own under that ("own") */
 .tb-headrow{margin-top:1px;display:flex;align-items:center;gap:6px 14px;min-width:0}
 .tb-headrow[data-wrap=true]{flex-wrap:wrap}
-.tb-title{flex:none;margin:0;font:650 21px/1.3 var(--sans)}
 /* The state stands at the row's right end; whatever comes before it takes the free space instead */
 .tb-headrow .swdesk-pill{flex:none;margin-left:auto}
 .tb-headrow>:is(.tb-progress,.tb-pool)~.swdesk-pill{margin-left:0}
@@ -168,10 +150,6 @@ body{margin:0}
 .tb-state strong{color:var(--ink);font-size:13px;font-weight:600}
 .tb-state .kit-alert{max-width:420px;text-align:left}
 
-@media(max-width:760px){
-  .tb-title,.tb-sessionname{font-size:17px}
-  .tb-drawer{inset:-12px -10px;padding:12px 10px}
-}
 </style></head><body><div class="swdesk-app" data-shared-block="app-shell"></div>
 <script src="../_shared/app-shell.js"></script>
 <script>AppShell.mount(document.querySelector('.swdesk-app'),{links:{settings:{goto:'session-workspace/single-window',href:'../session-workspace/prototype-single-window.html'},create:{goto:'session-workspace/single-window',href:'../session-workspace/prototype-single-window.html'}}})</script>
@@ -264,13 +242,12 @@ function render(){
  dropEnergy();
  const online=groups.flatMap(g=>[g.state,...g.workers.map(w=>w[1])]).filter(s=>!(s in offlineLabels)).length;
  const offline=g=>[g.state,...g.workers.map(w=>w[1])].includes('offline'),completion=tasks=>({done:countsOf(tasks).done,total:tasks.length});
- AppShell.renderSidebar($('sidebar'),{online,projects:[...new Set(groups.map(g=>g.project))].map(project=>({name:project,open:!folded.has(project),onToggle:open=>open?folded.delete(project):folded.add(project),onCreate(){},topology:{link:{goto:'session-workspace/topology',href:'../session-workspace/prototype-topology.html'}},restore:groups.some(g=>g.project===project&&offline(g)),
+ AppShell.renderSidebar($('sidebar'),{online,projects:[...new Set(groups.map(g=>g.project))].map(project=>({name:project,open:!folded.has(project),onToggle:open=>open?folded.delete(project):folded.add(project),onCreate(){},topology:{link:{goto:'session-workspace/topology',href:'../session-workspace/prototype-topology.html'}},commandLine:{link:{goto:'session-workspace/command-line',href:'../session-workspace/prototype-command-line.html'}},restore:groups.some(g=>g.project===project&&offline(g)),
   dispatchers:groups.map((g,gi)=>[g,gi]).filter(([g])=>g.project===project).map(([g,gi])=>[
    {path:[project,g.name],name:g.name,task:g.task,view:viewOf(gi),gates:gatesOf(gi),pressed:selected.group===gi&&selected.worker===null,onSelect:()=>choose(gi,null),board:{pressed:open===gi,onOpen:()=>toggleBoard(gi),...completion(tasksOf(gi))},restore:offline(g)},
    ...g.workers.map((w,wi)=>({path:[project,g.name,w[0]],name:w[0],...doingOf(gi,w),view:viewOf(gi,w),ask:w[3],pressed:selected.group===gi&&selected.worker===wi,onSelect:()=>choose(gi,wi)}))])}))});
- const stage=el('div','tb-stage');stage.append(...session());
- if(open!==null){const g=groups[open],drawer=el('aside','tb-drawer');drawer.setAttribute('role','dialog');drawer.setAttribute('aria-label',`${g.project} / ${g.name} · 任务板`);drawer.append(header(),board());stage.append(drawer)}
- $('detail').replaceChildren(stage);fit();layoutHead();syncEditor();syncChanges()}
+ const g=groups[open],view=el('div','tb-view');if(g)view.append(header(),board());
+ AppShell.renderArea($('detail'),session(),g&&AppShell.drawer({label:`${g.project} / ${g.name} · 任务板`,close:'关闭任务板',onClose:closeBoard},view));fit();layoutHead();syncEditor();syncChanges()}
 // Choosing a session's row closes the drawer and shows that session
 function choose(gi,wi){selected={group:gi,worker:wi};open=null;edit=null;render();AppShell.focusChosen($('sidebar'))}
 const boardButton=gi=>$('sidebar').querySelectorAll('.swdesk-boardbtn')[gi];
@@ -283,18 +260,14 @@ addEventListener('keydown',e=>{if(e.key!=='Escape')return;if(edit){cancelEdit();
 
 // The selected session, simplified: the workspace prototype draws it in full
 function session(){const gi=selected.group,g=groups[gi],w=selected.worker===null?null:g.workers[selected.worker],state=w?w[1]:g.state;
- const head=el('header','tb-sessionhead'),names=el('div'),term=el('div','tb-term');
- names.append(el('div','tb-kicker',w?`${g.project} / ${g.name}`:`${g.project} /`),el('h2','tb-sessionname',w?w[0]:g.name));head.append(names,...headerLabel(viewOf(gi,w)));
- if(state in offlineLabels){term.dataset.offline='true';term.textContent=`会话${offlineLabels[state]}`}else term.textContent=`${[g.project,g.name,...(w?[w[0]]:[])].join('.')}：终端画面从略`;
- return [head,term]}
+ return AppShell.session({path:w?[g.project,g.name]:[g.project],name:w?w[0]:g.name,view:viewOf(gi,w),offline:offlineLabels[state],lines:[['note','终端画面从略']]})}
 
-function header(){const g=groups[open],head=el('header','tb-head'),kicker=el('div','tb-kicker',`${g.project} / ${g.name}`),row=el('div','tb-headrow');
- kicker.setAttribute('aria-label','所属主会话');row.append(el('h2','tb-title','任务板'));
+function header(){const g=groups[open],head=el('header','tb-head'),kicker=el('div','swdesk-kicker',`${g.project} / ${g.name}`),row=el('div','tb-headrow');
+ kicker.setAttribute('aria-label','所属主会话');row.append(el('h2','','任务板'));
  const tasks=demo.load==='loaded'?boards[open]:[];
  if(tasks.length)row.append(progress(countsOf(tasks).done,tasks.length));
  row.append(pool(),...headerLabel(viewOf(open)));
- const close=el('button','kit-btn tb-close');close.type='button';close.dataset.v='ghost';close.dataset.s='icon-sm';close.title='关闭任务板';close.setAttribute('aria-label','关闭任务板');close.innerHTML=AppShell.lucide('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',14);close.onclick=closeBoard;
- head.append(kicker,close,row);return head}
+ head.append(kicker,row);return head}
 // ---------- Completion: the bar of the completed share, then 「a/b 已完成，当前进度 x%」 ----------
 const BAR={grow:450,flashAt:160,flash:300,easing:'cubic-bezier(.2,.7,.3,1)'};
 function progress(done,total){const p=el('div','tb-progress'),bar=el('div','tb-bar'),fill=el('div','tb-barfill');
@@ -320,7 +293,7 @@ function absorb(p){if(!p.isConnected)return;const bar=p.querySelector('.tb-bar')
 // when it fits beside the completion with its bar at its shortest, or else to a line of its own under it
 function layoutHead(){const row=document.querySelector('.tb-headrow');if(!row)return;const p=row.querySelector('.tb-progress');
  const gap=parseFloat(getComputedStyle(row).columnGap),w=s=>row.querySelector(s).getBoundingClientRect().width,width=row.clientWidth;
- const pill=row.querySelector('.swdesk-pill'),own=w('.tb-title')+gap+w('.tb-pool')+(pill?gap+w('.swdesk-pill'):0);
+ const pill=row.querySelector('.swdesk-pill'),own=w('h2')+gap+w('.tb-pool')+(pill?gap+w('.swdesk-pill'):0);
  if(!p){row.dataset.wrap='false';row.dataset.pool=own>width?'own':'title';placeConfirm();return}
  const inner=parseFloat(getComputedStyle(p).columnGap),bar=parseFloat(getComputedStyle(p.querySelector('.tb-bar')).minWidth),completion=bar+inner+w('.tb-progresstext');
  const all=own+gap+completion<=width;row.dataset.wrap=String(!all);

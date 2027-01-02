@@ -23,18 +23,18 @@ It follows the direction the owner chose on the design canvas, 任务优先, wit
 - **Projects**, a list of cards that scrolls and fades out above the foot.
 - **Foot**: 设置, marked while the settings are shown, and the count of online sessions.
 
-A project's card is made as a task's card is on the board: a thin edge, hardly a shadow, no light along its top, and white glass that lets the ground through. Its name stands after Lucide `folder` on a light purple strip, with a chevron behind it and at the right the restore button, the topology button (`waypoints`) and the create button (`plus`). The name collapses and expands the project; the strip stays at the list's top while the project's rows pass under it, also when the project is collapsed there. A collapsed project is its strip alone, with how many of its sessions and gates wait for the owner and how many of its sessions work.
+A project's card is made as a task's card is on the board: a thin edge, hardly a shadow, no light along its top, and white glass that lets the ground through. Its name stands after Lucide `folder` on a light purple strip, with a chevron behind it and at the right the restore button, the topology button (`waypoints`), the command-line button and the create button (`plus`). The name collapses and expands the project; the strip stays at the list's top while the project's rows pass under it, also when the project is collapsed there. A collapsed project is its strip alone, with how many of its sessions and gates wait for the owner and how many of its sessions work.
 
 In the card, each pool and then each standalone session:
 
-- A dispatcher is one line: Lucide `network` in the colour of its state, its name, its restore button, its task-board button (`square-kanban`) with the completed and all tasks of its board, and its state's label. The button has no numbers while the board has no task or cannot be read, and in a window of 760 px or less. A standalone session is such a line with `message-square` and without a task-board button.
+- A dispatcher is one line: Lucide `network` in the colour of its state, its name, its restore button, its task-board button (`square-kanban`) with the completed and all tasks of its board, and its state's label. The button has no numbers while the board has no task or cannot be read, and in a sidebar narrower than 300 px. A standalone session is such a line with `message-square` and without a task-board button.
 - A worker that holds a task, works or waits for the owner is two lines: its task's title, or the latest prompt of one at work without a task; then its name, its task's number and, where the label does not say it, how its session ended (`worker-04 · #16 · 已休眠`), with the state's label at the end. With neither title nor prompt its name takes the first line.
 - The other workers of the pool are free and share a line under one dot: their names after the word of their state, 空闲 first, then 已休眠, 已离线 and the rest. Choosing a name shows that session.
 - A thin line runs from the dispatcher's icon through the dots of its workers.
 
 Which label and dot a session has is in the task board prototype's notes. In the sidebar a label is plain text; only 等你处理 and 闸门 have a ground. The selected row has a light purple ground and a thin purple edge, and keeps them under the pointer; any other row under the pointer has a lighter ground alone. A row that is brought into view, by a choice or by the keyboard, stops clear of the strip at the list's top and of the fade at its foot. Once the list is scrolled, its rows stay where they are when 等你处理 takes more or less room; a list at its top stays at its top.
 
-In a window of 480 px or less 等你处理 is its heading alone, a dispatcher's and a standalone session's line leaves its label to the icon's colour, a worker's second line leaves out the number, a collapsed project its counts, and the header the mark, the foot the count. Every button stays at every width.
+In a window of 480 px or less 等你处理 is its heading alone, a dispatcher's and a standalone session's line leaves its label to the icon's colour, a worker's second line leaves out the number, a project's strip its folder icon, a collapsed project its counts, and the header the mark, the foot the count. Every button stays at every width.
 
 ### Restoring
 
@@ -58,7 +58,7 @@ The floating bar is not part of the design; do not implement it. Workspace switc
 
 Reset restores the sample data. Restarting the host ends all processes: every session is offline, and a restore then brings one session back every 0.9 seconds. dotfiles has no restore button, as its only session has no conversation. Reopening the app reattaches to the sessions that run, ends a restore that was under way and forgets what earlier ones said.
 
-The task-board button and the topology button lead to the prototypes that draw those drawers, whichever dispatcher or project they stand on.
+The task-board button, the topology button and the command-line button lead to the prototypes that draw those drawers, whichever dispatcher or project they stand on.
 
 ## Uncovered dimensions
 

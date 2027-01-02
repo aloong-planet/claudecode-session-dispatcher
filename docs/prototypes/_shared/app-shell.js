@@ -11,7 +11,8 @@
 // projects, and its foot with the settings button (#open-settings) and the count of online sessions. The new-dispatcher
 // button or the settings button given a link in `links` carries data-goto and data-goto-href, so the page must also carry
 // the cross-prototype navigation helper; one without a link is left to the page's own click handler. The page fills the
-// sidebar with renderSidebar(). After a change of the shell, run `node docs/prototypes/_shared/check-app-shell.mjs`.
+// sidebar with renderSidebar(), and the area with renderArea(), which takes what the area holds, as a session() view, and
+// the drawer() over it. After a change of the shell, run `node docs/prototypes/_shared/check-app-shell.mjs`.
 window.AppShell = (() => {
   const svg = (box, size, width, body) => `<svg viewBox="${box}" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`
   const lucide = (body, size = 14) => svg('0 0 24 24', size, 2, body)
@@ -33,6 +34,8 @@ window.AppShell = (() => {
     session: lucide('<path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/>'),
     // Lucide waypoints, for the topology button of a project
     topology: lucide('<circle cx="12" cy="4.5" r="2.5"/><path d="m10.2 6.3-3.9 3.9"/><circle cx="4.5" cy="12" r="2.5"/><path d="M7 12h10"/><circle cx="19.5" cy="12" r="2.5"/><path d="m13.8 17.7 3.9-3.9"/><circle cx="12" cy="19.5" r="2.5"/>'),
+    // Lucide square-terminal, for the command-line button of a project
+    commandLine: lucide('<path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/>'),
     // Lucide plus
     plus: lucide('<path d="M5 12h14"/><path d="M12 5v14"/>'),
     // Lucide rotate-ccw, for a restore button; x while its restore waits
@@ -47,9 +50,10 @@ window.AppShell = (() => {
     sidebar: '会话', title: '会话工作区', create: '新建会话池', fold: '折叠所有项目', unfold: '展开所有项目',
     asks: '等你处理', askNext: '跳到下一件', askMore: n => `还有 ${n} 件`, askFewer: '收起', prompt: '终端', gate: num => `闸门 #${num}`,
     sum: (asks, busy) => [asks && `${asks} 件等你处理`, busy && `${busy} 个工作中`].filter(Boolean).join('，'),
-    topology: '拓扑', createAny: '新建会话', createIn: name => `在 ${name} 新建会话`, board: '任务板', done: (done, total) => `${done}/${total} 已完成`,
+    topology: '拓扑', commandLine: '命令行', commandLineKey: '⌃`', commandsRun: names => `${names.join('、')} 正在运行`, createAny: '新建会话', createIn: name => `在 ${name} 新建会话`, board: '任务板', done: (done, total) => `${done}/${total} 已完成`,
     restoreProject: '恢复项目', restorePool: '恢复会话池', restoreSession: '恢复会话', restoreRuns: '正在恢复', restoreWaits: '取消等待',
     starting: '启动中', unread: '任务板读不出来', settings: '设置', online: n => `${n} 在线`,
+    noSessions: '没有会话，命令行还开着', here: '当前会话位置', offlineView: '离线会话', terminalView: '终端',
     noTmux: '找不到 tmux', noTmuxHint: '无法列出会话。', noProjects: '还没有项目', noProjectsHint: '新建的会话会按项目列在这里。',
   }
   // What a prompt in a session's terminal asks of the owner, as far as Claude Code says it
@@ -134,10 +138,12 @@ window.AppShell = (() => {
   // Fills the sidebar. `listable` false: tmux is missing and nothing is listed. `online` is the count in the foot; left out,
   // none is shown. `creating` marks the new-dispatcher button while the creation card is shown, `settings` the settings
   // button while the settings are. `projects` is
-  // [{ name, open, onToggle(open), restore, onRestore, topology, onCreate(button), dispatchers: [[row, ...worker rows]], sessions: [row] }],
-  // `sessions` being the project's standalone sessions, listed after its dispatchers. A project given
-  // `topology: { pressed, onOpen(button), link }` has the topology button, pressed while the drawer shows that project's
-  // topology; `link` makes it a cross-prototype link instead of calling onOpen. One given onCreate has the create button,
+  // [{ name, open, onToggle(open), restore, onRestore, topology, commandLine, onCreate(button), dispatchers: [[row, ...worker rows]], sessions: [row] }],
+  // `sessions` being the project's standalone sessions, listed after its dispatchers; a project with neither says so. A
+  // project given `topology: { pressed, onOpen(button), link }` has the topology button, pressed while the drawer shows
+  // that project's topology; `link` makes it a cross-prototype link instead of calling onOpen. One given `commandLine`, the
+  // same with `runs`, the commands that run in the project's command lines, and `key`, whether the shortcut opens this
+  // project's, has the command-line button, with a dot while something runs. One given onCreate has the create button,
   // which calls it with the button.
   //
   // A row is { path: [project, dispatcher, worker?], name, view, pressed, onSelect, ask } and, for a dispatcher or a
@@ -225,9 +231,15 @@ window.AppShell = (() => {
     }
     head.append(toggle, sum); if (p.restore) head.append(restoreButton(p, text.restoreProject, p.name))
     if (p.topology) { const { pressed, onOpen, link: to } = p.topology, b = named(iconButton('swdesk-projecttopo', icons.topology, to ? null : () => onOpen(b)), text.topology); b.setAttribute('aria-label', `${p.name} · ${text.topology}`); b.setAttribute('aria-pressed', String(!!pressed)); link(b, to); head.append(b) }
+    if (p.commandLine) {
+      const { pressed, onOpen, link: to, runs = [], key } = p.commandLine, b = iconButton('swdesk-projectcli', icons.commandLine, to ? null : () => onOpen(b)), now = runs.length ? text.commandsRun(runs) : null
+      b.title = [key ? `${text.commandLine}（${text.commandLineKey}）` : text.commandLine, now].filter(Boolean).join(' · '); b.setAttribute('aria-label', [p.name, text.commandLine, now].filter(Boolean).join(' · '))
+      b.setAttribute('aria-pressed', String(!!pressed)); b.dataset.runs = String(runs.length > 0); link(b, to); head.append(b)
+    }
     if (p.onCreate) { const b = named(iconButton('swdesk-projectadd', icons.plus, () => p.onCreate(b)), text.createAny); b.setAttribute('aria-label', text.createIn(p.name)); b.setAttribute('aria-haspopup', 'menu'); b.setAttribute('aria-expanded', 'false'); head.append(b) }
     for (const [d, ...workers] of p.dispatchers) body.append(pool(d, workers))
     for (const s of p.sessions || []) { const box = el('div', 'swdesk-pool'); box.append(sessionRow(s, 'session')); body.append(box) }
+    if (!body.childElementCount) body.append(el('p', 'swdesk-norows', text.noSessions))
     section.append(head, body); draw()
     return { section, project: p, setOpen }
   }
@@ -290,5 +302,31 @@ window.AppShell = (() => {
     return line
   }
 
-  return { mount, sidebar, renderSidebar, focusChosen, workerView, dispatcherView, dot, icon, label, stateLabels, offlineLabels, icons, lucide }
+  // ---------- The area beside the sidebar ----------
+  // Shows `parts` in the area and, when there is one, the drawer over them, under which they take no input
+  function renderArea(main, parts, drawer = null) {
+    const under = el('div', 'swdesk-under'); under.inert = !!drawer; under.append(...parts)
+    main.replaceChildren(under, ...drawer ? [drawer] : [])
+  }
+  // A session's header and its terminal. `path` names what the session belongs to, `about` says what it is about, `lines`
+  // is the still picture of its screen, as [kind, text] with the kind note, input, prompt or text; `offline`, how its
+  // session ended, is given in place of them, and its view is without the buttons the app has there
+  function session({ path, name, about, view, lines = [], offline }) {
+    const head = el('header', 'swdesk-head'), left = el('div'), kicker = el('div', 'swdesk-kicker', path.join(' / ') + ' /'), title = el('div', 'swdesk-titleline'), term = el('section', 'swdesk-terminal')
+    kicker.setAttribute('aria-label', text.here); title.append(el('h2', '', name)); if (about) title.append(el('span', 'swdesk-task', about))
+    left.append(kicker, title); head.append(left); if (view.label) { const pill = label(view, false); pill.prepend(dot(view)); head.append(pill) }
+    term.setAttribute('aria-label', offline ? text.offlineView : text.terminalView)
+    if (offline) { const box = el('div', 'swdesk-offline'); box.append(el('strong', '', offline)); term.append(box) }
+    else { const screen = el('div', 'swdesk-screen'); for (const [kind, words] of lines) { const p = el('p', 'swdesk-line', words); p.dataset.kind = kind; screen.append(p) } term.append(screen) }
+    return [head, term]
+  }
+  // The drawer with `parts`, which have a header whose first line is a .swdesk-kicker and whose title is an h2. `label`
+  // names the drawer, `close` its close button
+  function drawer({ label, close, onClose }, ...parts) {
+    const box = el('aside', 'swdesk-drawer'), b = named(iconButton('swdesk-drawerclose', icons.close, onClose), close)
+    box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', label); box.append(b, ...parts)
+    return box
+  }
+
+  return { mount, sidebar, renderSidebar, focusChosen, renderArea, session, drawer, workerView, dispatcherView, dot, icon, label, stateLabels, offlineLabels, icons, lucide }
 })()

@@ -8,6 +8,13 @@
   --idle-ring:#a5a1b0;--offline-ring:#a5a1b0;--pill:#e9e7ec;--pill-ink:#5b5662;--dash:#d6d1dd;
   --term:#1c1b21;--edge:#35333c;--term-shadow:rgba(30,20,50,.45);--output:#e9e7ee;--dim:#928e9c;--offline-mark:#6a6674;
   --t-amber:#ecc07f;--t-amber-wash:rgba(236,192,127,.09);--t-amber-line:rgba(236,192,127,.28);--t-green:#9fd4b4;
+  /* What stands on the terminal's dark ground, as the kit's dark mode has it: a button, the same under the pointer, what is
+     chosen, one that destroys, what stands over it, the ring of the keyboard focus and the dot of what runs */
+  --t-control:rgba(255,255,255,.065);--t-control-edge:rgba(255,255,255,.1);--t-muted:#bfbdc8;
+  --t-hover:color-mix(in srgb,#a07de1 18%,transparent);--t-hover-edge:color-mix(in srgb,#a07de1 55%,transparent);
+  --t-chosen:color-mix(in srgb,#a07de1 28%,transparent);--t-chosen-edge:color-mix(in srgb,#a07de1 50%,transparent);--t-chosen-ink:#d9c6f7;
+  --t-danger:color-mix(in srgb,#be2a21 30%,transparent);--t-danger-edge:color-mix(in srgb,#be2a21 60%,transparent);--t-danger-hover:color-mix(in srgb,#be2a21 38%,transparent);--t-danger-hover-edge:color-mix(in srgb,#be2a21 72%,transparent);--t-danger-ink:#ffa49d;
+  --t-popover:#2a2a31;--t-ring:#c6a8ee;--t-dot:#46c17c;
   --wash:#ece5f4;
   --mono:ui-monospace,SFMono-Regular,Menlo,monospace;
   --sans:-apple-system,BlinkMacSystemFont,'PingFang SC','Helvetica Neue',sans-serif;
@@ -34,6 +41,6 @@
   --tb-review-mark:#8a63b8;--tb-fail-mark:#d9453d;--tb-done-mark:#b9b4c0;
   --popover:#fff;--shadow-pop:0 8px 24px rgba(0,0,0,.14);
   --text-xs:11px;--text-sm:12.5px;--text-base:13px;--radius-sm:5.25px;--radius-md:7px;--radius-lg:8.75px;
-  /* The sidebar's cards, what stands in one 4 px from its edge, and the small buttons */
-  --radius-card:14px;--radius-inner:10px;--radius-small:8px;
+  /* The sidebar's cards, what stands in one 4 px from its edge, what is smaller than a row, and a button 22 px high */
+  --radius-card:14px;--radius-inner:10px;--radius-small:8px;--radius-control:11px;
 }

@@ -1,0 +1,281 @@
+<!doctype html>
+<!-- prototype-command-line.md -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>命令行</title><script src="../manifest.js"></script><script src="../app-identity.js"></script>
+<link rel="stylesheet" href="../_shared/tokens.css"><link rel="stylesheet" href="../_shared/ui-kit.css"><link rel="stylesheet" href="../_shared/app-shell.css">
+<style>
+*{box-sizing:border-box}
+body{margin:0}
+
+/* ---------- The drawer's header: the project, the title and the folder the command line shown is in ---------- */
+.cl-folder{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--text-sm)/1.5 var(--mono);color:var(--muted)}
+
+/* ---------- The strip at the terminal's top: a tab for each command line, a button for one more, and the one that ends
+   the one shown. Everything on it is as the kit's dark mode has it ---------- */
+.cl-strip{position:relative;z-index:1;flex:none;display:flex;align-items:center;gap:6px;height:37px;padding:0 8px 0 10px;border-bottom:1px solid var(--edge)}
+.cl-strip button{cursor:pointer;user-select:none;white-space:nowrap}
+.swdesk-terminal .cl-strip button:focus-visible,.swdesk-terminal .cl-failed button:focus-visible{outline:2px solid var(--t-ring);outline-offset:1px}
+/* The tabs scroll sideways when they are more than the strip holds; the two buttons keep their places. The padding leaves
+   room for the focus ring, which the scrolling would cut */
+.cl-tabs{flex:0 1 auto;min-width:0;display:flex;gap:4px;margin:0 -3px;padding:3px;overflow-x:auto;scrollbar-width:none}
+.cl-tabs::-webkit-scrollbar{display:none}
+.cl-tab{flex:none;display:flex;align-items:center;gap:6px;max-width:240px;height:22px;padding:0 10px;border:1px solid var(--t-control-edge);border-radius:var(--radius-control);background:var(--t-control);color:var(--t-muted);font:var(--text-xs)/20px var(--mono)}
+.cl-tab:hover{border-color:var(--t-hover-edge);background:var(--t-hover);color:var(--output)}
+/* The one shown keeps its ground and its edge under the pointer */
+.cl-tab[aria-selected=true]{border-color:var(--t-chosen-edge);background:var(--t-chosen);color:var(--t-chosen-ink)}
+.cl-tab>span{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+/* A command runs in it, as the dot of its project's button in the sidebar says */
+.cl-tab>.cl-runs{flex:none;width:7px;height:7px;border-radius:50%;background:var(--t-dot)}
+/* The folder it is in, where that is not the project's. The command gives way first */
+.cl-tab>.cl-where{flex:none;max-width:110px;font-family:var(--sans);opacity:.75}
+.cl-btn{flex:none;height:22px;padding:0 8px;border:1px solid var(--t-control-edge);border-radius:var(--radius-control);background:var(--t-control);color:var(--output);font:500 var(--text-xs)/20px var(--sans)}
+.cl-btn:hover{border-color:var(--t-hover-edge);background:var(--t-hover)}
+.cl-add{display:grid;place-items:center;width:22px;padding:0;border-color:transparent;background:transparent;color:var(--t-muted)}
+.cl-add:hover{border-color:transparent;color:var(--t-chosen-ink)}
+/* As wide while it reads 结束 as while it reads 确认结束, so that nothing beside it moves */
+.cl-end{min-width:calc(4em + 18px);margin-left:auto}
+.cl-end[data-asked=true]{border-color:var(--t-danger-edge);background:var(--t-danger);color:var(--t-danger-ink)}
+.cl-end[data-asked=true]:hover{border-color:var(--t-danger-hover-edge);background:var(--t-danger-hover)}
+/* What ending it does, said while it is asked, over the terminal's first line, so that the terminal keeps its size */
+.cl-note{position:absolute;top:calc(100% + 6px);right:8px;max-width:calc(100% - 16px);padding:5px 10px;border:1px solid var(--t-control-edge);border-radius:var(--radius-small);background:var(--t-popover);color:var(--output);font-size:var(--text-xs);line-height:16px;overflow-wrap:anywhere}
+
+/* ---------- The terminal: what it has shown, and the line that is typed ---------- */
+.cl-screen{position:relative;overflow-y:auto;line-height:16px;cursor:text}
+.cl-screen::-webkit-scrollbar{width:8px}
+.cl-screen::-webkit-scrollbar-thumb{border-radius:4px;background:var(--t-control-edge)}
+.cl-line{min-height:16px;white-space:pre-wrap;overflow-wrap:anywhere}
+.cl-line [data-k=dim]{color:var(--dim)}
+.cl-line [data-k=green]{color:var(--t-green)}
+.cl-line [data-k=red]{color:var(--t-danger-ink)}
+/* The block caret, hollow while the terminal has not the focus */
+.cl-caret{display:inline-block;width:1ch;height:16px;vertical-align:top;box-shadow:inset 0 0 0 1px var(--output)}
+.cl-screen:focus-within .cl-caret,.cl-session:focus .cl-caret{background:var(--output)}
+/* What is typed goes to a field that is not seen, as in the app's terminal, so that an input method works too */
+.cl-key{position:absolute;left:16px;bottom:10px;width:1px;height:16px;padding:0;border:0;opacity:0;resize:none}
+.swdesk-screen>.cl-key:focus-visible{outline:none}
+/* The session's terminal takes the focus when the drawer closes, which its caret shows */
+.cl-session:focus-visible{outline:none}
+
+/* ---------- One that could not be opened, in the place of its terminal ---------- */
+.cl-failed{flex:1;min-height:0;overflow-y:auto;display:grid;place-content:center;justify-items:center;gap:10px;padding:20px;text-align:center;color:var(--t-muted);font:var(--text-base)/1.6 var(--sans);overflow-wrap:anywhere}
+.cl-failed strong{color:var(--output);font-size:14px;font-weight:600}
+.cl-failed code{font:var(--text-sm)/1.6 var(--mono)}
+.cl-failed .cl-btn{cursor:pointer}
+</style></head><body><div class="swdesk-app" data-shared-block="app-shell"></div>
+<script src="../_shared/app-shell.js"></script>
+<script>AppShell.mount(document.querySelector('.swdesk-app'),{links:{settings:{goto:'session-workspace/single-window',href:'../session-workspace/prototype-single-window.html'},create:{goto:'session-workspace/single-window',href:'../session-workspace/prototype-single-window.html'}}})</script>
+<div data-demo-harness><span class="dh-tag">Demo ·</span><div class="dh-group"><span class="dh-title">atlas 的命令行</span><div class="dh-opts" data-demo="lines"><button type="button" class="dh-opt" data-v="none" aria-pressed="false">还没开过</button><button type="button" class="dh-opt" data-v="idle" aria-pressed="false">一个空着</button><button type="button" class="dh-opt" data-v="runs" aria-pressed="true">一个在跑服务</button><button type="button" class="dh-opt" data-v="many" aria-pressed="false">开了六个</button><button type="button" class="dh-opt" data-v="gone" aria-pressed="false">打不开</button></div></div><div class="dh-group"><span class="dh-title">atlas 的会话</span><div class="dh-opts" data-demo="sessions"><button type="button" class="dh-opt" data-v="there" aria-pressed="true">都在</button><button type="button" class="dh-opt" data-v="removed" aria-pressed="false">都移除了</button></div></div><div class="dh-group"><span class="dh-title">侧栏宽度</span><div class="dh-opts" data-demo="sidebar"><button type="button" class="dh-opt" data-v="own" aria-pressed="true">默认</button><button type="button" class="dh-opt" data-v="narrowest" aria-pressed="false">拖到最窄</button></div></div><p class="dh-note">这些开关是演示用，App 内没有。开着哪些命令行、里面在跑什么，由你在 App 里打开和运行的决定；「打不开」是会话 search-fix 的文件夹已经删掉时的样子；侧栏的宽度在 App 里拖它的右边缘来改。这里的命令行是模拟的，只认 pnpm dev、vim、git status、ls、cd、pwd、clear、fg、exit，以及 ⌃C 和 ⌃Z；App 里是你自己的 shell。</p></div><script src="../demo-harness.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const {offlineLabels,icons}=AppShell;
+const ATLAS='~/work/atlas',FIX='~/worktrees/atlas/search-fix';
+// Each project: its folder, its dispatchers [name, latest prompt, state, completed and all tasks of its board, workers] with
+// each worker as [slot, state, its task's title, number and status], and its standalone sessions [name, latest prompt,
+// state, its folder where that is not the project's]. A worker is in its dispatcher's folder
+const projects=[
+ {name:'atlas',folder:ATLAS,dispatchers:[['dispatcher','把搜索回归和发布说明分下去','idle',[9,14],[['worker-01','busy','检查筛选后结果列表的键盘导航',12,'dispatched'],['worker-02','idle','根据本轮变更整理发布说明',13,'review'],['worker-03','idle']]]],
+  sessions:[['search-fix','修复搜索框失焦后结果消失','idle',FIX]]},
+ {name:'harbor',folder:'~/work/harbor',dispatchers:[['dispatcher','离线安装包','offline',[2,4],[['worker-01','offline','打离线安装包',3,'dispatched']]]],sessions:[]},
+ {name:'customer-portal-localization-tools',folder:'~/work/customer-portal-localization-tools',dispatchers:[],sessions:[['notes','整理术语表','busy']]}
+];
+// The still picture of each session's screen, by project and session
+const screens={
+ 'atlas/dispatcher':[['input','把搜索回归和发布说明分给两个 worker。'],['text','已分派：worker-01 检查搜索回归，worker-02 整理发布说明。'],['text','合并之前，请你自己在浏览器里看一遍：在 atlas 里运行 pnpm dev，筛选几次，确认结果列表不会跳动。']],
+ 'atlas/worker-01':[['input','检查筛选后结果列表的键盘导航。'],['text','正在检查焦点是否跟随选中行。']],
+ 'atlas/worker-02':[['input','根据本轮变更整理发布说明。'],['text','已写进 CHANGELOG.md，等验收。']],
+ 'atlas/worker-03':[['note','尚未收到任务。']],
+ 'atlas/search-fix':[['input','搜索框失焦以后，结果列表会消失，修一下。'],['text','改好了，在 ~/worktrees/atlas/search-fix 里。请在那里跑一遍 pnpm dev 看看效果。']],
+ 'customer-portal-localization-tools/notes':[['input','把术语表按字母排一遍。'],['text','正在排序。']]
+};
+const held=['dispatched','review'],demo={lines:'runs',sessions:'there',sidebar:'own'};
+const hasSessions=pi=>pi>0||demo.sessions==='there';
+// `selected` is the session the area shows, as [project, dispatcher or -1, worker or standalone index or -1]; `open` the
+// project whose command lines the drawer shows over it, or null; `current` the one shown, or null when it could not be
+// opened in the folder `failed`; `asked` whether ending it is being asked
+let selected=[0,0,-1],open=null,current=null,failed=null,asked=false,shownFrom='';const folded=new Set();
+
+function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n}
+const same=(a,b)=>a.every((v,i)=>v===b[i]);
+
+// ---------- The command lines ----------
+// A command line: `from`, the folder it was opened in; `cwd`, the folder it is in now; `lines`, what its screen has shown,
+// each a list of texts or [colour, text]; `input`, what is typed and not yet sent; `front`, the command in front, or null
+// while the shell waits for one; `held`, one that Ctrl+Z has suspended. `lists` has those of each project, as opened
+let nextId=1;
+const shell=(folder,more)=>({id:nextId++,from:folder,cwd:folder,lines:[],input:'',typed:[],front:null,held:null,...more});
+const base=path=>path==='~'?'~':path.split('/').at(-1);
+const prompt=c=>`me@mac ${base(c.cwd)} % `;
+const stamp=at=>new Date(at).toTimeString().slice(0,8);
+// A development server: it goes on writing, whether its command line is shown or not
+const EDITS=['hmr update /src/search/ResultList.tsx','hmr update /src/search/useSelection.ts','hmr update /src/styles/list.css','page reload src/main.tsx'];
+const server=at=>({name:'pnpm dev',writes:0,next:at});
+const serverLine=(f,at)=>[['dim',stamp(at)],' ',['green','[vite]'],' ',EDITS[f.writes++%EDITS.length]];
+const started=folder=>[[''],[`> ${base(folder)}@1.4.0 dev ${folder.replace('~','/Users/me')}`],['> vite'],[''],['  ',['green','VITE v7.1.3'],'  ready in 412 ms'],[''],['  ',['green','➜'],'  Local:   http://localhost:5173/'],['  ',['green','➜'],'  Network: use --host to expose'],['']];
+const status=[['On branch main'],["Your branch is up to date with 'origin/main'."],[''],['Changes not staged for commit:'],['  (use "git add <file>..." to update what will be committed)'],['        ',['red','modified:   src/search/ResultList.tsx']],[''],['no changes added to commit (use "git add" and/or "git commit -a")']];
+const said=(c,text)=>c.lines.push([prompt(c)+text]);
+// One whose server has run for some minutes
+function serving(folder){const c=shell(folder),f=server(0);said(c,'pnpm dev');c.lines.push(...started(folder));for(let at=Date.now()-9*6e4;at<Date.now();at+=97e3)c.lines.push(serverLine(f,at));f.next=Date.now()+2000;c.front=f;return c}
+function idling(folder){const c=shell(folder);said(c,'git status');c.lines.push(...status);return c}
+const running=(folder,name,lines)=>{const c=shell(folder);said(c,name);c.lines.push(...lines);c.front={name};return c};
+// The demo's states of atlas's command lines
+const STATES={
+ none:()=>[],idle:()=>[idling(ATLAS)],runs:()=>[serving(ATLAS),idling(ATLAS)],gone:()=>[serving(ATLAS),idling(ATLAS)],
+ many:()=>[serving(ATLAS),running(ATLAS,'pytest -k "search and not slow" --maxfail=1 tests/integration',[['collected 214 items / 38 deselected / 176 selected'],[''],['tests/integration/test_filters.py ',['green','..............'],'   [  7%]'],['tests/integration/test_search.py ',['green','.....']]]),idling(ATLAS),shell(FIX),running(FIX,'python3 -m http.server 8000',[['Serving HTTP on :: port 8000 (http://[::]:8000/) ...']]),shell(ATLAS,{cwd:ATLAS+'/src'})]
+};
+const lists=projects.map(()=>[]);
+// What runs in a project's command lines, which its button's dot and tooltip say
+const runsOf=pi=>lists[pi].flatMap(c=>c.front?[c.front.name]:[]);
+// A folder that is gone cannot be opened
+const isGone=folder=>demo.lines==='gone'&&folder===FIX;
+
+// A command line opens in the folder of the session shown, when that is one of its project, and else in the project's.
+// What was shown last from there is shown again; the first time, the one opened in that folder, or a new one
+const folderOf=([pi,di,i])=>di<0?projects[pi].sessions[i][3]??projects[pi].folder:projects[pi].folder;
+const folderFor=pi=>hasSessions(pi)&&selected[0]===pi?folderOf(selected):projects[pi].folder;
+const last=new Map();
+function openLines(pi){const folder=folderFor(pi),was=last.get(`${pi} ${folder}`);open=pi;shownFrom=`${pi} ${folder}`;
+ const c=lists[pi].find(c=>c.id===was)??lists[pi].find(c=>c.from===folder);if(c)show(c);else start(folder)}
+function start(folder){if(isGone(folder)){current=null;failed=folder;asked=false;render();$('detail').querySelector('.cl-failed button').focus();return}
+ const c=shell(folder);lists[open].push(c);show(c)}
+function show(c){current=c;failed=null;asked=false;last.set(shownFrom,c.id);render();typeInto()}
+const lineButton=pi=>$('sidebar').querySelectorAll('.swdesk-projectcli')[listed().indexOf(pi)];
+// The drawer closes and everything in it runs on. Closed from the keyboard, the session under it has the focus; closed
+// by a button, the button that opens it
+function closeLines(byKey){const was=open;open=null;asked=false;render();if(byKey)document.querySelector('.cl-session').focus();else lineButton(was)?.focus({preventScroll:true})}
+const toggle=pi=>open===pi?closeLines(false):openLines(pi);
+// Ends a command line, with what runs in it; the next one is shown, or the one before, and after the last one the drawer closes
+function end(c,byKey){const list=lists[open],at=list.indexOf(c);list.splice(at,1);const next=list[at]??list[at-1];if(next)show(next);else{current=null;closeLines(byKey)}}
+// What would end with it: the command in front, or a suspended one
+const wouldEnd=c=>c.front??c.held;
+
+// ---------- What is drawn ----------
+// A project is listed while it has a session or an open command line
+const listed=()=>projects.map((_,pi)=>pi).filter(pi=>hasSessions(pi)||lists[pi].length);
+function viewOf([pi,di,i]){const p=projects[pi];if(di<0)return AppShell.dispatcherView(p.sessions[i][2]);if(i<0)return AppShell.dispatcherView(p.dispatchers[di][2]);const w=p.dispatchers[di][4][i];return AppShell.workerView(w[1],w[4])}
+const TOPOLOGY={goto:'session-workspace/topology',href:'../session-workspace/prototype-topology.html'},BOARD={goto:'task-board/board',href:'../task-board/prototype-board.html'};
+function render(){
+ const row=(id,path,more)=>({path,name:path.at(-1),view:viewOf(id),pressed:same(selected,id),onSelect:()=>choose(id),...more});
+ const states=pi=>!hasSessions(pi)?[]:[...projects[pi].dispatchers.flatMap(d=>[d[2],...d[4].map(w=>w[1])]),...projects[pi].sessions.map(s=>s[2])];
+ document.querySelector('.swdesk-app').style.setProperty('--sidebar',demo.sidebar==='own'?'324px':'220px');
+ AppShell.renderSidebar($('sidebar'),{online:projects.flatMap((_,pi)=>states(pi)).filter(s=>!(s in offlineLabels)).length,projects:listed().map(pi=>{const p=projects[pi],there=hasSessions(pi);return {name:p.name,open:!folded.has(pi),onToggle:o=>o?folded.delete(pi):folded.add(pi),onCreate(){},restore:states(pi).includes('offline'),
+  topology:{link:TOPOLOGY},commandLine:{pressed:open===pi,onOpen:()=>toggle(pi),runs:runsOf(pi),key:selected[0]===pi},
+  dispatchers:!there?[]:p.dispatchers.map(([name,task,state,[done,total],workers],di)=>[row([pi,di,-1],[p.name,name],{task,board:{link:BOARD,done,total},restore:state==='offline'}),...workers.map((w,wi)=>row([pi,di,wi],[p.name,name,w[0]],{title:w[2],num:w[3]}))]),
+  sessions:!there?[]:p.sessions.map(([name,task],si)=>row([pi,-1,si],[p.name,name],{task}))}})});
+ AppShell.renderArea($('detail'),session(),open===null?null:drawer());
+ if(open!==null&&current)drawScreen();
+ document.querySelector('.cl-tab[aria-selected=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});
+ for(const group of document.querySelectorAll('[data-demo]'))for(const o of group.children)o.setAttribute('aria-pressed',String(o.dataset.v===demo[group.dataset.demo]))}
+// Choosing a session closes the drawer and shows that session
+function choose(id){selected=id;open=null;asked=false;render();AppShell.focusChosen($('sidebar'))}
+
+// The selected session, simplified: the workspace prototype draws it in full. Its screen ends with the field Claude Code
+// types into, whose caret shows whether the terminal has the focus
+function session(){const [pi,di,i]=selected,p=projects[pi],d=p.dispatchers[di],name=d?(i<0?d[0]:d[4][i][0]):p.sessions[i][0],state=d?(i<0?d[2]:d[4][i][1]):p.sessions[i][2];
+ const [head,term]=AppShell.session({path:d&&i>=0?[p.name,d[0]]:[p.name],name,about:d?(i<0?d[1]:d[4][i][2]&&`#${d[4][i][3]} ${d[4][i][2]}`):p.sessions[i][1],view:viewOf(selected),offline:offlineLabels[state],lines:screens[`${p.name}/${name}`]??[]});
+ term.tabIndex=-1;term.classList.add('cl-session');if(!(state in offlineLabels)){const line=el('p','swdesk-line');line.dataset.kind='input';line.append(el('span','cl-caret'));term.firstChild.append(line)}
+ return [head,term]}
+
+function drawer(){const p=projects[open],head=el('header','cl-head'),line=el('div','swdesk-titleline'),folder=el('span','cl-folder',current?.cwd??failed),box=el('section','swdesk-terminal');
+ folder.title=folder.textContent;line.append(el('h2','','命令行'),folder);head.append(el('div','swdesk-kicker',p.name),line);
+ box.setAttribute('aria-label','命令行');box.append(strip(),current?screen():failure());
+ return AppShell.drawer({label:`${p.name} · 命令行`,close:'收起命令行（⌃`），里面的继续运行',onClose:()=>closeLines(false)},head,box)}
+
+// A tab says the command that runs in it, or its shell, and the folder it is in where that is not the project's
+function tab(c){const b=el('button','cl-tab'),name=c.front?.name??'zsh',where=c.cwd===projects[open].folder?null:base(c.cwd);b.type='button';b.setAttribute('role','tab');b.setAttribute('aria-selected',String(c===current));
+ if(c.front)b.append(el('i','cl-runs'));b.append(el('span','',name));if(where)b.append(el('span','cl-where',where));
+ b.title=[c.front?`${name} 正在运行`:name,c.cwd].join(' · ');b.onclick=()=>show(c);return b}
+function strip(){const bar=el('div','cl-strip'),tabs=el('div','cl-tabs'),add=el('button','cl-btn cl-add');
+ tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label',`${projects[open].name} 的命令行`);tabs.append(...lists[open].map(tab));
+ add.type='button';add.innerHTML=icons.plus;add.title='再开一个';add.setAttribute('aria-label','再开一个命令行');add.onclick=()=>start(current?.cwd??projects[open].folder);
+ bar.append(tabs,add);if(!current)return bar;
+ // 结束 ends at once while the shell waits for a command. While one runs it asks first, in its own place, until something
+ // else is pressed
+ const b=el('button','cl-btn cl-end',asked?'确认结束':'结束'),what=wouldEnd(current);b.type='button';b.dataset.asked=String(asked);b.title=asked?'':'结束这个命令行';
+ b.onclick=()=>{if(what&&!asked){asked=true;render();document.querySelector('.cl-end').focus();return}end(current,false)};
+ b.onkeydown=e=>{if(asked&&(e.key==='Escape'||e.key==='Tab')){e.preventDefault();drop()}};
+ bar.append(b);if(asked){const note=el('p','cl-note',`${what.name} 还没结束，会一起停掉。`);note.setAttribute('role','status');bar.append(note)}
+ return bar}
+function drop(){asked=false;render();typeInto()}
+addEventListener('pointerdown',e=>{if(asked&&!e.target.closest('.cl-end,[data-demo-harness]')){asked=false;document.querySelector('.cl-note')?.remove();const b=document.querySelector('.cl-end');b.textContent='结束';b.dataset.asked='false'}},true);
+
+function failure(){const box=el('div','cl-failed'),why=el('span'),b=el('button','cl-btn','在项目文件夹里打开');why.append('文件夹已经不在了：',el('code','',failed));b.type='button';b.onclick=()=>{const folder=projects[open].folder,c=lists[open].find(c=>c.from===folder&&!c.front);if(c)show(c);else start(folder)};
+ box.append(el('strong','','打不开命令行'),why,b);return box}
+
+// ---------- The terminal's stand-in ----------
+function screen(){const box=el('div','swdesk-screen cl-screen'),key=el('textarea','cl-key');key.setAttribute('aria-label','终端');key.autocapitalize='off';key.spellcheck=false;
+ key.onkeydown=e=>{if(!e.isComposing&&e.keyCode!==229&&press(current,e))e.preventDefault()};
+ key.oninput=e=>{if(e.isComposing)return;const text=key.value;key.value='';if(text)type(current,text)};
+ key.addEventListener('compositionend',()=>{const text=key.value;key.value='';if(text)type(current,text)});
+ box.append(el('div','cl-lines'),key);box.onclick=()=>{if(getSelection().isCollapsed)key.focus({preventScroll:true})};return box}
+// In the gallery the page leaves the focus to the gallery until something on it is chosen
+let awake=window.parent===window;
+const typeInto=()=>{if(awake)document.querySelector('.cl-key')?.focus({preventScroll:true})};
+function lineOf(parts){const n=el('div','cl-line');for(const part of parts){if(typeof part==='string')n.append(part);else{const s=el('span','',part[1]);s.dataset.k=part[0];n.append(s)}}return n}
+function drawScreen(){const c=current,box=document.querySelector('.cl-lines');if(!box||!c)return;const caret=el('span','cl-caret');
+ if(c.front?.file){box.replaceChildren(...editor(c.front,caret));return}
+ const end=lineOf(c.front?[]:[prompt(c)+c.input]);end.append(caret);box.replaceChildren(...c.lines.map(lineOf),end);box.parentNode.scrollTop=box.parentNode.scrollHeight}
+// The commands the stand-in knows. Each gives the lines it writes, or changes the command line itself
+const COMMANDS={
+ 'pnpm dev':c=>{c.front=server(Date.now()+2000);return started(c.cwd)},
+ 'git status':()=>status,
+ ls:()=>[['CHANGELOG.md   node_modules   package.json   pnpm-lock.yaml   src   tests']],
+ pwd:c=>[[c.cwd.replace('~','/Users/me')]],
+ clear:c=>{c.lines=[];return []},
+ fg:c=>{if(!c.held)return [['fg: no current job']];c.front=c.held;c.held=null;return [[`[1]  + continued  ${c.front.name}`]]},
+ exit:c=>{end(c,true);return null}
+};
+function cd(c,to){const path=!to||to==='~'?'~':to.startsWith('~')?to:to==='..'?c.cwd.split('/').slice(0,-1).join('/')||'~':['src','tests','node_modules'].includes(to)?`${c.cwd}/${to}`:null;if(path===null)return [[`cd: no such file or directory: ${to}`]];c.cwd=path;return []}
+function vim(c,file){c.front={name:`vim ${file}`,file,mode:'normal',text:['# 更新记录','','## 1.4.0','','- 搜索框失焦后，结果列表不再消失。'],order:''};return []}
+function run(c){const text=c.input.trim(),[word,...rest]=text.split(/\s+/);said(c,c.input);c.input='';if(text)c.typed.push(text);if(!text)return render0(c);
+ const out=COMMANDS[text]?.(c)??(text in COMMANDS?null:word==='cd'?cd(c,rest[0]):['vim','vi'].includes(word)?vim(c,rest[0]??'CHANGELOG.md'):[[`zsh: command not found: ${word}`]]);
+ if(out===null)return;c.lines.push(...out);render0(c)}
+// Draws everything again, as a command that starts or ends changes its tab and its project's button, and types on
+function render0(){render();typeInto()}
+// A key that is not text; true when it has been taken. Every key is the shell's, Escape and Ctrl+Z too
+function press(c,e){const f=c.front,ctrl=e.ctrlKey&&!e.metaKey&&!e.altKey?e.key.toLowerCase():'';
+ if(f?.file&&!ctrl)return editorKey(c,f,e);
+ if(ctrl==='c'){if(f&&!f.file){c.lines.push(['^C']);c.front=null}else if(!f){said(c,c.input+'^C');c.input=''}render0();return true}
+ if(ctrl==='z'){if(f){c.lines.push(['^Z'],[`zsh: suspended  ${f.name}`]);c.held=f;c.front=null;render0()}return true}
+ if(ctrl==='l'){c.lines=[];drawScreen();return true}
+ if(ctrl==='d'){if(!f&&!c.input)end(c,true);return true}
+ if(e.key==='Tab')return true;if(f)return e.key==='Enter'?(c.lines.push(['']),drawScreen(),true):false;
+ if(e.key==='Enter'){run(c);return true}if(e.key==='Backspace'){c.input=[...c.input].slice(0,-1).join('');drawScreen();return true}
+ if(e.key==='ArrowUp'){c.input=c.typed.at(-1)??c.input;drawScreen();return true}return false}
+function type(c,text){const f=c.front;if(!f)c.input+=text;else if(f.file){if(f.mode==='insert')f.text.push(f.text.pop()+text);else if(f.mode==='order')f.order+=text;else if(/^[ia]$/.test(text))f.mode='insert';else if(text==='o'){f.text.push('');f.mode='insert'}else if(text===':'||text==='：'){f.mode='order';f.order=''}}else return;drawScreen()}
+// The editor takes the whole terminal and has Escape for itself: i, a or o to write, Escape to stop, :q to leave
+function editor(f,caret){const rows=Math.max(4,Math.floor((document.querySelector('.cl-screen').clientHeight-24)/16)),lines=f.text.slice(-(rows-1)).map(t=>lineOf([t]));if(f.mode!=='order')lines.at(-1).append(caret);
+ while(lines.length<rows-1)lines.push(lineOf([['dim','~']]));const foot=lineOf([f.mode==='insert'?'-- INSERT --':f.mode==='order'?':'+f.order:f.error??`"${f.file}"`]);if(f.mode==='order')foot.append(caret);return [...lines,foot]}
+function editorKey(c,f,e){f.error=null;
+ if(e.key==='Escape')f.mode='normal';
+ else if(e.key==='Enter'){if(f.mode==='insert')f.text.push('');else if(f.mode==='order'){if(/^(q!?|wq|x)$/.test(f.order)){c.front=null;return render0(),true}f.error=`E492: Not an editor command: ${f.order}`;f.mode='normal'}}
+ else if(e.key==='Backspace'){if(f.mode==='insert'){const t=f.text.pop();if(t||!f.text.length)f.text.push(t.slice(0,-1))}else if(f.mode==='order')f.order=f.order.slice(0,-1)}
+ else return e.key==='Tab';drawScreen();return true}
+// The servers write on, shown or not
+setInterval(()=>{const now=Date.now();for(const list of lists)for(const c of list){const f=c.front;if(!f?.next||f.next>now)continue;f.next=now+2500+Math.random()*3500;c.lines.push(serverLine(f,now));if(c.lines.length>300)c.lines.splice(0,100);if(c===current&&open!==null)drawScreen()}},500);
+
+// ---------- The shortcut ----------
+// ⌃` opens the command line of the session shown, and closes the drawer while it shows a command line. It comes before
+// what has the focus, which never gets the key. It goes by the key's place, as an input method can give it another text
+addEventListener('keydown',e=>{if(!e.ctrlKey||e.metaKey||e.altKey||e.code!=='Backquote')return;e.preventDefault();e.stopPropagation();if(e.repeat)return;if(open!==null)closeLines(true);else if(hasSessions(selected[0]))openLines(selected[0])},true);
+
+// ---------- The demo's switches ----------
+function setDemo(key,value){demo[key]=value;
+ if(key==='lines'){lists[0]=STATES[value]();last.clear();current=null;failed=null;asked=false;
+  // 打不开 shows the session whose folder is gone, and what opening its command line gives
+  if(value==='gone'){demo.sessions='there';selected=[0,-1,0]}else if(hasSessions(0))selected=[0,0,-1];
+  if(value==='none'){if(open===0)open=null}else return openLines(0)}
+ if(key==='sessions'){if(value==='removed'&&selected[0]===0)selected=[2,-1,0];else if(value==='there')selected=[0,0,-1];if(open!==null&&!listed().includes(open))open=null}
+ render()}
+for(const group of document.querySelectorAll('[data-demo]'))group.addEventListener('click',e=>{const b=e.target.closest('.dh-opt');if(b)setDemo(group.dataset.demo,b.dataset.v)});
+addEventListener('resize',()=>{if(open!==null&&current)drawScreen()});
+setDemo('lines','runs');awake=true;
+</script>
+<script>
+  // Cross-prototype navigation: inside the gallery ask the parent page to switch; when opened alone, go to the file directly
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-goto]');
+    if (!el) return;
+    if (window.parent !== window) parent.postMessage({ type: 'proto-nav', target: el.dataset.goto }, '*');
+    else if (el.dataset.gotoHref) location.href = el.dataset.gotoHref;
+  });
+</script>
+</body></html>
