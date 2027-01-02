@@ -29,7 +29,8 @@ const KEY_TABLE: &str = "command-line";
 /// sessions run in (session-workspace-command-line::REQ-002).
 const WITHOUT_TMUX: [&str; 5] = ["/usr/bin/env", "-u", "TMUX", "-u", "TMUX_PANE"];
 
-/// A shell that ends sooner after its start has ended as it started (session-workspace-command-line::US-001/AC-10).
+/// A shell that ends sooner after its start, with nothing typed into it, has ended as it started
+/// (session-workspace-command-line::US-001/AC-10).
 const STARTING: Duration = Duration::from_secs(5);
 
 /// A command line that is open.
@@ -227,7 +228,7 @@ pub struct Wanted {
 #[serde(rename_all = "camelCase")]
 pub struct Ended {
     pub terminal: u32,
-    /// The name of the shell when it ended as it started.
+    /// The name of the shell when it ended as it started (`STARTING`).
     pub at_start: Option<String>,
     /// The id of the command line to show in its place.
     pub next: Option<String>,
@@ -243,14 +244,23 @@ struct Held {
     /// The command line that the drawer showed last when it was opened for a project, by its key, and a folder, its
     /// symbolic links resolved, since the app was started.
     last: HashMap<(PathBuf, PathBuf), CommandLine>,
+    /// The command lines into which nothing has been typed, each with the moment it was opened at, as long as they start.
+    starting: Vec<(CommandLine, Instant)>,
+}
+
+impl Held {
+    /// Whether the shell of `line`, when it ends now, ends as it started, whichever terminal it was opened for.
+    fn is_starting(&self, line: &CommandLine) -> bool {
+        self.starting
+            .iter()
+            .any(|(each, opened)| each.is(line) && opened.elapsed() < STARTING)
+    }
 }
 
 struct Shown {
     terminal: u32,
     client: Terminal,
     line: CommandLine,
-    /// When it was opened, if it was opened for this terminal.
-    opened: Option<Instant>,
 }
 
 impl Drawer {
@@ -280,8 +290,8 @@ impl Drawer {
                 },
                 None => for_folder(&open, key, &wanted.folder, held.last.get(&opened_for)),
             };
-            let (line, opened) = match found {
-                Some(line) => (line.clone(), None),
+            let (line, is_new) = match found {
+                Some(line) => (line.clone(), false),
                 None => {
                     let opened = Instant::now();
                     let id = opening.open((project, key), &wanted.folder)?;
@@ -291,7 +301,9 @@ impl Drawer {
                             shell: opening.shell_name(),
                         });
                     };
-                    (line, Some(opened))
+                    held.starting.retain(|(_, at)| at.elapsed() < STARTING);
+                    held.starting.push((line.clone(), opened));
+                    (line, true)
                 }
             };
             let (drawer, server) = (self.clone(), tmux.clone());
@@ -316,7 +328,6 @@ impl Drawer {
                         terminal,
                         client,
                         line: line.clone(),
-                        opened,
                     });
                     return Ok(Some(line));
                 }
@@ -325,7 +336,7 @@ impl Drawer {
                     if open.iter().any(|each| each.is(&line)) {
                         return Err(NotOpened::refused(text));
                     }
-                    if opened.is_some() {
+                    if is_new || held.is_starting(&line) {
                         return Err(NotOpened::ShellEnded {
                             shell: opening.shell_name(),
                         });
@@ -349,6 +360,18 @@ impl Drawer {
         }
     }
 
+    /// Notes that something was typed into the terminal `terminal`: when the shell of its command line ends from now on, it
+    /// ends as any shell does, however soon after its start.
+    pub fn typed(&self, terminal: u32) {
+        let mut held = self.hold();
+        let Held {
+            shown, starting, ..
+        } = &mut *held;
+        if let Some(shown) = shown.as_ref().filter(|shown| shown.terminal == terminal) {
+            starting.retain(|(line, _)| !line.is(&shown.line));
+        }
+    }
+
     /// Ends the client of the terminal `terminal`, which the window has left. The command line goes on.
     pub fn leave(&self, terminal: u32) {
         let mut held = self.hold();
@@ -364,11 +387,11 @@ impl Drawer {
         let shown = held.shown.take_if(|shown| shown.terminal == terminal)?;
         let open = list(tmux).unwrap_or_default();
         let has_ended = !open.iter().any(|line| line.is(&shown.line));
-        let was_starting = shown.opened.is_some_and(|at| at.elapsed() < STARTING);
+        let at_start = has_ended && held.is_starting(&shown.line);
         let next = or_next(&open, &shown.line.project_key, &shown.line.id);
         let ended = Ended {
             terminal,
-            at_start: (has_ended && was_starting).then_some(shell),
+            at_start: at_start.then_some(shell),
             next: next.map(|line| line.id.clone()),
         };
         shown.client.retire();

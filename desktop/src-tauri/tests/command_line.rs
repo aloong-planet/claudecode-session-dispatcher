@@ -119,6 +119,7 @@ impl Lines {
     }
 
     fn type_in(&self, terminal: u32, keys: &str) {
+        self.drawer.typed(terminal);
         self.drawer
             .with_client(terminal, |client| client.input(keys.as_bytes()))
             .unwrap();
@@ -360,6 +361,31 @@ fn a_shell_that_ends_as_it_starts_is_named() {
             }
         }
         assert_eq!(lines.open(), Vec::<String>::new());
+    }
+}
+
+// session-workspace-command-line::US-001/AC-10
+#[test]
+fn a_shell_ends_as_it_starts_in_whichever_terminal_shows_it_and_not_once_something_was_typed() {
+    for (typed, at_start) in [(None, Some("waits")), (Some("x"), None)] {
+        let mut lines = Lines::new();
+        let atlas = lines.test.folder("atlas");
+        lines.shell = lines.test.dir.path().join("waits");
+        let ends = lines.home.join("ends");
+        let script = "#!/bin/sh\nwhile [ ! -e \"$HOME/ends\" ]; do sleep 0.05; done\n";
+        write_executable(&lines.shell, script);
+
+        // The drawer is closed and opened again while the shell starts.
+        let line = lines.show(1, &atlas, &atlas);
+        if let Some(keys) = typed {
+            lines.type_in(1, keys);
+        }
+        lines.drawer.leave(1);
+        assert_eq!(lines.show(2, &atlas, &atlas), line);
+        fs::write(ends, "").unwrap();
+
+        let ended = lines.ended.recv_timeout(WAIT).unwrap();
+        assert_eq!((ended.terminal, ended.at_start.as_deref()), (2, at_start));
     }
 }
 

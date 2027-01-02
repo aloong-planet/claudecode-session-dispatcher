@@ -83,6 +83,8 @@ struct TerminalOutput {
 }
 
 pub struct AppState {
+    /// The owner's home folder, its symbolic links resolved.
+    home: PathBuf,
     /// The app's copy of the plugin.
     plugin_dir: PathBuf,
     /// The tmux socket of the app's server.
@@ -123,6 +125,7 @@ impl AppState {
             .inspect_err(|error| eprintln!("The keeper's identity could not be computed: {error}"))
             .ok();
         Ok(AppState {
+            home: resolved(&home),
             keeper_identity,
             plugin_dir,
             socket,
@@ -322,6 +325,9 @@ pub struct Snapshot {
     projects: Vec<PathBuf>,
     /// The command lines, in the order in which they were opened.
     command_lines: Vec<CommandLineView>,
+    /// The home folder, which the window writes `~` in the path of a folder; its symbolic links are resolved, as those of
+    /// the folders are.
+    home: PathBuf,
 }
 
 /// The workspace as the window shows it. The window refreshes it as it opens and from then on, and each time the app
@@ -336,6 +342,7 @@ pub fn workspace_snapshot(state: State<'_, AppState>) -> Result<Snapshot, String
         sessions,
         projects,
         command_lines: command_lines.iter().map(CommandLineView::from).collect(),
+        home: state.home.clone(),
     })
 }
 
@@ -790,6 +797,14 @@ fn command_line_environment() -> Result<Vec<(&'static str, OsString)>, String> {
     return crate::e2e::command_line_environment();
     #[cfg(not(feature = "e2e"))]
     Ok(Vec::new())
+}
+
+/// Notes that the owner typed something into the terminal of the number `terminal`, in which the drawer shows a command
+/// line (session-workspace-command-line::US-001/AC-10). `terminal_input` does not tell: the terminal's answers to tmux, which
+/// asks it several things as the client attaches, come by it as what is typed does.
+#[tauri::command(async)]
+pub fn typed_in_command_line(state: State<'_, AppState>, terminal: u32) {
+    state.drawer.typed(terminal);
 }
 
 /// Ends the client of the terminal of the number `terminal`, in which the drawer showed a command line: the command line

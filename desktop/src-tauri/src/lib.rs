@@ -85,6 +85,7 @@ pub fn run() {
             app::start_standalone,
             app::select_session,
             app::show_command_line,
+            app::typed_in_command_line,
             app::leave_command_line,
             app::terminal_input,
             app::terminal_resize,

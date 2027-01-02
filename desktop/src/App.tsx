@@ -53,6 +53,7 @@ import { AskBlock } from "./AskBlock.tsx";
 import { asksOf, inOrder } from "./asks.ts";
 import { completionOf, useBoards } from "./boards.ts";
 import { Columns } from "./Columns.tsx";
+import { CommandLines, isCommandLineKey } from "./CommandLines.tsx";
 import { useCopy } from "./copying.ts";
 import { checkName, prefilledName, type StartKind, type TakenName } from "./dispatcherName.ts";
 import { Part, shared, testThrow, useTestThrow } from "./fault.tsx";
@@ -134,6 +135,14 @@ type Left = RestoreLeft & { started: boolean };
 /** The sessions listed while none can be. */
 const NONE: readonly Session[] = [];
 
+/**
+ * What the drawer shows (session-workspace-topology::US-001/AC-02): the task board of a dispatcher, by what the dispatcher is
+ * known by, so that the drawer stays while its id changes; the topology of a project, by the project's key; or the
+ * command lines of a project, by its key and name, with the folder the drawer was opened for
+ * (session-workspace-command-line::US-001/AC-07).
+ */
+type InDrawer = { kind: "board" | "topology"; key: string } | { kind: "command line"; key: string; name: string; folder: string };
+
 // What the window draws, and what it computes for one part, is drawn and computed within that part; the rest is
 // contained by the window's own box (session-workspace-part-failures::REQ-005).
 export function App() {
@@ -162,10 +171,8 @@ export function App() {
   // What the terminal area is given to, which is independent of the selection and of the creation draft.
   const [destination, setDestination] = useState<"workspace" | "settings">("workspace");
   const settingsOpen = destination === "settings";
-  // What the drawer shows (session-workspace-topology::US-001/AC-02): the task board of a dispatcher, by what the dispatcher is known
-  // by, so that the drawer stays while its id changes, or the topology of a project, by the project's key; null while the
-  // drawer is closed.
-  const [inDrawer, setInDrawer] = useState<{ kind: "board" | "topology"; key: string } | null>(null);
+  // Null while the drawer is closed.
+  const [inDrawer, setInDrawer] = useState<InDrawer | null>(null);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   // How many times the owner has chosen a session elsewhere than in its row: each time the row is brought into view.
   const [chosenElsewhere, setChosenElsewhere] = useState(0);
@@ -281,9 +288,10 @@ export function App() {
     }
   }
 
-  // Escape closes the drawer (session-workspace-task-board::US-005/AC-01).
+  // Escape closes the drawer (session-workspace-task-board::US-005/AC-01), unless it shows command lines, in which it is a key
+  // as any other (session-workspace-command-line::US-001/AC-04).
   useEffect(() => {
-    if (inDrawer === null) return;
+    if (inDrawer === null || inDrawer.kind === "command line") return;
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.key === "Escape") closeDrawer();
     };
@@ -291,16 +299,54 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [inDrawer]);
 
-  /** Closes the drawer; the focus goes to the button of the task board or topology it showed, whichever way it closes. */
-  function closeDrawer() {
-    document.querySelector<HTMLElement>('.swdesk-nav :is(.swdesk-boardbtn, .swdesk-projecttopology)[aria-pressed="true"]')?.focus();
-    setInDrawer(null);
+  /**
+   * Closes the drawer; the focus goes to the button of what it showed or, when it is to go back `toSession`, to the terminal
+   * of the session under it, while the terminal area shows one (session-workspace-command-line::US-001/AC-04).
+   */
+  function closeDrawer(toSession = false) {
+    const button = document.querySelector<HTMLElement>('.swdesk-nav :is(.swdesk-boardbtn, .swdesk-projecttopology, .swdesk-projectcli)[aria-pressed="true"]');
+    // What is under the drawer takes the focus only once the drawer is gone.
+    flushSync(() => setInDrawer(null));
+    const terminal = toSession ? document.querySelector<HTMLElement>(".swdesk-under .xterm-helper-textarea") : null;
+    (terminal ?? button)?.focus();
   }
+
+  /**
+   * Opens the drawer with the command lines of the project with the key `key`: for the folder of the session `shown` when
+   * that is of this project, which for a worker is its dispatcher's, and otherwise for the project's
+   * (session-workspace-command-line::US-001/AC-07).
+   */
+  function openCommandLines(key: string, name: string, shown: Session | null) {
+    setInDrawer({ kind: "command line", key, name, folder: shown?.projectKey === key ? shown.folder : key });
+  }
+
+  // ⌃` opens and closes the drawer with command lines wherever the keyboard focus is, and what has the focus gets nothing of
+  // it (session-workspace-command-line::US-001/AC-03).
+  const onCommandLineKey = useEffectEvent(() => {
+    setMenu(null);
+    if (inDrawer?.kind === "command line") {
+      closeDrawer(true);
+      return;
+    }
+    const { active } = selectionOf(sessions, snapshot?.projects ?? [], selected, shownKey);
+    if (active) openCommandLines(active.projectKey, active.project, active);
+  });
+  useEffect(() => {
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (!isCommandLineKey(event)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!event.repeat) onCommandLineKey();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
 
   // The dispatcher whose board the drawer shows, or a session of the project whose topology it shows, while one is listed;
   // without either there is no drawer.
   const boardOf = inDrawer?.kind === "board" ? sessions.find((s) => s.kind === "dispatcher" && sessionKey(s, sessions) === inDrawer.key) : undefined;
   const topologyOf = inDrawer?.kind === "topology" ? sessions.find((s) => s.kind !== "worker" && s.projectKey === inDrawer.key) : undefined;
+  const commandLinesOf = inDrawer?.kind === "command line" ? inDrawer : undefined;
 
   useSeen(sessions, boardOf || topologyOf ? null : terminalOf, ({ folder, project, name }) => {
     sessionSeen(folder, `${project}.${name}`).then(refresh, (error: unknown) => console.error("Noting a session as seen failed:", error));
@@ -311,7 +357,7 @@ export function App() {
    * and leaves them when they are what the terminal area shows (worker-settings::US-004/AC-01).
    */
   function chooseSettings() {
-    if (settingsOpen && !boardOf && !topologyOf) {
+    if (settingsOpen && !boardOf && !topologyOf && !commandLinesOf) {
       setDestination("workspace");
       return;
     }
@@ -487,14 +533,18 @@ export function App() {
     session.kind === "worker"
       ? null
       : { effect: removalEffects[session.kind], kept: keptBy(session, sessions, restores), onRemove: () => remove(session) };
-  // A button that opens the drawer with a task board or a topology, or closes it while it shows that one already
-  // (session-workspace-task-board::US-005/AC-01, session-workspace-topology::US-001/AC-01).
-  const drawerButton = (kind: "board" | "topology", key: string) => {
+  // A button that opens the drawer with a task board, a topology or a project's command lines, or closes it while it shows
+  // that one already (session-workspace-task-board::US-005/AC-01, session-workspace-topology::US-001/AC-01,
+  // session-workspace-command-line::US-001/AC-01).
+  const drawerButton = (kind: InDrawer["kind"], key: string, open: () => void) => {
     const shown = inDrawer?.kind === kind && inDrawer.key === key;
-    return { shown, onToggle: () => (shown ? closeDrawer() : setInDrawer({ kind, key })) };
+    return { shown, onToggle: () => (shown ? closeDrawer() : open()) };
   };
   // The task-board button of a dispatcher's row, whose completion is that of the board's last read.
-  const boardButton = (dispatcher: Session): BoardButton => ({ ...drawerButton("board", sessionKey(dispatcher, sessions)), completion: completionOf(readOf(dispatcher)) });
+  const boardButton = (dispatcher: Session): BoardButton => {
+    const key = sessionKey(dispatcher, sessions);
+    return { ...drawerButton("board", key, () => setInDrawer({ kind: "board", key })), completion: completionOf(readOf(dispatcher)) };
+  };
   const sidebar = () => {
     const { active, activeKey } = selection.get();
     testThrow?.("sidebar projects");
@@ -557,7 +607,8 @@ export function App() {
                 asks={asks}
                 busy={sessions.filter((session) => session.projectKey === key && shown(session).state === "busy" && session.unseen === null).length}
                 restore={restoreOf({ kind: "project", key })}
-                topology={drawerButton("topology", key)}
+                topology={drawerButton("topology", key, () => setInDrawer({ kind: "topology", key }))}
+                commandLine={{ ...drawerButton("command line", key, () => openCommandLines(key, name, active)), byKey: active?.projectKey === key }}
                 menuOpen={menu?.key === key}
                 onMenu={(anchor) => setMenu((was) => (was?.key === key ? null : { key, name, anchor }))}
               >
@@ -658,10 +709,11 @@ export function App() {
       </Part>
     </div>
   ) : null;
-  // What the drawer shows is a part, drawn anew when the drawer is opened again or changed to another task board or topology
-  // (session-workspace-part-failures::REQ-005/AC-07).
+  // What the drawer shows is a part, drawn anew when the drawer is opened again or changed to another task board, topology or
+  // project's command lines (session-workspace-part-failures::REQ-005/AC-07). A project's topology and its command lines have
+  // one key.
   const drawer = boardOf ? (
-    <Drawer of={`${boardOf.project} / ${boardOf.name}`} what="任务板" onClose={closeDrawer}>
+    <Drawer of={`${boardOf.project} / ${boardOf.name}`} what="任务板" onClose={() => closeDrawer()}>
       <Part key={inDrawer?.key} name="task board">
         {() => (
           <TaskBoard key={boardOf.board} boards={boards} dispatcher={boardOf} shown={shown(boardOf)}
@@ -670,7 +722,7 @@ export function App() {
       </Part>
     </Drawer>
   ) : topologyOf ? (
-    <Drawer of={topologyOf.project} what="拓扑" onClose={closeDrawer}>
+    <Drawer of={topologyOf.project} what="拓扑" onClose={() => closeDrawer()}>
       <Part key={inDrawer?.key} name="topology">
         {() => {
           const project = sidebarProjects(sessions, projectOrder).find((each) => each.key === topologyOf.projectKey)!;
@@ -689,18 +741,45 @@ export function App() {
         }}
       </Part>
     </Drawer>
+  ) : commandLinesOf ? (
+    <Drawer of={commandLinesOf.name} what="命令行" close="收起命令行（⌃`），里面的继续运行" onClose={() => closeDrawer()}>
+      <Part key={`command line ${commandLinesOf.key}`} name="command line">
+        {() => (
+          <CommandLines
+            projectKey={commandLinesOf.key}
+            project={commandLinesOf.name}
+            folder={commandLinesOf.folder}
+            open={snapshot!.commandLines}
+            home={snapshot!.home}
+            onNone={() => closeDrawer(true)}
+          />
+        )}
+      </Part>
+    </Drawer>
   ) : null;
   return <Shell sidebar={sidebar} foot={foot} detail={<>{detail}{draft}</>} drawer={drawer} />;
 }
 
 /**
- * The drawer over the terminal area (session-workspace-task-board::US-005/AC-01), with `what`, 任务板 or 拓扑, of `of` as its
- * children. Its close button is outside their part, so that one that failed can be closed.
+ * The drawer over the terminal area (session-workspace-task-board::US-005/AC-01), with `what`, 任务板, 拓扑 or 命令行, of `of`
+ * as its children. Its close button, which says `close`, is outside their part, so that one that failed can be closed.
  */
-function Drawer({ of, what, onClose, children }: { of: string; what: string; onClose: () => void; children: ReactNode }) {
+function Drawer({
+  of,
+  what,
+  close = `关闭${what}`,
+  onClose,
+  children,
+}: {
+  of: string;
+  what: string;
+  close?: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
   return (
     <aside className="swdesk-drawer" role="dialog" aria-label={`${of} · ${what}`}>
-      <Button variant="ghost" size="icon-sm" className="swdesk-drawerclose" aria-label={`关闭${what}`} title={`关闭${what}`} onClick={onClose}>
+      <Button variant="ghost" size="icon-sm" className="swdesk-drawerclose" aria-label={close} title={close} onClick={onClose}>
         <CloseIcon size={14} />
       </Button>
       {children}

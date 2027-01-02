@@ -67,6 +67,7 @@
   --edge: #35333c;
   --term-shadow: rgba(30, 20, 50, 0.45);
   --output: #e9e7ee;
+  --output-soft: #bfbdc8;
   --dim: #928e9c;
   --offline-mark: #6a6674;
   /* The corners of a block of the sidebar, of what stands in one 4 px from its edge, and of what is smaller than a row. */
@@ -107,9 +108,9 @@
 .swdesk-mark { flex: none; width: 22px; height: 22px; border-radius: 7px; background: var(--mark-tile); box-shadow: var(--mark-shadow); display: grid; place-items: center; }
 .swdesk-mark::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--mark-dot); box-shadow: 0 0 0 2.5px var(--mark-halo); }
 .swdesk-top h1 { flex: 1; min-width: 0; margin-left: 6px; font-size: var(--text-base); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* While the creation card, a project's create menu or its topology is open, its button is marked by the card colour and a
-   ring inside its box, which hovering does not give it; so is a restore button while its restore waits. */
-.swdesk-add[aria-expanded="true"], .swdesk-projectadd[aria-expanded="true"], .swdesk-projecttopology[aria-pressed="true"], .swdesk-restorebtn[data-restore="waiting"] { background: var(--card); color: var(--primary-strong); box-shadow: inset 0 0 0 1px var(--control-border); }
+/* While the creation card or a project's create menu, topology or command lines are open, their button is marked by the
+   card colour and a ring inside its box, which hovering does not give it; so is a restore button while its restore waits. */
+.swdesk-add[aria-expanded="true"], .swdesk-projectadd[aria-expanded="true"], .swdesk-projecttopology[aria-pressed="true"], .swdesk-projectcli[aria-pressed="true"], .swdesk-restorebtn[data-restore="waiting"] { background: var(--card); color: var(--primary-strong); box-shadow: inset 0 0 0 1px var(--control-border); }
 
 /* 等你处理 (session-workspace-waiting::US-007): a heading with the count, and the items, whose text starts under the heading's. An
    item's question and where it waits are cut with … on a line of their own each. What an unseen session's item says it is
@@ -158,12 +159,12 @@
 
 /* A project's card, made as a task's card on the board is: flat, with a thin edge and hardly a shadow. Its strip stays at
    the top of the list while the project's rows pass under it, over whatever is in them; a collapsed project is its strip
-   alone. The strip is a grid of name, counts, restore button, topology button and create button; the button that
-   collapses the project spans it and lays its own parts on the same columns. Its box, which the focus ring is drawn in,
-   leaves the strip's edge free, and what lies behind it takes the pointer there. The folder icon stands over the icons of
-   the rows. */
+   alone. The strip is a grid of name, counts, restore button, topology button, command-line button and create button; the
+   button that collapses the project spans it and lays its own parts on the same columns. Its box, which the focus ring is
+   drawn in, leaves the strip's edge free, and what lies behind it takes the pointer there. The folder icon stands over the
+   icons of the rows. */
 .swdesk-project + .swdesk-project { margin-top: 8px; }
-.swdesk-strip { position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr) repeat(4, auto); align-items: center; height: 35px; padding-right: 6px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--strip); box-shadow: 0 1px 2px var(--lift-soft); color: var(--strip-ink); }
+.swdesk-strip { position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr) repeat(5, auto); align-items: center; height: 35px; padding-right: 6px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--strip); box-shadow: 0 1px 2px var(--lift-soft); color: var(--strip-ink); }
 .swdesk-project[data-open="true"] > .swdesk-strip { border-radius: var(--radius-card) var(--radius-card) 0 0; border-bottom-color: var(--strip-line); box-shadow: none; }
 .swdesk-strip:has(> .swdesk-projecttoggle:hover) { background: var(--strip-hover); }
 .swdesk-projectbody { padding: 4px; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 var(--radius-card) var(--radius-card); background: var(--glass); box-shadow: 0 1px 2px var(--lift-soft); }
@@ -179,10 +180,11 @@
 .swdesk-projectcounts > span { display: flex; align-items: center; gap: 4px; }
 .swdesk-strip > .swdesk-restorebtn { grid-area: 1 / 3; }
 .swdesk-projecttopology { grid-area: 1 / 4; }
-.swdesk-projectadd { grid-area: 1 / 5; }
+.swdesk-projectcli { grid-area: 1 / 5; }
+.swdesk-projectadd { grid-area: 1 / 6; }
 /* On the strip a button has the strip's text colour, and is lit under the pointer. */
-.swdesk-strip > .swdesk-restorebtn:not([data-restore]), .swdesk-projecttopology[aria-pressed="false"], .swdesk-projectadd[aria-expanded="false"] { color: inherit; }
-.swdesk-strip > .swdesk-restorebtn:not([data-restore]):hover, .swdesk-projecttopology[aria-pressed="false"]:hover, .swdesk-projectadd[aria-expanded="false"]:hover { background: var(--strip-lit); }
+.swdesk-strip > .swdesk-restorebtn:not([data-restore]), .swdesk-projecttopology[aria-pressed="false"], .swdesk-projectcli[aria-pressed="false"], .swdesk-projectadd[aria-expanded="false"] { color: inherit; }
+.swdesk-strip > .swdesk-restorebtn:not([data-restore]):hover, .swdesk-projecttopology[aria-pressed="false"]:hover, .swdesk-projectcli[aria-pressed="false"]:hover, .swdesk-projectadd[aria-expanded="false"]:hover { background: var(--strip-lit); }
 /* A restore button while its restore runs cannot be chosen, and keeps its colours under the pointer; it still takes the
    pointer, so that a press on it does not reach the row or the strip behind it. Its icon turns, unless the system asks
    for reduced motion (session-workspace::US-003/AC-11). */
@@ -336,7 +338,8 @@
 .swdesk-under { display: contents; }
 /* The drawer covers the terminal area, with the area's padding, and opens and closes without a transition
    (session-workspace-task-board::US-005/AC-01). Its close button stands at the top right of the header of what it shows, a task
-   board or a project's topology; the header's first line keeps clear of it, and its title is the same for both. */
+   board, a project's topology or its command lines; the header's first line keeps clear of it, and its title is the same
+   for all. */
 .swdesk-drawer { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; padding: 16px clamp(12px, 2vw, 26px) 18px; background: var(--paper); border-left: 1px solid var(--line); box-shadow: -14px 0 30px -18px var(--lift-deep); }
 .swdesk-drawerclose { position: absolute; z-index: 1; top: 16px; right: clamp(12px, 2vw, 26px); }
 .swdesk-drawer header > .swdesk-kicker { min-height: 22px; padding-right: 30px; }
@@ -350,6 +353,8 @@
 .swdesk-titleline { display: flex; align-items: baseline; gap: 12px; margin-top: 1px; }
 .swdesk-head h2 { flex: none; max-width: 100%; font: 650 21px/1.3 var(--mono); letter-spacing: -0.02em; overflow-wrap: anywhere; }
 .swdesk-task { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; color: var(--muted-foreground); }
+/* The folder a command line is in, after the drawer's title (session-workspace-command-line::US-001/AC-06). */
+.swdesk-linefolder { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--text-sm) / 1.5 var(--mono); color: var(--muted-foreground); }
 .swdesk-head .swdesk-pill { flex: none; font-size: 12px; padding: 3px 11px 3px 9px; }
 
 .swdesk-terminal { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--term); border-radius: 12px; overflow: hidden; box-shadow: 0 0 0 1px var(--edge), 0 10px 28px -14px var(--term-shadow); }
@@ -357,13 +362,15 @@
 /* xterm's fit takes the rows and columns from the height and width of the element it is opened in, padding included,
    so that element has none of its own and the padding is on the one around it. */
 .swdesk-xterm { height: 100%; }
-/* An offline selection: its label and its reason where the terminal would be (session-workspace::US-002/AC-04). The room
-   of its scroll bar, of which nothing is seen while all of it fits, is there always: what stands in the middle would move
-   aside as the bar comes, and WebKit gives a styled bar no gutter. The bar has the colours of the kit's dark mode, as the
-   view is dark in every mode. */
-.swdesk-offline { --scrollbar-thumb: rgba(255, 255, 255, 0.22); --scrollbar-thumb-hover: rgba(255, 255, 255, 0.36); flex: 1; display: grid; place-content: safe center; justify-items: center; gap: 10px; padding: 20px; overflow: hidden scroll; text-align: center; color: var(--dim); font: 13px/1.6 var(--sans); overflow-wrap: anywhere; }
+/* What stands where the terminal would be: an offline selection's label and reason (session-workspace::US-002/AC-04), and why
+   there is no command line (session-workspace-command-line::US-001/AC-09, AC-10). The room of its scroll bar, of which
+   nothing is seen while all of it fits, is there always: what stands in the middle would move aside as the bar comes, and
+   WebKit gives a styled bar no gutter. The bar has the colours of the kit's dark mode, as the view is dark in every mode. */
+.swdesk-offline, .swdesk-notopened { --scrollbar-thumb: rgba(255, 255, 255, 0.22); --scrollbar-thumb-hover: rgba(255, 255, 255, 0.36); flex: 1; display: grid; place-content: safe center; justify-items: center; gap: 10px; padding: 20px; overflow: hidden scroll; text-align: center; color: var(--dim); font: 13px/1.6 var(--sans); overflow-wrap: anywhere; }
 .swdesk-offline::before { content: ""; width: 34px; height: 34px; border-radius: 50%; border: 1.5px dotted var(--offline-mark); }
-.swdesk-offline strong { color: var(--output); font-size: 14px; font-weight: 600; }
+.swdesk-offline strong, .swdesk-notopened strong { color: var(--output); font-size: 14px; font-weight: 600; }
+.swdesk-notopened { color: var(--output-soft); }
+.swdesk-notopened code { font: var(--text-sm) / 1.6 var(--mono); }
 /* What stands below the buttons takes no height, so that they stay in their place as it changes (session-workspace-removal::US-001/AC-02). */
 .swdesk-offlinebuttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 /* 移除 and 确认移除 as the kit's dark mode has such buttons: the view they stand in is dark in every mode. */
@@ -476,9 +483,10 @@
   .swdesk-top { padding: 4px 6px 0 14px; }
   .swdesk-top h1 { margin-left: 0; }
   .swdesk-projecttitle { padding-right: 2px; }
-  /* 等你处理 is its heading alone, which goes from one item to the next, and a dispatcher's and a standalone session's
-     label is left to the icon's colour, so that the name keeps some room beside the buttons, which stay at every width. */
-  .swdesk-mark, .swdesk-asklist, .swdesk-chevron, .swdesk-projectcounts, .swdesk-rowline .swdesk-small, .swdesk-workermore, .swdesk-online { display: none; }
+  /* 等你处理 is its heading alone, which goes from one item to the next. A project's strip is without its folder icon
+     (session-workspace-command-line::US-002/AC-06), and a dispatcher's and a standalone session's label is left to the
+     icon's colour, so that the name keeps some room beside the buttons, which stay at every width. */
+  .swdesk-mark, .swdesk-asklist, .swdesk-projecttitle > svg, .swdesk-chevron, .swdesk-projectcounts, .swdesk-rowline .swdesk-small, .swdesk-workermore, .swdesk-online { display: none; }
   /* The tools that list a known project (session-workspace-creation::US-001/AC-09) are left out. */
   .swdesk-chips { display: none; }
   .swdesk-task { font-size: 13px; }

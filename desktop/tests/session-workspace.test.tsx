@@ -24,12 +24,14 @@ import type {
   Board,
   BoardSlot,
   BoardTask,
+  CommandLine,
   GatewayFailure,
   GatewayModel,
   HibernationFile,
   HibernationHours,
   KnownProject,
   ModelSettings,
+  NotOpened,
   Project,
   RestoreResult,
   SaveFailure,
@@ -63,7 +65,8 @@ function toolsWithout(missing: Tool[]) {
  * set or not, answers a request for the models with `gatewayAnswer` at once, or when the test answers it after
  * `holdGateway`. The task board of the dispatcher with the session name `name` is `boards[name]`, a text where it cannot be
  * read for that reason, and without tasks where `boards` has none; a test can change it, as the plugin's server does. A read
- * waits for `waitForBoards`.
+ * waits for `waitForBoards`. The home folder is `/Users/me`, and the command lines `commandLines` are open, beside those the
+ * window opens; a test can have the one the window shows end, its shell go to another folder, and none be opened.
  */
 function backend({
   sessions = [],
@@ -80,6 +83,7 @@ function backend({
   saveFailure,
   modelSource = noModelSource,
   gatewayAnswer = [],
+  commandLines = [],
 }: {
   sessions?: Session[];
   boards?: Record<string, Board | string>;
@@ -95,8 +99,11 @@ function backend({
   saveFailure?: SaveFailure;
   modelSource?: ModelSettings;
   gatewayAnswer?: GatewayModel[] | GatewayFailure;
+  commandLines?: CommandLine[];
 }) {
   const listed = [...sessions];
+  const lines = commandLines.map((line) => ({ ...line, openedIn: line.folder }));
+  let notOpened: NotOpened | undefined;
   const held = { ...boards };
   let projects = known;
   let file = settingsFile;
@@ -126,6 +133,8 @@ function backend({
           const snapshot = () => ({
             sessions: [...listed],
             projects: projectOrder ?? [...new Set(listed.filter((each) => each.kind !== "worker").map((each) => each.projectKey))],
+            commandLines: lines.map(({ id, projectKey, folder }) => ({ id, projectKey, folder })),
+            home: "/Users/me",
           });
           if (!nextSnapshot) return Promise.resolve(waitForSnapshot).then(snapshot);
           const [held, taken] = [nextSnapshot, snapshot()];
@@ -152,6 +161,17 @@ function backend({
           const left = listed.filter((each) => each !== removed && each.dispatcherId !== removed?.id);
           listed.splice(0, listed.length, ...left);
           return null;
+        }
+        case "show_command_line": {
+          // The Rust side rejects with the reason.
+          // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+          if (notOpened) return Promise.reject(notOpened);
+          const { key, folder, id } = args as { key: string; folder: string; id: string | null };
+          const found = lines.find((each) => (id === null ? each.projectKey === key && each.openedIn === folder : each.id === id));
+          if (!found && id !== null) return null;
+          const line = found ?? { id: `$${100 + lines.length}`, projectKey: key, folder, openedIn: folder };
+          if (!found) lines.push(line);
+          return { id: line.id, projectKey: line.projectKey, folder: line.folder };
         }
         case "worker_settings":
           return file;
@@ -243,6 +263,13 @@ function backend({
     answerSave: () => answerSave?.(),
     holdGateway: () => (gatewayHeld = true),
     answerGateway: (answer: GatewayModel[] | GatewayFailure) => answerGateway?.(answer),
+    /** The command line that the window shows ends, and the one with the id `next` is to take its place. */
+    endCommandLine: ({ atStart = null, next = null }: { atStart?: string | null; next?: string | null } = {}) => {
+      const { terminal } = calls.filter((call) => call.command === "show_command_line").at(-1)!.args;
+      return emit("command-line-ended", { terminal, atStart, next });
+    },
+    moveShell: (id: string, folder: string) => (lines.find((each) => each.id === id)!.folder = folder),
+    openNoCommandLine: (why: NotOpened) => (notOpened = why),
   };
 }
 
@@ -1160,6 +1187,9 @@ function projectStrip(screen: Awaited<ReturnType<typeof showApp>>, name: string)
   return screen.getByRole("navigation", { name: "会话" }).getByRole("button", { name: new RegExp(`^${name}( · |$)`) });
 }
 
+/** The name of `project` on its strip, by which the button that collapses it is pressed at every width. */
+const nameOf = (screen: Awaited<ReturnType<typeof showApp>>, project: string) => projectStrip(screen, project).getByText(project, { exact: true });
+
 /** The task-board button on the row of the dispatcher at `path`, whose name ends with its board's completion. */
 function boardButton(screen: Awaited<ReturnType<typeof showApp>>, path: string) {
   return screen.getByRole("button", { name: new RegExp(`^任务板 · ${path}( · |$)`) });
@@ -1168,6 +1198,10 @@ function boardButton(screen: Awaited<ReturnType<typeof showApp>>, path: string) 
 /** The topology button on the strip of `project`, and the drawer while it shows that project's topology. */
 const topologyButton = (screen: Awaited<ReturnType<typeof showApp>>, project = "atlas") => screen.getByRole("button", { name: `拓扑 · ${project}`, exact: true });
 const topologyOf = (screen: Awaited<ReturnType<typeof showApp>>, project = "atlas") => screen.getByRole("dialog", { name: `${project} · 拓扑`, exact: true });
+
+/** The command-line button on the strip of `project`, and the drawer while it shows that project's command lines. */
+const commandLineButton = (screen: Awaited<ReturnType<typeof showApp>>, project = "atlas") => screen.getByRole("button", { name: `命令行 · ${project}`, exact: true });
+const commandLinesOf = (screen: Awaited<ReturnType<typeof showApp>>, project = "atlas") => screen.getByRole("dialog", { name: `${project} · 命令行`, exact: true });
 
 /** The text of `element` as it is shown, with a space between what stands apart. */
 const shownText = (element: Element) => (element as HTMLElement).innerText.replace(/\s*\n\s*/g, " ");
@@ -1526,10 +1560,11 @@ describe("the sidebar", () => {
     });
   });
 
-  // session-workspace::US-002/AC-17
+  // session-workspace::US-002/AC-17, session-workspace-command-line::US-002/AC-06
   test.each([
     { width: 1200, sidebar: 324, completion: true, wide: true },
     { width: 760, sidebar: 260, completion: false, wide: true },
+    { width: 481, sidebar: 260, completion: false, wide: true },
     { width: 480, sidebar: 166, completion: false, wide: false },
     { width: 400, sidebar: 166, completion: false, wide: false },
   ])("at $width px the sidebar is $sidebar px wide, leaves out what the width has no room for, and every button takes the pointer", async ({ width, sidebar, completion, wide }) => {
@@ -1551,25 +1586,28 @@ describe("the sidebar", () => {
       "在 harbor 新建会话",
       "恢复会话池 · harbor / dispatcher",
       "任务板 · harbor / dispatcher",
+      "命令行 · atlas",
+      "命令行 · harbor",
       "设置",
     ]) {
       expect(takesPointer(screen.getByRole("button", { name, exact: true })), name).toBe(true);
     }
-    for (const button of [boardButton(screen, "atlas / dispatcher"), row("atlas / dispatcher / worker-01"), projectStrip(screen, "harbor")]) expect(takesPointer(button)).toBe(true);
+    // The button that collapses a project lies behind the strip's others, and is pressed by the project's name.
+    for (const button of [boardButton(screen, "atlas / dispatcher"), row("atlas / dispatcher / worker-01"), nameOf(screen, "harbor")]) expect(takesPointer(button)).toBe(true);
     // Every name keeps some room.
     for (const name of screen.container.querySelectorAll(".swdesk-projectname, .swdesk-rowname, .swdesk-workertitle, .swdesk-workerwho")) expect(name.clientWidth).toBeGreaterThan(20);
 
-    // The label of a dispatcher's row, what follows a worker's name, the app's mark, a strip's chevron and the foot's count
-    // go in the narrowest windows; a worker's label stays. 等你处理 there is the test of its heading.
+    // The label of a dispatcher's row, what follows a worker's name, the app's mark, a strip's folder icon and chevron and
+    // the foot's count go in the narrowest windows; a worker's label stays. 等你处理 there is the test of its heading.
     const seen = (part: string, within: Element = screen.container) => [...within.querySelectorAll(part)].map((each) => each.checkVisibility());
     expect(seen(".swdesk-rowline .swdesk-pill")).toEqual([wide, wide]);
-    for (const part of [".swdesk-workermore", ".swdesk-mark", ".swdesk-chevron", ".swdesk-online"]) expect(new Set(seen(part)), part).toEqual(new Set([wide]));
+    for (const part of [".swdesk-workermore", ".swdesk-mark", ".swdesk-projecttitle > svg", ".swdesk-chevron", ".swdesk-online"]) expect(new Set(seen(part)), part).toEqual(new Set([wide]));
     expect(seen(".swdesk-worker .swdesk-pill")).toEqual([true, true]);
     await expect.element(row("atlas / dispatcher / worker-01").getByText("worker-01", { exact: true })).toBeVisible();
     // The header keeps the selected session's label at every width.
     await expect.element(screen.getByRole("main").getByText("空闲")).toBeVisible();
 
-    await projectStrip(screen, "atlas").click();
+    await nameOf(screen, "atlas").click();
     expect(seen(".swdesk-projectcounts")).toEqual([wide]);
   });
 
@@ -2393,16 +2431,26 @@ describe("the terminal", () => {
   /** Prints `text` for the terminal of the window that `rust` was last asked to show a session in, or for `terminal`. */
   const print = (rust: ReturnType<typeof backend>, text: string, terminal = rust.calls("select_session").at(-1)!.terminal) =>
     emit("terminal-output", { terminal, bytes: [...new TextEncoder().encode(text)] });
-
-  // session-workspace::REQ-003/AC-01
-  test("opens a web link on ⌘-click and leaves a plain click to the session", async () => {
+  /** The terminals the window has: the region that shows each, and the call after which it is there. */
+  const terminals = [
+    { of: "a session", region: "终端", call: "select_session" },
+    { of: "a command line", region: "命令行", call: "show_command_line" },
+  ] as const;
+  /** The app showing one of `terminals`, with what prints for it. */
+  async function showTerminal({ region, call }: (typeof terminals)[number]) {
     const rust = backend({ sessions: [atlasDispatcher] });
     const screen = await showApp();
-    const terminal = screen.getByRole("region", { name: "终端" });
-    await expect.poll(() => rust.calls("select_session").length).toBeGreaterThan(0);
+    if (call === "show_command_line") await commandLineButton(screen).click();
+    await expect.poll(() => rust.calls(call).length).toBeGreaterThan(0);
+    return { rust, terminal: screen.getByRole("region", { name: region, exact: true }), print: (text: string) => print(rust, text, rust.calls(call).at(-1)!.terminal) };
+  }
+
+  // session-workspace::REQ-003/AC-01, session-workspace-command-line::REQ-001/AC-01
+  test.each(terminals)("opens a web link on ⌘-click and leaves a plain click to $of", async (shown) => {
+    const { rust, terminal, print } = await showTerminal(shown);
     // The app's tmux server asks its terminal for mouse reports, as here.
     const output = "\x1b[?1000h\x1b[?1002h\x1b[?1006hhttps://example.com/pr/12\r\n";
-    await print(rust, output);
+    await print(output);
     await expect.element(terminal.getByText("https://example.com/pr/12")).toBeVisible();
     // The text takes no pointer events: the mouse acts on the terminal at the link's place, the start of the row
     // xterm draws it in.
@@ -2425,15 +2473,14 @@ describe("the terminal", () => {
   });
 
   // session-workspace::US-002/AC-03: a terminal larger than its frame would hide its last rows and columns.
-  test.each([
-    { width: 1200, height: 780 },
-    { width: 720, height: 600 },
-  ])("fits its rows and columns inside its frame at $width×$height", async ({ width, height }) => {
+  test.each(
+    terminals.flatMap((shown) => [
+      { ...shown, width: 1200, height: 780 },
+      { ...shown, width: 720, height: 600 },
+    ]),
+  )("fits its rows and columns inside its frame at $width×$height, as that of $of, and follows the window", async ({ width, height, ...shown }) => {
     await page.viewport(width, height);
-    const rust = backend({ sessions: [atlasDispatcher] });
-    const screen = await showApp();
-    const frame = screen.getByRole("region", { name: "终端" });
-    await expect.poll(() => rust.calls("select_session").length).toBeGreaterThan(0);
+    const { rust, terminal: frame } = await showTerminal(shown);
 
     const outer = frame.element().getBoundingClientRect();
     // xterm draws its character grid in this element, sized to the rows and columns it was given.
@@ -2442,6 +2489,10 @@ describe("the terminal", () => {
     expect(grid?.height).toBeGreaterThan(0);
     expect(grid?.bottom).toBeLessThanOrEqual(outer.bottom);
     expect(grid?.right).toBeLessThanOrEqual(outer.right);
+    const { terminal, rows, cols } = rust.calls(shown.call).at(-1)! as { terminal: number; rows: number; cols: number };
+    await page.viewport(width, height - 100);
+    await expect.poll(() => rust.calls("terminal_resize").find((call) => call.terminal === terminal)).toEqual({ terminal, rows: expect.any(Number) as number, cols });
+    expect(rust.calls("terminal_resize").find((call) => call.terminal === terminal)!.rows).toBeLessThan(rows);
   });
 
   // session-workspace::US-002/AC-07: a subtitle on lines of its own would push the terminal down.
@@ -2564,10 +2615,11 @@ describe("the terminal", () => {
     expect(rust.calls("terminal_input").map((call) => call.data)).toEqual(["a", "\x02", "c"]);
   });
 
-  // session-workspace::REQ-003/AC-04: what the app's WebKit dispatches for one key event whose text is a word, as
-  // remote-control programs send it: a `keypress` with the code of the first character, or none where that is an emoji,
-  // and then the text. Chromium, which runs this, dispatches other events for such a key, so these are dispatched here.
-  test.each([
+  // session-workspace::REQ-003/AC-04, session-workspace-command-line::REQ-001/AC-01: what the app's WebKit dispatches for
+  // one key event whose text is a word, as remote-control programs send it: a `keypress` with the code of the first
+  // character, or none where that is an emoji, and then the text. Chromium, which runs this, dispatches other events for
+  // such a key, so these are dispatched here.
+  const keyTexts: { text: string; keyCode: number; keypress: boolean; sent?: string }[] = [
     { text: "你好", keyCode: 65, keypress: true },
     { text: "ls -la", keyCode: 76, keypress: true },
     { text: "Enter", keyCode: 69, keypress: true },
@@ -2575,13 +2627,11 @@ describe("the terminal", () => {
     { text: "👍好", keyCode: 65, keypress: false },
     // Lines arrive as a paste, which submits nothing.
     { text: "一\n二", keyCode: 65, keypress: true, sent: "\x1b[200~一\r二\x1b[201~" },
-  ])("sends $text whole and once when it comes as the text of one key", async ({ text, keyCode, keypress, sent = text }) => {
-    const rust = backend({ sessions: [atlasDispatcher] });
-    const screen = await showApp();
-    await expect.poll(() => rust.calls("select_session").length).toBeGreaterThan(0);
-    const terminal = screen.getByRole("region", { name: "终端" });
-    // The session asks for its pastes to be marked, as Claude Code does.
-    await print(rust, "\x1b[?2004hready\r\n");
+  ];
+  test.each(terminals.flatMap((shown) => keyTexts.map((each) => ({ ...shown, ...each }))))("sends $text whole and once to $of when it comes as the text of one key", async ({ text, keyCode, keypress, sent = text, ...shown }) => {
+    const { rust, terminal, print } = await showTerminal(shown);
+    // The program asks for its pastes to be marked, as Claude Code and zsh do.
+    await print("\x1b[?2004hready\r\n");
     await expect.element(terminal.getByText("ready")).toBeVisible();
     await terminal.click();
     const field = document.activeElement as HTMLTextAreaElement;
@@ -2882,6 +2932,7 @@ describe("a workspace with offline sessions", () => {
       const project = restoreButton(screen, "恢复项目", "atlas");
       const board = boardButton(screen, "atlas / dispatcher");
       const create = screen.getByRole("button", { name: "在 atlas 新建会话", exact: true });
+      const [topology, commandLine] = [topologyButton(screen), commandLineButton(screen)];
       await expect.element(own).toBeVisible();
       /** The parts of the row at `path` that are drawn, its buttons between them. */
       const line = (path: string, ...buttons: Locator[]) => {
@@ -2891,10 +2942,12 @@ describe("a workspace with offline sessions", () => {
         return { whole: row, parts: [row.querySelector(".swdesk-rowicon")!, row.querySelector(".swdesk-rowname")!, ...buttons, ...label] };
       };
       const strip = projectStrip(screen, "atlas").element();
+      // Nor has it room for the strip's folder icon (session-workspace-command-line::US-002/AC-06).
+      const folder = width > 480 ? [strip.querySelector("svg")!] : [];
       for (const { whole, parts } of [
         line("atlas / dispatcher", pool, board),
         line("atlas / scratch", own),
-        { whole: strip.parentElement!, parts: [strip.querySelector("svg")!, strip.querySelector(".swdesk-projectname")!, project, create] },
+        { whole: strip.parentElement!, parts: [...folder, strip.querySelector(".swdesk-projectname")!, project, topology, commandLine, create] },
       ]) {
         const boxes = parts.map(boxOf);
         for (const [at, box] of boxes.entries()) {
@@ -2904,8 +2957,8 @@ describe("a workspace with offline sessions", () => {
           expect(Math.abs(box.top + box.height / 2 - boxOf(whole).top - boxOf(whole).height / 2)).toBeLessThanOrEqual(1);
         }
       }
-      for (const button of [pool, own, project]) expect([boxOf(button).width, boxOf(button).height]).toEqual([22, 22]);
-      for (const button of [pool, own, project, board, create]) expect(takesPointer(button)).toBe(true);
+      for (const button of [pool, own, project, commandLine]) expect([boxOf(button).width, boxOf(button).height]).toEqual([22, 22]);
+      for (const button of [pool, own, project, board, topology, commandLine, create]) expect(takesPointer(button)).toBe(true);
       // Outside its buttons the strip collapses the project, up to its edge (session-workspace::US-002/AC-01).
       const { left, right, top, bottom } = boxOf(strip.parentElement!);
       for (const [x, y] of [[left + 0.5, top + 17], [right - 0.5, top + 17], [left + 60, top + 0.5], [left + 60, bottom - 0.5]] as const) {
@@ -4211,7 +4264,7 @@ describe("a project's topology", () => {
     await page.viewport(width, 780);
     backend({ sessions: [atlasDispatcher, { ...atlasQa, ...offline }, { ...harborDispatcher, ...offline }] });
     const screen = await showApp();
-    await projectStrip(screen, "harbor").click();
+    await nameOf(screen, "harbor").click();
     await expect.element(projectStrip(screen, "harbor")).toHaveAttribute("aria-expanded", "false");
 
     for (const project of ["atlas", "harbor"]) {
@@ -5098,6 +5151,575 @@ describe("a project's topology", () => {
       expect([shownText(inPool(screen, "worker-02")), shownText(onTask(screen, 2)), shownText(inPool(screen, "worker-03"))]).toEqual(["worker-02 工作中 #2", "worker-02 工作中", "worker-03 工作中"]);
     });
   });
+});
+
+describe("a project's command lines", () => {
+  type Screen = Awaited<ReturnType<typeof showApp>>;
+  type Rust = ReturnType<typeof backend>;
+  const row = (screen: Screen, path: string) => screen.getByRole("button", { name: new RegExp(`^${path} · `) });
+  const pressed = (screen: Screen) => [...screen.container.querySelectorAll('.swdesk-nav [aria-pressed="true"]:not(.swdesk-row)')].map((each) => each.getAttribute("aria-label"));
+  const inert = (locator: Locator) => locator.element().closest("[inert]") !== null;
+  const terminalOf = { session: "终端", commandLine: "命令行" };
+  const region = (screen: Screen, of: keyof typeof terminalOf) => screen.getByRole("region", { name: terminalOf[of], exact: true, includeHidden: true });
+  const hasFocus = (screen: Screen, of: keyof typeof terminalOf) => region(screen, of).query()?.contains(document.activeElement) ?? false;
+  /** ⌃` as the keyboard types it. */
+  const KEY = "{Control>}`{/Control}";
+  const closeButton = (screen: Screen) => screen.getByRole("button", { name: "收起命令行（⌃`），里面的继续运行" });
+  const expectClosed = (screen: Screen) => expect.poll(() => screen.getByRole("dialog").query()).toBeNull();
+  /** The number of the terminal that shows the session, and of the one that shows the command line now. */
+  const numbers = (rust: Rust) => [rust.calls("select_session").at(-1)!.terminal, rust.calls("show_command_line").at(-1)?.terminal];
+  /** What was typed into the session and into every command line. */
+  const typed = (rust: Rust) => {
+    const sessions = new Set(rust.calls("select_session").map(({ terminal }) => terminal));
+    const into = (session: boolean) => rust.calls("terminal_input").filter(({ terminal }) => sessions.has(terminal) === session).map(({ data }) => data).join("");
+    return { session: into(true), commandLine: into(false) };
+  };
+  /** A key event at what has the keyboard focus, as the browser dispatches it; `repeat` while the key is held down. */
+  const key = (type: "keydown" | "keypress", init: KeyboardEventInit) => {
+    act(() => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent(type, { bubbles: true, cancelable: true, composed: true, ...init }));
+    });
+  };
+  const keydown = (init: KeyboardEventInit) => key("keydown", init);
+  const ENTER = { key: "Enter", code: "Enter", keyCode: 13 };
+  const BACKQUOTE = { key: "`", code: "Backquote", keyCode: 192, ctrlKey: true };
+
+  const offline: Partial<Session> = { state: null, created: 0, offline: { code: "restorable" } };
+  const atlas: Project = { name: "atlas", key: "/work/atlas", kind: "git", joins: true, renamedFrom: null };
+
+  /** The app with the command lines of atlas in the drawer. */
+  async function opened(options: Parameters<typeof backend>[0] = { sessions: workspaceWithWorkers }) {
+    const rust = backend(options);
+    const screen = await showApp();
+    await commandLineButton(screen).click();
+    await expect.element(commandLinesOf(screen)).toBeVisible();
+    await expect.poll(() => rust.calls("show_command_line")).toHaveLength(1);
+    return { rust, screen };
+  }
+
+  // session-workspace-command-line::US-001/AC-01
+  test.each([{ width: 1200 }, { width: 720 }, { width: 400 }])("its button stands between the topology and the create button of an open and of a collapsed project, at $width px", async ({ width }) => {
+    await page.viewport(width, 780);
+    backend({ sessions: workspace });
+    const screen = await showApp();
+    await nameOf(screen, "harbor").click();
+    await expect.element(projectStrip(screen, "harbor")).toHaveAttribute("aria-expanded", "false");
+
+    for (const project of ["atlas", "harbor"]) {
+      const button = commandLineButton(screen, project);
+      const inLine = [topologyButton(screen, project), button, screen.getByRole("button", { name: `在 ${project} 新建会话` })];
+      const [topology, commandLine, create] = inLine.map((each) => boxOf(each)) as [DOMRect, DOMRect, DOMRect];
+      expect(topology.right).toBeLessThanOrEqual(commandLine.left);
+      expect(commandLine.right).toBeLessThanOrEqual(create.left);
+      expect([topology.top, create.top]).toEqual([commandLine.top, commandLine.top]);
+      expect(inLine.every(takesPointer)).toBe(true);
+      await expect.element(button).toHaveAttribute("aria-pressed", "false");
+      expect(button.element().querySelector("path")!.getAttribute("d")).toBe("m7 11 2-2-2-2");
+    }
+  });
+
+  // session-workspace-command-line::US-001/AC-01
+  test("the button of the project of the session shown names ⌃` in its tooltip, also while the creation card or the settings stand in the session's place", async () => {
+    backend({ sessions: workspace });
+    const screen = await showApp();
+    const tooltips = () => ["atlas", "harbor"].map((project) => commandLineButton(screen, project).element().getAttribute("title"));
+    await expect.element(commandLineButton(screen)).toBeVisible();
+    expect(tooltips()).toEqual(["命令行（⌃`）", "命令行"]);
+
+    await row(screen, "harbor / dispatcher").click();
+    await expect.poll(tooltips).toEqual(["命令行", "命令行（⌃`）"]);
+    for (const card of ["设置", "新建会话池"]) {
+      await screen.getByRole("button", { name: card, exact: true }).click();
+      await expect.element(screen.getByRole("region", { name: card, exact: true })).toBeVisible();
+      expect(tooltips()).toEqual(["命令行", "命令行（⌃`）"]);
+    }
+  });
+
+  // session-workspace-command-line::US-001/AC-01
+  test("its button opens the drawer over the session, which stays selected and takes no input, is marked as pressed, and closes the drawer", async () => {
+    const { rust, screen } = await opened();
+    const main = boxOf(screen.getByRole("main"));
+    const box = boxOf(commandLinesOf(screen));
+    expect([box.left, box.top, box.right, box.bottom]).toEqual([main.left, main.top, main.right, main.bottom]);
+    expect(pressed(screen)).toEqual(["命令行 · atlas"]);
+    await expect.element(row(screen, "atlas / dispatcher")).toHaveAttribute("aria-pressed", "true");
+    expect(inert(region(screen, "session"))).toBe(true);
+
+    await commandLineButton(screen).click();
+
+    await expectClosed(screen);
+    expect(pressed(screen)).toEqual([]);
+    expect(inert(region(screen, "session"))).toBe(false);
+    // The session was not left meanwhile.
+    expect(rust.calls("select_session").map(({ id }) => id)).toEqual(["$1"]);
+  });
+
+  // session-workspace-command-line::US-001/AC-01, and session-workspace-task-board::US-005/AC-01, which holds for command lines too
+  test("the drawer gives way to the session of a row, to the settings and to the creation card, and stays when a create menu closes on Escape", async () => {
+    const { rust, screen } = await opened({ sessions: workspaceWithWorkers, project: { ...atlas, name: "harbor", key: "/work/harbor" } });
+    const create = screen.getByRole("button", { name: "在 harbor 新建会话" });
+    await create.click();
+    await expect.element(screen.getByRole("menu")).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => screen.getByRole("menu").query()).toBeNull();
+    await expect.element(commandLinesOf(screen)).toBeVisible();
+
+    await row(screen, "atlas / dispatcher / worker-02").click();
+    await expectClosed(screen);
+    await expect.poll(() => rust.calls("select_session").at(-1)?.id).toBe("$6");
+
+    const givesWayTo = async (card: string, choose: () => Promise<void>) => {
+      await commandLineButton(screen).click();
+      await expect.element(commandLinesOf(screen)).toBeVisible();
+      await choose();
+      await expectClosed(screen);
+      expect(inert(screen.getByRole("region", { name: card, exact: true }))).toBe(false);
+    };
+    // The second time each card itself lies under the command lines.
+    for (const card of ["设置", "设置", "新建会话池", "新建会话池"]) {
+      await givesWayTo(card, () => screen.getByRole("button", { name: card, exact: true }).click());
+    }
+    await givesWayTo("新建普通会话", async () => {
+      await create.click();
+      await screen.getByRole("menuitem", { name: "普通会话" }).click();
+    });
+  });
+
+  // session-workspace-command-line::US-001/AC-02
+  test("the drawer changes between command lines, a task board and a topology, and between two projects' command lines", async () => {
+    const { rust, screen } = await opened();
+    const shows = async (drawer: Locator, button: string) => {
+      await expect.element(drawer).toBeVisible();
+      expect([screen.getByRole("dialog").elements().length, pressed(screen)]).toEqual([1, [button]]);
+    };
+
+    await commandLineButton(screen, "harbor").click();
+    await shows(commandLinesOf(screen, "harbor"), "命令行 · harbor");
+    await boardButton(screen, "atlas / dispatcher").click();
+    await shows(screen.getByRole("dialog", { name: "atlas / dispatcher · 任务板", exact: true }), "任务板 · atlas / dispatcher");
+    await commandLineButton(screen).click();
+    await shows(commandLinesOf(screen), "命令行 · atlas");
+    await topologyButton(screen).click();
+    await shows(topologyOf(screen), "拓扑 · atlas");
+    await commandLineButton(screen).click();
+    await shows(commandLinesOf(screen), "命令行 · atlas");
+
+    // Each time it is the one of the folder that is asked for, in a terminal of its own.
+    await expect.poll(() => rust.calls("show_command_line").map(({ key, id }) => [key, id])).toEqual([["/work/atlas", null], ["/work/harbor", null], ["/work/atlas", null], ["/work/atlas", null]]);
+    expect(new Set(rust.calls("show_command_line").map(({ terminal }) => terminal)).size).toBe(4);
+  });
+
+  // session-workspace-command-line::US-001/AC-03
+  test("⌃` opens the command lines of the project of the session shown and closes them, wherever the keyboard focus is, and nothing gets anything of it", async () => {
+    const rust = backend({ sessions: workspace, chosen: "/work/atlas", project: atlas });
+    const screen = await showApp();
+    const name = screen.getByRole("textbox", { name: "名称", includeHidden: true });
+    const focus: [string, () => Promise<unknown>][] = [
+      ["the session's terminal", () => region(screen, "session").click()],
+      ["a row", () => row(screen, "atlas / dispatcher").click()],
+      ["a text field of the creation card", async () => {
+        await screen.getByRole("button", { name: "新建会话池" }).click();
+        await screen.getByRole("button", { name: "选择…" }).click();
+        await expect.element(name).toHaveFocus();
+      }],
+    ];
+    await expect.element(commandLineButton(screen)).toBeVisible();
+    for (const [where, go] of focus) {
+      await go();
+      await userEvent.keyboard(KEY);
+      await expect.element(commandLinesOf(screen), { message: where }).toBeVisible();
+      expect(hasFocus(screen, "commandLine"), where).toBe(true);
+      await userEvent.keyboard(KEY);
+      await expectClosed(screen);
+    }
+
+    await expect.element(name).toHaveValue("dispatcher-2");
+    expect(rust.calls("terminal_input")).toEqual([]);
+  });
+
+  // session-workspace-command-line::US-001/AC-03
+  test("⌃` changes the drawer from a task board or a topology to command lines, closes another project's command lines, and closes an open create menu", async () => {
+    backend({ sessions: workspaceWithWorkers });
+    const screen = await showApp();
+    await expect.element(commandLineButton(screen)).toBeVisible();
+    for (const button of [boardButton(screen, "harbor / dispatcher"), topologyButton(screen, "harbor")]) {
+      await button.click();
+      await expect.element(button).toHaveAttribute("aria-pressed", "true");
+      await userEvent.keyboard(KEY);
+      await expect.element(commandLinesOf(screen)).toBeVisible();
+      expect(pressed(screen)).toEqual(["命令行 · atlas"]);
+    }
+
+    await commandLineButton(screen, "harbor").click();
+    await expect.element(commandLinesOf(screen, "harbor")).toBeVisible();
+    await userEvent.keyboard(KEY);
+    await expectClosed(screen);
+
+    for (const open of [true, false]) {
+      await screen.getByRole("button", { name: "在 harbor 新建会话" }).click();
+      await expect.element(screen.getByRole("menuitem", { name: "会话池" })).toHaveFocus();
+      await userEvent.keyboard(KEY);
+      await expect.poll(() => screen.getByRole("menu").query()).toBeNull();
+      expect(commandLinesOf(screen).query() !== null).toBe(open);
+    }
+  });
+
+  // session-workspace-command-line::US-001/AC-03
+  test.each([
+    { of: "a layout that makes another character of the key", event: { ...BACKQUOTE, key: "§" }, opens: true },
+    { of: "an input method that is writing", event: { ...BACKQUOTE, key: "·", keyCode: 229, isComposing: true }, opens: true },
+    { of: "another key, of which a layout makes that character", event: { ...BACKQUOTE, code: "IntlBackslash" }, opens: false },
+    { of: "the key with ⌘ as well", event: { ...BACKQUOTE, metaKey: true }, opens: false },
+  ])("⌃` goes by the key's place in the keyboard: $of", async ({ event, opens }) => {
+    const rust = backend({ sessions: workspace });
+    const screen = await showApp();
+    await expect.poll(() => rust.calls("select_session")).toHaveLength(1);
+    await region(screen, "session").click();
+
+    keydown(event);
+
+    expect(commandLinesOf(screen).query() !== null).toBe(opens);
+  });
+
+  // session-workspace-command-line::US-001/AC-03
+  test("⌃` counts once however long it is held down, and opens nothing without a session", async () => {
+    const rust = backend({ sessions: workspace });
+    const screen = await showApp();
+    await expect.poll(() => rust.calls("select_session")).toHaveLength(1);
+    await region(screen, "session").click();
+    for (const repeat of [false, true, true]) keydown({ ...BACKQUOTE, repeat });
+    await expect.element(commandLinesOf(screen)).toBeVisible();
+    for (const repeat of [false, true, true]) keydown({ ...BACKQUOTE, repeat });
+    await expectClosed(screen);
+    expect(rust.calls("terminal_input")).toEqual([]);
+
+    await cleanup();
+    backend({ sessions: [] });
+    const empty = await showApp();
+    await expect.element(empty.getByRole("region", { name: "新建会话池" })).toBeVisible();
+    await userEvent.keyboard(KEY);
+    expect(empty.getByRole("dialog").query()).toBeNull();
+  });
+
+  // session-workspace-command-line::US-001/AC-04
+  test.each([
+    { way: "the drawer's close button", close: (screen: Screen) => closeButton(screen).click(), toSession: false },
+    { way: "the project's button", close: (screen: Screen) => commandLineButton(screen).click(), toSession: false },
+    { way: "⌃`", close: () => userEvent.keyboard(KEY), toSession: true },
+  ])("after $way has closed the drawer the keyboard focus is where the spec has it, whatever was under it", async ({ close, toSession }) => {
+    backend({ sessions: [atlasDispatcher, { ...harborDispatcher, ...offline }] });
+    const screen = await showApp();
+    const under: [string, () => Promise<unknown>][] = [
+      ["a running session", () => row(screen, "atlas / dispatcher").click()],
+      ["an offline session", () => row(screen, "harbor / dispatcher").click()],
+      ["the creation card", () => screen.getByRole("button", { name: "新建会话池" }).click()],
+      ["the settings", () => settingsButton(screen).click()],
+    ];
+    for (const [what, show] of under) {
+      await show();
+      await commandLineButton(screen).click();
+      await expect.element(commandLinesOf(screen)).toBeVisible();
+      await close(screen);
+      await expectClosed(screen);
+      const inSession = toSession && what === "a running session";
+      expect([hasFocus(screen, "session"), document.activeElement === commandLineButton(screen).element()], what).toEqual([inSession, !inSession]);
+    }
+  });
+
+  // session-workspace-command-line::US-001/AC-04
+  test("the close button stands at the top right of the header, and Escape leaves the drawer open wherever the keyboard focus is", async () => {
+    const { rust, screen } = await opened();
+    const close = boxOf(closeButton(screen));
+    const project = commandLinesOf(screen).getByText("atlas", { exact: true }).element();
+    await expect.element(closeButton(screen)).toHaveAttribute("title", "收起命令行（⌃`），里面的继续运行");
+    expect([Math.round(close.right), Math.round(close.top), close.width, close.height]).toEqual([Math.round(boxOf(project).right), Math.round(boxOf(project).top), 22, 22]);
+    const text = document.createRange();
+    text.selectNodeContents(project);
+    expect(text.getBoundingClientRect().right).toBeLessThanOrEqual(close.left);
+
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => typed(rust)).toEqual({ session: "", commandLine: "\x1b" });
+    (commandLineButton(screen).element() as HTMLElement).focus();
+    await userEvent.keyboard("{Escape}");
+    expect(pressed(screen)).toEqual(["命令行 · atlas"]);
+    await expect.element(commandLinesOf(screen)).toBeVisible();
+  });
+
+  // session-workspace-command-line::REQ-001/AC-02
+  test("every key but ⌃` goes to the command line, Escape and Ctrl+Z too", async () => {
+    const { rust, screen } = await opened();
+
+    await userEvent.keyboard("a{Escape}{Tab}{Enter}{Backspace}{ArrowUp}{ArrowDown}{ArrowRight}{ArrowLeft}{Control>}z{/Control}{Control>}c{/Control}{Control>}d{/Control}");
+    // ⌥P, of which the keyboard makes π, as the browser on a Mac dispatches it.
+    const option = { key: "π", code: "KeyP", altKey: true };
+    keydown({ ...option, keyCode: 80 });
+    key("keypress", { ...option, keyCode: 960, charCode: 960 });
+
+    const all = ["a", "\x1b", "\t", "\r", "\x7f", "\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D", "\x1a", "\x03", "\x04", "π"];
+    await expect.poll(() => rust.calls("terminal_input").map(({ data }) => data)).toEqual(all);
+    expect(typed(rust).session).toBe("");
+    await expect.element(commandLinesOf(screen)).toBeVisible();
+  });
+
+  // session-workspace-command-line::US-001/AC-05, and the ticket's prerequisite that what is typed into one terminal reaches no other
+  test("what is typed goes to the terminal that has the keyboard focus alone, from the first key after the drawer opened, changed or closed", async () => {
+    const lines = ["$11", "$12"].map((id) => ({ id, projectKey: "/work/atlas", folder: "/work/atlas" }));
+    const rust = backend({ sessions: workspace, commandLines: lines });
+    const screen = await showApp();
+    await region(screen, "session").click();
+
+    await userEvent.keyboard(`a${KEY}b${KEY}c${KEY}d`);
+
+    await expect.poll(() => typed(rust)).toEqual({ session: "ac", commandLine: "bd" });
+    expect(rust.calls("terminal_input").at(-1)).toMatchObject({ terminal: numbers(rust)[1], data: "d" });
+    const before = numbers(rust)[1];
+    await act(() => rust.endCommandLine({ next: "$12" }));
+    await userEvent.keyboard("e");
+    await expect.poll(() => rust.calls("terminal_input").at(-1)).toMatchObject({ terminal: numbers(rust)[1], data: "e" });
+    expect(numbers(rust)[1]).not.toBe(before);
+    await commandLineButton(screen, "harbor").click();
+    await userEvent.keyboard("f");
+    await expect.poll(() => rust.calls("terminal_input").at(-1)).toMatchObject({ terminal: numbers(rust)[1], data: "f" });
+    expect(typed(rust)).toEqual({ session: "ac", commandLine: "bdef" });
+  });
+
+  // session-workspace-command-line::US-001/AC-05: the Rust side is asked for one thing after the other for each of the two terminals.
+  test("what is typed before the command line is there waits for it, and holds up nothing that is typed into the session", async () => {
+    const rust = backend({ sessions: workspace });
+    const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (command: string, ...rest: unknown[]) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    const { invoke } = internals;
+    let answer = () => {};
+    internals.invoke = async (command, ...rest) => {
+      const answered = await invoke(command, ...rest);
+      if (command === "show_command_line") await new Promise<void>((resolve) => (answer = resolve));
+      return answered;
+    };
+    const screen = await showApp();
+    await region(screen, "session").click();
+
+    await userEvent.keyboard(`${KEY}ls${KEY}x`);
+
+    await expect.poll(() => typed(rust)).toEqual({ session: "x", commandLine: "" });
+    answer();
+    await expect.poll(() => typed(rust)).toEqual({ session: "x", commandLine: "ls" });
+    // What is said of a terminal that was left changes nothing.
+    await act(() => rust.endCommandLine({ atStart: "zsh" }));
+    expect(screen.getByRole("dialog").query()).toBeNull();
+    expect(hasFocus(screen, "session")).toBe(true);
+  });
+
+  // The third danger that the ticket names: what was typed for a command line answers a question of Claude Code's.
+  test("a key that is held down as the keyboard focus goes to the other terminal types nothing there until it is pressed anew", async () => {
+    const { rust, screen } = await opened();
+    keydown(ENTER);
+    keydown({ ...ENTER, repeat: true });
+    await expect.poll(() => typed(rust)).toEqual({ session: "", commandLine: "\r\r" });
+
+    // The shell has ended, as on `exit`, before the key came up.
+    await act(() => rust.endCommandLine());
+    expect(hasFocus(screen, "session")).toBe(true);
+    for (let times = 0; times < 3; times += 1) keydown({ ...ENTER, repeat: true });
+    keydown(ENTER);
+    keydown({ ...ENTER, repeat: true });
+    await expect.poll(() => typed(rust)).toEqual({ session: "\r\r", commandLine: "\r\r" });
+
+    // And the other way.
+    keydown(BACKQUOTE);
+    expect(hasFocus(screen, "commandLine")).toBe(true);
+    keydown({ ...ENTER, repeat: true });
+    keydown({ key: "x", code: "KeyX", keyCode: 88 });
+    await expect.poll(() => typed(rust)).toEqual({ session: "\r\r", commandLine: "\r\rx" });
+  });
+
+  // session-workspace-command-line::US-001/AC-06
+  test.each([
+    { folder: "/Users/me/work/atlas", written: "~/work/atlas" },
+    { folder: "/Users/me", written: "~" },
+    { folder: "/Users/mea/atlas", written: "/Users/mea/atlas" },
+    { folder: "/Volumes/work/atlas", written: "/Volumes/work/atlas" },
+  ])("the header has the project's name over the title and after it the folder: $folder", async ({ folder, written }) => {
+    const { screen } = await opened({ sessions: [{ ...atlasDispatcher, folder }] });
+    const drawer = commandLinesOf(screen);
+    const [project, title, path] = [drawer.getByText("atlas", { exact: true }), drawer.getByRole("heading", { name: "命令行", exact: true }), drawer.getByTitle(folder, { exact: true })];
+
+    await expect.element(path).toHaveTextContent(written);
+    expect(boxOf(project).bottom).toBeLessThanOrEqual(boxOf(title).top);
+    expect(boxOf(title).right).toBeLessThan(boxOf(path).left);
+    expect(boxOf(path).top).toBeGreaterThanOrEqual(boxOf(title).top);
+    expect(boxOf(path).bottom).toBeLessThanOrEqual(boxOf(title).bottom);
+  });
+
+  // session-workspace-command-line::US-001/AC-06
+  test("the folder follows the shell, and one that is too long is cut with … and whole in its tooltip", async () => {
+    const { rust, screen } = await opened({ sessions: [atlasDispatcher] });
+    await expect.element(commandLinesOf(screen).getByTitle("/work/atlas", { exact: true })).toBeVisible();
+
+    const long = `/work/atlas/${"deeper/".repeat(40)}still`;
+    rust.moveShell("$100", long);
+
+    const path = commandLinesOf(screen).getByTitle(long, { exact: true });
+    await expect.element(path, { timeout: 5000 }).toBeVisible();
+    const element = path.element();
+    expect(element.textContent).toBe(long);
+    expect(getComputedStyle(element).textOverflow).toBe("ellipsis");
+    expect(element.scrollWidth).toBeGreaterThan(element.clientWidth);
+    expect(boxOf(path).right).toBeLessThanOrEqual(boxOf(region(screen, "commandLine")).right);
+  });
+
+  // session-workspace-command-line::US-001/AC-07; what it shows for a folder is the Rust side's (src-tauri/tests/command_line.rs)
+  test.each([
+    { shown: "a dispatcher in a linked worktree", session: "atlas / dispatcher-qa", project: "atlas", folder: "/wt/atlas/search-fix" },
+    { shown: "a worker of that dispatcher", session: "atlas / dispatcher-qa / worker-01", project: "atlas", folder: "/wt/atlas/search-fix" },
+    { shown: "an offline session in a linked worktree", session: "atlas / release", project: "atlas", folder: "/wt/atlas/release" },
+    { shown: "a session of another project", session: "atlas / dispatcher-qa", project: "harbor", folder: "/work/harbor" },
+    { shown: "a session outside Git", session: "notes / session", project: "notes", folder: "/Users/me/notes" },
+  ])("the drawer is opened for the folder of the session shown in its own project and for the project's in another: $shown", async ({ session, project, folder }) => {
+    const release: Session = { ...atlasQa, ...offline, id: "offline\u001f/work/atlas\u001frelease", kind: "standalone", name: "release", folder: "/wt/atlas/release", board: null };
+    const notes: Session = { ...atlasDispatcher, id: "$20", kind: "standalone", name: "session", project: "notes", projectKey: "/Users/me/notes", folder: "/Users/me/notes", board: null };
+    const rust = backend({ sessions: [...workspaceWithWorkers, release, notes] });
+    const screen = await showApp();
+    await row(screen, session).click();
+    const asked = () => rust.calls("show_command_line").map(({ key, project, folder, id }) => ({ key, project, folder, id }));
+    const wanted = { key: project === "notes" ? folder : `/work/${project}`, project, folder, id: null };
+
+    await commandLineButton(screen, project).click();
+    await expect.poll(asked).toEqual([wanted]);
+    // The session shown is the one selected also while the creation card is over it.
+    await screen.getByRole("button", { name: "新建会话池" }).click();
+    await commandLineButton(screen, project).click();
+    await expect.poll(asked).toEqual([wanted, wanted]);
+  });
+
+  // session-workspace-command-line::US-001/AC-09, session-workspace-command-line::US-001/AC-10
+  test.each<{ why: NotOpened; says: string; ends?: boolean }>([
+    { why: { kind: "folderGone" }, says: "文件夹已经不在了：~/wt/search-fix" },
+    { why: { kind: "refused", text: "create session failed: too many ptys" }, says: "create session failed: too many ptys" },
+    { why: { kind: "shellEnded", shell: "fish" }, says: "fish 一启动就退出了。" },
+    { why: { kind: "shellEnded", shell: "zsh" }, says: "zsh 一启动就退出了。", ends: true },
+  ])("where none can be opened the drawer says so in place of the terminal: $says", async ({ why, says, ends = false }) => {
+    const folder = "/Users/me/wt/search-fix";
+    const rust = backend({ sessions: [{ ...atlasDispatcher, folder }] });
+    if (!ends) rust.openNoCommandLine(why);
+    const screen = await showApp();
+    await commandLineButton(screen).click();
+    // The shell can also end after its terminal was there.
+    if (ends && why.kind === "shellEnded") {
+      await expect.poll(() => rust.calls("show_command_line")).toHaveLength(1);
+      await act(() => rust.endCommandLine({ atStart: why.shell }));
+    }
+
+    const failure = commandLinesOf(screen).getByRole("alert");
+    await expect.element(failure).toBeVisible();
+    expect(shownText(failure.element())).toBe(`打不开命令行 ${says}`);
+    expect(region(screen, "commandLine").element().contains(failure.element())).toBe(true);
+    expect(region(screen, "commandLine").element().querySelector(".xterm")).toBeNull();
+    expect(shownText(commandLinesOf(screen).element().querySelector("header")!)).toBe("atlas 命令行 ~/wt/search-fix");
+    expect(rust.calls("show_command_line")).toHaveLength(1);
+
+    await userEvent.keyboard(KEY);
+    await expectClosed(screen);
+    expect(hasFocus(screen, "session")).toBe(true);
+  });
+
+  // session-workspace-command-line::US-004/AC-05
+  test("the one named next takes the place of a command line that has ended, and without another one the drawer closes", async () => {
+    const lines = ["$11", "$12"].map((id) => ({ id, projectKey: "/work/atlas", folder: "/work/atlas" }));
+    const { rust, screen } = await opened({ sessions: workspace, commandLines: lines });
+    const first = numbers(rust)[1];
+
+    await act(() => rust.endCommandLine({ next: "$12" }));
+
+    await expect.poll(() => rust.calls("show_command_line").map(({ id }) => id)).toEqual([null, "$12"]);
+    expect(rust.calls("leave_command_line")).toEqual([{ terminal: first }]);
+    expect(region(screen, "commandLine").element().querySelectorAll(".xterm")).toHaveLength(1);
+    expect(hasFocus(screen, "commandLine")).toBe(true);
+    await act(() => rust.endCommandLine());
+    await expectClosed(screen);
+    expect(hasFocus(screen, "session")).toBe(true);
+
+    // Without a terminal under it, the project's button has the focus.
+    await settingsButton(screen).click();
+    await commandLineButton(screen).click();
+    await expect.poll(() => rust.calls("show_command_line")).toHaveLength(3);
+    await act(() => rust.endCommandLine());
+    await expectClosed(screen);
+    await expect.element(commandLineButton(screen)).toHaveFocus();
+  });
+
+  // session-workspace-command-line::US-004/AC-05: the one that was to take its place has ended too, and was the last one.
+  test("the drawer closes when there is none left to show", async () => {
+    const { rust, screen } = await opened({ sessions: workspace, commandLines: [{ id: "$11", projectKey: "/work/atlas", folder: "/work/atlas" }] });
+
+    await act(() => rust.endCommandLine({ next: "$12" }));
+
+    await expectClosed(screen);
+    expect(hasFocus(screen, "session")).toBe(true);
+  });
+
+  // session-workspace-command-line::US-002/AC-01; that the command line runs on is the Rust side's (src-tauri/tests/command_line.rs)
+  test("closing the drawer, showing something else in it and selecting a session only leave the command line's terminal, and nothing is asked", async () => {
+    const { rust, screen } = await opened();
+    const ways = [
+      () => closeButton(screen).click(),
+      () => commandLineButton(screen, "harbor").click(),
+      () => boardButton(screen, "atlas / dispatcher").click(),
+      () => row(screen, "atlas / dispatcher / worker-02").click(),
+      () => userEvent.keyboard(KEY),
+    ];
+    const left: unknown[] = [];
+    for (const [at, leave] of ways.entries()) {
+      left.push(numbers(rust)[1]);
+      await leave();
+      await expect.poll(() => rust.calls("leave_command_line").map(({ terminal }) => terminal)).toEqual(left);
+      expect(screen.getByRole("alertdialog").query()).toBeNull();
+      if (at === 1) left.push(numbers(rust)[1]);
+      await commandLineButton(screen).click();
+      await expect.poll(() => rust.calls("show_command_line").at(-1)?.key).toBe("/work/atlas");
+      await expect.element(commandLinesOf(screen)).toBeVisible();
+    }
+    // None is asked for by its id, and none is ended: the window has no command that would.
+    expect(new Set(rust.calls("show_command_line").map(({ id }) => id))).toEqual(new Set([null]));
+  });
+
+  // session-workspace-command-line::US-002/AC-03
+  test("a command line has no row and is not counted", async () => {
+    backend({ sessions: workspace, commandLines: [{ id: "$11", projectKey: "/work/atlas", folder: "/work/atlas" }] });
+    const screen = await showApp();
+    await expect.element(commandLineButton(screen)).toBeVisible();
+
+    expect([...screen.container.querySelectorAll("[data-session]")].map((each) => each.getAttribute("data-session"))).toEqual(workspace.map(({ id }) => id));
+    await expect.element(screen.getByText("3 在线", { exact: true })).toBeVisible();
+  });
+
+  // session-workspace-command-line::US-001/AC-10: whether a shell ended with nothing typed into it
+  test.each([
+    { how: "a key", type: () => userEvent.keyboard("l") },
+    { how: "a paste", type: () => Promise.resolve(document.activeElement!.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: pasted("l") }))) },
+    { how: "an input method", type: () => Promise.resolve(document.activeElement!.dispatchEvent(new InputEvent("input", { data: "l", inputType: "insertText", bubbles: true, composed: true }))) },
+  ])("the Rust side is told once that something was typed, before it gets it: $how", async ({ type }) => {
+    const { rust } = await opened();
+    const terminal = numbers(rust)[1];
+    // tmux asks the terminal what it is as the client attaches, and the terminal answers.
+    await act(() => emit("terminal-output", { terminal, bytes: [...new TextEncoder().encode("\x1b[c")] }));
+    await expect.poll(() => rust.calls("terminal_input")).toHaveLength(1);
+    expect(rust.calls("typed_in_command_line")).toEqual([]);
+    // A modifier key alone types nothing.
+    await userEvent.keyboard("{Shift}{Meta}");
+    expect(rust.calls("typed_in_command_line")).toEqual([]);
+
+    await type();
+    await type();
+
+    await expect.poll(() => rust.calls("terminal_input").slice(1).map(({ data }) => data)).toEqual(["l", "l"]);
+    expect(rust.calls("typed_in_command_line")).toEqual([{ terminal }]);
+  });
+
+  /** The clipboard with `text` on it. */
+  function pasted(text: string) {
+    const clipboard = new DataTransfer();
+    clipboard.setData("text/plain", text);
+    return clipboard;
+  }
 });
 
 describe("the worker settings", () => {
