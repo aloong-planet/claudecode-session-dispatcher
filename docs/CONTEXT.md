@@ -144,7 +144,7 @@ The file in which the keeper states in which conversation it last saw a dispatch
 _Avoid_: conversation file (too close to the transcript)
 
 **Unseen session**:
-A dispatcher session or standalone session of the workspace that has ended its turn, leaving the next step to the owner, and that the owner has not looked at since. It is not a waiting session, whose prompt stands in its terminal, and not an idle one, which the owner may have seen.
+A dispatcher session or standalone session of the workspace whose turn has ended or was cut off, which leaves the next step to the owner, and that the owner has not looked at since. It is not a waiting session, whose prompt stands in its terminal, and not an idle one, which the owner may have seen.
 _Avoid_: finished session (an error may have ended its turn, and a dispatcher's workers may still run), unread session
 
 **Turn record**:
