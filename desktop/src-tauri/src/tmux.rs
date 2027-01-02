@@ -46,6 +46,11 @@ pub(crate) fn inherited_by_mistake() -> impl Iterator<Item = OsString> {
     })
 }
 
+/// The number in a tmux session's id (`$<n>`), which tmux gives in the order the sessions were created.
+pub(crate) fn session_number(id: &str) -> u64 {
+    id.trim_start_matches('$').parse().unwrap_or(u64::MAX)
+}
+
 /// Whether tmux failed because no server runs on the socket; such a server has no sessions and no clients.
 fn no_server(error: &str) -> bool {
     error.contains("no server running") || error.contains("error connecting to")

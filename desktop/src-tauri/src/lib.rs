@@ -1,6 +1,7 @@
 pub mod activity;
 mod app;
 pub mod board_socket;
+pub mod command_line;
 pub mod conversation;
 pub mod conversation_record;
 pub mod dispatcher;
@@ -18,6 +19,7 @@ pub mod links;
 pub mod model_sources;
 pub mod offline;
 pub mod plugin;
+pub mod process;
 pub mod project;
 pub mod removal;
 pub mod restore;
@@ -82,6 +84,8 @@ pub fn run() {
             app::start_dispatcher,
             app::start_standalone,
             app::select_session,
+            app::show_command_line,
+            app::leave_command_line,
             app::terminal_input,
             app::terminal_resize,
             app::open_link,

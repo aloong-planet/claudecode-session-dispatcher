@@ -13,6 +13,7 @@ use crate::conversation::{Look, Sightings};
 use crate::dispatcher::{Dispatcher, Kind};
 use crate::staged_file::{Staged, stage};
 use crate::status::{Agents, Registry};
+use crate::tmux::session_number;
 use crate::transcript::Transcripts;
 use crate::utc::{utc_stamp, utc_time};
 
@@ -326,7 +327,7 @@ impl WorkspaceFile {
 /// session it was moved to before, and an entry of an earlier version gets its `conversation_since`.
 fn add(saved: &mut Saved, running: &[Dispatcher], now: SystemTime) {
     let mut in_order: Vec<&Dispatcher> = running.iter().collect();
-    in_order.sort_by_key(|session| (session.created, tmux_number(&session.id)));
+    in_order.sort_by_key(|session| (session.created, session_number(&session.id)));
     for session in in_order {
         if saved.project(&session.project_key).is_none() {
             saved.projects.push(SavedProject {
@@ -373,9 +374,4 @@ fn parse(text: &str) -> Option<Saved> {
         .chain(&saved.sessions)
         .all(|dispatcher| saved.project(&dispatcher.project).is_some())
         .then_some(saved)
-}
-
-/// The number in a tmux session's id (`$<n>`), which tmux gives in the order the sessions were created.
-fn tmux_number(id: &str) -> u64 {
-    id.trim_start_matches('$').parse().unwrap_or(u64::MAX)
 }

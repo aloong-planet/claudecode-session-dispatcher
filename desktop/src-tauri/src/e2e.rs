@@ -1,10 +1,12 @@
 //! What only the test build has (`--features e2e`), for the end-to-end suite in `desktop/e2e/` that drives the app with
-//! its window hidden: the tmux socket of the run's private server, the folders whose projects the known projects leave
-//! out, a start that neither activates the app nor shows a Dock icon, and animation frames from a timer in a hidden
-//! window. The release build is compiled without this module.
+//! its window hidden: the tmux socket of the run's private server, the folder of the tmux servers that its command lines
+//! reach, the folders whose projects the known projects leave out, a start that neither activates the app nor shows a Dock
+//! icon, and animation frames from a timer in a hidden window. The release build is compiled without this module.
 //!
-//! The socket guard is a unit test here rather than under `tests/`, as integration tests link the library without the
-//! `e2e` feature.
+//! The guards of the socket and of that folder are unit tests here rather than under `tests/`, as integration tests link
+//! the library without the `e2e` feature.
+
+use std::ffi::{OsStr, OsString};
 
 /// The variable that names the tmux socket of a run's private server.
 #[cfg(feature = "e2e")]
@@ -26,6 +28,29 @@ fn test_socket(given: Option<&str>, owners: &str) -> Result<String, String> {
 #[cfg(feature = "e2e")]
 pub fn socket(owners: &str) -> Result<String, String> {
     test_socket(std::env::var(SOCKET_VARIABLE).ok().as_deref(), owners)
+}
+
+/// The variable that names the folder in which `tmux` typed in a command line of a run has its servers' sockets.
+#[cfg(feature = "e2e")]
+const TMUX_FOLDER_VARIABLE: &str = "SESSION_WORKSPACE_E2E_TMUX_FOLDER";
+
+/// What the shells of a test build's command lines find in their environment: the folder `given` for tmux's sockets, and
+/// without one no command line is opened. `tmux` typed in a command line is the owner's own by
+/// session-workspace-command-line::REQ-002, and a run's is not to reach their server.
+fn test_command_line(given: Option<&OsStr>) -> Result<Vec<(&'static str, OsString)>, String> {
+    match given {
+        Some(folder) if !folder.is_empty() => Ok(vec![("TMUX_TMPDIR", folder.to_os_string())]),
+        _ => Err(
+            "a test build opens no command line without a folder of the run's own for tmux"
+                .to_string(),
+        ),
+    }
+}
+
+/// What the shells of this test build's command lines find in their environment, from the build's own.
+#[cfg(feature = "e2e")]
+pub fn command_line_environment() -> Result<Vec<(&'static str, OsString)>, String> {
+    test_command_line(std::env::var_os(TMUX_FOLDER_VARIABLE).as_deref())
 }
 
 /// The variable that names the folders whose projects the creation card's list leaves out, separated as `PATH` is.
@@ -67,7 +92,9 @@ pub fn start_quietly(app: &mut tauri::App) {
 
 #[cfg(test)]
 mod tests {
-    use super::test_socket;
+    use std::ffi::OsStr;
+
+    use super::{test_command_line, test_socket};
 
     #[test]
     fn a_test_build_runs_only_on_a_private_socket_it_was_given() {
@@ -89,5 +116,20 @@ mod tests {
         ] {
             assert_eq!(test_socket(given, owners), expected, "given {given:?}");
         }
+    }
+
+    // session-workspace-command-line::REQ-002
+    #[test]
+    fn a_test_build_opens_a_command_line_only_with_a_folder_of_its_own_for_tmux() {
+        for given in [None, Some("")] {
+            assert!(
+                test_command_line(given.map(OsStr::new)).is_err(),
+                "given {given:?}"
+            );
+        }
+        assert_eq!(
+            test_command_line(Some(OsStr::new("/run/tmux"))),
+            Ok(vec![("TMUX_TMPDIR", "/run/tmux".into())])
+        );
     }
 }

@@ -1,4 +1,5 @@
-//! The one terminal the app shows: a tmux client attached to the selected session, running in a pseudo-terminal.
+//! What a terminal of the window shows: a tmux client attached to a session or to a command line, running in a
+//! pseudo-terminal.
 
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -18,13 +19,15 @@ pub struct Terminal {
 }
 
 impl Terminal {
-    /// Attaches a client to `session` and passes everything it shows to `on_output`, from another thread.
+    /// Attaches a client to `session` and passes everything it shows to `on_output`, from another thread, which calls
+    /// `on_end` once the client has ended: with its session, or because it was ended.
     pub fn attach(
         tmux: &Tmux,
         session: &str,
         cols: u16,
         rows: u16,
         mut on_output: impl FnMut(&[u8]) + Send + 'static,
+        on_end: impl FnOnce() + Send + 'static,
     ) -> Result<Terminal, String> {
         let pair = native_pty_system()
             .openpty(PtySize {
@@ -56,8 +59,9 @@ impl Terminal {
                 }
                 on_output(&buffer[..count]);
             }
+            on_end();
         });
-        let terminal = Terminal {
+        let mut terminal = Terminal {
             tmux: tmux.clone(),
             master: pair.master,
             writer,
@@ -97,11 +101,12 @@ impl Terminal {
         thread::spawn(move || drop(self));
     }
 
-    /// A session can be switched to only once the server knows the client.
-    fn wait_until_attached(&self) -> Result<(), String> {
+    /// A session can be switched to only once the server knows the client. One that has ended, as its session has, is not
+    /// waited for.
+    fn wait_until_attached(&mut self) -> Result<(), String> {
         let deadline = Instant::now() + Duration::from_secs(5);
         while !self.tmux.client_ttys()?.contains(&self.client_tty) {
-            if Instant::now() > deadline {
+            if matches!(self.client.try_wait(), Ok(Some(_))) || Instant::now() > deadline {
                 return Err("tmux did not attach".to_string());
             }
             thread::sleep(Duration::from_millis(20));

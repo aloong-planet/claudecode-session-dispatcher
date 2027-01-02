@@ -14,14 +14,14 @@ use crate::status::Agents;
 use crate::tmux::Tmux;
 use crate::workspace_file::{Saved, WorkspaceFile};
 
-/// tmux user options holding what the app knows about a session.
-const PROJECT: &str = "@sw-project";
-const PROJECT_KEY: &str = "@sw-project-key";
+/// tmux user options holding what the app knows about a session, or about a command line.
+pub(crate) const PROJECT: &str = "@sw-project";
+pub(crate) const PROJECT_KEY: &str = "@sw-project-key";
 /// A dispatcher's name.
 const DISPATCHER: &str = "@sw-dispatcher";
 /// A standalone session's name, which it has in place of a dispatcher's.
 const STANDALONE: &str = "@sw-session";
-const FOLDER: &str = "@sw-folder";
+pub(crate) const FOLDER: &str = "@sw-folder";
 
 /// The variables in which a dispatcher session finds, beside the mark, its session name and the app's tmux server, so
 /// that the plugin's server gives it a pool of its own there (claude-session-pool::REQ-010). The plugin reads the same

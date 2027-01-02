@@ -1,7 +1,7 @@
 //! The desktop app: the workspace's commands for the window, and the terminal's output as events.
 
 use std::collections::hash_map::DefaultHasher;
-use std::ffi::CStr;
+use std::ffi::{CStr, OsString};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -10,6 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, ResourceId, State, Webview};
 
+use crate::command_line::{self, CommandLineView, Drawer, Ended, NotOpened, Opening, Wanted};
 use crate::dispatcher::{Kind, Workspace, started};
 use crate::folder::resolved;
 use crate::frontend_log::{self, FrontendError, FrontendLog};
@@ -43,6 +44,8 @@ const SOCKET: &str = "session-dispatcher";
 /// The tools a check found, while it found tmux, without which nothing can be listed or shown.
 struct Tools {
     tmux: Tmux,
+    /// The owner's login shell, which a command line runs.
+    login_shell: PathBuf,
     /// Absent while Claude Code is not found: the sessions are then listed without their states.
     claude: Option<PathBuf>,
     /// Present while Claude Code and Git are found, which placing and starting a session need. A dispatcher needs Node
@@ -87,6 +90,8 @@ pub struct AppState {
     /// Tools and login environment from the same check, including checks that found no tmux.
     tool_check: Mutex<Option<ToolCheck>>,
     shown: Mutex<Option<Shown>>,
+    /// The command line that the window's drawer shows, in a client of its own beside the selected session's.
+    drawer: Drawer,
     /// `~/.claude-session-pool/workspace.json`.
     saved: Arc<WorkspaceFile>,
     /// `~/.claude-session-pool/seen`.
@@ -123,6 +128,7 @@ impl AppState {
             socket,
             tool_check: Mutex::new(None),
             shown: Mutex::new(None),
+            drawer: Drawer::default(),
             saved: Arc::new(WorkspaceFile::new(&home.join(".claude-session-pool"))),
             seen: SeenRecords::new(&home.join(".claude-session-pool")),
             worker_settings: Mutex::new(WorkerSettingsFile::new(
@@ -254,6 +260,7 @@ fn find_tools(
     };
     let tools = Some(Arc::new(Tools {
         tmux,
+        login_shell: login_shell(),
         claude,
         workspace,
         registry: Registry::new(home.join(".claude").join("sessions")),
@@ -313,6 +320,8 @@ pub struct Snapshot {
     /// The keys of the workspace file's projects, in its order: the order in which the app first started or found a
     /// session of each (session-workspace::US-002/AC-01).
     projects: Vec<PathBuf>,
+    /// The command lines, in the order in which they were opened.
+    command_lines: Vec<CommandLineView>,
 }
 
 /// The workspace as the window shows it. The window refreshes it as it opens and from then on, and each time the app
@@ -322,7 +331,12 @@ pub fn workspace_snapshot(state: State<'_, AppState>) -> Result<Snapshot, String
     let tools = state.tools(|tools| Some(Arc::clone(tools)))?;
     state.keep_one_keeper(&tools);
     let (sessions, projects) = listing(&state, &tools)?;
-    Ok(Snapshot { sessions, projects })
+    let command_lines = command_line::list(&tools.tmux)?;
+    Ok(Snapshot {
+        sessions,
+        projects,
+        command_lines: command_lines.iter().map(CommandLineView::from).collect(),
+    })
 }
 
 impl AppState {
@@ -710,27 +724,97 @@ fn show(
             let bytes = bytes.to_vec();
             let _ = app.emit("terminal-output", TerminalOutput { terminal, bytes });
         },
+        || {},
     )?;
     *held = Some(Shown { terminal, client });
     Ok(())
 }
 
-/// Has `act` done with the client attached for the window's terminal of the number `terminal`. What a terminal the window
-/// has left still sends, such as its answer to a question of tmux's, is dropped: the session shown now is not to get it.
+/// Shows a command line of the project named `project` with the key `key` in the window's terminal of the number
+/// `terminal`: the one that `id` names or that took its place, or without an `id` the one the drawer shows when it is
+/// opened for `folder`, which may be a new one (session-workspace-command-line::US-001/AC-08). None when `id` has ended
+/// and the project has no other.
+#[tauri::command(async)]
+#[allow(clippy::too_many_arguments)]
+pub fn show_command_line(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    terminal: u32,
+    key: PathBuf,
+    project: String,
+    folder: PathBuf,
+    id: Option<String>,
+    cols: u16,
+    rows: u16,
+) -> Result<Option<CommandLineView>, NotOpened> {
+    // Of the tools a command line needs tmux alone (session-workspace-command-line::REQ-002).
+    let (tmux, login_shell) = state
+        .tools(|tools| Some((tools.tmux.clone(), tools.login_shell.clone())))
+        .map_err(NotOpened::refused)?;
+    let environment = command_line_environment().map_err(NotOpened::refused)?;
+    let environment: Vec<_> = environment
+        .iter()
+        .map(|(name, value)| (*name, value.as_os_str()))
+        .collect();
+    let opening = Opening {
+        tmux: &tmux,
+        login_shell: &login_shell,
+        environment: &environment,
+    };
+    let wanted = Wanted {
+        terminal,
+        project: (project, key),
+        folder,
+        id,
+        cols,
+        rows,
+    };
+    let output = app.clone();
+    let shown = state.drawer.show(
+        &opening,
+        &wanted,
+        move |bytes: &[u8]| {
+            let (terminal, bytes) = (Some(terminal), bytes.to_vec());
+            let _ = output.emit("terminal-output", TerminalOutput { terminal, bytes });
+        },
+        move |ended: Ended| {
+            let _ = app.emit("command-line-ended", ended);
+        },
+    )?;
+    Ok(shown.as_ref().map(CommandLineView::from))
+}
+
+/// What the shell of a command line finds in its environment beside what a session's has: nothing, but for a test build.
+fn command_line_environment() -> Result<Vec<(&'static str, OsString)>, String> {
+    #[cfg(feature = "e2e")]
+    return crate::e2e::command_line_environment();
+    #[cfg(not(feature = "e2e"))]
+    Ok(Vec::new())
+}
+
+/// Ends the client of the terminal of the number `terminal`, in which the drawer showed a command line: the command line
+/// goes on (session-workspace-command-line::US-002/AC-01).
+#[tauri::command(async)]
+pub fn leave_command_line(state: State<'_, AppState>, terminal: u32) {
+    state.drawer.leave(terminal);
+}
+
+/// Has `act` done with the client attached for the window's terminal of the number `terminal`, the selected session's or
+/// the command line's in the drawer. What a terminal the window has left still sends, such as its answer to a question of
+/// tmux's, is dropped: what is shown now is not to get it.
 fn with_client(
     state: &AppState,
     terminal: u32,
     act: impl FnOnce(&mut Terminal) -> Result<(), String>,
 ) -> Result<(), String> {
-    match state
-        .shown
-        .lock()
-        .map_err(|error| error.to_string())?
-        .as_mut()
+    let mut held = state.shown.lock().map_err(|error| error.to_string())?;
+    if let Some(shown) = held.as_mut()
+        && shown.terminal == Some(terminal)
     {
-        Some(shown) if shown.terminal == Some(terminal) => act(&mut shown.client),
-        _ => Ok(()),
+        return act(&mut shown.client);
     }
+    drop(held);
+    state.drawer.with_client(terminal, act)
 }
 
 #[tauri::command(async)]
