@@ -21,6 +21,7 @@ use session_workspace::conversation_record::record_path;
 use session_workspace::group::{group_key, roster};
 use session_workspace::hibernation::mark_path;
 use session_workspace::removal::remove;
+use session_workspace::seen_record;
 
 const CLAUDE: &str = "#!/bin/sh\nexec cat\n";
 
@@ -78,8 +79,8 @@ fn held(test: &TestWorkspace) -> Value {
 }
 
 /// Writes the files that the pool of the dispatcher that runs in `folder` under `session_name` has, one a later version
-/// of the plugin would add among them, the hibernation marks of it and of its worker, and its conversation record; returns
-/// the pool's files by their path in the state folder.
+/// of the plugin would add among them, the hibernation marks of it and of its worker, its conversation record and its seen
+/// record; returns the pool's files by their path in the state folder.
 fn pool_files(state: &Path, folder: &Path, session_name: &str) -> BTreeMap<String, String> {
     let key = group_key(folder, session_name);
     let of_slots = |slots: Value| {
@@ -107,6 +108,8 @@ fn pool_files(state: &Path, folder: &Path, session_name: &str) -> BTreeMap<Strin
         write(&mark_path(state, folder, name), name);
     }
     write(&record_path(state, folder, session_name), session_name);
+    let seen = seen_record::record_path(state, folder, session_name);
+    write(&seen, session_name);
     files
 }
 
@@ -163,8 +166,12 @@ fn a_removed_dispatcher_is_held_no_more_and_its_files_are_put_aside_so_that_one_
         let mark = mark_path(Path::new(""), &folder, name);
         expected.insert(mark.display().to_string(), name.to_string());
     }
-    let record = record_path(Path::new(""), &folder, "atlas.qa");
-    expected.insert(record.display().to_string(), "atlas.qa".into());
+    for record in [
+        record_path(Path::new(""), &folder, "atlas.qa"),
+        seen_record::record_path(Path::new(""), &folder, "atlas.qa"),
+    ] {
+        expected.insert(record.display().to_string(), "atlas.qa".into());
+    }
     expected.insert("groups/notes.json".into(), "the owner's".into());
     expected.insert("group-notes".into(), "the owner's".into());
     let mut left = files(&state);
@@ -194,6 +201,8 @@ fn a_removed_standalone_session_takes_its_project_with_it_also_once_its_folder_i
     let state = state(&test);
     write(&mark_path(&state, &notes, "notes.session"), "a mark");
     write(&record_path(&state, &notes, "notes.session"), "a record");
+    let seen = seen_record::record_path(&state, &notes, "notes.session");
+    write(&seen, "a record");
 
     remove(&test.saved, &test.tmux, &notes, "session", now()).unwrap();
     assert_eq!(

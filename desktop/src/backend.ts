@@ -53,6 +53,11 @@ export interface Session {
   title: string | null;
   /** When the last turn of an idle worker's conversation ended, where its activity record says so (session-workspace::US-002/AC-10). */
   turnEndedAt: string | null;
+  /**
+   * For a running dispatcher or standalone session that has stopped since the owner saw it last, how its turn ended: with a
+   * response, with an error, or cut off with the session it ran in (session-workspace-waiting::US-008/AC-01, AC-06).
+   */
+  unseen: "done" | "error" | "cutOff" | null;
   /** Why the session is offline; null while a tmux session of the app's server runs it (session-workspace::US-003/AC-08). */
   offline: OfflineReason | null;
   /**
@@ -92,6 +97,12 @@ export interface Board {
   tasks: BoardTask[];
   slots: BoardSlot[];
 }
+
+/**
+ * Notes that the owner has seen the dispatcher or standalone session that runs in `folder` under the session name `name`
+ * (session-workspace-waiting::US-008/AC-04).
+ */
+export const sessionSeen = (folder: string, name: string) => invoke<void>("session_seen", { folder, name });
 
 /** Reads the board of the dispatcher that runs in `folder` under the session name `dispatcher`; rejects with why it cannot be read. */
 export const readTaskBoard = (folder: string, dispatcher: string) => invoke<Board>("read_task_board", { folder, dispatcher });

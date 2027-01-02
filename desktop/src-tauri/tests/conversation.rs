@@ -20,6 +20,7 @@ use session_workspace::dispatcher::{Dispatcher, Kind};
 use session_workspace::group::group_key;
 use session_workspace::offline::Reason;
 use session_workspace::restore::Scope;
+use session_workspace::seen_record::SeenRecords;
 use session_workspace::snapshot::{Judged, Sources, plan, session_views};
 use session_workspace::status::{Agents, Registry};
 use session_workspace::transcript::Transcripts;
@@ -273,6 +274,7 @@ impl Scene {
             panes: &[],
             agents: &agents,
             transcripts: &transcripts,
+            seen: &SeenRecords::new(&self.state()),
             state: &self.state(),
         };
         let views = session_views(running, &saved, &sources, |_| Judged::new());

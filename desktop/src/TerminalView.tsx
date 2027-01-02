@@ -54,9 +54,10 @@ function sendKeyTextWhole(xterm: Terminal) {
  * The terminal of the selected session (session-workspace::US-002/AC-03). One tmux client shows whichever session is
  * selected, so this one terminal stays while the selection changes; what is typed goes to that client, and with it to
  * the selected session only. A terminal drawn anew, as after another view stood in its place, has a number and with it a
- * client of its own (session-workspace::REQ-003/AC-03). `sizeRef` is kept at the terminal's size in cells.
+ * client of its own (session-workspace::REQ-003/AC-03). `sizeRef` is kept at the terminal's size in cells. `onShown` is told
+ * the session whose terminal is drawn, and null once none is.
  */
-export function TerminalView({ sessionId, sizeRef }: { sessionId: string; sizeRef: RefObject<TerminalSize> }) {
+export function TerminalView({ sessionId, sizeRef, onShown }: { sessionId: string; sizeRef: RefObject<TerminalSize>; onShown: (sessionId: string | null) => void }) {
   const host = useRef<HTMLDivElement>(null);
   const terminal = useRef<{ number: number; xterm: Terminal; fit: FitAddon } | null>(null);
 
@@ -117,6 +118,11 @@ export function TerminalView({ sessionId, sizeRef }: { sessionId: string; sizeRe
     sizeRef.current = { cols: shown.xterm.cols, rows: shown.xterm.rows };
     selectSession(shown.number, sessionId, sizeRef.current).catch(reportFailure("Showing the session"));
   }, [sessionId, sizeRef]);
+
+  useEffect(() => {
+    onShown(sessionId);
+    return () => onShown(null);
+  }, [sessionId, onShown]);
 
   return (
     <section className="swdesk-terminal" aria-label="终端">

@@ -20,6 +20,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSy
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
+import { groupKey } from "../plugin/hooks/pool-rule.ts";
 import { TaskBoard, boardPath } from "../src/board.ts";
 import { type ConversationRecord, writeConversationRecord } from "../src/conversations.ts";
 import { resolvedFolder } from "../src/folder.ts";
@@ -38,6 +39,7 @@ import { LookRecordStore } from "../src/look-records.ts";
 import { Pool } from "../src/pool.ts";
 import type { SessionEntry } from "../src/ports.ts";
 import { RosterStore } from "../src/roster.ts";
+import { lastSeenAt } from "../src/seen-records.ts";
 import { WakeState } from "../src/wake.ts";
 import { dispatcher } from "./support/dispatcher-mod.ts";
 import { NEW_SESSION } from "./support/new-session.ts";
@@ -47,6 +49,8 @@ import conversationRecord from "./fixtures/conversation-record.json" with { type
 import folders from "./fixtures/folders.json" with { type: "json" };
 import markForms from "./fixtures/hibernation-marks.json" with { type: "json" };
 import settingsForms from "./fixtures/hibernation-settings.json" with { type: "json" };
+import seenRecord from "./fixtures/seen-record.json" with { type: "json" };
+import turnEnds from "./fixtures/turn-ends.json" with { type: "json" };
 import { FakeMac } from "./support/fake-mac.ts";
 import { cleanUpTemporaryDirectories, temporaryDirectory } from "./support/temporary.ts";
 
@@ -182,6 +186,8 @@ class World {
   moved = new Map<number, string>();
   /** The time of the last prompt or response by session ID; an Error is a transcript whose content and modification time cannot be read. */
   exchanges = new Map<string, number | Error>();
+  /** When the last turn ended, by session ID; it has not in a conversation without one. */
+  ends = new Map<string, number>();
   /** Runs after each listing, as a session changing state between two listings would. */
   afterListing: (() => void) | undefined;
   events: string[] = [];
@@ -221,6 +227,7 @@ class World {
       transcripts: {
         exists: (sessionId) => this.exchange(sessionId) !== undefined,
         lastExchangeAt: (sessionId) => this.exchange(sessionId),
+        turnEndedAt: (sessionId) => this.ends.get(sessionId),
       },
       movedTo: (pid) => this.moved.get(pid),
       dispatchedAt: (folder, dispatcher, slot) => {
@@ -291,6 +298,13 @@ class World {
       this.alive.delete(pid);
       this.listing = this.listing.filter((entry) => entry.pid !== pid);
     }
+  }
+
+  /** Notes that the owner saw the session named `name`, `ago` before now, as the app does. */
+  see(name: string, ago: number): void {
+    const path = join(this.root, "seen", `${groupKey(this.folder, name)}.json`);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify({ version: 1, name, folder: this.folder, seenAt: new Date(this.now - ago).toISOString() }));
   }
 
   setTimeout(hours: number | null): void {
@@ -424,6 +438,50 @@ describe("a keeper's look", () => {
     const session = world.add({ standalone: "s1" }, { exchangeAgo: 2 * HOUR });
     world.afterListing = () => {
       world.listing = world.listing.map((entry) => (entry.pid === session.pid ? { ...entry, status: "busy" } : entry));
+    };
+
+    await world.keeper.look();
+
+    expect(world.events).toEqual([]);
+    expect(world.running()).toEqual([session.id]);
+    expect(readHibernationMark(world.root, world.folder, "atlas.s1")).toBeUndefined();
+  });
+
+  // session-workspace-idle-stop::US-001/AC-01, session-workspace-idle-stop::REQ-001/AC-01; the failure row "A seen record cannot
+  // be read or is not in its form, or the keeper finds none" of docs/specs/session-workspace-waiting.md.
+  it("leaves running a dispatcher or standalone session whose turn has ended since the owner saw it, and a worker never for that", async () => {
+    const world = new World();
+    const add = (session: Parameters<World["add"]>[0]) => {
+      const added = world.add(session, { exchangeAgo: 2 * HOUR });
+      world.ends.set(added.sessionId, NOW - 2 * HOUR);
+      return added.id;
+    };
+    const unseen = [add({ dispatcher: "d1" }), add({ standalone: "s1" }), add({ standalone: "never-seen" }), add({ standalone: "not-in-its-form" })];
+    world.see("atlas.d1", 2 * HOUR + 1);
+    world.see("atlas.s1", 2 * HOUR + 1);
+    writeFileSync(join(world.root, "seen", `${groupKey(world.folder, "atlas.not-in-its-form")}.json`), "{");
+    add({ standalone: "seen" });
+    world.see("atlas.seen", HOUR);
+    const recentlySeen = add({ standalone: "seen-recently" });
+    world.see("atlas.seen-recently", HOUR - MINUTE);
+    add({ worker: "w1", of: "d2" });
+
+    await world.keeper.look();
+    expect(world.running()).toEqual([...unseen, recentlySeen]);
+
+    for (const name of ["d1", "s1", "never-seen", "not-in-its-form"]) world.see(`atlas.${name}`, 0);
+    world.now += HOUR;
+    await world.keeper.look();
+    expect(world.running()).toEqual([]);
+  });
+
+  // session-workspace-idle-stop::US-001/AC-03
+  it("leaves running, and unmarks, a session whose turn is found to have ended unseen when it is about to be ended", async () => {
+    const world = new World();
+    const session = world.add({ standalone: "s1" }, { exchangeAgo: 2 * HOUR });
+    world.see("atlas.s1", 2 * HOUR);
+    world.afterListing = () => {
+      if (readHibernationMark(world.root, world.folder, "atlas.s1") !== undefined) world.ends.set(session.sessionId, world.now);
     };
 
     await world.keeper.look();
@@ -606,6 +664,42 @@ describe("a keeper's look", () => {
     await world.keeper.look();
 
     expect(world.running()).toEqual([session.id]);
+  });
+});
+
+// docs/specs/session-workspace-waiting.md, "The end of a turn", "A turn that was cut off", "Seen record"
+describe("what the keeper knows of an unseen session", () => {
+  const sessionId = "00000000-0000-4000-8000-000000000001";
+
+  it.each(turnEnds.cases)("finds the end of a turn as the app does: $name", ({ started, records, end }) => {
+    const root = temporaryDirectory();
+    mkdirSync(join(root, "-work-atlas"));
+    writeFileSync(join(root, "-work-atlas", `${sessionId}.jsonl`), records.map((record) => `${JSON.stringify(record)}\n`).join(""));
+
+    expect(new FileTranscripts(root).turnEndedAt(sessionId, Date.parse(started))).toBe(end === null ? undefined : Date.parse(end.at));
+  });
+
+  it("knows of no end of a turn without a transcript that can be read", () => {
+    const root = temporaryDirectory();
+    const transcripts = new FileTranscripts(root);
+    expect(transcripts.turnEndedAt(sessionId, NOW)).toBeUndefined();
+    mkdirSync(join(root, "-work-atlas", `${sessionId}.jsonl`), { recursive: true });
+    expect(transcripts.turnEndedAt(sessionId, NOW)).toBeUndefined();
+  });
+
+  it("reads when the owner saw a session as the app writes it, and never for a record of another session or form", () => {
+    const root = temporaryDirectory();
+    const { name, folder, file, text } = seenRecord;
+    const path = join(root, file);
+    mkdirSync(dirname(path));
+    writeFileSync(path, text);
+    expect(lastSeenAt(root, folder, name)).toBe(Date.parse(seenRecord.seenAt));
+    expect(lastSeenAt(root, folder, "atlas.d2")).toBeUndefined();
+
+    for (const change of [{ version: 2 }, { name: "atlas.d2" }, { folder: "/Users/someone/other" }, { seenAt: null }, { seenAt: "2027-01-02T02:00:12Z" }]) {
+      writeFileSync(path, JSON.stringify({ ...(JSON.parse(text) as object), ...change }));
+      expect(lastSeenAt(root, folder, name), JSON.stringify(change)).toBeUndefined();
+    }
   });
 });
 

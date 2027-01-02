@@ -40,6 +40,8 @@
   --review-dot: #8a63b8;
   --review-ink: #684891;
   --review-wash: #ece5f4;
+  /* The same ground for what is done, clear, so that it stands out on the selected row's too. */
+  --done-wash: color-mix(in srgb, var(--review-dot) 17%, transparent);
   --fail-dot: #d9453d;
   --fail-ink: #991b1b;
   --fail-wash: #fee2e2;
@@ -223,6 +225,8 @@
 /* A dispatcher whose board has gates waits for the owner as one with a prompt does; while it works its icon stays green
    (session-workspace::US-002/AC-13). */
 .swdesk-rowicon[data-s="waiting"], .swdesk-rowicon[data-s="idle"][data-work="gates"] { color: var(--amber-dot); }
+.swdesk-rowicon[data-work="done"] { color: var(--review-dot); }
+.swdesk-rowicon[data-work="broke"] { color: var(--fail-dot); }
 .swdesk-rowicon[data-s="offline"] { color: var(--offline-icon); }
 .swdesk-rowicon[data-s="starting"] { color: var(--primary-strong); }
 
@@ -271,14 +275,15 @@
 
 /* A session's dot: hollow and grey while idle, pulsing green while busy, amber while it waits (session-workspace::US-002/AC-02).
    The task a worker holds gives it the board's colour for the task's status, hollow while the worker has stopped on it;
-   a dispatcher's gates make it amber, and still. An offline session's is dotted, in the same colours. */
+   a dispatcher's gates make it amber, and still, and a session that has stopped unseen has its label's colour. An offline
+   session's is dotted, in the same colours. */
 .swdesk-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--idle-ring); background: transparent; }
 .swdesk-dot[data-s="busy"] { border-color: var(--green); background: var(--green); }
 .swdesk-dot[data-s="busy"]:not([data-work]) { animation: swdesk-pulse 1.8s ease-out infinite; }
 .swdesk-dot[data-s="waiting"], .swdesk-dot[data-work="gate"], .swdesk-dot[data-work="gates"] { border-color: var(--amber-dot); background: var(--amber-dot); }
 .swdesk-dot[data-work="stopped"] { border-color: var(--green); }
-.swdesk-dot[data-work="review"] { border-color: var(--review-dot); background: var(--review-dot); }
-.swdesk-dot[data-work="failed"] { border-color: var(--fail-dot); background: var(--fail-dot); }
+.swdesk-dot[data-work="review"], .swdesk-dot[data-work="done"] { border-color: var(--review-dot); background: var(--review-dot); }
+.swdesk-dot[data-work="failed"], .swdesk-dot[data-work="broke"] { border-color: var(--fail-dot); background: var(--fail-dot); }
 .swdesk-dot[data-s="offline"] { border-style: dotted; background: transparent; }
 /* Beside a number on a collapsed project's strip a dot is smaller, stands still and is lit. */
 .swdesk-strip .swdesk-projectcounts .swdesk-dot { width: 7px; height: 7px; animation: none; box-shadow: 0 0 0 1.5px var(--strip-lit); }
@@ -293,11 +298,12 @@
 .swdesk-pill[data-s="busy"] { background: var(--green-wash); color: var(--green-ink); }
 .swdesk-pill[data-s="waiting"], .swdesk-pill[data-work="gate"], .swdesk-pill[data-work="gates"] { background: var(--amber-wash); color: var(--amber-ink); }
 .swdesk-pill[data-work="review"] { background: var(--review-wash); color: var(--review-ink); }
-.swdesk-pill[data-work="failed"] { background: var(--fail-wash); color: var(--fail-ink); }
-/* In a row and on a task's card it is plain text of that colour; what waits for the owner, a prompt or a gate, keeps its
-   ground (session-workspace::US-002/AC-15). */
+.swdesk-pill[data-work="done"] { background: var(--done-wash); color: var(--review-ink); }
+.swdesk-pill[data-work="failed"], .swdesk-pill[data-work="broke"] { background: var(--fail-wash); color: var(--fail-ink); }
+/* In a row and on a task's card it is plain text of that colour; what waits for the owner, a prompt, a gate or a session that
+   has stopped unseen, keeps its ground (session-workspace::US-002/AC-15). */
 .swdesk-small { flex: none; padding: 0 7px; font-size: var(--text-xs); line-height: 16px; border-radius: var(--radius-small); }
-.swdesk-small:not([data-s="waiting"], [data-work="gate"], [data-work="gates"]) { padding: 0; background: transparent; font-weight: 500; }
+.swdesk-small:not([data-s="waiting"], [data-work="gate"], [data-work="gates"], [data-work="done"], [data-work="broke"]) { padding: 0; background: transparent; font-weight: 500; }
 
 /* ---------- The sidebar's right edge ---------- */
 /* By it the owner sets the sidebar's width (session-workspace::US-002/AC-19). It lies in the gap the terminal area leaves

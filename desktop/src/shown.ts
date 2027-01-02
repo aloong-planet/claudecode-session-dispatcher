@@ -7,10 +7,11 @@ import type { BoardRead } from "./boards.ts";
 import { STARTING_SECONDS, shownState, stateLabels, type ShownState } from "./sidebar.ts";
 
 /**
- * What is said in place of a session's state: what became of the task a worker holds, or that a dispatcher's board has
- * unanswered gates. Its colours are in styles.css.
+ * What is said in place of a session's state: what became of the task a worker holds, that a dispatcher's board has
+ * unanswered gates, or that a dispatcher or standalone session is unseen, `broke` where its turn did not end with a
+ * response. Its colours are in styles.css.
  */
-export type Work = "stopped" | "review" | "failed" | "gate" | "back" | "gates";
+export type Work = "stopped" | "review" | "failed" | "gate" | "back" | "gates" | "done" | "broke";
 
 export interface Shown {
   /** The state of its session; null while nothing is known of it, and there is then neither dot nor label. */
@@ -41,6 +42,13 @@ const reported: Partial<Record<BoardTask["status"], { work: Work; label: string;
   gated: { work: "gate", label: "闸门", hint: "任务有一个闸门没有答复" },
   ready: { work: "back", label: "待派工", hint: "闸门已答复，等任务派回来" },
   pending: { work: "back", label: "待派工", hint: "闸门已答复，等任务派回来" },
+};
+
+/** What an unseen session shows, by how its turn ended (session-workspace-waiting::US-008/AC-02, AC-06). */
+const unseen: Record<NonNullable<Session["unseen"]>, { work: Work; label: string; hint: string }> = {
+  done: { work: "done", label: "做完了", hint: "做完了，你还没看过" },
+  error: { work: "broke", label: "出错停下", hint: "因为出错停下了，你还没看过" },
+  cutOff: { work: "broke", label: "出错停下", hint: "做到一半被切断了，你还没看过" },
 };
 
 const slotOf = (session: Session, read: BoardRead | undefined): BoardSlot | undefined =>
@@ -94,6 +102,7 @@ export function shownOf(session: Session, known: Known): Shown {
   if (gates > 0 && (state === "idle" || state === "busy")) {
     return { state, work: "gates", label: `闸门 ${gates}`, hint: `任务板上有 ${gates} 个闸门等你决定` };
   }
+  if (session.unseen) return { state, ...unseen[session.unseen] };
   return { state, work: null, label: stateLabels[state], hint: null };
 }
 

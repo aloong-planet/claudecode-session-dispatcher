@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
@@ -14,9 +15,12 @@ use crate::hibernation::read_mark;
 use crate::offline::{Reason, dispatcher_reason, hibernated_can_start, worker_reason};
 use crate::project::folder_name;
 use crate::restore::{GroupPlan, OfflineDispatcher, OfflineWorker, Plan, Scope};
-use crate::status::{Agents, SessionState};
+use crate::seen_record::SeenRecords;
+use crate::status::{Agents, ListedSession, SessionState};
 use crate::tmux::Tmux;
 use crate::transcript::Transcripts;
+use crate::turn_end::How;
+use crate::utc::utc_time;
 use crate::workspace_file::{Began, Saved, SavedDispatcher, SavedProject};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -60,6 +64,9 @@ pub struct SessionView {
     /// For a worker Claude Code lists as idle, when the last turn of its conversation ended, as its activity record says
     /// (session-workspace::US-002/AC-10).
     turn_ended_at: Option<String>,
+    /// For a running dispatcher or standalone session that has stopped since the owner saw it last, how its turn ended
+    /// (session-workspace-waiting::US-008/AC-01).
+    unseen: Option<How>,
     /// Why the session is offline, while no tmux session of the app's server runs it (session-workspace::US-003/AC-08).
     offline: Option<Reason>,
     /// For an offline session that has a hibernation mark in its form, what the mark says
@@ -126,6 +133,7 @@ pub struct Sources<'a> {
     pub panes: &'a [WorkerPane],
     pub agents: &'a Agents,
     pub transcripts: &'a Transcripts,
+    pub seen: &'a SeenRecords,
     /// The state folder, `~/.claude-session-pool`, which holds the dispatchers' rosters.
     pub state: &'a Path,
 }
@@ -312,6 +320,7 @@ fn offline_view(
         task: None,
         title: Some(title),
         turn_ended_at: None,
+        unseen: None,
         offline: Some(reason),
         group: Group::default(),
         conversation,
@@ -347,6 +356,7 @@ fn running_view(
         task: None,
         title: Some(title),
         turn_ended_at: None,
+        unseen: unseen(&dispatcher, &session_name, listed.as_ref(), sources),
         kind,
         dispatcher_id: None,
         state: listed.as_ref().map(|listed| listed.state),
@@ -363,6 +373,25 @@ fn running_view(
         conversation: None,
     };
     (view, session_name)
+}
+
+/// How the turn ended of the running dispatcher or standalone session `session`, which Claude Code lists as `listed`,
+/// while the owner has not seen that it has (docs/specs/session-workspace-waiting.md, "The end of a turn", "A turn that was
+/// cut off"). A session found without a seen record gets one, whatever its state, so that its next turn's end is unseen.
+fn unseen(
+    session: &Dispatcher,
+    session_name: &str,
+    listed: Option<&ListedSession>,
+    sources: &Sources,
+) -> Option<How> {
+    let folder = resolved(&session.folder);
+    let seen_at = sources
+        .seen
+        .of_running(&folder, session_name, SystemTime::now());
+    let listed = listed.filter(|listed| listed.state == SessionState::Idle)?;
+    let started = utc_time(UNIX_EPOCH + Duration::from_secs(session.created));
+    let end = sources.transcripts.turn_end(&listed.session_id, &started)?;
+    seen_at.is_none_or(|seen| end.at > seen).then_some(end.how)
 }
 
 fn listed_dispatcher(
@@ -429,6 +458,7 @@ fn workers(dispatcher: &Listed, sources: &Sources, judged: &Judged) -> Vec<Sessi
         task: task_of(name),
         title: None,
         turn_ended_at: None,
+        unseen: None,
         offline: None,
         hibernated: None,
         group: base.group.clone(),

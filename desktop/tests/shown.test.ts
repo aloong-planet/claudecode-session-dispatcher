@@ -26,6 +26,7 @@ function session(fields: Partial<Session>): Session {
     task: null,
     title: null,
     turnEndedAt: null,
+    unseen: null,
     offline: null,
     hibernated: null,
     ...fields,
@@ -137,6 +138,19 @@ describe("a dispatcher and a standalone session", () => {
   });
 
   // session-workspace::US-002/AC-02
+  // session-workspace-waiting::US-008/AC-02, session-workspace-waiting::US-008/AC-06, session-workspace::US-002/AC-13
+  test.each([
+    ["done", "done", "做完了", "做完了，你还没看过"],
+    ["error", "broke", "出错停下", "因为出错停下了，你还没看过"],
+    ["cutOff", "broke", "出错停下", "做到一半被切断了，你还没看过"],
+  ] as const)("that is unseen, its turn's end being %s, is marked %s, labelled %s, unless its board has gates", (unseen, work, label, hint) => {
+    const read: BoardRead = { board: { tasks: [task(1, "gated")], slots: [] } };
+
+    expect(shownOf(session({ kind: "standalone", board: null, unseen }), known({ read: undefined }))).toEqual({ state: "idle", work, label, hint });
+    expect(shownOf(session({ kind: "dispatcher", unseen }), known())).toEqual({ state: "idle", work, label, hint });
+    expect(shownOf(session({ kind: "dispatcher", unseen }), known({ read }))).toMatchObject({ work: "gates", label: "闸门 1", hint: "任务板上有 1 个闸门等你决定" });
+  });
+
   test("a standalone session shows its own state", () => {
     expect(shownOf(session({ kind: "standalone", board: null }), known({ read: undefined }))).toEqual({ state: "idle", work: null, label: "空闲", hint: null });
   });

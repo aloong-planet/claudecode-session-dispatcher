@@ -17,6 +17,7 @@ function session(id: string, fields: Partial<Session> & Pick<Session, "kind" | "
     task: null,
     title: fields.name,
     turnEndedAt: null,
+    unseen: null,
     offline: restorable,
     hibernated: null,
     ...fields,

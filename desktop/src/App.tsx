@@ -26,6 +26,7 @@ import {
   restore,
   hibernationSettings,
   saveSettings,
+  sessionSeen,
   startDispatcher,
   startStandalone,
   workerSettings,
@@ -77,6 +78,7 @@ import {
 } from "./restoring.ts";
 import { keptBy, nextAfter, removalEffects } from "./removing.ts";
 import { RemoveButton, type Removal } from "./RemoveButton.tsx";
+import { useSeen } from "./seen.ts";
 import { ProjectCard, SessionRow, Workers, type BoardButton, type InPool, type InRow, type Restore } from "./ProjectCard.tsx";
 import { ProjectList } from "./ProjectList.tsx";
 import { StateLabel } from "./SessionState.tsx";
@@ -167,6 +169,8 @@ export function App() {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   // How many times the owner has chosen a session elsewhere than in its row: each time the row is brought into view.
   const [chosenElsewhere, setChosenElsewhere] = useState(0);
+  // The session whose terminal is drawn: none under the creation card, the settings or an offline session's view.
+  const [terminalOf, setTerminalOf] = useState<string | null>(null);
   const sizeRef = useRef<TerminalSize>({ cols: 80, rows: 24 });
 
   // A session can be started once every tool its kind needs is found (session-workspace-creation::US-001/AC-08,
@@ -297,6 +301,10 @@ export function App() {
   // without either there is no drawer.
   const boardOf = inDrawer?.kind === "board" ? sessions.find((s) => s.kind === "dispatcher" && sessionKey(s, sessions) === inDrawer.key) : undefined;
   const topologyOf = inDrawer?.kind === "topology" ? sessions.find((s) => s.kind !== "worker" && s.projectKey === inDrawer.key) : undefined;
+
+  useSeen(sessions, boardOf || topologyOf ? null : terminalOf, ({ folder, project, name }) => {
+    sessionSeen(folder, `${project}.${name}`).then(refresh, (error: unknown) => console.error("Noting a session as seen failed:", error));
+  });
 
   /**
    * What 设置 does: it shows the settings, also in place of the drawer over them (session-workspace-task-board::US-005/AC-01),
@@ -611,7 +619,7 @@ export function App() {
             {active.offline ? (
               <OfflineView key={active.id} offline={offlineOf(active)!} {...viewRestoreOf(active)} removal={removalOf(active)} />
             ) : (
-              <TerminalView sessionId={active.id} sizeRef={sizeRef} />
+              <TerminalView sessionId={active.id} sizeRef={sizeRef} onShown={setTerminalOf} />
             )}
           </>
         );
@@ -1645,8 +1653,8 @@ function SettingsCard({ onLeave }: { onLeave: () => void }) {
                 }}
               />
               <p className="swdesk-help">
-                主会话、worker 和普通会话空闲超过这个时长后自动停止，对话保留，需要时再启动；主会话要等它的 worker
-                都停了才停。修改立即对正在运行的会话生效。
+                主会话、worker 和普通会话空闲超过这个时长后自动停止，对话保留，需要时再启动；主会话和普通会话做完后，从你看过算起；主会话还要等它的
+                worker 都停了才停。修改立即对正在运行的会话生效。
               </p>
             </div>
           </section>

@@ -210,6 +210,7 @@ function backend({
             task: null,
             title: "search-fix",
             turnEndedAt: null,
+            unseen: null,
             offline: null,
             hibernated: null,
           });
@@ -296,6 +297,7 @@ const atlasDispatcher: Session = {
   task: null,
   title: "调度与派工",
   turnEndedAt: null,
+  unseen: null,
   offline: null,
   hibernated: null,
 };
@@ -315,6 +317,7 @@ const atlasQa: Session = {
   task: null,
   title: "search-fix",
   turnEndedAt: null,
+  unseen: null,
   offline: null,
   hibernated: null,
 };
@@ -333,6 +336,7 @@ const harborDispatcher: Session = {
   task: null,
   title: "发布调度",
   turnEndedAt: null,
+  unseen: null,
   offline: null,
   hibernated: null,
 };
@@ -5482,7 +5486,7 @@ describe("the worker settings", () => {
     await expect
       .element(
         screen.getByText(
-          "主会话、worker 和普通会话空闲超过这个时长后自动停止，对话保留，需要时再启动；主会话要等它的 worker 都停了才停。修改立即对正在运行的会话生效。",
+          "主会话、worker 和普通会话空闲超过这个时长后自动停止，对话保留，需要时再启动；主会话和普通会话做完后，从你看过算起；主会话还要等它的 worker 都停了才停。修改立即对正在运行的会话生效。",
         ),
       )
       .toBeVisible();

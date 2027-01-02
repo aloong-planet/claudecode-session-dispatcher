@@ -14,6 +14,26 @@ export async function startDispatcher(run: Run, folder: string, name: string): P
   );
 }
 
+/** Starts a standalone session through the app's own command, as its creation card does. */
+export async function startStandalone(run: Run, folder: string, name: string): Promise<void> {
+  await run.driver.execute(
+    "return window.__TAURI_INTERNALS__.invoke('start_standalone', { path: arguments[0], name: arguments[1], cols: 100, rows: 30 })",
+    folder,
+    name,
+  );
+}
+
+/**
+ * Has the hidden window take itself for the one in front, or no more, until the page is loaded again: the page is told that
+ * it has the focus, as WebKit tells it while the app is the active one and its window takes the keyboard.
+ */
+export async function standInFront(run: Run, inFront: boolean): Promise<void> {
+  await run.driver.execute(
+    "const inFront = arguments[0]; document.hasFocus = () => inFront; window.dispatchEvent(new Event(inFront ? 'focus' : 'blur'));",
+    inFront,
+  );
+}
+
 /** Types `text` into the terminal the window shows. */
 export async function typeInTerminal(run: Run, text: string): Promise<void> {
   await run.driver.execute(

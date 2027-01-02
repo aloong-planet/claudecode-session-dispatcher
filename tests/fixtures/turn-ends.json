@@ -1,0 +1,241 @@
+{
+  "about": "How the last turn of a conversation ended (docs/specs/session-workspace-waiting.md, \"The end of a turn\", \"A turn that was cut off\"): the records of its transcript, when the session that is in it was started, and the end of its turn once Claude Code lists the session as `idle`, null for a turn that has not ended and for one that the owner interrupted. desktop/src-tauri/tests/turn_end.rs holds the app against it and tests/session-workspace-idle-stop.test.ts the keeper, so that the keeper leaves running what the window shows as unseen.",
+  "cases": [
+    {
+      "name": "a response that ends the turn",
+      "started": "2027-01-02T02:00:00.000Z",
+      "records": [
+        {"type":"user","timestamp":"2027-01-02T02:00:05.000Z","message":{"role":"user","content":"跑一遍测试"}},
+        {"type":"assistant","timestamp":"2027-01-02T02:00:20.000Z","message":{"role":"assistant","model":"claude-opus-5-6","content":[{"type":"text","text":"测试都过了。"}]}},
+        {"type":"system","subtype":"turn_duration","timestamp":"2027-01-02T02:00:21.000Z"},
+        {"type":"last-prompt","lastPrompt":"跑一遍测试"}
+      ],
+      "end": {"at":"2027-01-02T02:00:20.000Z","how":"done"}
+    },
+    {
+      "name": "one that came after a tool's result, in a record after its thinking",
+      "started": "2027-01-02T02:00:00.000Z",
+      "records": [
+        {"type":"user","timestamp":"2027-01-02T02:00:05.000Z","message":{"role":"user","content":"跑一遍测试"}},
+        {"type":"assistant","timestamp":"2027-01-02T02:00:08.000Z","message":{"role":"assistant","model":"claude-opus-5-6","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"pnpm test"}}]}},
+        {"type":"user","timestamp":"2027-01-02T02:00:15.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"12 passed"}]}},
+        {"type":"assistant","timestamp":"2027-01-02T02:00:19.000Z","message":{"role":"assistant","model":"claude-opus-5-6","content":[{"type":"thinking","thinking":""}]}},
+        {"type":"assistant","timestamp":"2027-01-02T02:00:20.000Z","message":{"role":"assistant","model":"claude-opus-5-6","content":[{"type":"text","text":"测试都过了。"}]}}
+      ],
+      "end": {"at":"2027-01-02T02:00:20.000Z","how":"done"}
+    },
+    {
+      "name": "one from before the session was started again",
+      "started": "2027-01-02T02:30:00.000Z",
+      "records": [
+        {"type":"user","timestamp":"2027-01-02T02:00:05.000Z","message":{"role":"user","content":"跑一遍测试"}},
+        {"type":"assistant","timestamp":"2027-01-02T02:00:20.000Z","message":{"role":"assistant","model":"claude-opus-5-6","content":[{"type":"text","text":"测试都过了。"}]}}
+      ],
+      "end": {"at":"2027-01-02T02:00:20.000Z","how":"done"}
+    },
+    {
+      "name": "an error",
+      "started": "2027-01-02T02:00:00.000Z",
+      "records": [
+        {"type":"user","timestamp":"2027-01-02T02:00:05.000Z","message":{"role":"user","content":"跑一遍测试"}},
+        {"type":"assistant","timestamp":"2027-01-02T02:00:08.000Z","message":{"role":"assistant","model":"claude-opus-5-6","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"pnpm test"}}]}},
+        {"type":"user","timestamp":"2027-01-02T02:00:15.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"12 passed"}]}},
+        {"type":"assistant","timestamp":"2027-01-02T02:00:20.000Z","isApiErrorMessage":true,"error":"unknown","message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"API Error: Unable to connect to API"}]}}
+      ],
+      "end": {"at":"2027-01-02T02:00:20.000Z","how":"error"}
+    },
+    {
+      "name": "what a stop hook answered as /goal paused itself",
+      "started": "2027-01-02T02:00:00.000Z",
+      "records": [
+        {"type":"user","timestamp":"2027-01-02T02:00:05.000Z","message":{"role":"user","content":"跑一遍测试"}},
+        {"type":"assistant","timestamp":"2027-01-02T02:00:20.000Z","message":{"role":"assistant","model":"claude-opus-5-6","content":[{"type":"text","text":"测试都过了。"}]}},
+        {"type":"user","timestamp":"2027-01-02T02:00:22.000Z","isMeta":true,"message":{"role":"user","content":"Stop hook feedback: the goal is paused"}}
+      ],
+      "end": {"at":"2027-01-02T02:00:20.000Z","how":"done"}
+    },
+    {
+      "name": "a compaction after the turn's end",
+      "started": "2027-01-02T02:00:00.000Z",
+      "records": [
+        {"type":"user","timestamp":"2027-01-02T02:00:05.000Z","message":{"role":"user","content":"跑一遍测试"}},
+        {"type":"assistant","timestamp":"2027-01-02T02:00:20.000Z","message":{"role":"assistant","model":"claude-opus-5-6","content":[{"type":"text","text":"测试都过了。"}]}},
+        {"type":"system","subtype":"compact_boundary","timestamp":"2027-01-02T02:05:00.000Z"},
+        {"type":"user","timestamp":"2027-01-02T02:05:00.000Z","isCompactSummary":true,"message":{"role":"user","content":"This session is being continued from a previous conversation"}},
+        {"type":"attachment","timestamp":"2027-01-02T02:05:01.000Z"}
+      ],
+      "end": {"at":"2027-01-02T02:00:20.000Z","how":"done"}
+    },
+    {
+      "name": "a turn that runs: a prompt",
+      "started": "2027-01-02T02:00:00.000Z",
+      "records": [
+        {"type":"user","timestamp":"2027-01-02T02:00:05.000Z","message":{"role":"user","content":"跑一遍测试"}},
+        {"type":"assistant","timestamp":"2027-01-02T02:00:20.000Z","message":{"role":"assistant","model":"claude-opus-5-6","content":[{"type":"text","text":"测试都过了。"}]}},
+        {"type":"user","timestamp":"2027-01-02T02:10:00.000Z","message":{"role":"user","content":"再跑一遍"}}
+      ],
+      "end": null
+    },
+    {
+      "name": "a turn that runs: a tool call",
+      "started": "2027-01-02T02:00:00.000Z",
+      "records": [
+        {"type":"user","timestamp":"2027-01-02T02:00:05.000Z","message":{"role":"user","content":"跑一遍测试"}},
+        {"type":"assistant","timestamp":"2027-01-02T02:00:08.000Z","message":{"role":"assistant","model":"claude-opus-5-6","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"pnpm test"}}]}}
+      ],
+      "end": null
+    },
+    {
+      "name": "a turn that runs: a tool's result",
+      "started": "2027-01-02T02:00:00.000Z",
+      "records": [
+        {"type":"user","timestamp":"2027-01-02T02:00:05.000Z","message":{"role":"user","content":"跑一遍测试"}},
+        {"type":"assistant","timestamp":"2027-01-02T02:00:08.000Z","message":{"role":"assistant","model":"claude-opus-5-6","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"pnpm test"}}]}},
+        {"type":"user","timestamp":"2027-01-02T02:00:15.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"12 passed"}]}}
+      ],
+      "end": null
+    },
+    {
+      "name": "an interruption while Claude Code answered",
+      "started": "2027-01-02T02:00:00.000Z",
+      "records": [
+        {"type":"user","timestamp":"2027-01-02T02:00:05.000Z","message":{"role":"user","content":"跑一遍测试"}},
+        {"type":"assistant","timestamp":"2027-01-02T02:00:10.000Z","message":{"role":"assistant","model":"claude-opus-5-6","content":[{"type":"text","text":"我先"}]}},
+        {"type":"user","timestamp":"2027-01-02T02:00:12.000Z","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}
+      ],
+      "end": null
+    },
+    {
+      "name": "an interruption of a tool call, from before the session was started again",
+      "started": "2027-01-02T02:30:00.000Z",
+      "records": [
+        {"type":"user","timestamp":"2027-01-02T02:00:05.000Z","message":{"role":"user","content":"跑一遍测试"}},
+        {"type":"assistant","timestamp":"2027-01-02T02:00:08.000Z","message":{"role":"assistant","model":"claude-opus-5-6","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"pnpm test"}}]}},
+        {"type":"user","timestamp":"2027-01-02T02:00:09.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"12 passed"}]}},
+        {"type":"user","timestamp":"2027-01-02T02:00:09.000Z","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}}
+      ],
+      "end": null
+    },
+    {
+      "name": "the same with what Claude Code adds as it resumes the conversation",
+      "started": "2027-01-02T02:30:00.000Z",
+      "records": [
+        {"type":"user","timestamp":"2027-01-02T02:00:05.000Z","message":{"role":"user","content":"跑一遍测试"}},
+        {"type":"user","timestamp":"2027-01-02T02:00:09.000Z","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}},
+        {"type":"assistant","timestamp":"2027-01-02T02:30:05.000Z","message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"No response requested."}]}}
+      ],
+      "end": null
+    },
+    {
+      "name": "a turn cut off at a tool call",
+      "started": "2027-01-02T02:30:00.000Z",
+      "records": [
+        {"type":"user","timestamp":"2027-01-02T02:00:05.000Z","message":{"role":"user","content":"跑一遍测试"}},
+        {"type":"assistant","timestamp":"2027-01-02T02:00:08.000Z","message":{"role":"assistant","model":"claude-opus-5-6","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"pnpm test"}}]}}
+      ],
+      "end": {"at":"2027-01-02T02:00:08.000Z","how":"cutOff"}
+    },
+    {
+      "name": "the same with what Claude Code adds as it resumes the conversation, once",
+      "started": "2027-01-02T02:30:00.000Z",
+      "records": [
+        {"type":"user","timestamp":"2027-01-02T02:00:05.000Z","message":{"role":"user","content":"跑一遍测试"}},
+        {"type":"assistant","timestamp":"2027-01-02T02:00:08.000Z","message":{"role":"assistant","model":"claude-opus-5-6","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"pnpm test"}}]}},
+        {"type":"user","timestamp":"2027-01-02T02:30:04.000Z","isMeta":true,"message":{"role":"user","content":"Continue from where you left off."}},
+        {"type":"assistant","timestamp":"2027-01-02T02:30:05.000Z","message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"No response requested."}]}}
+      ],
+      "end": {"at":"2027-01-02T02:00:08.000Z","how":"cutOff"}
+    },
+    {
+      "name": "a turn cut off at a tool's result",
+      "started": "2027-01-02T02:30:00.000Z",
+      "records": [
+        {"type":"user","timestamp":"2027-01-02T02:00:05.000Z","message":{"role":"user","content":"跑一遍测试"}},
+        {"type":"assistant","timestamp":"2027-01-02T02:00:08.000Z","message":{"role":"assistant","model":"claude-opus-5-6","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"pnpm test"}}]}},
+        {"type":"user","timestamp":"2027-01-02T02:00:15.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"12 passed"}]}}
+      ],
+      "end": {"at":"2027-01-02T02:00:15.000Z","how":"cutOff"}
+    },
+    {
+      "name": "the same with what Claude Code adds as it resumes the conversation, after a result",
+      "started": "2027-01-02T02:30:00.000Z",
+      "records": [
+        {"type":"user","timestamp":"2027-01-02T02:00:05.000Z","message":{"role":"user","content":"跑一遍测试"}},
+        {"type":"assistant","timestamp":"2027-01-02T02:00:08.000Z","message":{"role":"assistant","model":"claude-opus-5-6","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"pnpm test"}}]}},
+        {"type":"user","timestamp":"2027-01-02T02:00:15.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"12 passed"}]}},
+        {"type":"assistant","timestamp":"2027-01-02T02:30:05.000Z","message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"No response requested."}]}}
+      ],
+      "end": {"at":"2027-01-02T02:00:15.000Z","how":"cutOff"}
+    },
+    {
+      "name": "a turn cut off at its prompt",
+      "started": "2027-01-02T02:30:00.000Z",
+      "records": [
+        {"type":"user","timestamp":"2027-01-02T02:00:05.000Z","message":{"role":"user","content":"跑一遍测试"}},
+        {"type":"assistant","timestamp":"2027-01-02T02:00:20.000Z","message":{"role":"assistant","model":"claude-opus-5-6","content":[{"type":"text","text":"测试都过了。"}]}},
+        {"type":"user","timestamp":"2027-01-02T02:10:00.000Z","message":{"role":"user","content":"再跑一遍"}}
+      ],
+      "end": {"at":"2027-01-02T02:10:00.000Z","how":"cutOff"}
+    },
+    {
+      "name": "the same with what Claude Code adds as it resumes the conversation, after a prompt",
+      "started": "2027-01-02T02:30:00.000Z",
+      "records": [
+        {"type":"user","timestamp":"2027-01-02T02:00:05.000Z","message":{"role":"user","content":"跑一遍测试"}},
+        {"type":"assistant","timestamp":"2027-01-02T02:00:20.000Z","message":{"role":"assistant","model":"claude-opus-5-6","content":[{"type":"text","text":"测试都过了。"}]}},
+        {"type":"user","timestamp":"2027-01-02T02:10:00.000Z","message":{"role":"user","content":[{"type":"image","source":{}},{"type":"text","text":"看这张图"}]}},
+        {"type":"assistant","timestamp":"2027-01-02T02:30:05.000Z","message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"No response requested."}]}}
+      ],
+      "end": {"at":"2027-01-02T02:10:00.000Z","how":"cutOff"}
+    },
+    {
+      "name": "a turn cut off at the end of a background task that began it",
+      "started": "2027-01-02T02:30:00.000Z",
+      "records": [
+        {"type":"user","timestamp":"2027-01-02T02:00:05.000Z","message":{"role":"user","content":"跑一遍测试"}},
+        {"type":"assistant","timestamp":"2027-01-02T02:00:20.000Z","message":{"role":"assistant","model":"claude-opus-5-6","content":[{"type":"text","text":"测试都过了。"}]}},
+        {"type":"user","timestamp":"2027-01-02T02:10:00.000Z","message":{"role":"user","content":"<task-notification>\n<status>completed</status>\n</task-notification>"}}
+      ],
+      "end": {"at":"2027-01-02T02:10:00.000Z","how":"cutOff"}
+    },
+    {
+      "name": "a command of Claude Code itself",
+      "started": "2027-01-02T02:30:00.000Z",
+      "records": [
+        {"type":"user","timestamp":"2027-01-02T02:00:05.000Z","message":{"role":"user","content":"跑一遍测试"}},
+        {"type":"assistant","timestamp":"2027-01-02T02:00:20.000Z","message":{"role":"assistant","model":"claude-opus-5-6","content":[{"type":"text","text":"测试都过了。"}]}},
+        {"type":"user","timestamp":"2027-01-02T02:10:00.000Z","message":{"role":"user","content":"<command-name>/model</command-name>\n<command-message>model</command-message>"}}
+      ],
+      "end": null
+    },
+    {
+      "name": "a command of Claude Code itself with its output",
+      "started": "2027-01-02T02:30:00.000Z",
+      "records": [
+        {"type":"user","timestamp":"2027-01-02T02:00:05.000Z","message":{"role":"user","content":"跑一遍测试"}},
+        {"type":"assistant","timestamp":"2027-01-02T02:00:20.000Z","message":{"role":"assistant","model":"claude-opus-5-6","content":[{"type":"text","text":"测试都过了。"}]}},
+        {"type":"user","timestamp":"2027-01-02T02:10:00.000Z","message":{"role":"user","content":"<command-name>/model</command-name>"}},
+        {"type":"user","timestamp":"2027-01-02T02:10:00.000Z","message":{"role":"user","content":"<local-command-stdout>Set model to Opus</local-command-stdout>"}}
+      ],
+      "end": null
+    },
+    {
+      "name": "a conversation without a prompt",
+      "started": "2027-01-02T02:00:00.000Z",
+      "records": [
+        {"type":"custom-title","customTitle":"atlas.d1"}
+      ],
+      "end": null
+    },
+    {
+      "name": "a record without a time after the turn's end",
+      "started": "2027-01-02T02:00:00.000Z",
+      "records": [
+        {"type":"user","timestamp":"2027-01-02T02:00:05.000Z","message":{"role":"user","content":"跑一遍测试"}},
+        {"type":"assistant","timestamp":"2027-01-02T02:00:20.000Z","message":{"role":"assistant","model":"claude-opus-5-6","content":[{"type":"text","text":"测试都过了。"}]}},
+        {"type":"user","message":{"role":"user","content":"再跑一遍"}}
+      ],
+      "end": {"at":"2027-01-02T02:00:20.000Z","how":"done"}
+    }
+  ]
+}
