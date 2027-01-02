@@ -446,7 +446,7 @@ export function App() {
   /** Expands the project with the key `key`. */
   const expand = (key: string) => setCollapsed((was) => new Set([...was].filter((each) => each !== key)));
   // Choosing a session elsewhere than in its row does what choosing the row does, in a project it expands for it, and
-  // brings the row into view (session-workspace::US-002/AC-16, session-workspace::US-007/AC-04).
+  // brings the row into view (session-workspace::US-002/AC-16, session-workspace-waiting::US-007/AC-04).
   const chooseElsewhere = (session: Session) => {
     expand(session.projectKey);
     choose(session);
@@ -890,7 +890,7 @@ function CreateMenu({
     };
     const onScroll = (event: Event) => {
       if (event.target instanceof Node && list.current?.contains(event.target)) return;
-      // The list scrolled as the sidebar was drawn, to keep its rows in their place (session-workspace::US-007/AC-06).
+      // The list scrolled as the sidebar was drawn, to keep its rows in their place (session-workspace-waiting::US-007/AC-06).
       if (event.target === projects && projects?.scrollTop === scrolled.current) return;
       if (performance.now() - resized < RESIZE_SCROLL_MS) place();
       else close(false);

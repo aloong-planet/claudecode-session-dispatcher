@@ -49,7 +49,7 @@ function rowProps({ session, ancestors, shown, subtitle }: InRow, selected: bool
 /**
  * The card of the project named `name`, with its rows as `children`. Its strip collapses it to the strip alone and
  * expands it; the strip of a collapsed project gives how many `asks` of the project wait for the owner and how many of
- * its sessions are `busy` (session-workspace::US-007/AC-07).
+ * its sessions are `busy` (session-workspace-waiting::US-007/AC-07).
  */
 export function ProjectCard({
   name,

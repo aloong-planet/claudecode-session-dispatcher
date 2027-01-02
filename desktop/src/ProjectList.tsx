@@ -8,9 +8,9 @@ const MOVING = ".swdesk-project, .swdesk-row";
 
 /**
  * The list of projects, under 等你处理. While it is scrolled, its rows stay where they are in the window when that block
- * comes, goes or changes its height, which moves the list's top (session-workspace::US-007/AC-06). Each time `reveal`
+ * comes, goes or changes its height, which moves the list's top (session-workspace-waiting::US-007/AC-06). Each time `reveal`
  * changes, the row of the session with the id `selected` is brought into view, whether it shows as selected or not
- * (session-workspace::US-002/AC-16, session-workspace::US-007/AC-04).
+ * (session-workspace::US-002/AC-16, session-workspace-waiting::US-007/AC-04).
  */
 export function ProjectList({ selected, reveal, children }: { selected: string | undefined; reveal: unknown; children: ReactNode }) {
   const list = useRef<HTMLDivElement>(null);

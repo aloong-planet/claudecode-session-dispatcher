@@ -42,7 +42,7 @@ function asksIn(project: SidebarProject, reads: Record<string, BoardRead>) {
 }
 
 describe("the items of a project", () => {
-  // session-workspace::US-007/AC-01, session-workspace::US-007/AC-02
+  // session-workspace-waiting::US-007/AC-01, session-workspace-waiting::US-007/AC-02
   test("are, pool by pool, the dispatcher's prompt, its gates by number and its workers' prompts, then the standalone sessions' prompts", () => {
     const lead = { dispatcherId: "lead", board: "lead" };
     const project: SidebarProject = {
@@ -88,7 +88,7 @@ describe("the items of a project", () => {
     ]);
   });
 
-  // session-workspace::US-002/AC-14, session-workspace::US-007/AC-02
+  // session-workspace::US-002/AC-14, session-workspace-waiting::US-007/AC-02
   test("have no gate of a board that cannot be read or was not read yet, and a worker's task name where its title was", () => {
     const worker = session("worker", "w1", { dispatcherId: "lead", board: "lead", task: "#3 修复登录" });
     const project: SidebarProject = { key: "/work/atlas", name: "atlas", dispatchers: [{ session: session("dispatcher", "lead", { board: "lead", state: "idle" }), workers: [worker] }], sessions: [] };
@@ -99,7 +99,7 @@ describe("the items of a project", () => {
   });
 });
 
-// session-workspace::US-007/AC-05
+// session-workspace-waiting::US-007/AC-05
 test("the next item is the one after the last of the session shown, and the first after the block's last or while none of a session shown", () => {
   const lead = session("dispatcher", "lead", { board: "lead" });
   const chat = session("standalone", "chat");

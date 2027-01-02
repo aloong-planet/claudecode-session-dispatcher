@@ -1,9 +1,9 @@
-// 等你处理, the block above the sidebar's projects (session-workspace::US-007).
+// 等你处理, the block above the sidebar's projects (session-workspace-waiting::US-007).
 
 import { useState, type MouseEvent } from "react";
 import type { Ask } from "./asks.ts";
 
-/** How many items show until the owner asks for all of them (session-workspace::US-007/AC-03). */
+/** How many items show until the owner asks for all of them (session-workspace-waiting::US-007/AC-03). */
 const FEW = 3;
 
 /** Does `act`, and leaves the keyboard focus on the button that was chosen: the app's web view gives a button none on a click. */
