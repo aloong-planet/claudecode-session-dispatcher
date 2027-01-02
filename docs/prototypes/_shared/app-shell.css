@@ -5,8 +5,9 @@
 /* Inherited properties and the background also reach a candidates page's cells, which draw a part of the window
    outside it; the box, its layout and its height are the window's alone */
 .swdesk-app,.proto-cell{background:var(--ground-light) no-repeat,var(--ground);color:var(--ink);font:14px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
-/* --sidebar is the width the owner gave the sidebar, from 220 to 480 px */
-.swdesk-app{height:100dvh;min-height:420px;display:grid;grid-template-columns:min(var(--sidebar,324px),50vw) minmax(0,1fr)}
+/* --sidebar is the width the owner gave the sidebar, from 220 to 480 px. A page that draws more than the window, as the
+   Dock under it, gives it a height of its own, --window-height */
+.swdesk-app{height:var(--window-height,100dvh);min-height:420px;display:grid;grid-template-columns:min(var(--sidebar,324px),50vw) minmax(0,1fr)}
 .swdesk-app :not(input):focus-visible{outline:2px solid var(--purple);outline-offset:1px}
 
 /* ---------- Sidebar ---------- */
@@ -31,7 +32,8 @@
 .swdesk-mark::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--mark-dot);box-shadow:0 0 0 2.5px var(--mark-halo)}
 
 /* What waits for the owner, over the projects: a heading with the count, which steps to the next of them, and each with
-   its question, where it is and whether it is a prompt in a terminal or a gate */
+   its question, where it is and whether it is a prompt in a terminal, a gate or a session whose turn has ended, which has
+   its name in the question's place. The done ones come last, and alone they make the block purple, as nothing is held up */
 .swdesk-asks{flex:none;margin:0 var(--gap) 8px;padding:4px;border:1px solid var(--ask-edge);border-radius:var(--radius-card);background:var(--ask);box-shadow:var(--glass-shadow)}
 .swdesk-askhead,.swdesk-ask,.swdesk-asksmore{width:100%;min-width:0;border:0;border-radius:var(--radius-inner);background:transparent;text-align:left}
 .swdesk-askhead{display:flex;align-items:center;gap:8px;padding:4px 8px 3px 7px;font-size:var(--text-xs);line-height:16px;font-weight:600;color:var(--amber-ink)}
@@ -40,6 +42,10 @@
 .swdesk-asktext{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--text-sm);line-height:18px;font-weight:500}
 .swdesk-askline{display:flex;gap:8px;font-size:var(--text-xs);line-height:16px;color:var(--ask-muted)}
 .swdesk-askwhere{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.swdesk-ask[data-ended] .swdesk-askkind{font-weight:600}
+.swdesk-ask[data-ended=done] .swdesk-askkind{color:var(--purple)}
+.swdesk-ask[data-ended=broke] .swdesk-askkind{color:var(--error-foreground)}
+.swdesk-asks[data-only=done]{--ask:var(--done);--ask-edge:var(--done-edge);--ask-hover:var(--ghost-hover);--ask-muted:var(--muted);--amber-ink:var(--purple)}
 .swdesk-asksmore{height:24px;padding:0 8px 0 23px;font-size:var(--text-xs);font-weight:600;color:var(--amber-ink)}
 .swdesk-askhead:hover,.swdesk-ask:hover,.swdesk-asksmore:hover{background:var(--ask-hover)}
 /* All of them, once the owner has asked for more than the first three: they take at most two fifths of the window's height
@@ -125,6 +131,8 @@
 .swdesk-rowicon{flex:none;display:grid;place-items:center;width:14px;height:14px;color:var(--muted)}
 .swdesk-rowicon[data-s=busy]{color:var(--green)}
 .swdesk-rowicon:is([data-s=waiting],[data-s=idle][data-t=gates]){color:var(--amber-dot)}
+.swdesk-rowicon[data-t=done]{color:var(--tb-review-mark)}
+.swdesk-rowicon[data-t=broke]{color:var(--tb-fail-mark)}
 .swdesk-rowicon[data-s=offline]{color:var(--faint)}
 .swdesk-rowicon[data-s=starting]{color:var(--purple)}
 
@@ -170,8 +178,8 @@
 .swdesk-dot[data-s=busy]{border-color:var(--green);background:var(--green);animation:swdesk-pulse 1.8s ease-out infinite}
 .swdesk-dot[data-s=waiting]{border-color:var(--amber-dot);background:var(--amber-dot)}
 .swdesk-dot[data-t=task]{border-color:var(--green)}
-.swdesk-dot[data-t=review]{border-color:var(--tb-review-mark);background:var(--tb-review-mark)}
-.swdesk-dot[data-t=failed]{border-color:var(--tb-fail-mark);background:var(--tb-fail-mark)}
+.swdesk-dot:is([data-t=review],[data-t=done]){border-color:var(--tb-review-mark);background:var(--tb-review-mark)}
+.swdesk-dot:is([data-t=failed],[data-t=broke]){border-color:var(--tb-fail-mark);background:var(--tb-fail-mark)}
 .swdesk-dot:is([data-t=gate],[data-t=gates]){border-color:var(--amber-dot);background:var(--amber-dot)}
 .swdesk-dot[data-s=offline]{border-style:dotted;background:transparent}
 .swdesk-dot[data-s=offline]:not([data-t]){border-color:var(--offline-ring)}
@@ -190,14 +198,14 @@
 .swdesk-pill{display:inline-flex;align-items:center;gap:6px;font:600 11px/1.6 var(--sans);border-radius:999px;padding:1px 8px;background:var(--pill);color:var(--pill-ink);white-space:nowrap}
 .swdesk-pill[data-s=busy]{background:var(--green-wash);color:var(--green-ink)}
 .swdesk-pill[data-s=waiting],.swdesk-pill:is([data-t=gate],[data-t=gates]){background:var(--amber-wash);color:var(--amber-ink)}
-.swdesk-pill[data-t=review]{background:var(--wash);color:var(--purple)}
-.swdesk-pill[data-t=failed]{background:var(--error);color:var(--error-foreground)}
+.swdesk-pill:is([data-t=review],[data-t=done]){background:var(--wash);color:var(--purple)}
+.swdesk-pill:is([data-t=failed],[data-t=broke]){background:var(--error);color:var(--error-foreground)}
 /* The label in a row, on a task's card and on a node of the topology: plain text, in the task board's colours for a
-   reported task. Only what waits for the owner, a prompt or a gate, has a ground */
+   reported task. Only what waits for the owner has a ground: a prompt, a gate, a session that has stopped unseen */
 .swdesk-small{flex:none;font-size:var(--text-xs);line-height:16px;font-weight:500}
-.swdesk-small:not([data-s=waiting],[data-t=gate],[data-t=gates]){padding:0;background:transparent}
+.swdesk-small:not([data-s=waiting],[data-t=gate],[data-t=gates],[data-t=done],[data-t=broke]){padding:0;background:transparent}
 .swdesk-small:is([data-s=idle],[data-s=offline]):not([data-t]),.swdesk-small:is([data-t=task],[data-t=back]){color:var(--muted)}
-.swdesk-small:is([data-s=waiting],[data-t=gate],[data-t=gates]){padding:0 7px;border-radius:var(--radius-small);font-weight:600}
+.swdesk-small:is([data-s=waiting],[data-t=gate],[data-t=gates],[data-t=done],[data-t=broke]){padding:0 7px;border-radius:var(--radius-small);font-weight:600}
 
 /* ---------- The area beside the sidebar ---------- */
 /* Its left side is the narrower one, as the sidebar leaves its own gap beside it */
@@ -219,7 +227,9 @@
 .swdesk-line{position:relative;margin:0 0 8px;padding-left:22px;white-space:pre-wrap;overflow-wrap:anywhere;max-width:92ch}
 .swdesk-line[data-kind=note]{color:var(--dim);font-size:12.5px}
 .swdesk-line[data-kind=input]{color:var(--t-green);margin-top:14px}
-.swdesk-line[data-kind=input]::before{content:"❯";position:absolute;left:2px;font-weight:700}
+.swdesk-line[data-kind=empty]{margin-top:14px;color:var(--dim)}
+.swdesk-line:is([data-kind=input],[data-kind=empty])::before{content:"❯";position:absolute;left:2px;font-weight:700}
+.swdesk-line[data-kind=error]{color:var(--t-red)}
 .swdesk-line[data-kind=prompt]{color:var(--t-amber);background:var(--t-amber-wash);border:1px solid var(--t-amber-line);border-radius:8px;padding:9px 14px;margin:14px 0 10px;width:fit-content;max-width:100%}
 .swdesk-offline{flex:1;display:grid;place-content:center;justify-items:center;gap:10px;padding:20px;text-align:center;color:var(--dim);font:13px/1.6 var(--sans);overflow-wrap:anywhere}
 .swdesk-offline::before{content:"";width:34px;height:34px;border-radius:50%;border:1.5px dotted var(--offline-mark)}

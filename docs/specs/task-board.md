@@ -204,7 +204,7 @@ Which task a slot holds (task-board::REQ-007) is read from the records. A slot's
 ### Board messages
 
 - The desktop app gives the sessions of the dispatchers it starts, and the plugin's server gives the worker sessions it opens for them, the path of the app's board socket in the environment variable `CLAUDE_SESSION_POOL_BOARD_SOCKET`. Its address is defined in [session-workspace-task-board](session-workspace-task-board.md), "The board socket".
-- A message is one line of JSON followed by a line feed: an object with `version` (the number `1`) and `board`, the `<key>` of the board file under `group-boards/`. The server closes the connection after the line. A line not in this form is ignored by the app.
+- A message is one line of JSON followed by a line feed: an object with `version` (the number `1`) and `board`, the `<key>` of the board file under `group-boards/`. The server closes the connection after the line. A line not in this form is no board message.
 
 ### Text of a report
 

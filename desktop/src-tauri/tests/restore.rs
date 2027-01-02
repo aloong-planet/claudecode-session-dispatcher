@@ -699,7 +699,7 @@ fn a_restored_dispatcher_is_ready_once_listed_idle_in_its_conversation_or_starte
     }
 }
 
-// session-workspace.md, the failure-mode row "The app is closed while a restore runs or waits"
+// session-workspace.md, the failure-mode row "The app is quit while a restore runs or waits"
 #[test]
 fn stopping_a_restore_ends_the_plugins_command_before_it_brings_back_further_slots() {
     let folder = tempfile::tempdir().unwrap();

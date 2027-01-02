@@ -7,7 +7,7 @@ A Claude Code plugin whose MCP server lets one Claude Code session open, reset, 
 - Sessions and pools: Dispatcher session, Attached session, Worker session, Slot, Pool, Roster, Typed command, Clear order, Start order, Wake request, Hook record, Activity record, Mod, Look, Look record
 - Tasks: Task name, Task, Task board, Dispatch, Held task, Task's conversation, Task report, Decision gate
 - Settings: Worker settings, Model gateway
-- Desktop app: Workspace, Sidebar, Project, Known project, Standalone session, Command line, Keeper, Conversation record, Hibernated session
+- Desktop app: Workspace, Sidebar, Project, Known project, Standalone session, Command line, Keeper, Conversation record, Unseen session, Turn record, Seen record, Hibernated session
 
 ## Language
 
@@ -142,6 +142,18 @@ _Avoid_: daemon, watchdog, reaper
 **Conversation record**:
 The file in which the keeper states in which conversation it last saw a dispatcher session or standalone session of the workspace. It is not the conversation's transcript, which Claude Code writes, and not an activity record, which says what a session does in its conversation.
 _Avoid_: conversation file (too close to the transcript)
+
+**Unseen session**:
+A dispatcher session or standalone session of the workspace that has ended its turn, leaving the next step to the owner, and that the owner has not looked at since. It is not a waiting session, whose prompt stands in its terminal, and not an idle one, which the owner may have seen.
+_Avoid_: finished session (an error may have ended its turn, and a dispatcher's workers may still run), unread session
+
+**Turn record**:
+The file that states how the latest turn of a dispatcher session or standalone session of the workspace ended, as Claude Code gave it to the desktop app's hook. It is not a hook record, which shows that the plugin's hooks run, and not an activity record, which the plugin's mod writes.
+_Avoid_: stop record, turn file
+
+**Seen record**:
+The file in which the desktop app states when the owner last saw a dispatcher session or standalone session of the workspace after it had ended its turn. It is not a look record: a look is the plugin's, the keeper's or the app's, never the owner's.
+_Avoid_: read mark, last look
 
 **Hibernated session**:
 A dispatcher session, worker session or standalone session of the workspace that the keeper ended for staying idle, until it runs again. It is not an offline session that ended any other way, which a restore of its project or pool brings back.

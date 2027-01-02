@@ -94,7 +94,7 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("the workspace window could not start")
         .run(|handle, event| {
-            // session-workspace.md, the failure-mode row "The app is closed while a restore runs or waits"
+            // session-workspace.md, the failure-mode row "The app is quit while a restore runs or waits"
             if let tauri::RunEvent::Exit = event {
                 use tauri::Manager;
                 if let Some(state) = handle.try_state::<app::AppState>() {
