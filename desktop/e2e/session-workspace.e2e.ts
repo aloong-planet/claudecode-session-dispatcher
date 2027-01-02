@@ -1885,7 +1885,7 @@ describe("a project's topology in the session workspace", () => {
         return { buttons: buttons.map((button) => button.getAttribute('aria-label')),
           taken: buttons.map((button, at) => button.contains(document.elementFromPoint(boxes[at].left + boxes[at].width / 2, boxes[at].top + boxes[at].height / 2))),
           apart: boxes.every(({ left }, at) => at === 0 || left >= boxes[at - 1].right) }`);
-      expect(strip).toEqual({ buttons: ["恢复项目 · atlas", "拓扑 · atlas", "在 atlas 新建会话"], taken: [true, true, true], apart: true });
+      expect(strip).toEqual({ buttons: ["恢复项目 · atlas", "拓扑 · atlas", "命令行 · atlas", "在 atlas 新建会话"], taken: [true, true, true, true], apart: true });
       // Nothing of the drawer lies beyond its right edge but what its lanes scroll to.
       expect(await inPage<string[]>("const drawer = box(document.querySelector('aside.swdesk-drawer')); return [...document.querySelectorAll('aside.swdesk-drawer *')].filter((each) => !each.closest('.swtopo-graph') && box(each).right > drawer.right).map((each) => each.className)")).toEqual([]);
       await run.driver.screenshot(join(OUTPUT, `topology-us-001-${width}.png`));
