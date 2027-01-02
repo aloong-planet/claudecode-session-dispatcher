@@ -1477,7 +1477,7 @@ describe("the session workspace's workers and the tasks they hold", () => {
   });
 });
 
-// session-workspace::US-007 in the app's own web view: what 等你处理 lists of the sessions Claude Code lists and of the boards the
+// session-workspace-waiting::US-007 in the app's own web view: what 等你处理 lists of the sessions Claude Code lists and of the boards the
 // plugin's own code writes, the way from an item to its session, and the rows that stay where they are while the block
 // above them changes. The order of its items, their words and which comes next are the rules of desktop/tests/asks.test.ts.
 describe("what waits for the owner in the session workspace", () => {
@@ -1534,7 +1534,7 @@ describe("what waits for the owner in the session workspace", () => {
   /** The text of the element that has the keyboard focus. */
   const FOCUSED = "return document.activeElement?.querySelector('.swdesk-asktext')?.textContent ?? document.activeElement?.textContent ?? null";
 
-  // session-workspace::US-007/AC-01, session-workspace::US-007/AC-02, session-workspace::US-007/AC-03
+  // session-workspace-waiting::US-007/AC-01, session-workspace-waiting::US-007/AC-02, session-workspace-waiting::US-007/AC-03
   it("lists the prompts and gates of every project, with their questions, over the projects", async () => {
     await expectAsks(["等你处理4", GATE, ...PROMPTS.slice(0, 2)]);
     // Every dispatcher is listed with its workers, harbor's offline.
@@ -1545,7 +1545,7 @@ describe("what waits for the owner in the session workspace", () => {
 
     // beacon is collapsed; its item stays.
     await run.driver.click(".swdesk-project:nth-of-type(2) .swdesk-projecttoggle");
-    // session-workspace::US-007/AC-07
+    // session-workspace-waiting::US-007/AC-07
     const strip = "return document.querySelector('.swdesk-project:nth-of-type(2) .swdesk-projecttoggle').getAttribute('aria-label')";
     expect(await run.driver.waitFor<string>(strip, (name) => name !== "beacon")).toBe("beacon · 1 件等你处理，6 个工作中");
     await run.driver.click(MORE);
@@ -1563,7 +1563,7 @@ describe("what waits for the owner in the session workspace", () => {
     await expectAsks(["等你处理4", GATE, ...PROMPTS.slice(0, 2)]);
   });
 
-  // session-workspace::US-007/AC-04, session-workspace::US-007/AC-05
+  // session-workspace-waiting::US-007/AC-04, session-workspace-waiting::US-007/AC-05
   it("goes from an item to its session's terminal, wherever the owner is, and from its heading to the next", async () => {
     await run.driver.click(SETTINGS_BUTTON);
     await run.driver.waitFor<boolean>("return document.querySelector('section[aria-label=\"设置\"]') !== null", (shown) => shown);
@@ -1601,7 +1601,7 @@ describe("what waits for the owner in the session workspace", () => {
     }
   });
 
-  // session-workspace::US-007/AC-06
+  // session-workspace-waiting::US-007/AC-06
   it("changes its height without moving the rows of a list that is scrolled, and leaves one at its top there", async () => {
     const top = "return document.querySelector('button.swdesk-row[aria-label^=\"beacon / dispatcher / w3\"]').getBoundingClientRect().top";
     /** Scrolls the list of projects to `scrollTop` and returns once the window has been told of it. */

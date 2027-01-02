@@ -1,4 +1,4 @@
-// What waits for the owner (session-workspace::US-007): the prompt in the terminal of each waiting session, and each
+// What waits for the owner (session-workspace-waiting::US-007): the prompt in the terminal of each waiting session, and each
 // unanswered gate on the board of a dispatcher that runs.
 
 import type { Session } from "./backend.ts";
@@ -6,7 +6,7 @@ import type { BoardRead } from "./boards.ts";
 import { subtitleOf, titleOf, type Shown } from "./shown.ts";
 import { joined, type SidebarProject } from "./sidebar.ts";
 
-/** One thing that waits for the owner, as its item in 等你处理 shows it (session-workspace::US-007/AC-02). */
+/** One thing that waits for the owner, as its item in 等你处理 shows it (session-workspace-waiting::US-007/AC-02). */
 export interface Ask {
   /** Tells it from the others. */
   key: string;
@@ -29,7 +29,7 @@ const questions: ReadonlyMap<string | null, string> = new Map([
 ]);
 
 /**
- * What waits for the owner in `project`, in the sidebar's order (session-workspace::US-007/AC-01). `shown` gives what the
+ * What waits for the owner in `project`, in the sidebar's order (session-workspace-waiting::US-007/AC-01). `shown` gives what the
  * window shows of a session, and `readOf` the last read of its board, or of its dispatcher's.
  */
 export function asksOf(project: SidebarProject, shown: (session: Session) => Shown, readOf: (session: Session) => BoardRead | undefined): Ask[] {
@@ -73,7 +73,7 @@ export function asksOf(project: SidebarProject, shown: (session: Session) => Sho
 
 /**
  * The item after the last one of the session with the id `shownId`, which the terminal area shows, or the first when it
- * shows none that has an item or that item is the last (session-workspace::US-007/AC-05).
+ * shows none that has an item or that item is the last (session-workspace-waiting::US-007/AC-05).
  */
 export function nextAsk(asks: readonly Ask[], shownId: string | undefined): Ask | undefined {
   return asks[asks.findLastIndex((ask) => ask.session.id === shownId) + 1] ?? asks[0];

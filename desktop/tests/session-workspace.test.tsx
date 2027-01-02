@@ -2056,7 +2056,7 @@ describe("what waits for the owner", () => {
     await act(() => emit("board-message", name));
   }
 
-  // session-workspace::US-007/AC-01, session-workspace::US-007/AC-02; the order within a project and the words are the rule
+  // session-workspace-waiting::US-007/AC-01, session-workspace-waiting::US-007/AC-02; the order within a project and the words are the rule
   // of tests/asks.test.ts.
   test("is listed above the projects in their order, a collapsed one's too and an offline dispatcher's gate not, until nothing waits", async () => {
     const rust = backend({ sessions, boards });
@@ -2080,7 +2080,7 @@ describe("what waits for the owner", () => {
     await expect.poll(() => block(screen).query()).toBeNull();
   });
 
-  // session-workspace::US-007/AC-07, session-workspace::US-002/AC-01
+  // session-workspace-waiting::US-007/AC-07, session-workspace::US-002/AC-01
   test("is counted on the strip of a collapsed project beside its busy sessions, each number only when it is not 0", async () => {
     const quiet: Session = { ...atlasDispatcher, id: "$40", project: "quiet", projectKey: "/work/quiet", board: "quiet.dispatcher" };
     backend({ sessions: [...sessions, quiet], boards });
@@ -2110,7 +2110,7 @@ describe("what waits for the owner", () => {
     await expect.element(strip).toHaveAttribute("aria-expanded", "true");
   });
 
-  // session-workspace::US-007/AC-02 and docs/specs/session-workspace.md, the failure-mode row "A gate's question … holds line
+  // session-workspace-waiting::US-007/AC-02 and docs/specs/session-workspace.md, the failure-mode row "A gate's question … holds line
   // breaks, markup or a link"
   test("has a question cut with … on one line and whole in its tooltip, line breaks, markup and links being plain text", async () => {
     const questions = [
@@ -2131,7 +2131,7 @@ describe("what waits for the owner", () => {
     expect(shown.map((each) => each.closest("button")!.title)).toEqual(questions.map((question, at) => `${question} · atlas / dispatcher · #${at + 1} 任务 ${at + 1}`));
   });
 
-  // session-workspace::US-007/AC-03
+  // session-workspace-waiting::US-007/AC-03
   test("shows three items of more, all of them on 还有 n 件 in two fifths of the window's height, and three again on 收起 and after there were three", async () => {
     const rust = backend({ sessions: [atlasDispatcher], boards: { "atlas.dispatcher": gates(3) } });
     const screen = await showApp();
@@ -2163,7 +2163,7 @@ describe("what waits for the owner", () => {
     expect(shown.scrollHeight).toBeGreaterThan(shown.clientHeight);
   });
 
-  // session-workspace::US-007/AC-04
+  // session-workspace-waiting::US-007/AC-04
   test.each([
     { over: "the settings", open: /^设置$/, part: "region", named: "设置" },
     { over: "the creation card", open: /^新建会话池$/, part: "region", named: "新建会话池" },
@@ -2183,7 +2183,7 @@ describe("what waits for the owner", () => {
     await expect.element(item(screen, "要你批准一个操作")).toHaveFocus();
   });
 
-  // session-workspace::US-007/AC-04, session-workspace::US-002/AC-16
+  // session-workspace-waiting::US-007/AC-04, session-workspace::US-002/AC-16
   test("choosing a gate expands its dispatcher's project and brings the dispatcher's row into view, clear of the strip and of the list's end, also when it is selected already", async () => {
     // Too low for the list, whose last project is out of view.
     await page.viewport(1200, 520);
@@ -2220,7 +2220,7 @@ describe("what waits for the owner", () => {
     await expect.element(item(screen, "今晚发布吗？")).toHaveFocus();
   });
 
-  // session-workspace::US-007/AC-05, session-workspace::US-002/AC-17
+  // session-workspace-waiting::US-007/AC-05, session-workspace::US-002/AC-17
   test.each([{ width: 1200 }, { width: 410 }])("the heading goes round through the items' sessions and keeps the focus, at $width px", async ({ width }) => {
     await page.viewport(width, 780);
     backend({ sessions: [...sessions.slice(0, 2), harborDispatcher, atlasWorkers[1]!, notesChat], boards: { ...boards, "atlas.dispatcher": gates(2) } });
@@ -2267,7 +2267,7 @@ describe("what waits for the owner", () => {
       await page.viewport(1200, 420);
     });
 
-    // session-workspace::US-007/AC-06
+    // session-workspace-waiting::US-007/AC-06
     test("comes, grows and goes without moving the rows of a list that is scrolled, also at its end", async () => {
       const rust = backend({ sessions: long });
       const screen = await showApp();
@@ -2288,7 +2288,7 @@ describe("what waits for the owner", () => {
       }
     });
 
-    // session-workspace::US-007/AC-06: the rows above change with the block, as they do when a worker comes or goes.
+    // session-workspace-waiting::US-007/AC-06: the rows above change with the block, as they do when a worker comes or goes.
     test("comes and goes without moving the rows of a list whose earlier rows change at the same time", async () => {
       const rust = backend({ sessions: long });
       const screen = await showApp();
@@ -2315,7 +2315,7 @@ describe("what waits for the owner", () => {
       expect(top(screen, row)).toBeCloseTo(was, 0);
     });
 
-    // session-workspace::US-007/AC-06
+    // session-workspace-waiting::US-007/AC-06
     test("leaves a list at its top there", async () => {
       const rust = backend({ sessions: long });
       const screen = await showApp();
@@ -2328,7 +2328,7 @@ describe("what waits for the owner", () => {
       await expect.element(projectStrip(screen, "atlas")).toBeVisible();
     });
 
-    // session-workspace::US-007/AC-06: all of the items take two fifths of the window's height, so the block changes with it.
+    // session-workspace-waiting::US-007/AC-06: all of the items take two fifths of the window's height, so the block changes with it.
     test("changes its height with the window's without moving the rows", async () => {
       backend({ sessions: long, boards: { "atlas.dispatcher": gates(20) } });
       const screen = await showApp();
@@ -3928,7 +3928,7 @@ describe("the task-board drawer", () => {
     });
   });
 
-  // session-workspace::US-002/AC-02, session-workspace::US-007/AC-01
+  // session-workspace::US-002/AC-02, session-workspace-waiting::US-007/AC-01
   test("a starting session is shown as waiting for the owner, and is an item of 等你处理, from the first refresh after its 15 seconds", async () => {
     // Only the clock is faked: the window's refresh keeps its real timer.
     vi.useFakeTimers({ toFake: ["Date"] });
