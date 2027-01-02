@@ -13,6 +13,7 @@ use crate::dispatcher::{Kind, started, worker_panes};
 use crate::folder::resolved;
 use crate::group::{NAMING, group_key, pool_folders, roster};
 use crate::hibernation::mark_path;
+use crate::seen_record;
 use crate::tmux::Tmux;
 use crate::utc::utc_stamp;
 use crate::workspace_file::WorkspaceFile;
@@ -90,20 +91,21 @@ pub fn remove(
         });
     }
     for note in notes {
-        // One that stays says nothing while no session has its name. A mark goes before one is started under it, and a
-        // conversation record is older than that one's start.
+        // One that stays says nothing while no session has its name. A mark goes before one is started under it, a
+        // conversation record is older than that one's start, and a seen record than the end of its first turn.
         let _ = fs::remove_file(note);
     }
     Ok(())
 }
 
-/// Where the keeper's notes are of the session `session_name` and of the workers that its roster names, for each of
-/// `folders`: their hibernation marks and its conversation record.
+/// Where the notes are that the keeper and the app keep of the session `session_name` and of the workers that its roster
+/// names, for each of `folders`: their hibernation marks, its conversation record and its seen record.
 fn notes_of(state: &Path, folders: &BTreeSet<PathBuf>, session_name: &str) -> Vec<PathBuf> {
     let mut notes = Vec::new();
     for folder in folders {
         notes.push(mark_path(state, folder, session_name));
         notes.push(record_path(state, folder, session_name));
+        notes.push(seen_record::record_path(state, folder, session_name));
         for slot in roster(state, folder, session_name) {
             let worker = format!("{session_name}.{}", slot.name);
             notes.push(mark_path(state, folder, &worker));

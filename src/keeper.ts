@@ -6,6 +6,7 @@ import { writeConversationRecord } from "./conversations.ts";
 import { resolvedFolder } from "./folder.ts";
 import { hibernationSettingsPath, readHibernationSettings, removeHibernationMark, writeHibernationMark } from "./hibernation.ts";
 import { messageOf } from "./report.ts";
+import { lastSeenAt } from "./seen-records.ts";
 
 /**
  * How often the keeper looks (session-workspace-idle-stop::US-001/AC-03). The app reckons with it (`SEEN_AGAIN_WITHIN` in
@@ -69,10 +70,15 @@ export interface ConversationTranscripts {
    * read (session-workspace-idle-stop::REQ-001/AC-03); throws when that cannot be read either.
    */
   lastExchangeAt(sessionId: string): number | undefined;
+  /**
+   * When the last turn of the conversation `sessionId` ended, for a session in it that Claude Code lists as `idle` and that
+   * started at `started`; undefined when it has not, when the owner interrupted it, and when its transcript does not say.
+   */
+  turnEndedAt(sessionId: string, started: number): number | undefined;
 }
 
 export type KeeperDeps = {
-  /** The state directory, which holds the hibernation settings file, the marks and the conversation records. */
+  /** The state directory, which holds the hibernation settings file, the marks, the conversation records and the app's seen records. */
   root: string;
   server: AppServer;
   sessions: SessionLister;
@@ -204,15 +210,23 @@ export class Keeper {
   private isDue(session: AppSession, listed: readonly SessionEntry[], timeoutMs: number): boolean {
     const entry = listedFor(session, listed);
     if (entry?.status !== "idle") return false;
+    const { transcripts } = this.deps;
     let exchange: number | undefined;
+    let ended: number | undefined;
     try {
-      exchange = entry.sessionId === undefined ? undefined : this.deps.transcripts.lastExchangeAt(entry.sessionId);
+      if (entry.sessionId !== undefined) {
+        exchange = transcripts.lastExchangeAt(entry.sessionId);
+        // A worker is never unseen (session-workspace-waiting::US-008/AC-01).
+        if (session.kind !== "worker") ended = transcripts.turnEndedAt(entry.sessionId, session.started);
+      }
     } catch (error) {
       this.deps.log(`The transcript of ${session.name} could not be read, so it was not judged: ${messageOf(error)}`);
       return false;
     }
+    const seen = session.kind === "worker" ? undefined : lastSeenAt(this.deps.root, session.folder, session.name);
+    if (ended !== undefined && (seen === undefined || ended > seen)) return false;
     const isOver = (since: number) => this.deps.clock.now() - since >= timeoutMs;
-    return isOver(Math.max(session.started, exchange ?? 0, this.keystrokes.get(session.tmuxId) ?? 0)) && isOver(this.dispatchedAt(session));
+    return isOver(Math.max(session.started, exchange ?? 0, this.keystrokes.get(session.tmuxId) ?? 0, seen ?? 0)) && isOver(this.dispatchedAt(session));
   }
 
   /** When the task that a worker is on was dispatched to it, as the text that hands it over reaches it only after that; 0 for any other session. */

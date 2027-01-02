@@ -1,7 +1,7 @@
 // What a dispatcher's pool and Claude Code write while their sessions run, for the end-to-end cases of more than one
 // feature.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { groupKey } from "../../../plugin/hooks/pool-rule.ts";
 import { runWith } from "../../../src/adapters/exec.ts";
@@ -54,6 +54,27 @@ export function writeTranscript(run: Run, folder: string, sessionId: string, nam
   const path = transcriptPath(run, folder, sessionId);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, records.map((record) => `${JSON.stringify(record)}\n`).join(""));
+}
+
+/** The prompts and responses of a turn, as Claude Code 2.1.354 adds each to the transcript at the time it is made. */
+export const said = {
+  prompt: (text: string) => exchange("user", text),
+  response: (text: string) => exchange("assistant", [{ type: "text", text }]),
+  toolCall: () => exchange("assistant", [{ type: "tool_use", id: "toolu_1", name: "Bash", input: { command: "pnpm test" } }]),
+  toolResult: () => exchange("user", [{ type: "tool_result", tool_use_id: "toolu_1", content: "12 passed" }]),
+  interruption: () => exchange("user", [{ type: "text", text: "[Request interrupted by user]" }]),
+  error: () => ({ ...exchange("assistant", [{ type: "text", text: "API Error: Unable to connect to API" }], "<synthetic>"), isApiErrorMessage: true }),
+  /** What it adds as it resumes a conversation that was cut off in the middle of a turn. */
+  noResponse: () => exchange("assistant", [{ type: "text", text: "No response requested." }], "<synthetic>"),
+};
+
+function exchange(type: "user" | "assistant", content: unknown, model = "claude-opus-5-6"): object {
+  return { type, timestamp: new Date().toISOString(), message: { role: type, content, ...(type === "assistant" ? { model } : {}) } };
+}
+
+/** Adds `records` to the transcript of conversation `sessionId` of a session started in `folder`, which has one. */
+export function addToTranscript(run: Run, folder: string, sessionId: string, ...records: object[]): void {
+  appendFileSync(transcriptPath(run, folder, sessionId), records.map((record) => `${JSON.stringify(record)}\n`).join(""));
 }
 
 /**

@@ -26,6 +26,7 @@ function session(kind: Session["kind"], name: string, fields: Partial<Session> =
     task: null,
     title: null,
     turnEndedAt: null,
+    unseen: null,
     offline: null,
     hibernated: null,
     ...fields,

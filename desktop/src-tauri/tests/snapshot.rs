@@ -22,6 +22,7 @@ use session_workspace::group_command::SlotJudgement;
 use session_workspace::hibernation::{mark_path, remove_mark};
 use session_workspace::offline::Reason;
 use session_workspace::restore::{GroupPlan, OfflineDispatcher, OfflineWorker, Scope};
+use session_workspace::seen_record::SeenRecords;
 use session_workspace::snapshot::{Group, Judged, SessionView, Sources, plan, session_views};
 use session_workspace::status::Agents;
 use session_workspace::task_board;
@@ -93,6 +94,7 @@ fn views_of(
         panes,
         agents,
         transcripts,
+        seen: &SeenRecords::new(state),
         state,
     };
     session_views(running, saved, &sources, judge)
@@ -172,13 +174,13 @@ fn each_dispatcher_has_its_listed_state_and_its_latest_prompt_or_folder_as_title
         json!([
             {"id": "$1", "kind": "dispatcher", "dispatcherId": null, "project": "atlas", "projectKey": "/work/atlas",
              "name": "dispatcher", "folder": "/work/atlas", "created": 1796263449, "state": "busy", "waitingFor": null, "board": board("/work/atlas", "atlas.dispatcher"),
-             "task": null, "title": "启动 2 个 worker", "turnEndedAt": null, "offline": null, "hibernated": null},
+             "task": null, "title": "启动 2 个 worker", "turnEndedAt": null, "unseen": null, "offline": null, "hibernated": null},
             {"id": "$2", "kind": "dispatcher", "dispatcherId": null, "project": "atlas", "projectKey": "/work/atlas",
              "name": "dispatcher-qa", "folder": "/wt/atlas/search-fix", "created": 1796263449, "state": "idle", "waitingFor": null, "board": board("/wt/atlas/search-fix", "atlas.dispatcher-qa"),
-             "task": null, "title": "search-fix", "turnEndedAt": null, "offline": null, "hibernated": null},
+             "task": null, "title": "search-fix", "turnEndedAt": null, "unseen": null, "offline": null, "hibernated": null},
             {"id": "$3", "kind": "dispatcher", "dispatcherId": null, "project": "notes", "projectKey": "/work/notes",
              "name": "dispatcher", "folder": "/work/notes", "created": 1796263449, "state": null, "waitingFor": null, "board": board("/work/notes", "notes.dispatcher"),
-             "task": null, "title": "notes", "turnEndedAt": null, "offline": null, "hibernated": null},
+             "task": null, "title": "notes", "turnEndedAt": null, "unseen": null, "offline": null, "hibernated": null},
         ])
     );
 }

@@ -1,0 +1,8 @@
+{
+  "about": "The seen record of the session `name` in `folder` (docs/specs/session-workspace-waiting.md, \"Seen record\") once the owner has seen the session at the time `seenAt`: `text`, in `file` of the state folder. desktop/src-tauri/tests/seen_record.rs holds the app's writer against it and tests/session-workspace-idle-stop.test.ts the keeper's reader, so that the keeper reads what the app writes.",
+  "name": "atlas.d1",
+  "folder": "/Users/someone/atlas",
+  "seenAt": "2027-01-02T02:00:12.345Z",
+  "file": "seen/6160f06d169194d9.json",
+  "text": "{\n  \"version\": 1,\n  \"name\": \"atlas.d1\",\n  \"folder\": \"/Users/someone/atlas\",\n  \"seenAt\": \"2027-01-02T02:00:12.345Z\"\n}\n"
+}

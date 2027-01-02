@@ -11,6 +11,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, ResourceId, State, Webview};
 
 use crate::dispatcher::{Kind, Workspace, started};
+use crate::folder::resolved;
 use crate::frontend_log::{self, FrontendError, FrontendLog};
 use crate::group::group_key;
 use crate::group_command::{self, GroupCommand, Restoring};
@@ -23,6 +24,7 @@ use crate::removal;
 use crate::restore::{
     Failure, OfflineDispatcher, Progress, RestoreResult, Scope, Steps, wait_until_ready,
 };
+use crate::seen_record::SeenRecords;
 use crate::settings::{SaveFailure, Saved};
 use crate::snapshot::{
     Group, Judged, Observed, SessionView, Sources, observe, plan, session_views,
@@ -87,6 +89,8 @@ pub struct AppState {
     shown: Mutex<Option<Shown>>,
     /// `~/.claude-session-pool/workspace.json`.
     saved: Arc<WorkspaceFile>,
+    /// `~/.claude-session-pool/seen`.
+    seen: SeenRecords,
     /// `~/.claude-session-pool/worker-settings.json`; held while the settings card's files are saved, so that two saves
     /// do not cross.
     worker_settings: Mutex<WorkerSettingsFile>,
@@ -120,6 +124,7 @@ impl AppState {
             tool_check: Mutex::new(None),
             shown: Mutex::new(None),
             saved: Arc::new(WorkspaceFile::new(&home.join(".claude-session-pool"))),
+            seen: SeenRecords::new(&home.join(".claude-session-pool")),
             worker_settings: Mutex::new(WorkerSettingsFile::new(
                 &home.join(".claude-session-pool"),
             )),
@@ -356,6 +361,7 @@ fn listing(state: &AppState, tools: &Tools) -> Result<(Vec<SessionView>, Vec<Pat
         panes: &panes,
         agents: &agents,
         transcripts: &tools.transcripts,
+        seen: &state.seen,
         state: &tools.pool_state,
     };
     let projects = saved
@@ -367,6 +373,13 @@ fn listing(state: &AppState, tools: &Tools) -> Result<(Vec<SessionView>, Vec<Pat
         state.judge(tools, &agents, groups)
     });
     Ok((views, projects))
+}
+
+/// Notes that the owner has seen the dispatcher or standalone session that runs in `folder` under the session name `name`
+/// (session-workspace-waiting::US-008/AC-04).
+#[tauri::command(async)]
+pub fn session_seen(state: State<'_, AppState>, folder: PathBuf, name: String) {
+    state.seen.saw(&resolved(&folder), &name, SystemTime::now());
 }
 
 /// A restore of `scope` (session-workspace::US-003/AC-03 to AC-07, AC-11): brings back the offline sessions it covers

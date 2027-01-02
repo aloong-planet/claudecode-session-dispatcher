@@ -2,8 +2,6 @@
 
 > Related: [session-workspace](session-workspace.md), the window whose sidebar shows it; [session-workspace-idle-stop](session-workspace-idle-stop.md), whose keeper leaves an unseen session running; [ADR-0017 — A hook tells the app that a turn has ended, and a small model whether the owner has to act while background work still runs](../adr/0017-a-hook-and-a-small-model-tell-whose-turn-it-is.md).
 
-> Pending: an unseen session has the label 做完了. Until then there are no unseen sessions, the app's icon has no number, and closing the window quits the app.
-
 ## Problem Statement
 
 Sessions of several projects come to a point from which only the owner can take them on: one asks for an approval or an answer, one has finished what it was given, one was stopped by an error. The owner meanwhile looks at another session, works in another app or is away from the Mac. Until they have gone through the sessions to find it, the work stands still.
@@ -19,6 +17,8 @@ For the interface text, see [session-workspace::REQ-004](session-workspace.md).
 ### session-workspace-waiting::US-007 See what waits for me
 
 As the owner, I see everything that waits for me in one place, with what it asks or that it has stopped, and get to it in one step, whichever project it is in.
+
+> Pending: 等你处理 has an item for an unseen session. Until then its items are the prompts and the gates alone, in the order of the projects below, and a collapsed project's strip counts no unseen sessions.
 
 - session-workspace-waiting::US-007/AC-01: While something waits for the owner, the block 等你处理 stands above the projects, on an amber ground; while nothing does, there is none. It has an item for each waiting session ([session-workspace::US-002/AC-02](session-workspace.md)), one for each unanswered gate on the board of a dispatcher that runs, and one for each unseen session (session-workspace-waiting::US-008/AC-01). What waits for an answer comes first, then the unseen sessions that an error stopped, then the other unseen ones, each of the three in the order of the projects below, those of collapsed projects included. In a pool the dispatcher's prompt comes first, then its gates by their tasks' numbers, then its workers' prompts. A dispatcher that has an unanswered gate and is unseen has an item for each. The block's heading gives the number of items.
 - session-workspace-waiting::US-007/AC-02: An item has its question on one line and, under it, where it waits and at the line's end what it is. A gate's question is its own, and it is 闸门 #<number>, the number of its task. A waiting session is 终端, and its question is 要你批准一个操作 when it waits for a `permission prompt` or a `sandbox request` ([session-workspace](session-workspace.md), "Session state"), 有一个问题要你回答 when it waits for `input needed`, and 终端里有提示等你 otherwise. Where it waits is the project, the session's name and, for a worker that has one, the title of [session-workspace::US-002/AC-11](session-workspace.md), joined by ` · `. What does not fit on its line is cut with …. The item's tooltip gives in full the question, the project, dispatcher and worker, and the task or subtitle; for a gate, the gate's task.
@@ -37,6 +37,7 @@ As the owner, I see which dispatchers and standalone sessions have stopped since
 - session-workspace-waiting::US-008/AC-01: A dispatcher or standalone session that runs is unseen from the end of a turn ("The end of a turn") until the owner has seen it (session-workspace-waiting::US-008/AC-04) or its next prompt has come. This holds for every turn, a dispatcher's also while its workers run. A worker is never unseen, and neither is a session whose last turn the owner interrupted.
 - session-workspace-waiting::US-008/AC-02: An unseen session has the label 出错停下 when an error ended its turn, and 做完了 otherwise, in place of 空闲 and 工作中 wherever the window shows its label. In the sidebar 做完了 is purple on a purple ground and 出错停下 red on a red ground, and the session's icon and dot have the label's colour and do not pulse. The row's tooltip adds 做完了，你还没看过 or 因为出错停下了，你还没看过. A dispatcher to which [session-workspace::US-002/AC-13](session-workspace.md) gives the label 闸门 n keeps that label and what goes with it.
 - session-workspace-waiting::US-008/AC-03: A session whose turn has ended while work it started still runs in the background is unseen only when the owner is the one to act next ("Who acts next"). Otherwise it goes on by itself once that work ends, and its state is shown as Claude Code gives it.
+  > Pending: the app starts a dispatcher with a hook for Claude Code's event `Stop`. Until then there are no turn records, and a session that Claude Code lists as `busy` is not unseen.
 - session-workspace-waiting::US-008/AC-04: The owner has seen an unseen session once the window has been in front and has shown the session's terminal for 1 second without a break, and the owner has done something in the window since the app found that the session had stopped: moved the pointer, scrolled, or pressed a key or a button, such as to choose the session. The window is in front while the app is the active one and its window takes the keyboard. It does not show a terminal over which a drawer is open, or in whose place the creation card or the settings stand.
 - session-workspace-waiting::US-008/AC-05: Which sessions are unseen outlasts the app and the Mac's restart ("Seen record"). An unseen session that goes offline has the label of an offline one; once it runs again without a new prompt, it is unseen still.
 - session-workspace-waiting::US-008/AC-06: A dispatcher or standalone session whose turn was cut off, as by a restart of the Mac ("A turn that was cut off"), is unseen too once it runs again, as one whose turn an error ended, except that its row's tooltip adds 做到一半被切断了，你还没看过.
@@ -44,6 +45,8 @@ As the owner, I see which dispatchers and standalone sessions have stopped since
 ### session-workspace-waiting::US-009 Be told while I am not looking at the window
 
 As the owner, I see in the Dock that something waits for me while I work in another app, without the window open and without being interrupted.
+
+> Pending: the app's icon in the Dock has the number of 等你处理. Until then it has none, and closing the window quits the app.
 
 - session-workspace-waiting::US-009/AC-01: While the app runs, its icon in the Dock has the number of 等你处理, the one in the block's heading, and none while nothing waits. While the window is closed, minimized or covered, the number follows what waits as soon as it does while the window is in front.
 - session-workspace-waiting::US-009/AC-02: Closing the window, with its close button or ⌘W, puts it away without a question; the app goes on running, and so does a restore that runs or waits. Choosing the app's icon in the Dock, or starting the app, brings the window back as it was, with what its terminal area and its drawer showed and what was entered in a card.

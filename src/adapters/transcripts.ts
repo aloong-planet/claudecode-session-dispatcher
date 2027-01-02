@@ -1,15 +1,16 @@
 import { closeSync, fstatSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { TranscriptMark, Transcripts } from "../ports.ts";
+import { hasEnded, isOwn } from "../turn-end.ts";
 
 /** Whether a session's transcript shows a name that was given to it; "unknown" when the transcript cannot be found or read. */
 export type NameState = "named" | "unnamed" | "unknown";
 
 /**
  * Reads session transcripts: `<root>/<project>/<sessionId>.jsonl`, one JSON object per line. Claude Code does not
- * document this file as a stable interface, so every reader but `lastExchangeAt` and `exists` reports a failure to find
- * or read it as "not found"; `lastExchangeAt` throws when the keeper must not judge the session, and `exists` when the
- * keeper cannot tell whether the conversation has one.
+ * document this file as a stable interface, so every reader but `lastExchangeAt`, `turnEndedAt` and `exists` reports a
+ * failure to find or read it as "not found"; the first two throw when the keeper must not judge the session, and `exists`
+ * when the keeper cannot tell whether the conversation has one.
  */
 export class FileTranscripts implements Transcripts {
   private readonly root: string;
@@ -111,10 +112,30 @@ export class FileTranscripts implements Transcripts {
     const path = this.findIfAny(sessionId);
     if (path === undefined) return undefined;
     try {
-      return lastExchangeIn(path);
+      return lastIn(path, (line) => exchangeOf(line)?.at);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
       return statSync(path).mtimeMs;
+    }
+  }
+
+  /**
+   * When the last turn of the conversation `sessionId` ended (docs/specs/session-workspace-waiting.md, "The end of a turn",
+   * "A turn that was cut off"), once Claude Code lists the session as `idle` that is in it and that started at `started`.
+   * Undefined for a turn that goes on or that the owner interrupted, and when the transcript is not there or its content
+   * cannot be read; throws when it cannot be looked for.
+   */
+  turnEndedAt(sessionId: string, started: number): number | undefined {
+    const path = this.findIfAny(sessionId);
+    if (path === undefined) return undefined;
+    try {
+      const last = lastIn(path, (line) => {
+        const exchange = exchangeOf(line);
+        return exchange === undefined || isOwn(exchange.record) ? undefined : exchange;
+      });
+      return last !== undefined && hasEnded(last.record, last.at, started) ? last.at : undefined;
+    } catch {
+      return undefined;
     }
   }
 
@@ -158,11 +179,11 @@ export class FileTranscripts implements Transcripts {
 
 const NAME_RECORD = "custom-title";
 
-/** How much of a transcript `lastExchangeAt` reads at a time. */
+/** How much of a transcript `lastExchangeAt` and `turnEndedAt` read at a time. */
 export const EXCHANGE_PIECE_BYTES = 1024 * 1024;
 
-/** The time of the last prompt or response in the transcript at `path`, read from its end a piece at a time. Throws when it cannot be read. */
-function lastExchangeIn(path: string): number | undefined {
+/** What `take` gives for the last line of the transcript at `path` for which it gives anything, read from its end a piece at a time. Throws when it cannot be read. */
+function lastIn<T>(path: string, take: (line: string) => T | undefined): T | undefined {
   const file = openSync(path, "r");
   try {
     // The bytes after the last line break read so far, which belong to a line that starts in an earlier piece.
@@ -178,8 +199,8 @@ function lastExchangeIn(path: string): number | undefined {
       const first = start === 0 ? 0 : 1;
       carry = start === 0 ? Buffer.alloc(0) : Buffer.from(lines[0]!, "utf8");
       for (let index = lines.length - 1; index >= first; index -= 1) {
-        const at = exchangeTime(lines[index]!);
-        if (at !== undefined) return at;
+        const taken = take(lines[index]!);
+        if (taken !== undefined) return taken;
       }
     }
     return undefined;
@@ -188,13 +209,13 @@ function lastExchangeIn(path: string): number | undefined {
   }
 }
 
-/** The time of the record on `line` when it is a prompt or a response; a line that does not parse is passed over. */
-function exchangeTime(line: string): number | undefined {
+/** The record on `line` and its time when it is a prompt or a response; a line that does not parse is passed over. */
+function exchangeOf(line: string): { record: TranscriptRecord; at: number } | undefined {
   if (line === "") return undefined;
   const record = parse(line);
   if (record === undefined || (record.type !== "user" && record.type !== "assistant") || record.isCompactSummary === true) return undefined;
   const at = typeof record.timestamp === "string" ? Date.parse(record.timestamp) : NaN;
-  return Number.isFinite(at) ? at : undefined;
+  return Number.isFinite(at) ? { record, at } : undefined;
 }
 
 type TranscriptRecord = Record<string, unknown>;

@@ -21,6 +21,7 @@ pub mod plugin;
 pub mod project;
 pub mod removal;
 pub mod restore;
+pub mod seen_record;
 pub mod settings;
 pub mod snapshot;
 pub mod staged_file;
@@ -30,6 +31,7 @@ pub mod terminal;
 pub mod tmux;
 pub mod tools;
 pub mod transcript;
+pub mod turn_end;
 pub mod utc;
 pub mod worker_settings;
 pub mod workspace_file;
@@ -73,6 +75,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             app::check_tools,
             app::workspace_snapshot,
+            app::session_seen,
             app::read_task_board,
             app::known_projects,
             app::resolve_folder,
