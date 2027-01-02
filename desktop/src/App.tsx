@@ -50,7 +50,7 @@ import {
   type WorkerSettings,
 } from "./backend.ts";
 import { AskBlock } from "./AskBlock.tsx";
-import { asksOf, nextAsk, type Ask } from "./asks.ts";
+import { asksOf, inOrder } from "./asks.ts";
 import { completionOf, useBoards } from "./boards.ts";
 import { Columns } from "./Columns.tsx";
 import { useCopy } from "./copying.ts";
@@ -499,8 +499,6 @@ export function App() {
     const { active, activeKey } = selection.get();
     testThrow?.("sidebar projects");
     const projects = sidebarProjects(sessions, projectOrder).map((project) => ({ ...project, asks: asksOf(project, shown, readOf) }));
-    const asks = projects.flatMap((project) => project.asks);
-    const chooseAsk = (ask: Ask) => chooseElsewhere(ask.session);
     // The header's button collapses every project while one is open, and expands them all while none is.
     const anyOpen = projects.some((project) => !collapsed.has(project.key));
     const chosen = selectedRow();
@@ -533,12 +531,10 @@ export function App() {
           </Button>
         </header>
         <AskBlock
-          asks={asks}
-          onChoose={chooseAsk}
-          onNext={() => {
-            const next = nextAsk(asks, chosen);
-            if (next) chooseAsk(next);
-          }}
+          asks={inOrder(projects.flatMap((project) => project.asks))}
+          shown={active && activeKey !== undefined && chosen !== undefined ? { id: active.id, key: activeKey } : undefined}
+          onChoose={(ask) => chooseElsewhere(ask.session)}
+          onFocusGone={() => active && focusRow(active)}
         />
         <ProjectList selected={active?.id} reveal={`${activeKey} ${chosenElsewhere}`}>
           {!listable ? (
@@ -558,8 +554,8 @@ export function App() {
                 name={name}
                 open={!collapsed.has(key)}
                 onToggle={() => (collapsed.has(key) ? expand(key) : setCollapsed((was) => new Set([...was, key])))}
-                asks={asks.length}
-                busy={sessions.filter((session) => session.projectKey === key && shown(session).state === "busy").length}
+                asks={asks}
+                busy={sessions.filter((session) => session.projectKey === key && shown(session).state === "busy" && session.unseen === null).length}
                 restore={restoreOf({ kind: "project", key })}
                 topology={drawerButton("topology", key)}
                 menuOpen={menu?.key === key}
@@ -682,7 +678,7 @@ export function App() {
             <Topology
               project={project}
               online={onlineCount(sessions.filter((session) => session.projectKey === project.key))}
-              asks={asksOf(project, shown, readOf).length}
+              asks={asksOf(project, shown, readOf)}
               boards={boards}
               rowOf={inRow}
               readOf={readOf}

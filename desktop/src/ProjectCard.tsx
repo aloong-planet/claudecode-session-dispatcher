@@ -3,6 +3,7 @@
 
 import { Button } from "@aloong-planet/ui";
 import { useRef, type ReactNode } from "react";
+import type { Ask } from "./asks.ts";
 import type { Session } from "./backend.ts";
 import type { Completion } from "./boards.ts";
 import { byWord, dotOf, isFree, type Placed } from "./freeWorkers.ts";
@@ -48,8 +49,9 @@ function rowProps({ session, ancestors, shown, subtitle }: InRow, selected: bool
 
 /**
  * The card of the project named `name`, with its rows as `children`. Its strip collapses it to the strip alone and
- * expands it; the strip of a collapsed project gives how many `asks` of the project wait for the owner and how many of
- * its sessions are `busy` (session-workspace-waiting::US-007/AC-07).
+ * expands it; the strip of a collapsed project gives how many of the project's `asks` wait for an answer, how many are
+ * sessions that an error stopped and how many are done, and how many of its other sessions are `busy`
+ * (session-workspace-waiting::US-007/AC-07).
  */
 export function ProjectCard({
   name,
@@ -66,7 +68,7 @@ export function ProjectCard({
   name: string;
   open: boolean;
   onToggle: () => void;
-  asks: number;
+  asks: readonly Ask[];
   busy: number;
   /** The project's restore button, while it is shown (session-workspace::US-003/AC-10). */
   restore: Restore | null;
@@ -78,7 +80,14 @@ export function ProjectCard({
   children: ReactNode;
 }) {
   const card = useRef<HTMLElement>(null);
-  const counts = open ? "" : [asks > 0 && `${asks} 件等你处理`, busy > 0 && `${busy} 个工作中`].filter(Boolean).join("，");
+  const asking = (stopped: Ask["stopped"]) => asks.filter((ask) => ask.stopped === stopped).length;
+  const counted = [
+    { dot: { "data-s": "waiting" }, count: asking(null), is: "件等你批准或回答" },
+    { dot: { "data-work": "broke" }, count: asking("broke"), is: "个出错停下" },
+    { dot: { "data-work": "done" }, count: asking("done"), is: "个做完了" },
+    { dot: { "data-s": "busy" }, count: busy, is: "个工作中" },
+  ].filter(({ count }) => !open && count > 0);
+  const counts = counted.map(({ count, is }) => `${count} ${is}`).join("，");
 
   function toggle() {
     // A project collapsed while its rows pass under its strip keeps the strip where it is, at the list's top.
@@ -101,18 +110,12 @@ export function ProjectCard({
           </span>
           {counts && (
             <span className="swdesk-projectcounts" title={counts}>
-              {asks > 0 && (
-                <span>
-                  <span className="swdesk-dot" data-s="waiting" />
-                  {asks}
+              {counted.map(({ dot, count, is }) => (
+                <span key={is}>
+                  <span className="swdesk-dot" {...dot} />
+                  {count}
                 </span>
-              )}
-              {busy > 0 && (
-                <span>
-                  <span className="swdesk-dot" data-s="busy" />
-                  {busy}
-                </span>
-              )}
+              ))}
             </span>
           )}
         </button>

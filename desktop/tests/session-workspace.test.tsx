@@ -2096,21 +2096,21 @@ describe("what waits for the owner", () => {
     await screen.getByRole("button", { name: "折叠所有项目" }).click();
 
     expect(counts()).toEqual([
-      ["atlas31", "3 件等你处理，1 个工作中"],
-      ["harbor11", "1 件等你处理，1 个工作中"],
-      ["notes1", "1 件等你处理"],
+      ["atlas31", "3 件等你批准或回答，1 个工作中"],
+      ["harbor11", "1 件等你批准或回答，1 个工作中"],
+      ["notes1", "1 件等你批准或回答"],
       ["quiet", undefined],
     ]);
     const strip = projectStrip(screen, "atlas");
-    await expect.element(strip).toHaveAttribute("aria-label", "atlas · 3 件等你处理，1 个工作中");
+    await expect.element(strip).toHaveAttribute("aria-label", "atlas · 3 件等你批准或回答，1 个工作中");
     // Each number after its dot, and both before the strip's buttons.
     const marks = [...strip.element().querySelectorAll(".swdesk-projectcounts .swdesk-dot")];
     expect(marks.map((dot) => getComputedStyle(dot).backgroundColor)).toEqual(["rgb(217, 120, 15)", "rgb(30, 142, 85)"]);
     expect(marks.flatMap((dot) => dot.getAnimations())).toEqual([]);
-    expect(boxOf(strip.getByTitle("3 件等你处理，1 个工作中")).right).toBeLessThanOrEqual(boxOf(screen.getByRole("button", { name: "在 atlas 新建会话" })).left);
+    expect(boxOf(strip.getByTitle("3 件等你批准或回答，1 个工作中")).right).toBeLessThanOrEqual(boxOf(screen.getByRole("button", { name: "在 atlas 新建会话" })).left);
 
     // The numbers are a part of the strip that expands the project.
-    await strip.getByTitle("3 件等你处理，1 个工作中").click();
+    await strip.getByTitle("3 件等你批准或回答，1 个工作中").click();
     await expect.element(strip).toHaveAttribute("aria-expanded", "true");
   });
 

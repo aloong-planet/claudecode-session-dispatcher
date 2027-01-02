@@ -1,7 +1,7 @@
 // What waits for the owner: which items 等你处理 has, in which order, what each says, and which one comes next.
 
 import { describe, expect, test } from "vitest";
-import { asksOf, nextAsk } from "../src/asks.ts";
+import { asksOf, inOrder, nextAsk, placeIn, type Ask, type Place } from "../src/asks.ts";
 import type { BoardTask, Session } from "../src/backend.ts";
 import type { BoardRead } from "../src/boards.ts";
 import { shownOf } from "../src/shown.ts";
@@ -100,18 +100,61 @@ describe("the items of a project", () => {
   });
 });
 
-// session-workspace-waiting::US-007/AC-05
-test("the next item is the one after the last of the session shown, and the first after the block's last or while none of a session shown", () => {
-  const lead = session("dispatcher", "lead", { board: "lead" });
-  const chat = session("standalone", "chat");
-  const project: SidebarProject = { key: "/work/atlas", name: "atlas", dispatchers: [{ session: lead, workers: [] }], sessions: [chat] };
-  // lead's prompt and its two gates, then chat's prompt.
-  const asks = asksIn(project, { lead: { board: { tasks: [gated(1, "选数据库", "用哪个数据库？"), gated(2, "发布", "现在发布吗？")], slots: [] } } });
-  expect(asks).toHaveLength(4);
+// session-workspace-waiting::US-007/AC-01, session-workspace-waiting::US-007/AC-08
+test("unseen sessions follow what waits for an answer in every project, those an error stopped first, each named with what else is known of it", () => {
+  const lead = { dispatcherId: "lead", board: "lead" };
+  const busy = (name: string) => session("worker", name, { ...lead, state: "busy" });
+  const idle = { state: "idle" } as const;
+  const atlas: SidebarProject = {
+    key: "/work/atlas",
+    name: "atlas",
+    dispatchers: [
+      // It has put a gate and has stopped again since: an item for each.
+      { session: session("dispatcher", "lead", { ...idle, board: "lead", unseen: "done", title: "发布 2.0" }), workers: [busy("w1"), busy("w2"), session("worker", "w3", { ...lead, ...idle })] },
+      { session: session("dispatcher", "qa", { ...idle, unseen: "cutOff" }), workers: [] },
+    ],
+    sessions: [session("standalone", "chat", { ...idle, unseen: "error", title: "记要点" }), session("standalone", "draft", idle)],
+  };
+  const notes: SidebarProject = { key: "/work/notes", name: "notes", dispatchers: [], sessions: [session("standalone", "ask"), session("standalone", "log", { ...idle, unseen: "error" })] };
+  const reads: Record<string, BoardRead> = { lead: { board: { tasks: [gated(2, "选数据库", "用哪个数据库？")], slots: [] } } };
 
-  expect(nextAsk(asks, "lead")).toBe(asks[3]);
-  expect(nextAsk(asks, "chat")).toBe(asks[0]);
-  expect(nextAsk(asks, "another")).toBe(asks[0]);
-  expect(nextAsk(asks, undefined)).toBe(asks[0]);
-  expect(nextAsk([], "lead")).toBeUndefined();
+  const asks = inOrder([atlas, notes].flatMap((project) => asksIn(project, reads)));
+
+  expect(asks.map((ask) => [ask.question, ask.where, ask.kind, ask.hint])).toEqual([
+    ["用哪个数据库？", "atlas · lead", "闸门 #2", "用哪个数据库？ · atlas / lead · #2 选数据库"],
+    ["终端里有提示等你", "notes · ask", "终端", "终端里有提示等你 · notes / ask"],
+    ["qa", "atlas", "出错停下", "atlas / qa · 做到一半被切断了，你还没看过"],
+    ["chat", "atlas · 记要点", "出错停下", "atlas / chat · 因为出错停下了，你还没看过 · 记要点"],
+    ["log", "notes", "出错停下", "notes / log · 因为出错停下了，你还没看过"],
+    ["lead", "atlas · 2 个 worker 还在跑 · 发布 2.0", "做完了", "atlas / lead · 做完了，你还没看过 · 2 个 worker 还在跑 · 发布 2.0"],
+  ]);
+});
+
+// session-workspace-waiting::US-007/AC-05
+test("the next item is the one after the last of the session shown, also once that session's have gone, and else the first", () => {
+  const named = (name: string, unseen: Session["unseen"] = "done") => session("standalone", name, { state: unseen ? "idle" : "busy", unseen });
+  const asksOfAll = (...sessions: Session[]) => asksIn({ key: "/work/atlas", name: "atlas", dispatchers: [], sessions }, {});
+  /** Where the heading goes from each of `steps`: the block's items, and the session the terminal area shows, if any. */
+  const walk = (...steps: [asks: Ask[], shown: string | undefined][]) => {
+    let place: Place | null = null;
+    return steps.map(([asks, shown]) => {
+      place = placeIn(asks, shown === undefined ? undefined : { id: shown, key: shown }, place);
+      return nextAsk(asks, shown === undefined ? null : place)?.session.name;
+    });
+  };
+  const [a, b, c, d] = [named("a"), named("b"), named("c"), named("d")];
+
+  // While its item is there: the one after it, and the first after the last. Without one, or while no session is shown: the first.
+  expect(walk([asksOfAll(a, b, c), "a"], [asksOfAll(a, b, c), "c"], [asksOfAll(a, b, c), "other"], [asksOfAll(a, b, c), undefined])).toEqual(["b", "a", "a", "a"]);
+  // b is seen; then a new item comes before the next one, which goes in turn.
+  expect(walk([asksOfAll(a, b, c, d), "b"], [asksOfAll(a, c, d), "b"], [asksOfAll(a, named("new"), c, d), "b"], [asksOfAll(a, d), "b"], [asksOfAll(a), "b"])).toEqual(["c", "c", "c", "d", "a"]);
+  // The settings stand in its place for a while, and another session is selected after that.
+  expect(walk([asksOfAll(a, b, c), "b"], [asksOfAll(a, c), "b"], [asksOfAll(a, c), undefined], [asksOfAll(a, c), "b"], [asksOfAll(a, c), "other"], [asksOfAll(a, c), "b"])).toEqual(["c", "c", "a", "c", "a", "a"]);
+
+  // A dispatcher's prompt and its gates: the one after the last of them.
+  const lead = session("dispatcher", "lead", { board: "lead" });
+  const asks = asksIn({ key: "/work/atlas", name: "atlas", dispatchers: [{ session: lead, workers: [] }], sessions: [session("standalone", "chat")] }, { lead: { board: { tasks: [gated(1, "选数据库", "用哪个数据库？"), gated(2, "发布", "现在发布吗？")], slots: [] } } });
+  expect(asks.map((ask) => ask.session.name)).toEqual(["lead", "lead", "lead", "chat"]);
+  expect(walk([asks, "lead"])).toEqual(["chat"]);
+  expect(nextAsk([], null)).toBeUndefined();
 });

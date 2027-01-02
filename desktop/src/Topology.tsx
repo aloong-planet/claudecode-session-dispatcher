@@ -2,6 +2,7 @@
 // its workers and the tasks of its board as a graph, and one for its standalone sessions.
 
 import { Component, createRef, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { allDone, type Ask } from "./asks.ts";
 import type { BoardTask, Session } from "./backend.ts";
 import { completionOf, type BoardRead, type Boards, type Completion } from "./boards.ts";
 import { useCopy } from "./copying.ts";
@@ -28,8 +29,8 @@ interface Sessions {
   onChoose: (session: Session) => void;
 }
 
-/** The topology of `project`, which has `online` sessions online and `asks` items in 等你处理. */
-export function Topology({ project, online, asks, boards, ...sessions }: Sessions & { project: SidebarProject; online: number; asks: number; boards: Boards }) {
+/** The topology of `project`, which has `online` sessions online and `asks` in 等你处理. */
+export function Topology({ project, online, asks, boards, ...sessions }: Sessions & { project: SidebarProject; online: number; asks: readonly Ask[]; boards: Boards }) {
   // session-workspace-topology::US-001/AC-03
   const readBoards = useEffectEvent(() => {
     for (const { session } of project.dispatchers) if (session.board !== null) boards.ask(session.board);
@@ -51,8 +52,8 @@ export function Topology({ project, online, asks, boards, ...sessions }: Session
             <span>
               <strong>{online}</strong> 在线
             </span>
-            <span data-waiting={asks > 0}>
-              <strong>{asks}</strong> 等你处理
+            <span data-waiting={asks.length > 0} data-done={allDone(asks)}>
+              <strong>{asks.length}</strong> 等你处理
             </span>
             {completions.length > 0 && (
               <span>

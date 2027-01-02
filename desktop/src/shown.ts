@@ -45,7 +45,7 @@ const reported: Partial<Record<BoardTask["status"], { work: Work; label: string;
 };
 
 /** What an unseen session shows, by how its turn ended (session-workspace-waiting::US-008/AC-02, AC-06). */
-const unseen: Record<NonNullable<Session["unseen"]>, { work: Work; label: string; hint: string }> = {
+export const unseen: Record<NonNullable<Session["unseen"]>, { work: "done" | "broke"; label: string; hint: string }> = {
   done: { work: "done", label: "做完了", hint: "做完了，你还没看过" },
   error: { work: "broke", label: "出错停下", hint: "因为出错停下了，你还没看过" },
   cutOff: { work: "broke", label: "出错停下", hint: "做到一半被切断了，你还没看过" },
