@@ -16,6 +16,8 @@ A run must never use the tmux socket `session-dispatcher`: the owner's own dispa
 - The harness refuses such a name for any tmux command it runs (`support/guards.ts`).
 - At the end of a run, the owner's tmux server must be the same process as before, found in the process table without a command sent to it, and no process of the run may still run, such as a session the run opened on that server. The app must also never have been the frontmost app in the samples taken every 100 ms. Any of these fails the run.
 
+In a command line `tmux` is the owner's own by design ([session-workspace-command-line::REQ-002](../../docs/specs/session-workspace-command-line.md)), so the app gives those of a run a folder of the run's own for tmux's sockets, which `SESSION_WORKSPACE_E2E_TMUX_FOLDER` names; without it the test build opens none. No case types a tmux command that ends anything into a command line, such as `kill-server`, even so.
+
 ## No real Claude Code
 
 The app runs `claude` from the PATH its owner's login shell sets up, so a run starts the app with a PATH of its own whose `claude` is a stand-in (`support/stand-in-claude.ts`). The stand-in prints a scripted screen for each session, keeps the conversation a session resumes with `--resume`, gives a new one the session ID that `--session-id` names, and lists the sessions in scripted states, as `claude agents --json` does. The PATH also holds a link to the suite's own `node` program alone, with which the app runs the plugin's command. A login shell puts the system's directories first, where another `node` may be (on the owner's Mac `/usr/local/bin/node` leads to an old Node of nvm's), so the run's home has profiles that put the run's own directory first again. Before the app starts, the run checks that the `claude` the app would find is the stand-in and the `node` its own link. Keep the owner's directories, such as Homebrew's or nvm's, out of a run's PATH.
@@ -27,7 +29,8 @@ The app runs `claude` from the PATH its owner's login shell sets up, so a run st
 ## Writing a case
 
 - Start dispatchers through the app's own command, from the page: `window.__TAURI_INTERNALS__.invoke('start_dispatcher', …)`, and standalone sessions likewise with `start_standalone`. The tmux server then has the server options the app gives its own. Either command shows the session it started in the app's terminal without the window selecting it: select a session in the window before reading the detail area or the terminal.
-- Type into the session the window shows with `typeInTerminal()` (`support/window.ts`).
+- Type into the session the window shows with `typeInTerminal()` (`support/window.ts`). `typeAtFocus()`, `pressAtFocus()` and `pasteAtFocus()` go to whatever has the keyboard focus, such as the command line in the drawer.
+- A command line runs the owner's login shell on the profiles in the run's home. Give these a prompt of their own before a case opens one: the system's names the owner and their Mac, which would be on the screenshots.
 - The terminal follows a resize of the window or a selection only after a moment, up to about 0.3 s in the test build. Wait until it shows the screen the case expects before asserting on it or taking a screenshot.
 - Once the window has refreshed, the run's tmux server also holds the app's keeper: a tmux session with `@sw-keeper` set, running the plugin's keeper under the run's `node`. A case that lists or counts the server's sessions or panes leaves it out with `-f '#{==:#{@sw-keeper},}'`; `keeperOptions()` lists each session's `@sw-keeper`.
 - Open workers as the plugin's pool does with `openWorkers()` (`support/pool.ts`).
