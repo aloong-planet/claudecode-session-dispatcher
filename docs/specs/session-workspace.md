@@ -10,7 +10,7 @@ The owner needs to see which of several projects' sessions needs attention, take
 
 One desktop window presents the owner's projects and their dispatcher, worker and standalone sessions beside an interactive terminal. What waits for the owner's answer stands above the projects. The saved workspace lets the owner return to running sessions or bring back unfinished conversations.
 
-For the settings card, see [worker-settings::US-004](worker-settings.md). For starting a session, see [session-workspace-creation](session-workspace-creation.md); for a dispatcher's task board, [session-workspace-task-board](session-workspace-task-board.md); for a project's topology, [session-workspace-topology](session-workspace-topology.md); for a part of the window that fails, [session-workspace-part-failures](session-workspace-part-failures.md); for sessions ended after staying idle, [session-workspace-idle-stop](session-workspace-idle-stop.md); for taking a session out of the workspace, [session-workspace-removal](session-workspace-removal.md).
+The settings card is in [worker-settings::US-004](worker-settings.md), starting a session in [session-workspace-creation](session-workspace-creation.md), a dispatcher's task board in [session-workspace-task-board](session-workspace-task-board.md), a project's topology in [session-workspace-topology](session-workspace-topology.md), its command lines in [session-workspace-command-line](session-workspace-command-line.md), a part of the window that fails in [session-workspace-part-failures](session-workspace-part-failures.md), hibernation in [session-workspace-idle-stop](session-workspace-idle-stop.md), and removing a session in [session-workspace-removal](session-workspace-removal.md).
 
 ## User Stories
 

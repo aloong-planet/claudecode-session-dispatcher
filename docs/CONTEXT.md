@@ -7,7 +7,7 @@ A Claude Code plugin whose MCP server lets one Claude Code session open, reset, 
 - Sessions and pools: Dispatcher session, Attached session, Worker session, Slot, Pool, Roster, Typed command, Clear order, Start order, Wake request, Hook record, Activity record, Mod, Look, Look record
 - Tasks: Task name, Task, Task board, Dispatch, Held task, Task's conversation, Task report, Decision gate
 - Settings: Worker settings, Model gateway
-- Desktop app: Workspace, Sidebar, Project, Known project, Standalone session, Keeper, Conversation record, Hibernated session
+- Desktop app: Workspace, Sidebar, Project, Known project, Standalone session, Command line, Keeper, Conversation record, Hibernated session
 
 ## Language
 
@@ -130,6 +130,10 @@ _Avoid_: recent folder (the list is not ordered by recency alone), configured pr
 **Standalone session**:
 An interactive Claude Code session that the desktop app started in a project without a pool. It is neither a dispatcher session nor a worker session, and no slot holds it.
 _Avoid_: ordinary session, plain session, normal session
+
+**Command line**:
+A shell of the owner's that the desktop app opened for a project, in a tmux session of its own in the app's tmux server. It is no session of the workspace, also while the owner runs Claude Code in it.
+_Avoid_: terminal (each session of the workspace runs in one too), console, shell session
 
 **Keeper**:
 The one process of the plugin that the desktop app ships which runs in the app's tmux server outside every session, ends the app's sessions that stayed idle too long and keeps the conversation records. It is neither the plugin's mod, which runs inside a session, nor the plugin's server, which serves one session's tools.

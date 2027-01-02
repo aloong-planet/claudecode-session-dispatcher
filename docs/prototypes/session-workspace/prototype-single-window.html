@@ -9,25 +9,6 @@ body{margin:0}
 .kit-search svg{position:absolute;top:0;bottom:0;left:9px;margin:auto 0;width:13px;height:13px;color:var(--muted-foreground);pointer-events:none}
 .kit-search .kit-input{padding-left:27px}
 .kit-search .kit-input::placeholder{color:var(--muted-foreground)}
-/* ---------- Detail ---------- */
-.swdesk-head{flex:none;display:flex;align-items:center;justify-content:space-between;gap:14px}
-/* The name's line runs up to the session's state; what the session is about stays on it, cut with … */
-.swdesk-head>div:first-child{min-width:0;flex:0 1 auto}
-.swdesk-kicker{font:11.5px/1.5 var(--mono);color:var(--muted);overflow-wrap:anywhere}
-.swdesk-titleline{display:flex;align-items:baseline;gap:12px;margin-top:1px}
-.swdesk-head h2{flex:none;max-width:100%;font:650 21px/1.3 var(--mono);letter-spacing:-.02em;overflow-wrap:anywhere}
-.swdesk-task{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;color:var(--muted)}
-.swdesk-head .swdesk-pill{flex:none;font-size:12px;padding:3px 11px 3px 9px}
-.swdesk-terminal{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--term);border-radius:12px;overflow:hidden;box-shadow:0 0 0 1px var(--edge),0 10px 28px -14px var(--term-shadow)}
-.swdesk-screen{flex:1;min-height:0;overflow:hidden;padding:14px 16px 10px;color:var(--output);font:13px/1.6 var(--mono)}
-.swdesk-line{position:relative;margin:0 0 8px;padding-left:22px;white-space:pre-wrap;overflow-wrap:anywhere;max-width:92ch}
-.swdesk-line[data-kind=note]{color:var(--dim);font-size:12.5px}
-.swdesk-line[data-kind=input]{color:var(--t-green);margin-top:14px}
-.swdesk-line[data-kind=input]::before{content:"❯";position:absolute;left:2px;font-weight:700}
-.swdesk-line[data-kind=prompt]{color:var(--t-amber);background:var(--t-amber-wash);border:1px solid var(--t-amber-line);border-radius:8px;padding:9px 14px;margin:14px 0 10px;width:fit-content;max-width:100%}
-.swdesk-offline{flex:1;display:grid;place-content:center;justify-items:center;gap:10px;padding:20px;text-align:center;color:var(--dim);font:13px/1.6 var(--sans)}
-.swdesk-offline::before{content:"";width:34px;height:34px;border-radius:50%;border:1.5px dotted var(--offline-mark)}
-.swdesk-offline strong{color:var(--output);font-size:14px;font-weight:600}
 
 /* ---------- Cards in the terminal area: creation, missing tools, worker settings ---------- */
 .swdesk-create{flex:1;min-height:0;overflow:auto;display:grid;place-items:center;padding:24px 16px;border:1px dashed var(--dash);border-radius:12px;background:var(--side)}
@@ -77,15 +58,11 @@ body{margin:0}
 
 /* ---------- Narrow windows ---------- */
 @media(max-width:760px){
-  .swdesk-head h2{font-size:17px}
-  .swdesk-head>div:first-child{flex:1 1 auto}
-  .swdesk-screen{padding:10px 10px 6px}
   .swdesk-create{padding:12px 8px}
   .swdesk-card{padding:16px}
 }
 @media(max-width:480px){
   .swdesk-chips{display:none}
-  .swdesk-task{font-size:13px}
 }
 </style></head><body><div class="swdesk-app" data-shared-block="app-shell"></div>
 <script src="../_shared/app-shell.js"></script>
@@ -207,11 +184,11 @@ function render(){closePopup();drawSidebar();drawArea()}
 // The sessions listed, the one the area shows, and whether it shows the creation card
 function shown(){const listed=listable()?sessions:[],active=view==='settings'?null:listed[selected]||listed.find(s=>s.main)||null;return{listed,active,card:view!=='settings'&&(view==='create'||!active)}}
 function drawSidebar(){if(popup&&$('sidebar').contains(popup.trigger))closePopup();
- const {listed,active,card:showCard}=shown(),nav=$('sidebar'),names=listed.length?[...new Set(groups.map(g=>g.project))]:[],board={goto:'task-board/board',href:'../task-board/prototype-board.html'},topology={goto:'session-workspace/topology',href:'../session-workspace/prototype-topology.html'};
+ const {listed,active,card:showCard}=shown(),nav=$('sidebar'),names=listed.length?[...new Set(groups.map(g=>g.project))]:[],board={goto:'task-board/board',href:'../task-board/prototype-board.html'},topology={goto:'session-workspace/topology',href:'../session-workspace/prototype-topology.html'},commandLine={goto:'session-workspace/command-line',href:'../session-workspace/prototype-command-line.html'};
  const restore=key=>({restore:restoreOf(key),onRestore:()=>chooseRestore(key)});
  const rowOf=s=>{const g=s.group,base={path:s.main?[g.project,g.title]:[g.project,g.title,s.name],name:s.name,view:viewOf(s),ask:'permission',pressed:!showCard&&s===active,onSelect:()=>{selected=sessions.indexOf(s);view='session';settings=null;render();AppShell.focusChosen(nav)}};
   return s.main?{...base,...restore(g),task:s.task,gates:g.gates,board:g.standalone?null:{link:board,done:g.board?.[0],total:g.board?.[1]}}:{...base,num:s.num,title:s.task}};
- AppShell.renderSidebar(nav,{listable:listable(),online:listed.filter(s=>!s.offline).length,creating:showCard,settings:view==='settings',projects:names.map(project=>({name:project,open:!folded.has(project),onToggle:open=>open?folded.delete(project):folded.add(project),...restore(project),topology:{link:topology},onCreate:button=>createMenu(project,button),
+ AppShell.renderSidebar(nav,{listable:listable(),online:listed.filter(s=>!s.offline).length,creating:showCard,settings:view==='settings',projects:names.map(project=>({name:project,open:!folded.has(project),onToggle:open=>open?folded.delete(project):folded.add(project),...restore(project),topology:{link:topology},commandLine:{link:commandLine},onCreate:button=>createMenu(project,button),
   sessions:groups.filter(g=>g.project===project&&g.standalone).map(group=>rowOf(sessions.find(s=>s.group===group))),
   dispatchers:groups.filter(g=>g.project===project&&!g.standalone).map(group=>sessions.filter(s=>s.group===group).map(rowOf))}))})}
 function drawArea(){const {active,card:showCard}=shown();
