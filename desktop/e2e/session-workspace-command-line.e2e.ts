@@ -258,8 +258,9 @@ describe("a command line beside a session", () => {
       await terminalWith(/running jobs/);
       await typeAtFocus(run, "exit\r");
 
-      // The one before it, as there is none after it.
-      const next = await terminalWith("printed while closed");
+      // The one before it, as there is none after it; the keyboard focus follows a moment later.
+      await terminalWith("printed while closed");
+      const next = await shown(({ focus }) => focus === "command line");
       expect(next).toMatchObject({ name: "atlas · 命令行", folder: "~", focus: "command line" });
       expect(open().map((line) => line.split(" ")[1])).toEqual([atlas]);
       expect(() => process.kill(left, 0)).not.toThrow();
@@ -268,7 +269,7 @@ describe("a command line beside a session", () => {
     }
 
     await typeAtFocus(run, "exit\r");
-    expect(await shown(({ name }) => name === null)).toMatchObject({ name: null, focus: "session" });
+    expect(await shown(({ focus }) => focus === "session")).toMatchObject({ name: null, focus: "session" });
     expect(open()).toEqual([]);
   });
 
@@ -296,7 +297,7 @@ describe("a command line beside a session", () => {
     await pressAtFocus(run, KEY);
     await terminalWith("waits for a key");
     await typeAtFocus(run, "x");
-    expect(await shown(({ name, failure }) => name === null || failure !== null)).toMatchObject({ name: null, failure: null, focus: "session" });
+    expect(await shown(({ focus, failure }) => focus === "session" || failure !== null)).toMatchObject({ name: null, failure: null, focus: "session" });
     atStart("");
     expect(open()).toEqual([]);
   });

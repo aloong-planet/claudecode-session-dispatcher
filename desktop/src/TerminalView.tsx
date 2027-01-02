@@ -20,6 +20,7 @@ import {
   type TerminalSize,
   type WantedCommandLine,
 } from "./backend.ts";
+import { focusOnceTypingStops } from "./typedOn.ts";
 
 /** What the terminal sends for Ctrl+Z. */
 const CTRL_Z = "\x1a";
@@ -66,24 +67,25 @@ function sendKeyTextWhole(xterm: Terminal) {
 }
 
 /**
- * Keeps the repeats of a key that is held down from the terminal in `element` unless the key was pressed there. The
- * keyboard focus can go from one terminal to the other while a key is down, as when ⌃D or Return ends the last command
- * line: in the session under it a repeat could answer a question that the owner has not seen.
+ * Keeps the repeats of a key that is held down from the terminal in `element` unless the key was pressed there
+ * (session-workspace-command-line::REQ-001/AC-08). The keyboard focus can go from one terminal to another while a key is
+ * down: in a session a repeat could answer a question that the owner has not seen.
  */
 function takeOwnRepeatsAlone(element: HTMLElement, signal: AbortSignal) {
-  let pressed = false;
+  // The keys pressed in it since it got the keyboard focus, by their places in the keyboard.
+  const pressed = new Set<string>();
   element.addEventListener(
     "keydown",
     (event) => {
-      if (!event.repeat) pressed = true;
-      else if (!pressed) {
+      if (!event.repeat) pressed.add(event.code);
+      else if (!pressed.has(event.code)) {
         event.preventDefault();
         event.stopPropagation();
       }
     },
     { capture: true, signal },
   );
-  element.addEventListener("focusout", () => (pressed = false), { signal });
+  element.addEventListener("focusout", () => pressed.clear(), { signal });
 }
 
 /** A terminal as it is drawn. */
@@ -204,15 +206,18 @@ function asNotOpened(rejection: unknown): NotOpened {
 /**
  * The terminal of the command line `wanted`, and of no other: one that is shown next is given a terminal of its own, so
  * that what is typed for one reaches no other. It has the keyboard focus from the moment it is drawn
- * (session-workspace-command-line::US-001/AC-05), and what is typed before its command line is there waits for it.
+ * (session-workspace-command-line::US-001/AC-05), and what is typed before its command line is there waits for it. One that
+ * `replaces` another, which has ended, has the focus once what is typed on for that one has come to a stop.
  */
 export function CommandLineTerminal({
   wanted,
+  replaces,
   onShown,
   onNotOpened,
   onEnded,
 }: {
   wanted: WantedCommandLine;
+  replaces: boolean;
   /** It shows `line`; null when there is none to show. */
   onShown: (line: CommandLine | null) => void;
   onNotOpened: (why: NotOpened) => void;
@@ -221,6 +226,11 @@ export function CommandLineTerminal({
   const host = useRef<HTMLDivElement>(null);
   const size = useRef<TerminalSize>({ cols: 80, rows: 24 });
   const show = useEffectEvent(({ number, fit }: Drawn) => showCommandLine(number, wanted, fit()));
+  const takeFocus = useEffectEvent(({ xterm }: Drawn) => {
+    const focus = () => xterm.focus();
+    if (replaces) return focusOnceTypingStops(focus);
+    focus();
+  });
   const shown = useEffectEvent(onShown);
   const notOpened = useEffectEvent(onNotOpened);
   const ended = useEffectEvent(onEnded);
@@ -259,10 +269,11 @@ export function CommandLineTerminal({
     xterm.onKey(onTyped);
     element.addEventListener("paste", onTyped, { capture: true, signal });
     element.addEventListener("input", onTyped, { capture: true, signal });
-    xterm.focus();
+    const stopWaiting = takeFocus(drawn);
 
     return () => {
       over = true;
+      stopWaiting?.();
       stopListening();
       drawn.close();
       leaveCommandLine(number).catch(reportFailure("Leaving the command line"));

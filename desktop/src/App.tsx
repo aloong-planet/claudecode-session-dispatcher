@@ -87,6 +87,7 @@ import { heldTask, shownOf, subtitleOf, titleOf } from "./shown.ts";
 import { ancestorsOf, onlineCount, sidebarProjects, selectionOf, sessionKey } from "./sidebar.ts";
 import { TerminalView } from "./TerminalView.tsx";
 import { Topology } from "./Topology.tsx";
+import { focusOnceTypingStops } from "./typedOn.ts";
 import {
   defaultWorkerSettings,
   efforts,
@@ -299,16 +300,26 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [inDrawer]);
 
+  // Ends the wait of the keyboard focus after the last command line has ended.
+  const stopWaiting = useRef(() => {});
+  useEffect(() => () => stopWaiting.current(), []);
+
   /**
    * Closes the drawer; the focus goes to the button of what it showed or, when it is to go back `toSession`, to the terminal
-   * of the session under it, while the terminal area shows one (session-workspace-command-line::US-001/AC-04).
+   * of the session under it, while the terminal area shows one (session-workspace-command-line::US-001/AC-04). When it is
+   * the last command line that has `ended`, the focus waits for what is typed on.
    */
-  function closeDrawer(toSession = false) {
+  function closeDrawer({ toSession = false, ended = false } = {}) {
     const button = document.querySelector<HTMLElement>('.swdesk-nav :is(.swdesk-boardbtn, .swdesk-projecttopology, .swdesk-projectcli)[aria-pressed="true"]');
     // What is under the drawer takes the focus only once the drawer is gone.
     flushSync(() => setInDrawer(null));
-    const terminal = toSession ? document.querySelector<HTMLElement>(".swdesk-under .xterm-helper-textarea") : null;
-    (terminal ?? button)?.focus();
+    const focus = () => {
+      const terminal = toSession ? document.querySelector<HTMLElement>(".swdesk-under .xterm-helper-textarea") : null;
+      (terminal ?? button)?.focus();
+    };
+    stopWaiting.current();
+    if (ended) stopWaiting.current = focusOnceTypingStops(focus);
+    else focus();
   }
 
   /**
@@ -326,7 +337,7 @@ export function App() {
     setMenu(null);
     closeDropDown();
     if (inDrawer?.kind === "command line") {
-      closeDrawer(true);
+      closeDrawer({ toSession: true });
       return;
     }
     const { active } = selectionOf(sessions, snapshot?.projects ?? [], selected, shownKey);
@@ -752,7 +763,7 @@ export function App() {
             folder={commandLinesOf.folder}
             open={snapshot!.commandLines}
             home={snapshot!.home}
-            onNone={() => closeDrawer(true)}
+            onNone={() => closeDrawer({ toSession: true, ended: true })}
           />
         )}
       </Part>
@@ -845,13 +856,12 @@ function SessionHeader({ session, ancestors, shown, subtitle }: InRow) {
 }
 
 /**
- * Closes the drop-down whose list has the keyboard focus, as Escape does. A press of a button closes it by itself; without
- * one it would stay over a drawer that opens.
+ * Closes the drop-down whose list is open, as Escape does. A press of a button closes it by itself; without one it would
+ * stay over a drawer that opens. The list gets the keyboard focus only a moment after it has opened.
  */
 function closeDropDown() {
-  const focused = document.activeElement;
-  if (!focused?.closest('[role="listbox"], [role="combobox"][aria-expanded="true"]')) return;
-  focused.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  const open = document.querySelector('[role="combobox"][aria-expanded="true"]');
+  open?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
 }
 
 /** Gives the row of `session` in the sidebar the keyboard focus, while the sidebar shows it. */

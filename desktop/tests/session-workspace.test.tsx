@@ -16,7 +16,7 @@ import { ThemeProvider } from "@aloong-planet/ui";
 import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { act } from "react";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { cdp, page, userEvent, type Locator } from "vitest/browser";
 import { cleanup, render } from "vitest-browser-react";
 import { App } from "../src/App.tsx";
@@ -244,6 +244,8 @@ function backend({
   );
   return {
     calls: (command: string) => calls.filter((call) => call.command === command).map((call) => call.args),
+    /** The names of the commands that came for the window's terminal of the number `terminal`, in their order. */
+    commandsOf: (terminal: unknown) => calls.filter((call) => call.args.terminal === terminal).map((call) => call.command),
     end: (id: string) => listed.splice(listed.findIndex((session) => session.id === id), 1),
     list: (sessions: Session[]) => listed.splice(0, listed.length, ...sessions),
     changeBoard: (name: string, board: Board | string) => (held[name] = board),
@@ -1652,6 +1654,26 @@ describe("the sidebar", () => {
 
       await edge(again).dblClick();
       expect(widthOf(again)).toBe(324);
+    });
+
+    // session-workspace-command-line::US-002/AC-06
+    test("leaves a project its name beside all that a strip can hold, without the folder icon once the sidebar is narrower than 260 px", async () => {
+      const waiting: Session = { ...harborDispatcher, id: "$9", name: "dispatcher-2", state: "waiting" };
+      const ended: Session = { ...harborDispatcher, id: "offline\u001f/work/harbor\u001fdispatcher-3", name: "dispatcher-3", created: 0, state: null, offline: { code: "restorable" } };
+      backend({ sessions: [atlasDispatcher, harborDispatcher, waiting, ended] });
+      const screen = await showApp();
+      await nameOf(screen, "harbor").click();
+      const strip = projectStrip(screen, "harbor");
+      await expect.element(strip).toHaveAccessibleName("harbor · 1 件等你处理，1 个工作中");
+      await expect.element(screen.getByRole("button", { name: "恢复项目 · harbor" })).toBeVisible();
+      const folder = strip.element().querySelector(".swdesk-projecttitle > svg")!;
+      const room = (width: number) => [width, folder.checkVisibility(), nameOf(screen, "harbor").element().clientWidth > 15];
+
+      for (const [width, icon] of [[324, true], [260, true], [250, false], [220, false]] as const) {
+        await dragTo(screen, width);
+        expect(widthOf(screen)).toBe(width);
+        expect(room(width)).toEqual([width, icon, true]);
+      }
     });
 
     // session-workspace::US-002/AC-19
@@ -5324,6 +5346,11 @@ describe("a project's command lines", () => {
       }],
     ];
     await expect.element(commandLineButton(screen)).toBeVisible();
+    // What gets to an element of the window passes through its document first.
+    const got: string[] = [];
+    const note = (event: KeyboardEvent) => void (event.code === "Backquote" && got.push(event.type));
+    for (const type of ["keydown", "keypress"] as const) document.addEventListener(type, note, true);
+    onTestFinished(() => ["keydown" as const, "keypress" as const].forEach((type) => document.removeEventListener(type, note, true)));
     for (const [where, go] of focus) {
       await go();
       await userEvent.keyboard(KEY);
@@ -5333,6 +5360,7 @@ describe("a project's command lines", () => {
       await expectClosed(screen);
     }
 
+    expect(got).toEqual([]);
     await expect.element(name).toHaveValue("dispatcher-2");
     expect(rust.calls("terminal_input")).toEqual([]);
   });
@@ -5366,14 +5394,15 @@ describe("a project's command lines", () => {
 
   // session-workspace-command-line::US-001/AC-03: a list stands over the whole window, so that one left open would cover the drawer.
   test.each([
-    { when: "as it opens", wait: () => Promise.resolve() },
+    { when: "as soon as it is open", wait: (model: Locator) => expect.poll(() => model.element().getAttribute("aria-expanded"), { interval: 5 }).toBe("true") },
     { when: "once its list has the keyboard focus", wait: () => expect.poll(() => document.activeElement?.getAttribute("role")).toBe("option") },
   ])("⌃` closes an open drop-down of the settings and changes nothing in it, $when", async ({ wait }) => {
     const rust = backend({ sessions: workspace, settingsFile: { state: "usable", values: { model: "sonnet", effort: "xhigh", permissionMode: "plan" } } });
     const screen = await showApp();
     await settingsButton(screen).click();
-    await screen.getByRole("combobox", { name: "模型" }).click();
-    await wait();
+    const model = screen.getByRole("combobox", { name: "模型" });
+    await model.click();
+    await wait(model);
 
     await userEvent.keyboard(KEY);
 
@@ -5383,7 +5412,7 @@ describe("a project's command lines", () => {
     await userEvent.keyboard("ls");
     await expect.poll(() => typed(rust).commandLine).toBe("ls");
     await userEvent.keyboard(KEY);
-    await expect.element(screen.getByRole("combobox", { name: "模型" })).toHaveTextContent("Sonnetsonnet");
+    await expect.element(model).toHaveTextContent("Sonnetsonnet");
   });
 
   // session-workspace-command-line::US-001/AC-03
@@ -5496,6 +5525,7 @@ describe("a project's command lines", () => {
     expect(rust.calls("terminal_input").at(-1)).toMatchObject({ terminal: numbers(rust)[1], data: "d" });
     const before = numbers(rust)[1];
     await act(() => rust.endCommandLine({ next: "$12" }));
+    await expect.poll(() => hasFocus(screen, "commandLine")).toBe(true);
     await userEvent.keyboard("e");
     await expect.poll(() => rust.calls("terminal_input").at(-1)).toMatchObject({ terminal: numbers(rust)[1], data: "e" });
     expect(numbers(rust)[1]).not.toBe(before);
@@ -5530,28 +5560,114 @@ describe("a project's command lines", () => {
     expect(hasFocus(screen, "session")).toBe(true);
   });
 
-  // The third danger that the ticket names: what was typed for a command line answers a question of Claude Code's.
-  test("a key that is held down as the keyboard focus goes to the other terminal types nothing there until it is pressed anew", async () => {
+  // session-workspace-command-line::REQ-001/AC-08: what was typed for a command line could answer a question of Claude Code's.
+  test("a key that is held down as the keyboard focus goes to another terminal types nothing there until it is pressed anew, whatever is pressed meanwhile", async () => {
     const { rust, screen } = await opened();
+    const ways: [string, "session" | "commandLine", () => unknown][] = [
+      ["to the session", "session", () => keydown(BACKQUOTE)],
+      ["to the command line", "commandLine", () => keydown(BACKQUOTE)],
+      ["to another command line", "commandLine", () => commandLineButton(screen, "harbor").click()],
+    ];
+    const got = { session: "", commandLine: "" };
+    const held = (times: number) => {
+      for (let time = 0; time < times; time += 1) keydown({ ...ENTER, repeat: true });
+    };
     keydown(ENTER);
-    keydown({ ...ENTER, repeat: true });
-    await expect.poll(() => typed(rust)).toEqual({ session: "", commandLine: "\r\r" });
-
-    // The shell has ended, as on `exit`, before the key came up.
-    await act(() => rust.endCommandLine());
-    expect(hasFocus(screen, "session")).toBe(true);
-    for (let times = 0; times < 3; times += 1) keydown({ ...ENTER, repeat: true });
-    keydown(ENTER);
-    keydown({ ...ENTER, repeat: true });
-    await expect.poll(() => typed(rust)).toEqual({ session: "\r\r", commandLine: "\r\r" });
-
-    // And the other way.
-    keydown(BACKQUOTE);
-    expect(hasFocus(screen, "commandLine")).toBe(true);
-    keydown({ ...ENTER, repeat: true });
-    keydown({ key: "x", code: "KeyX", keyCode: 88 });
-    await expect.poll(() => typed(rust)).toEqual({ session: "\r\r", commandLine: "\r\rx" });
+    held(1);
+    got.commandLine = "\r\r";
+    for (const [way, to, go] of ways) {
+      await go();
+      expect(hasFocus(screen, to), way).toBe(true);
+      held(2);
+      keydown({ key: "Shift", code: "ShiftLeft", keyCode: 16, shiftKey: true });
+      held(2);
+      keydown({ key: "x", code: "KeyX", keyCode: 88 });
+      held(2);
+      keydown(ENTER);
+      held(1);
+      got[to] += "x\r\r";
+      await expect.poll(() => typed(rust), { message: way }).toEqual(got);
+    }
   });
+
+  // session-workspace-command-line::REQ-001/AC-09. `exit` twice is what zsh wants while a job runs; once is enough without one.
+  test.each<{ then: string; under?: "the settings"; next?: string }>([
+    { then: "the session" },
+    { then: "the next command line", next: "$12" },
+    { then: "the button that opens another one", under: "the settings" },
+  ])("what is typed on as a command line ends reaches nothing, and only then $then gets the keyboard focus", async ({ under, next }) => {
+    const lines = ["$11", "$12"].map((id) => ({ id, projectKey: "/work/atlas", folder: "/work/atlas" }));
+    const rust = backend({ sessions: workspace, commandLines: lines });
+    const screen = await showApp();
+    if (under) await settingsButton(screen).click();
+    await commandLineButton(screen).click();
+    await expect.poll(() => rust.calls("show_command_line")).toHaveLength(1);
+    const got = { session: "", commandLine: "exit\r" };
+
+    await userEvent.keyboard("exit{Enter>}");
+    await act(() => rust.endCommandLine({ next: next ?? null }));
+    // The same Return held down, as the browser repeats it, and then the second `exit`, and a name that Tab completes.
+    await userEvent.keyboard("{Enter>3/}exit{Enter}cd sr{Tab}{Enter}");
+
+    const shownNow = () => [screen.getByRole("dialog").query() !== null, rust.calls("show_command_line").length];
+    expect(typed(rust)).toEqual(got);
+    expect(shownNow()).toEqual(next ? [true, 2] : [false, 1]);
+    expect(document.activeElement).toBe(document.body);
+    const has = () => (under ? document.activeElement === commandLineButton(screen).element() : hasFocus(screen, next ? "commandLine" : "session"));
+    await expect.poll(has).toBe(true);
+    expect([typed(rust), shownNow()]).toEqual([got, next ? [true, 2] : [false, 1]]);
+    if (under) return;
+    await userEvent.keyboard("y{Enter}");
+    got[next ? "commandLine" : "session"] += "y\r";
+    await expect.poll(() => typed(rust)).toEqual(got);
+  });
+
+  // session-workspace-command-line::REQ-001/AC-09
+  test.each<{ way: string; go: (screen: Screen) => unknown; to: "session" | "commandLine" }>([
+    { way: "a press in the session's terminal", go: (screen) => region(screen, "session").click(), to: "session" },
+    { way: "⌃`, which opens the next one,", go: () => userEvent.keyboard(KEY), to: "commandLine" },
+  ])("right after a command line has ended $way gives the keyboard focus at once", async ({ go, to }) => {
+    const { rust, screen } = await opened({ sessions: workspace });
+    await act(() => rust.endCommandLine());
+
+    await go(screen);
+    expect(hasFocus(screen, to)).toBe(true);
+    await userEvent.keyboard("ls");
+
+    await expect.poll(() => typed(rust)).toEqual({ session: "", commandLine: "", [to]: "ls" });
+  });
+
+  // session-workspace-command-line::REQ-001/AC-09
+  test("right after a command line has ended the app's shortcuts with ⌘ work", async () => {
+    const { rust } = await opened();
+    await act(() => rust.endCommandLine());
+    const passed = (init: KeyboardEventInit) => document.body.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
+
+    expect([passed({ key: "q", code: "KeyQ", metaKey: true }), passed({ key: "q", code: "KeyQ" })]).toEqual([true, false]);
+  });
+
+  // session-workspace-command-line::REQ-001/AC-09
+  test.each([{ shows: "closes", next: null }, { shows: "shows the next one", next: "$12" }])(
+    "where the keyboard focus is outside the drawer it stays as a command line ends and the drawer $shows",
+    async ({ next }) => {
+      const lines = ["$11", "$12"].map((id) => ({ id, projectKey: "/work/atlas", folder: "/work/atlas" }));
+      const { rust, screen } = await opened({ sessions: workspace, commandLines: lines, project: { ...atlas, name: "harbor", key: "/work/harbor" } });
+      await screen.getByRole("button", { name: "在 harbor 新建会话" }).click();
+      const item = screen.getByRole("menuitem", { name: "会话池" });
+      await expect.element(item).toHaveFocus();
+
+      await act(() => rust.endCommandLine({ next }));
+      await expect.poll(() => rust.calls("show_command_line").length).toBe(next ? 2 : 1);
+      // Longer than the keyboard focus would wait.
+      await new Promise((resolve) => setTimeout(resolve, 700));
+
+      await expect.element(item).toHaveFocus();
+      await userEvent.keyboard("{Enter}");
+      await expect.element(screen.getByRole("region", { name: "新建会话池" })).toBeVisible();
+      await expectClosed(screen);
+      expect(typed(rust)).toEqual({ session: "", commandLine: "" });
+    },
+  );
 
   // session-workspace-command-line::US-001/AC-06
   test.each([
@@ -5654,10 +5770,10 @@ describe("a project's command lines", () => {
     await expect.poll(() => rust.calls("show_command_line").map(({ id }) => id)).toEqual([null, "$12"]);
     expect(rust.calls("leave_command_line")).toEqual([{ terminal: first }]);
     expect(region(screen, "commandLine").element().querySelectorAll(".xterm")).toHaveLength(1);
-    expect(hasFocus(screen, "commandLine")).toBe(true);
+    await expect.poll(() => hasFocus(screen, "commandLine")).toBe(true);
     await act(() => rust.endCommandLine());
     await expectClosed(screen);
-    expect(hasFocus(screen, "session")).toBe(true);
+    await expect.poll(() => hasFocus(screen, "session")).toBe(true);
 
     // Without a terminal under it, the project's button has the focus.
     await settingsButton(screen).click();
@@ -5675,7 +5791,7 @@ describe("a project's command lines", () => {
     await act(() => rust.endCommandLine({ next: "$12" }));
 
     await expectClosed(screen);
-    expect(hasFocus(screen, "session")).toBe(true);
+    await expect.poll(() => hasFocus(screen, "session")).toBe(true);
   });
 
   // session-workspace-command-line::US-002/AC-01; that the command line runs on is the Rust side's (src-tauri/tests/command_line.rs)
@@ -5733,7 +5849,7 @@ describe("a project's command lines", () => {
     await type();
 
     await expect.poll(() => rust.calls("terminal_input").slice(1).map(({ data }) => data)).toEqual(["l", "l"]);
-    expect(rust.calls("typed_in_command_line")).toEqual([{ terminal }]);
+    expect(rust.commandsOf(terminal).filter((command) => command !== "terminal_resize")).toEqual(["show_command_line", "terminal_input", "typed_in_command_line", "terminal_input", "terminal_input"]);
   });
 
   /** The clipboard with `text` on it. */

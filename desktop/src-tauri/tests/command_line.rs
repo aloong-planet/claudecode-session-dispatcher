@@ -144,6 +144,19 @@ impl Lines {
         self.wait_for_text(terminal, "ready>");
     }
 
+    /// A tmux that runs the shell command `first` when it is asked for something that holds `command`, and then does what
+    /// it is asked for.
+    fn tmux_that(&self, command: &str, first: &str) -> Tmux {
+        let program = self.test.dir.path().join("tmux-that");
+        let real = self.test.tmux_bin.display();
+        let script = format!(
+            "#!/bin/sh\ncase \" $* \" in *' {command} '*) {first};; esac\nexec '{real}' \"$@\"\n"
+        );
+        write_executable(&program, &script);
+        let path = std::env::var_os("PATH").unwrap();
+        Tmux::new(program, self.test.socket.clone(), path)
+    }
+
     fn open(&self) -> Vec<String> {
         list(&self.test.tmux)
             .unwrap()
@@ -342,6 +355,34 @@ fn when_a_shell_ends_the_next_command_line_of_its_project_is_named_and_else_the_
     assert_eq!(lines.open().len(), 1);
 }
 
+// session-workspace-command-line::US-004/AC-05
+#[test]
+fn one_that_ends_as_it_is_to_be_shown_gives_way_to_the_next_which_stays() {
+    let lines = Lines::new();
+    let atlas = lines.test.folder("atlas");
+    let [a, b] = ["a", "b"].map(|name| lines.test.folder(name));
+    let first = lines.show(1, &atlas, &a);
+    lines.drawer.typed(1);
+    let second = lines.show(2, &atlas, &b);
+    lines.drawer.leave(2);
+
+    // The first one is there when the app looks at the command lines, and gone when its client starts.
+    let kill = format!(
+        "'{}' -L '{}' kill-session -t '{}'",
+        lines.test.tmux_bin.display(),
+        lines.test.socket,
+        first.id
+    );
+    let tmux = lines.tmux_that(&format!("attach-session -t {}", first.id), &kill);
+    let shown = lines.show_with(&tmux, 3, &atlas, &atlas, Some(&first.id));
+
+    assert_eq!(shown, Ok(Some(second.clone())));
+    lines.type_in(3, "echo typed > typed\r");
+    assert_eq!(lines.written(&b.join("typed")), "typed\n");
+    assert!(lines.ended.try_recv().is_err(), "the second one goes on");
+    assert_eq!(lines.open(), [second.id]);
+}
+
 // session-workspace-command-line::US-001/AC-10
 #[test]
 fn a_shell_that_ends_as_it_starts_is_named() {
@@ -400,18 +441,12 @@ fn none_is_opened_where_the_folder_is_gone_or_tmux_refuses() {
         Err(NotOpened::FolderGone)
     );
 
-    let refuses = lines.test.dir.path().join("tmux-that-refuses");
-    write_executable(
-        &refuses,
-        &format!(
-            "#!/bin/sh\ncase \" $* \" in *' new-session '*) echo 'create session failed: too many ptys' >&2; exit 1;; esac\nexec '{}' \"$@\"\n",
-            lines.test.tmux_bin.display()
-        ),
+    let refuses = lines.tmux_that(
+        "new-session",
+        "echo 'create session failed: too many ptys' >&2; exit 1",
     );
-    let path = std::env::var_os("PATH").unwrap();
-    let tmux = Tmux::new(refuses, lines.test.socket.clone(), path);
     assert_eq!(
-        lines.show_with(&tmux, 2, &atlas, &atlas, None),
+        lines.show_with(&refuses, 2, &atlas, &atlas, None),
         Err(NotOpened::Refused {
             text: "create session failed: too many ptys".to_string()
         })

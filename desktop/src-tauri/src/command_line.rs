@@ -241,6 +241,8 @@ pub struct Drawer(Arc<Mutex<Held>>);
 #[derive(Default)]
 struct Held {
     shown: Option<Shown>,
+    /// How many clients have been started, which numbers them.
+    clients: u64,
     /// The command line that the drawer showed last when it was opened for a project, by its key, and a folder, its
     /// symbolic links resolved, since the app was started.
     last: HashMap<(PathBuf, PathBuf), CommandLine>,
@@ -259,6 +261,9 @@ impl Held {
 
 struct Shown {
     terminal: u32,
+    /// The client's number. By the terminal's alone, a client that could not attach, as its command line had just ended,
+    /// would be taken for the one that shows the next command line there.
+    number: u64,
     client: Terminal,
     line: CommandLine,
 }
@@ -306,8 +311,9 @@ impl Drawer {
                     (line, true)
                 }
             };
-            let (drawer, server) = (self.clone(), tmux.clone());
-            let (terminal, shell) = (wanted.terminal, opening.shell_name());
+            held.clients += 1;
+            let number = held.clients;
+            let (drawer, server, shell) = (self.clone(), tmux.clone(), opening.shell_name());
             let on_ended = on_ended.clone();
             let attached = Terminal::attach(
                 tmux,
@@ -316,7 +322,7 @@ impl Drawer {
                 wanted.rows,
                 on_output.clone(),
                 move || {
-                    if let Some(ended) = drawer.ended(&server, terminal, shell) {
+                    if let Some(ended) = drawer.ended(&server, number, shell) {
                         on_ended(ended);
                     }
                 },
@@ -325,7 +331,8 @@ impl Drawer {
                 Ok(client) => {
                     held.last.insert(opened_for, line.clone());
                     held.shown = Some(Shown {
-                        terminal,
+                        terminal: wanted.terminal,
+                        number,
                         client,
                         line: line.clone(),
                     });
@@ -380,17 +387,17 @@ impl Drawer {
         }
     }
 
-    /// What there is to say once the client of `terminal` has ended by itself, the command line's shell being `shell`; none
-    /// when the window has left that terminal.
-    fn ended(&self, tmux: &Tmux, terminal: u32, shell: String) -> Option<Ended> {
+    /// What there is to say once the client `number` has ended by itself, the command line's shell being `shell`; none
+    /// when it is not the one that is shown, as after the window has left its terminal.
+    fn ended(&self, tmux: &Tmux, number: u64, shell: String) -> Option<Ended> {
         let mut held = self.hold();
-        let shown = held.shown.take_if(|shown| shown.terminal == terminal)?;
+        let shown = held.shown.take_if(|shown| shown.number == number)?;
         let open = list(tmux).unwrap_or_default();
         let has_ended = !open.iter().any(|line| line.is(&shown.line));
         let at_start = has_ended && held.is_starting(&shown.line);
         let next = or_next(&open, &shown.line.project_key, &shown.line.id);
         let ended = Ended {
-            terminal,
+            terminal: shown.terminal,
             at_start: at_start.then_some(shell),
             next: next.map(|line| line.id.clone()),
         };

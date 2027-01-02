@@ -38,7 +38,7 @@ export function CommandLines({
   /** The command lines that are open, as they were listed last. */
   open: readonly CommandLine[];
   home: string;
-  /** The project has no command line to show any more. */
+  /** The last one has ended by itself. */
   onNone: () => void;
 }) {
   // The id of the one wanted, and how many were wanted before it, as each is given a terminal of its own.
@@ -71,6 +71,7 @@ export function CommandLines({
           <CommandLineTerminal
             key={wanted.serial}
             wanted={{ key: projectKey, project, folder, id: wanted.id }}
+            replaces={wanted.serial > 0}
             onShown={(line) => (line ? setShown(line) : onNone())}
             onNotOpened={fail}
             onEnded={({ atStart, next }) => {
